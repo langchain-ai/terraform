@@ -47,3 +47,25 @@ output "storage_replication_type" {
   description = "Replication the SmithDB account is planned or created with."
   value       = azurerm_storage_account.smithdb.account_replication_type
 }
+
+output "storage_account_id" {
+  description = "Resource ID of the SmithDB storage account."
+  value       = azurerm_storage_account.smithdb.id
+}
+
+# Every grant this module needs, whether or not it creates it, for the root
+# module's required_role_assignments output.
+output "role_assignments" {
+  description = "Role assignments this module needs: Storage Blob Data Contributor on the SmithDB account for the SmithDB workload identity."
+  value = [{
+    name               = "smithdb_storage"
+    created            = length(azurerm_role_assignment.smithdb_storage) > 0
+    role               = "Storage Blob Data Contributor"
+    role_definition_id = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+    scope              = azurerm_storage_account.smithdb.id
+    principal_id       = azurerm_user_assigned_identity.smithdb.principal_id
+    principal_type     = "ServicePrincipal"
+    needed             = "after apply, before make deploy"
+    why                = "SmithDB pods read and write their object store through Workload Identity."
+  }]
+}

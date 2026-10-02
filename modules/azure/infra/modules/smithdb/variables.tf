@@ -63,3 +63,9 @@ variable "private_dns_zone_name" {
   description = "Name of the metastore private DNS zone when this module creates it. The root passes the name for its azure_environment."
   default     = "privatelink.postgres.database.azure.com"
 }
+
+variable "manage_role_assignments" {
+  type        = bool
+  description = "Whether Terraform creates this module's role assignments. False leaves them to whoever owns role assignment in the subscription; the root module's required_role_assignments output lists them."
+  default     = true
+}

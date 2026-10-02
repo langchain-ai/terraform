@@ -317,3 +317,9 @@ variable "authorized_ip_ranges" {
   description = "External CIDRs permitted to reach the AKS API server. Empty list (default) omits the api_server_access_profile block, leaving the master publicly reachable so the apply host's Helm/kubectl steps work from any operator. Production deployments populate this with operator/CI egress CIDRs."
   default     = []
 }
+
+variable "manage_role_assignments" {
+  type        = bool
+  description = "Whether Terraform creates the AGIC add-on identity's three role assignments. False leaves them to whoever owns role assignment in the subscription; the root module's required_role_assignments output lists them."
+  default     = true
+}

@@ -96,6 +96,8 @@ resource "azurerm_storage_container" "container" {
 # principal_type is set explicitly: subscriptions that delegate roleAssignments/write
 # with an ABAC condition on principalType return 403 when the request omits it.
 resource "azurerm_role_assignment" "blob_data_contributor" {
+  count = var.manage_role_assignments ? 1 : 0
+
   principal_id         = var.workload_identity_principal_id
   principal_type       = "ServicePrincipal"
   role_definition_name = "Storage Blob Data Contributor"
@@ -152,4 +154,11 @@ resource "azurerm_storage_management_policy" "lifecycle_policy" {
       }
     }
   }
+}
+
+# The grant gained a count for manage_role_assignments; this keeps existing
+# deployments on the same assignment rather than replacing it.
+moved {
+  from = azurerm_role_assignment.blob_data_contributor
+  to   = azurerm_role_assignment.blob_data_contributor[0]
 }

@@ -83,8 +83,10 @@ locals {
   # carry different principal types, and a subscription that delegates
   # roleAssignments/write through an ABAC condition on principalType can reject
   # the deployer's grant while permitting the managed identity's.
-  keyvault_manage_terraform_admin_assignment  = var.keyvault_manage_terraform_admin_assignment != null ? var.keyvault_manage_terraform_admin_assignment : var.create_keyvault
-  keyvault_manage_managed_identity_assignment = var.keyvault_manage_managed_identity_assignment != null ? var.keyvault_manage_managed_identity_assignment : var.create_keyvault
+  # manage_role_assignments = false turns both off; naming either true with it is
+  # refused at the variable.
+  keyvault_manage_terraform_admin_assignment  = var.manage_role_assignments && (var.keyvault_manage_terraform_admin_assignment != null ? var.keyvault_manage_terraform_admin_assignment : var.create_keyvault)
+  keyvault_manage_managed_identity_assignment = var.manage_role_assignments && (var.keyvault_manage_managed_identity_assignment != null ? var.keyvault_manage_managed_identity_assignment : var.create_keyvault)
 
   # ── Network resolution ──────────────────────────────────────────────────────
   # create_vnet = true  → Terraform owns the whole network; BYO IDs are rejected
@@ -978,6 +980,7 @@ module "aks" {
   firewall_policy_id = one(module.waf[*].waf_policy_id)
 
   agic_network_contributor_scope = var.agic_network_contributor_scope
+  manage_role_assignments        = var.manage_role_assignments
 
   # Envoy Gateway
   envoy_gateway_version = var.envoy_gateway_version
@@ -1241,6 +1244,8 @@ module "smithdb" {
   namespace             = var.langsmith_namespace
   service_account_name  = local.smithdb_service_account
 
+  manage_role_assignments = var.manage_role_assignments
+
   metastore_admin_username        = var.smithdb_metastore_admin_username
   metastore_admin_password        = var.smithdb_metastore_admin_password
   metastore_sku_name              = var.smithdb_metastore_sku_name
@@ -1331,6 +1336,7 @@ module "blob" {
   # Workload Identity from k8s-cluster module — implicit dep on module.aks.
   workload_identity_principal_id = module.aks.workload_identity_principal_id
   workload_identity_client_id    = module.aks.workload_identity_client_id
+  manage_role_assignments        = var.manage_role_assignments
 
   # Default-deny on the storage data plane. AKS pods reach blobs via the
   # Microsoft.Storage service endpoint on the AKS subnet (see networking module).
@@ -1367,7 +1373,7 @@ module "blob" {
 # migration flag alone, enable_smithdb = false would hit "Invalid index" instead
 # of the readable message in terraform_data.validate_network.
 resource "azurerm_role_assignment" "smithdb_trace_blob_reader" {
-  count = var.enable_smithdb && var.smithdb_migration_enabled ? 1 : 0
+  count = var.enable_smithdb && var.smithdb_migration_enabled && var.manage_role_assignments ? 1 : 0
 
   scope                = module.blob.storage_account_id
   role_definition_name = "Storage Blob Data Reader"
@@ -1392,7 +1398,7 @@ resource "azurerm_role_assignment" "smithdb_trace_blob_reader" {
 # without stalling every migration apply for the worst one. SMITHDB.md keeps the
 # verify-then-retry step, because this shortens the race and does not remove it.
 resource "time_sleep" "smithdb_trace_blob_reader_propagation" {
-  count = var.enable_smithdb && var.smithdb_migration_enabled ? 1 : 0
+  count = var.enable_smithdb && var.smithdb_migration_enabled && var.manage_role_assignments ? 1 : 0
 
   create_duration = "300s"
   depends_on      = [azurerm_role_assignment.smithdb_trace_blob_reader]
@@ -1638,6 +1644,8 @@ module "bastion" {
   allowed_ssh_cidrs    = var.bastion_allowed_ssh_cidrs
   tags                 = local.common_tags
 
+  manage_role_assignments = var.manage_role_assignments
+
   depends_on = [module.vnet]
 }
 
@@ -1657,4 +1665,5 @@ module "dns" {
   # for DNS-01 ACME challenges. Only needed when tls_certificate_source = "dns01".
   grant_cert_manager_dns    = var.tls_certificate_source == "dns01"
   cert_manager_principal_id = var.tls_certificate_source == "dns01" ? module.aks.cert_manager_identity_principal_id : ""
+  manage_role_assignments   = var.manage_role_assignments
 }

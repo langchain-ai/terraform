@@ -2,6 +2,8 @@
 
 The identity that runs `terraform apply` needs two kinds of access: permission to create resources, and permission to create role assignments. Contributor grants the first and not the second, so a Contributor-only identity builds most of the deployment and then fails partway through with a 403.
 
+Where the identity running apply may not create role assignments at all, set `manage_role_assignments = false`: Terraform then creates none, and whoever owns role assignment in the subscription makes each grant from a list the deployment outputs. See [Deploy with no role assignments](#deploy-with-no-role-assignments).
+
 ## Required roles
 
 Grant one of these combinations to the deploying identity at subscription scope:
@@ -85,20 +87,47 @@ For a service principal, replace the `az ad signed-in-user show` call with the p
 
 ## Role assignments created during deployment
 
-The deployment creates the following assignments. Each one requires `Microsoft.Authorization/roleAssignments/write` at the listed scope.
+With `manage_role_assignments = true`, the default, the deployment creates the following assignments. Each one requires `Microsoft.Authorization/roleAssignments/write` at the listed scope. The **Needed** column is when the grant has to exist, which matters when someone else makes it.
 
-| Role granted | Role definition ID | Scope | Grantee | Created when |
-|--------------|-------------------|-------|---------|--------------|
-| `Key Vault Secrets Officer` | `b86a8fe4-44ce-4948-aee5-eccb2c155cd7` | Key Vault | The deploying identity | Always |
-| `Key Vault Secrets User` | `4633458b-17de-408a-b874-0445c86b69e6` | Key Vault | Pod managed identity | Always |
-| `Storage Blob Data Contributor` | `ba92f5b4-2d11-453d-a403-e96b0029c9fe` | Storage account | Pod managed identity | Always |
-| `DNS Zone Contributor` | `befefa01-2a29-4197-83a8-272ff33ce314` | DNS zone | cert-manager identity | `cert_manager_principal_id` is set |
-| `Reader` | `acdd72a7-3385-48ef-bd42-f606fba81ae7` | Resource group | AGIC identity | `ingress_controller = "agic"` |
-| `Contributor` | `b24988ac-6180-42a0-ab88-20f7382dd24c` | Application Gateway | AGIC identity | `ingress_controller = "agic"` |
-| `Network Contributor` | `4d97b98b-1d4f-4787-a291-c67834d212e7` | Virtual network | AGIC identity | `ingress_controller = "agic"` |
-| `Virtual Machine Administrator Login` | `1c0163c0-47e6-4577-8991-ea5c82e286e4` | Bastion VM | Operators | Bastion module is enabled |
+| Role granted | Role definition ID | Scope | Grantee | Created when | Needed |
+|--------------|-------------------|-------|---------|--------------|--------|
+| `Key Vault Secrets Officer` | `b86a8fe4-44ce-4948-aee5-eccb2c155cd7` | Key Vault | The deploying identity | `create_keyvault`, or `keyvault_manage_terraform_admin_assignment = true` | Before the first apply while `keyvault_manage_secrets = true`; otherwise before `make seed-secrets` |
+| `Key Vault Secrets User` | `4633458b-17de-408a-b874-0445c86b69e6` | Key Vault | Pod managed identity | `create_keyvault`, or `keyvault_manage_managed_identity_assignment = true` | Not today: nothing reads the vault from inside the cluster |
+| `Storage Blob Data Contributor` | `ba92f5b4-2d11-453d-a403-e96b0029c9fe` | Trace-blob storage account | Pod managed identity | Always | Before `make deploy` |
+| `Storage Blob Data Contributor` | `ba92f5b4-2d11-453d-a403-e96b0029c9fe` | SmithDB storage account | SmithDB workload identity | `enable_smithdb = true` | Before `make deploy` |
+| `Storage Blob Data Reader` | `2a2b9908-6ea1-4ae2-8e65-a410df84e7d1` | Trace-blob storage account | SmithDB workload identity | `enable_smithdb` and `smithdb_migration_enabled` | Before the backfill Job starts |
+| `DNS Zone Contributor` | `befefa01-2a29-4197-83a8-272ff33ce314` | DNS zone | cert-manager identity | `create_dns_zone` with `tls_certificate_source = "dns01"` | Before `make deploy` |
+| `Reader` | `acdd72a7-3385-48ef-bd42-f606fba81ae7` | Resource group | AGIC identity | `ingress_controller = "agic"` on a cluster Terraform creates | Before `make deploy` |
+| `Contributor` | `b24988ac-6180-42a0-ab88-20f7382dd24c` | Application Gateway | AGIC identity | As above | Before `make deploy` |
+| `Network Contributor` | `4d97b98b-1d4f-4787-a291-c67834d212e7` | VNet, or the AGIC subnet (`agic_network_contributor_scope`) | AGIC identity | As above, unless `agic_network_contributor_scope = "none"` | Before `make deploy` |
+| `Virtual Machine Administrator Login` | `1c0163c0-47e6-4577-8991-ea5c82e286e4` | Bastion VM | The bastion VM's own identity | `create_bastion = true` | Before the first `az ssh vm` |
+
+`terraform output -json required_role_assignments` lists the same grants for a given deployment, with the real scopes and principal IDs, and whether Terraform made each one (`made_by`).
 
 The Key Vault assignment to the deploying identity is self-granting: Terraform gives itself `Key Vault Secrets Officer` so that it can then write `postgres-admin-password` and `langsmith-license-key` through the Key Vault data plane. The vault runs in RBAC mode, so no access policy path exists as a fallback. Set `keyvault_manage_secrets = false` to drop both writes, and `keyvault_manage_terraform_admin_assignment = false` alongside it to drop the grant they exist for, as below.
+
+## Deploy with no role assignments
+
+`manage_role_assignments = false` is for a subscription where the identity running apply holds a Contributor-style role with `Microsoft.Authorization/*/write` excluded, and the network or platform team makes every grant. Terraform then creates no role assignment at all, including the two Key Vault grants, and naming either Key Vault toggle `true` with it is refused at plan. `make preflight` stops treating a refused `roleAssignments/write` as a failure.
+
+Every grant in the table above is needed at runtime, after apply, except one: with `keyvault_manage_secrets = true`, apply writes two secrets into the vault, so the deploying identity needs Key Vault Secrets Officer before the first apply. The vault doesn't exist yet, so the owner grants it on the vault's resource group. To avoid the pre-grant, set `keyvault_manage_secrets = false`: apply then writes nothing to the vault, and the grant is needed only before `make seed-secrets`.
+
+The order:
+
+1. **Before the first apply:** the owner grants the deploying identity Key Vault Secrets Officer on the deployment resource group, unless `keyvault_manage_secrets = false`. With `create_resource_group = true` there's no group to grant on yet, so set `keyvault_manage_secrets = false` or create the group first (`create_resource_group = false`).
+2. **`make apply`.** Every identity the grants name now exists.
+3. **The owner makes the grants** from the list:
+
+   ```bash
+   terraform -chdir=infra output -json required_role_assignments \
+     | jq -r '.[] | select(.made_by == "owner") | "# \(.name): \(.needed)\n\(.command)"'
+   ```
+
+   Each entry carries the role, its definition ID, the scope, the principal ID and type, when it is needed, why, and the `az role assignment create` command that makes it. A custom role with the same actions works in place of a built-in one.
+4. **Wait.** Azure can take several minutes to apply a new grant, longer for data-plane roles such as Storage Blob Data Contributor. Pods that start before then log 403s.
+5. **`make seed-secrets`, `make k8s-secrets`, `make deploy`.** `make deploy` checks that every grant needed before it exists and stops, printing the command for any that is missing. A grant made with a custom role in place of the built-in one isn't found by that check; confirm it by hand and set `LANGSMITH_SKIP_GRANT_CHECK=1`.
+
+Switching an existing deployment to `false` plans the destroy of every assignment Terraform made, and deleting one takes `roleAssignments/delete`, which an identity in this situation won't have. Drop them from state first so Terraform stops managing them without deleting them: `terraform state list | grep azurerm_role_assignment`, then `terraform state rm` each address. They then belong to the owner, and the list still names them.
 
 ## Deploy without Key Vault access
 

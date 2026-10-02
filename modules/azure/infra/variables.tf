@@ -240,6 +240,17 @@ variable "keyvault_manage_managed_identity_assignment" {
   default     = null
 }
 
+variable "manage_role_assignments" {
+  type        = bool
+  description = "Whether Terraform creates any role assignment at all. False creates none, for a subscription where the identity running apply holds no Microsoft.Authorization/roleAssignments/write and the network or platform team makes every grant. The required_role_assignments output then lists each grant (role, scope, principal, when it is needed) for them to make after apply and before make deploy; see PERMISSIONS.md. The two Key Vault grants follow this switch unless keyvault_manage_* names them, and naming either true here is refused."
+  default     = true
+
+  validation {
+    condition     = var.manage_role_assignments || (var.keyvault_manage_terraform_admin_assignment != true && var.keyvault_manage_managed_identity_assignment != true)
+    error_message = "manage_role_assignments = false creates no role assignment, so keyvault_manage_terraform_admin_assignment and keyvault_manage_managed_identity_assignment cannot be true. Leave them unset (null) to follow it."
+  }
+}
+
 variable "keyvault_manage_secrets" {
   type        = bool
   description = "Whether Terraform writes postgres-admin-password and langsmith-license-key into the vault. False writes neither, so apply needs no Key Vault data-plane access at all and `make seed-secrets` writes all nine secrets afterwards under your own credentials. Set it where the deployer cannot hold Key Vault Secrets Officer, or where keyvault_default_action = \"Deny\" blocks the machine running apply. Flipping it to false on a deployment that already applied deletes both secrets from the vault, so drop them from state first. See PERMISSIONS.md."

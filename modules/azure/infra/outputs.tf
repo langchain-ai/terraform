@@ -281,3 +281,46 @@ output "smithdb_storage_blob_endpoint" {
   description = "Blob service endpoint of the SmithDB object-store account. Null when enable_smithdb = false."
   value       = var.enable_smithdb ? module.smithdb[0].storage_blob_endpoint : null
 }
+
+# ── Role assignments ──────────────────────────────────────────────────────────
+# Every grant this deployment needs, and who makes it. With
+# manage_role_assignments = false, Terraform makes none of them and the owner of
+# role assignment in the subscription makes each "owner" entry from this list:
+#
+#   terraform output -json required_role_assignments | jq -r '.[] | select(.made_by == "owner") | .command'
+#
+# Only the deployer's Key Vault grant is needed during apply, and only while
+# keyvault_manage_secrets = true; every other grant is needed at runtime, after
+# apply and before make deploy. Azure can take several minutes to apply a
+# data-plane grant, so grant, wait, then deploy. PERMISSIONS.md has the table.
+locals {
+  role_assignment_entries = concat(
+    module.blob.role_assignments,
+    var.enable_smithdb ? module.smithdb[0].role_assignments : [],
+    var.enable_smithdb && var.smithdb_migration_enabled ? [{
+      name               = "smithdb_trace_blob_reader"
+      role               = "Storage Blob Data Reader"
+      role_definition_id = "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1"
+      scope              = module.blob.storage_account_id
+      principal_id       = module.smithdb[0].workload_identity_principal_id
+      principal_type     = "ServicePrincipal"
+      needed             = "after apply, before the backfill Job starts"
+      why                = "The historical backfill reads offloaded run payloads from the trace-blob account."
+      created            = length(azurerm_role_assignment.smithdb_trace_blob_reader) > 0
+    }] : [],
+    var.create_dns_zone ? module.dns[0].role_assignments : [],
+    module.aks.role_assignments,
+    var.create_bastion ? module.bastion[0].role_assignments : [],
+    module.keyvault.role_assignments,
+  )
+}
+
+output "required_role_assignments" {
+  description = "Every role assignment this deployment needs: role, role_definition_id, scope, principal_id, principal_type, when it is needed, why, who makes it (terraform or owner), and the az command that makes it."
+  # made_by comes from whether the assignment is in this plan, so it cannot
+  # drift from the count expressions that decide it.
+  value = [for g in local.role_assignment_entries : merge({ for k, v in g : k => v if k != "created" }, {
+    made_by = g.created ? "terraform" : "owner"
+    command = "az role assignment create --assignee-object-id ${g.principal_id != null ? g.principal_id : "<principal ID, known after apply>"}${g.principal_type != null ? " --assignee-principal-type ${g.principal_type}" : ""} --role ${g.role_definition_id} --scope ${g.scope}"
+  })]
+}

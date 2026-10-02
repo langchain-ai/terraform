@@ -47,6 +47,7 @@ override_module {
     client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
     cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
     kube_auth                          = "certificate"
+    role_assignments                   = []
     workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
     workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
     cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -93,6 +94,7 @@ run "no_cluster_yet_plans_clean_in_either_mode" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -154,6 +156,7 @@ run "a_cluster_without_a_policy_engine_does_not_migrate_either" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -196,6 +199,7 @@ run "installing_a_policy_engine_where_none_runs_passes_with_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -236,6 +240,7 @@ run "overlay_does_not_go_back_to_node_subnet_even_with_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -279,6 +284,7 @@ run "a_data_plane_change_is_refused_without_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -319,6 +325,7 @@ run "the_azure_data_plane_moves_to_cilium_with_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -357,6 +364,7 @@ run "cilium_does_not_go_back_to_azure_even_with_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -399,6 +407,7 @@ run "a_pod_range_change_on_an_overlay_cluster_is_refused" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -443,6 +452,7 @@ run "an_imported_calico_cluster_does_not_move_to_azure_even_with_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"
@@ -484,6 +494,7 @@ run "a_cluster_without_a_policy_engine_moves_to_cilium_with_the_flag" {
       client_key                         = "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ=="
       cluster_ca_certificate             = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
       kube_auth                          = "certificate"
+      role_assignments                   = []
       workload_identity_client_id        = "11111111-1111-1111-1111-111111111111"
       workload_identity_principal_id     = "22222222-2222-2222-2222-222222222222"
       cert_manager_identity_client_id    = "33333333-3333-3333-3333-333333333333"

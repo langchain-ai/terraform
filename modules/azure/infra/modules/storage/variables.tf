@@ -87,3 +87,9 @@ variable "private_dns_zone_id" {
   description = "privatelink.blob.core.windows.net zone the endpoint registers in. Owned by the root module, because a zone name links to a VNet once and both storage accounts share it. Required when private_endpoint_enabled is true."
   default     = ""
 }
+
+variable "manage_role_assignments" {
+  type        = bool
+  description = "Whether Terraform creates this module's role assignments. False leaves them to whoever owns role assignment in the subscription; the root module's required_role_assignments output lists them."
+  default     = true
+}

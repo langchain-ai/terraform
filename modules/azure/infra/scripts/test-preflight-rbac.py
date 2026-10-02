@@ -395,6 +395,23 @@ CASES = [
         "reject": ["by deny assignment", "PIM holds"],
     },
     {
+        "name": "a refused roleAssignments/write passes when the deployment makes no role assignments",
+        "ca_all": response(write=False),
+        "tfvars_extra": "manage_role_assignments = false",
+        "expect": [
+            "[✓] manage_role_assignments = false, so roleAssignments/write is not needed",
+            "[!] manage_role_assignments = false with keyvault_manage_secrets = true",
+        ],
+        "reject": ["[✗] roleAssignments/write is not permitted"],
+    },
+    {
+        "name": "no Key Vault pre-grant warning when apply writes no secrets",
+        "ca_all": response(write=False),
+        "tfvars_extra": "manage_role_assignments = false\nkeyvault_manage_secrets = false",
+        "expect": ["[✓] manage_role_assignments = false, so roleAssignments/write is not needed"],
+        "reject": ["[!] manage_role_assignments = false with keyvault_manage_secrets = true", "[✗] roleAssignments/write is not permitted"],
+    },
+    {
         "name": "a deny assignment is named and called out as overriding Owner",
         "ca_all": response(write=False, deny=DENY),
         "expect": [
@@ -564,6 +581,14 @@ CASES = [
             "Roles held: Reader,Monitoring Contributor",
             "custom role carrying roleAssignments/write would also work and is not detected",
         ],
+    },
+    {
+        "name": "fallback passes without a role-assignment role when the deployment makes no role assignments",
+        "ca_fail": True,
+        "held": "Reader\nMonitoring Contributor",
+        "tfvars_extra": "manage_role_assignments = false",
+        "expect": ["[✓] manage_role_assignments = false, so roleAssignments/write is not needed. Roles held: Reader,Monitoring Contributor"],
+        "reject": ["[✗] No Owner, User Access Administrator"],
     },
     {
         "name": "fallback with nothing readable refuses to render a verdict",

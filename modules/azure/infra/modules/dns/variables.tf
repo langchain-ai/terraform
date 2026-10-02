@@ -30,3 +30,9 @@ variable "tags" {
   description = "Common Azure resource tags"
   default     = {}
 }
+
+variable "manage_role_assignments" {
+  type        = bool
+  description = "Whether Terraform creates this module's role assignments. False leaves them to whoever owns role assignment in the subscription; the root module's required_role_assignments output lists them."
+  default     = true
+}

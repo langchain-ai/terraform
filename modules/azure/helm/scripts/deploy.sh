@@ -405,6 +405,54 @@ if [[ -n "$_custom_ca_secret" ]]; then
   pass "CA bundle ${_custom_ca_secret}/${_custom_ca_key} found in ${NAMESPACE}"
 fi
 
+# ── Grants the owner makes (manage_role_assignments = false) ──────────────
+# With manage_role_assignments = false Terraform made no role assignment, so the
+# grants LangSmith needs at runtime are the subscription owner's to make from
+# the required_role_assignments output. Missing ones do not fail at install:
+# pods start and then hit 403s on blob, DNS-01 or the gateway. Check them here,
+# where the fix is still one command. A grant made with a custom role instead
+# of the built-in one is not found by this lookup; set
+# LANGSMITH_SKIP_GRANT_CHECK=1 after confirming it by hand.
+_manage_ra=$(_parse_tfvar manage_role_assignments) || _manage_ra="true"
+if [[ "$_manage_ra" == "false" && "${LANGSMITH_SKIP_GRANT_CHECK:-}" != "1" ]]; then
+  info "manage_role_assignments = false: checking the grants the subscription owner makes..."
+  _grants_json=$(terraform -chdir="$INFRA_DIR" output -json required_role_assignments 2>/dev/null) || _grants_json=""
+  if [[ -z "$_grants_json" ]]; then
+    fail "Could not read the required_role_assignments output. Run 'make apply' first."
+    exit 1
+  fi
+  _grants_missing=0
+  while IFS=$'\t' read -r _g_name _g_role _g_scope _g_principal _g_required _g_cmd; do
+    [[ -n "$_g_name" ]] || continue
+    _g_count=$(az role assignment list --assignee "$_g_principal" --role "$_g_role" --scope "$_g_scope" \
+      --include-inherited --query 'length(@)' -o json --only-show-errors 2>/dev/null) || _g_count=""
+    if [[ "$_g_count" =~ ^[1-9][0-9]*$ ]]; then
+      pass "Grant present: ${_g_name}"
+    elif [[ -z "$_g_count" ]]; then
+      warn "Could not check ${_g_name}: reading role assignments at ${_g_scope} failed. Confirm it by hand."
+    elif [[ "$_g_required" == "yes" ]]; then
+      fail "Grant missing: ${_g_name}. The subscription owner makes it with:"
+      echo "    ${_g_cmd}"
+      _grants_missing=$((_grants_missing + 1))
+    else
+      warn "Grant not made yet: ${_g_name} (not needed for the install itself):"
+      echo "    ${_g_cmd}"
+    fi
+  done < <(printf '%s' "$_grants_json" | python3 -c '
+import json, sys
+for g in json.load(sys.stdin):
+    if g.get("made_by") != "owner" or not g.get("principal_id"):
+        continue
+    needed = g.get("needed", "")
+    required = "yes" if needed.startswith(("after apply, before make", "before the first apply")) else "no"
+    print("\t".join([g["name"], g["role_definition_id"], g["scope"], g["principal_id"], required, g["command"]]))
+')
+  if [[ "$_grants_missing" -gt 0 ]]; then
+    fail "${_grants_missing} grant(s) missing. Make them, wait a few minutes for Azure to apply them, then run 'make deploy' again."
+    exit 1
+  fi
+fi
+
 # ── Preflight checks ──────────────────────────────────────────────────────
 "$SCRIPT_DIR/preflight-check.sh"
 

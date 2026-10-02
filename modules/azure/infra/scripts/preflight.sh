@@ -273,6 +273,11 @@ esac
 # can reject. Mirrors main.tf: explicit wins, null follows create_keyvault.
 KV_ADMIN_GRANT=$(_tfvar keyvault_manage_terraform_admin_assignment || _tfvar create_keyvault || echo "true")
 
+# manage_role_assignments = false creates no role assignment at all, so
+# roleAssignments/write is not needed and the Key Vault grant is the owner's.
+MANAGE_RA=$(_tfvar manage_role_assignments || echo "true")
+[ "$MANAGE_RA" = "false" ] && KV_ADMIN_GRANT="false"
+
 if [ -n "$PRINCIPAL_ID" ]; then
   pass "Terraform will authenticate as ${PRINCIPAL_KIND} (object ID ${PRINCIPAL_ID})"
 else
@@ -298,6 +303,13 @@ fi
 # degrades to a role-name check, never as a verdict.
 echo ""
 echo "── RBAC Roles ────────────────────────────────────────"
+
+# With manage_role_assignments = false and Terraform writing the two vault
+# secrets during apply, the deployer's Secrets Officer grant has to exist before
+# the first apply, and the vault does not exist yet, so it goes on its group.
+if [ "$MANAGE_RA" = "false" ] && [ "$(_tfvar keyvault_manage_secrets || echo true)" != "false" ]; then
+  warn "manage_role_assignments = false with keyvault_manage_secrets = true: apply writes two secrets into the vault, so the subscription owner must grant this identity Key Vault Secrets Officer on the vault's resource group before the first apply. Or set keyvault_manage_secrets = false, and the grant can wait until after apply, before make seed-secrets."
+fi
 
 RBAC_TMP=$(mktemp -d)
 trap 'rm -rf "$RBAC_TMP"' EXIT
@@ -426,10 +438,11 @@ PY
     "${RBAC_TMP}/eligibilities.json" \
     "$PRINCIPAL_IS_CALLER" \
     "$PRINCIPAL_TYPE_HINT" \
-    "$KV_ADMIN_GRANT" <<'PY' || echo "unavailable"
+    "$KV_ADMIN_GRANT" \
+    "$MANAGE_RA" <<'PY' || echo "unavailable"
 import json, os, sys
 
-tmp, elig_path, is_caller, principal_type_hint, kv_admin_grant = sys.argv[1:6]
+tmp, elig_path, is_caller, principal_type_hint, kv_admin_grant, manage_ra = sys.argv[1:7]
 
 ROLE_WRITE = "microsoft.authorization/roleassignments/write"
 ROLE_DELETE = "microsoft.authorization/roleassignments/delete"
@@ -633,6 +646,13 @@ for scope, decisions in answered:
 # remedy is one click, so it leads; printed last it read as a third independent
 # blocker. Only roles carrying the action are named — the raw eligibility list
 # runs a dozen that cannot help, at least one of them missing from the portal.
+# With manage_role_assignments = false the deployment writes no role
+# assignment, so a refusal of write or delete is the expected shape, not a
+# blocker. The note says so once instead of failing.
+ra_not_needed = manage_ra == "false"
+if ra_not_needed:
+    write_no, delete_no = [], []
+
 if write_no:
     if is_caller == "1":
         eligible = set()
@@ -722,6 +742,11 @@ for _, scopes in by_verdict(delete_no):
                "assignments, but terraform destroy and any change that replaces one will fail."
                % scope_list(scopes))
 
+if ra_not_needed:
+    out.append("pass manage_role_assignments = false, so roleAssignments/write is not needed. "
+               "The subscription owner makes every grant from the required_role_assignments "
+               "output after apply; make deploy checks they exist.")
+
 print("\n".join(lead + out))
 PY
   )
@@ -744,10 +769,12 @@ PY
       --include-groups \
       --query "[].roleDefinitionName" -o tsv 2>/dev/null || echo "")
     HELD_FLAT=$(printf '%s' "$HELD" | tr '\n' ',' | sed 's/,$//')
-    case ",${HELD_FLAT}," in
+    case "${MANAGE_RA},${HELD_FLAT}," in
+      false,*)
+        pass "manage_role_assignments = false, so roleAssignments/write is not needed. Roles held: ${HELD_FLAT:-none read}" ;;
       *,Owner,*|*,"User Access Administrator",*|*,"Role Based Access Control Administrator",*)
         pass "Holds ${HELD_FLAT} at or above ${FALLBACK_LABEL}, which carries roleAssignments/write" ;;
-      ,,)
+      *,,)
         fail "No role assignments could be read for this principal, and checkAccess did not answer. Nothing here can tell you whether apply will succeed — check the identity by hand before applying." ;;
       *)
         fail "No Owner, User Access Administrator, or Role Based Access Control Administrator grant found at or above ${FALLBACK_LABEL}. Roles held: ${HELD_FLAT}. A custom role carrying roleAssignments/write would also work and is not detected on this path." ;;

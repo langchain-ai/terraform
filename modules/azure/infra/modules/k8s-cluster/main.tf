@@ -811,7 +811,7 @@ resource "azurerm_application_gateway" "agw" {
 # persistent 403 errors from the AGIC controller even though the assignments exist in ARM.
 # A 5-minute wait after cluster creation allows Azure AD to fully register the identity.
 resource "time_sleep" "agic_identity_propagation" {
-  count           = local.agic_managed ? 1 : 0
+  count           = local.agic_managed && var.manage_role_assignments ? 1 : 0
   create_duration = "300s"
   depends_on      = [azurerm_kubernetes_cluster.main]
 }
@@ -820,7 +820,7 @@ resource "time_sleep" "agic_identity_propagation" {
 # delegate roleAssignments/write with an ABAC condition on principalType return 403
 # when the request omits it.
 resource "azurerm_role_assignment" "agic_rg_reader" {
-  count                = local.agic_managed ? 1 : 0
+  count                = local.agic_managed && var.manage_role_assignments ? 1 : 0
   scope                = "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}"
   role_definition_name = "Reader"
   principal_id         = local.agic_addon_principal_id
@@ -829,7 +829,7 @@ resource "azurerm_role_assignment" "agic_rg_reader" {
 }
 
 resource "azurerm_role_assignment" "agic_agw_contributor" {
-  count                = local.agic_managed ? 1 : 0
+  count                = local.agic_managed && var.manage_role_assignments ? 1 : 0
   scope                = azurerm_application_gateway.agw[0].id
   role_definition_name = "Contributor"
   principal_id         = local.agic_addon_principal_id
@@ -848,7 +848,7 @@ resource "azurerm_role_assignment" "agic_agw_contributor" {
 # every deployment already running. 'none' leaves the grant to an operator whose
 # network team will not delegate roleAssignments/write on their VNet.
 resource "azurerm_role_assignment" "agic_vnet_network_contributor" {
-  count                = local.agic_managed && var.agic_network_contributor_scope != "none" ? 1 : 0
+  count                = local.agic_managed && var.agic_network_contributor_scope != "none" && var.manage_role_assignments ? 1 : 0
   scope                = var.agic_network_contributor_scope == "subnet" ? var.agic_subnet_id : local.agic_vnet_id
   role_definition_name = "Network Contributor"
   principal_id         = local.agic_addon_principal_id

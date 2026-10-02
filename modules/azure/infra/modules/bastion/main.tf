@@ -141,8 +141,17 @@ resource "azurerm_virtual_machine_extension" "aad_ssh" {
 # principal_type is set explicitly: subscriptions that delegate roleAssignments/write
 # with an ABAC condition on principalType return 403 when the request omits it.
 resource "azurerm_role_assignment" "vm_admin_login" {
+  count = var.manage_role_assignments ? 1 : 0
+
   scope                = azurerm_linux_virtual_machine.bastion.id
   role_definition_name = "Virtual Machine Administrator Login"
   principal_id         = azurerm_linux_virtual_machine.bastion.identity[0].principal_id
   principal_type       = "ServicePrincipal"
+}
+
+# The grant gained a count for manage_role_assignments; this keeps existing
+# deployments on the same assignment rather than replacing it.
+moved {
+  from = azurerm_role_assignment.vm_admin_login
+  to   = azurerm_role_assignment.vm_admin_login[0]
 }

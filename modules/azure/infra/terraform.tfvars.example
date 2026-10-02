@@ -384,3 +384,12 @@ sizing_profile = "production"
 # declare "ServicePrincipal"; this covers the apply identity's own Key Vault
 # grant, which is a user interactively and a service principal in CI.
 # terraform_principal_type = "User"
+
+# ── No role assignments (optional) ────────────────────────────────────────────
+# Where the identity running apply may not create role assignments at all, and
+# the network or platform team makes every grant. Terraform creates none; after
+# apply, `terraform output -json required_role_assignments` lists each grant
+# for them to make, and `make deploy` checks they exist. With
+# keyvault_manage_secrets left true, the deployer's Key Vault Secrets Officer
+# grant is needed before the first apply; see PERMISSIONS.md.
+# manage_role_assignments = false

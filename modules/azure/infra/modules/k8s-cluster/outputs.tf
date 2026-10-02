@@ -146,3 +146,46 @@ output "kube_auth" {
   description = "How the module's Kubernetes and Helm providers sign in to the cluster: 'entra' (kubelogin with the caller's az session) or 'certificate' (kube_config client certificate)."
   value       = local.kube_auth
 }
+
+# Every grant the AGIC add-on identity needs, whether or not this module creates
+# them, for the root module's required_role_assignments output. With
+# agic_network_contributor_scope = "none" the network grant is listed at subnet
+# scope, the narrowest Azure documents for AGIC.
+output "role_assignments" {
+  description = "Role assignments the AGIC add-on identity needs on a cluster this module creates."
+  value = local.agic_managed ? [
+    {
+      name               = "agic_rg_reader"
+      created            = length(azurerm_role_assignment.agic_rg_reader) > 0
+      role               = "Reader"
+      role_definition_id = "acdd72a7-3385-48ef-bd42-f606fba81ae7"
+      scope              = "/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}"
+      principal_id       = local.agic_addon_principal_id
+      principal_type     = "ServicePrincipal"
+      needed             = "after apply, before make deploy"
+      why                = "AGIC reads the resource group that holds the Application Gateway."
+    },
+    {
+      name               = "agic_agw_contributor"
+      created            = length(azurerm_role_assignment.agic_agw_contributor) > 0
+      role               = "Contributor"
+      role_definition_id = "b24988ac-6180-42a0-ab88-20f7382dd24c"
+      scope              = azurerm_application_gateway.agw[0].id
+      principal_id       = local.agic_addon_principal_id
+      principal_type     = "ServicePrincipal"
+      needed             = "after apply, before make deploy"
+      why                = "AGIC writes the gateway's listeners, rules and backends."
+    },
+    {
+      name               = "agic_vnet_network_contributor"
+      created            = length(azurerm_role_assignment.agic_vnet_network_contributor) > 0
+      role               = "Network Contributor"
+      role_definition_id = "4d97b98b-1d4f-4787-a291-c67834d212e7"
+      scope              = var.agic_network_contributor_scope == "vnet" ? local.agic_vnet_id : var.agic_subnet_id
+      principal_id       = local.agic_addon_principal_id
+      principal_type     = "ServicePrincipal"
+      needed             = "after apply, before make deploy"
+      why                = "AGIC joins the gateway's subnet (subnets/join/action and subnets/read)."
+    },
+  ] : []
+}

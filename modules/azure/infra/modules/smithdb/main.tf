@@ -158,8 +158,17 @@ resource "azapi_resource" "smithdb_container" {
 }
 
 resource "azurerm_role_assignment" "smithdb_storage" {
+  count = var.manage_role_assignments ? 1 : 0
+
   principal_id         = azurerm_user_assigned_identity.smithdb.principal_id
   principal_type       = "ServicePrincipal"
   role_definition_name = "Storage Blob Data Contributor"
   scope                = azurerm_storage_account.smithdb.id
+}
+
+# The grant gained a count for manage_role_assignments; this keeps existing
+# deployments on the same assignment rather than replacing it.
+moved {
+  from = azurerm_role_assignment.smithdb_storage
+  to   = azurerm_role_assignment.smithdb_storage[0]
 }
