@@ -51,6 +51,10 @@ clickhouse_source = "in-cluster"  # "in-cluster" = chart-managed StatefulSet (de
                                   # "external"   = LangChain Managed ClickHouse, Altinity,
                                   #                or any reachable ClickHouse. init-values.sh
                                   #                prompts for the connection details.
+                                  # "none"       = no ClickHouse; SmithDB is the only trace
+                                  #                store (new installs only; needs
+                                  #                enable_smithdb with ingestion and query
+                                  #                on, migration off). See SMITHDB.md.
 
 # ── PostgreSQL ────────────────────────────────────────────────────────────────
 postgres_admin_username      = "langsmith"

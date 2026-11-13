@@ -219,9 +219,37 @@ smithdb_metastore_sku_name = "GP_Standard_D2ds_v5"
 For the downtime and the quota commands, see
 [SmithDB metastore SKU on Azure](../../MIGRATION-0.16-to-0.17.md#6-smithdb-metastore-sku-on-azure).
 
+## SmithDB only (new installs)
+
+On chart 0.17, a new installation can run SmithDB as its only trace store, with
+no ClickHouse ([Install without ClickHouse](https://docs.langchain.com/langsmith/self-host-smithdb-install#install-without-clickhouse)).
+Set it before the first install:
+
+```hcl
+# infra/terraform.tfvars
+clickhouse_source         = "none"
+enable_smithdb            = true
+smithdb_ingestion_enabled = true
+smithdb_query_enabled     = true
+smithdb_migration_enabled = false   # the migration reads from ClickHouse
+availability_zones        = ["1", "2", "3"]
+```
+
+`init-values.sh` writes `clickhouse.enabled: false`, so the chart renders no
+ClickHouse workload, Secret or migration Job. Plan refuses `"none"` without
+SmithDB ingestion and queries, or with the migration on.
+
+- **New installations only.** Retiring ClickHouse from an existing installation
+  is a separate, support-led procedure. Do not switch an existing installation
+  to `"none"`.
+- **No rollback to ClickHouse.** The staged rollout below backs out by routing
+  traffic to ClickHouse, which a SmithDB-only installation does not have.
+- **Insights is unverified with no ClickHouse.** `init-values.sh` warns when
+  `enable_insights = true`; leave it off.
+
 ## Staged rollout
 
-Keep ClickHouse enabled in every stage. Set the gates in
+For an installation with ClickHouse. Keep ClickHouse enabled in every stage. Set the gates in
 `infra/terraform.tfvars`, and apply after each stage. The backfill is the one
 stage with its own make targets. They set `smithdb_migration_enabled` for you.
 

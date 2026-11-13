@@ -736,12 +736,19 @@ variable "redis_source" {
 # tflint-ignore: terraform_unused_declarations
 variable "clickhouse_source" {
   type        = string
-  description = "ClickHouse deployment type. 'in-cluster' deploys ClickHouse as a pod via Helm (dev/POC only). 'external' for LangChain Managed ClickHouse (recommended for production) — see https://docs.langchain.com/langsmith/langsmith-managed-clickhouse"
+  description = "ClickHouse deployment type. 'in-cluster' deploys ClickHouse as a pod via Helm (dev/POC only). 'external' for LangChain Managed ClickHouse (recommended for production) — see https://docs.langchain.com/langsmith/langsmith-managed-clickhouse. 'none' runs no ClickHouse at all, with SmithDB as the only trace store: chart 0.17 supports it for new installations only (https://docs.langchain.com/langsmith/self-host-smithdb-install#install-without-clickhouse), and it needs enable_smithdb, smithdb_ingestion_enabled and smithdb_query_enabled, with smithdb_migration_enabled off. Retiring ClickHouse from an existing installation is a separate, support-led procedure; do not switch an existing installation to 'none'."
   default     = "in-cluster"
 
   validation {
-    condition     = contains(["in-cluster", "external"], var.clickhouse_source)
-    error_message = "clickhouse_source must be 'in-cluster' or 'external'."
+    condition     = contains(["in-cluster", "external", "none"], var.clickhouse_source)
+    error_message = "clickhouse_source must be 'in-cluster', 'external' or 'none'."
+  }
+
+  # SmithDB-only: the chart needs one ingestion and one query backend, and the
+  # migration Job reads from ClickHouse, which "none" does not have.
+  validation {
+    condition     = var.clickhouse_source != "none" || (var.enable_smithdb && var.smithdb_ingestion_enabled && var.smithdb_query_enabled && !var.smithdb_migration_enabled)
+    error_message = "clickhouse_source = \"none\" makes SmithDB the only trace store, so it needs enable_smithdb = true, smithdb_ingestion_enabled = true and smithdb_query_enabled = true, with smithdb_migration_enabled = false (the migration reads from ClickHouse)."
   }
 }
 

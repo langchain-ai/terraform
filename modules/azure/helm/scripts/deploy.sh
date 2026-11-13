@@ -508,7 +508,7 @@ if [[ "$_clickhouse_source" == "external" ]]; then
   fi
   pass "langsmith-clickhouse secret exists with all required keys"
 else
-  skip "langsmith-clickhouse secret not required (clickhouse_source = in-cluster)"
+  skip "langsmith-clickhouse secret not required (clickhouse_source = ${_clickhouse_source})"
 fi
 
 # ── Ensure the TaskDB secret exists (SmithDB backfill only) ───────────────

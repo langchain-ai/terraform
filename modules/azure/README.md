@@ -93,7 +93,9 @@ A [Makefile](Makefile) wraps all commands — run `make help` to see available t
 
 Three variables pick the tier: `postgres_source`, `redis_source`, and
 `clickhouse_source`, each `"external"` or `"in-cluster"`. Postgres and Redis
-default to `external`, ClickHouse to `in-cluster`.
+default to `external`, ClickHouse to `in-cluster`. `clickhouse_source` also
+takes `"none"`: a new installation with no ClickHouse, where SmithDB is the only
+trace store. See [SMITHDB.md](SMITHDB.md#smithdb-only-new-installs).
 
 > **Blob storage is always required.** Trace payloads must go to Azure Blob — never to ClickHouse.
 >
@@ -1229,6 +1231,7 @@ Where ClickHouse runs is a separate decision, made by `clickhouse_source` in `te
 
 - `in-cluster` → the chart runs ClickHouse as a StatefulSet. Dev/POC only; the PVC is a zonal Azure managed disk, so the pod is pinned to one zone for the life of the volume.
 - `external` → the chart skips ClickHouse entirely and reads the connection from the `langsmith-clickhouse` secret. `init-values.sh` prompts for host/ports/user/password/db/tls and creates that secret; `deploy.sh` refuses to deploy if it is missing a key.
+- `none` → no ClickHouse at all; SmithDB is the only trace store. Insights with no ClickHouse is unverified, so `init-values.sh` warns when `enable_insights = true`; leave it off.
 
 **`langsmith-values-polly.yaml`** — Pass 5 (`enable_polly = true`)
 

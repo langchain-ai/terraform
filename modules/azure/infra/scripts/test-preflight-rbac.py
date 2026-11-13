@@ -1628,6 +1628,15 @@ CASES = [
         "expect": ["[✓] clickhouse_source = external — no ClickHouse pod to schedule"],
         "reject_calls": ["kubectl get nodes"],
     },
+    {
+        "name": "SmithDB-only (no ClickHouse) skips the capacity check",
+        "tfvars_extra": ATTACHED + '\nclickhouse_source = "none"',
+        "ca_all": ALL_GOOD,
+        "kube_ctx": "platform-aks",
+        "nodes": [D2_NODE],
+        "expect": ["[✓] clickhouse_source = none — no ClickHouse pod to schedule"],
+        "reject_calls": ["kubectl get nodes"],
+    },
     # ── Customer-managed keys (section 12) ──────────────────────────────────
     {
         "name": "customer-managed keys: nothing set runs no check",

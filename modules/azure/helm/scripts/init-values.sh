@@ -586,6 +586,14 @@ if [[ "$_clickhouse_source" == "external" ]]; then
   external:
     enabled: true
     existingSecretName: "langsmith-clickhouse"'
+elif [[ "$_clickhouse_source" == "none" ]]; then
+  # SmithDB is the only trace store (new installations only). The chart renders
+  # no ClickHouse workload, Secret or migration Job.
+  _clickhouse_block='clickhouse:
+  enabled: false'
+  if [[ "$(_parse_tfvar "enable_insights" || echo false)" == "true" ]]; then
+    warn "clickhouse_source = \"none\" with enable_insights = true: Insights with no ClickHouse is unverified; leave enable_insights off"
+  fi
 else
   _clickhouse_block='# clickhouse: in-cluster (managed by Helm chart)'
 fi
@@ -1092,6 +1100,9 @@ fi
 #
 # Runs last on purpose: it is the only part of this script that needs cluster
 # access, and bailing out here must not cost the caller the generated values files.
+if [[ "$_clickhouse_source" == "none" ]]; then
+  info "clickhouse_source = \"none\" — no ClickHouse, so no langsmith-clickhouse secret"
+fi
 if [[ "$_clickhouse_source" == "external" ]]; then
   header "External ClickHouse"
 

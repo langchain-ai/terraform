@@ -2335,8 +2335,8 @@ esac
 
 if [ "$CREATE_CLUSTER" != "false" ]; then
   pass "create_cluster = true — Terraform builds the large pool ClickHouse runs on"
-elif [ "$CH_SOURCE" = "external" ]; then
-  pass "clickhouse_source = external — no ClickHouse pod to schedule"
+elif [ "$CH_SOURCE" = "external" ] || [ "$CH_SOURCE" = "none" ]; then
+  pass "clickhouse_source = $CH_SOURCE — no ClickHouse pod to schedule"
 elif [ "$POOLS_MANAGED" = "true" ]; then
   pass "existing_cluster_node_pools_managed = true — Terraform adds the large pool"
 elif ! command -v kubectl &>/dev/null; then
