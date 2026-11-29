@@ -49,7 +49,10 @@ def main() -> int:
         "set -euo pipefail",
         'cd "$(dirname "$0")"',
     ]
-    for i, (name, release) in enumerate(releases.items()):
+    # In the order Terraform declares, the stores first: the map's own order is alphabetical, which
+    # happened to put the datastores first and nothing else where it belonged (Robin's review, PR 591).
+    for i, name in enumerate(export["order"]):
+        release = releases[name]
         base = f"values/{i:02d}-{name}"
         with open(os.path.join(out, f"{base}.yaml"), "w") as f:
             json.dump(release["values"], f, indent=2)

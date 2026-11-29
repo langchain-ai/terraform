@@ -133,10 +133,54 @@ minutes() { python3 -c "s = $1; print(f'{s / 60:g} minutes' if s % 60 == 0 else 
 # install held to that size's machine (emulate_machine), verify, then the load at each multiple of its
 # design rate in turn, every run kept in one folder with its report. Each step is a verb of its own in a
 # process of its own, so a size that fails is recorded and the next one still runs.
+# One experiment, or several in turn: EXPERIMENT="application coding durability". Every name is checked
+# before anything is deleted, the install's name is asked once for all of them, and a list stopped part
+# way continues where it was: the experiments it already finished are kept (results/queue says which
+# list is under way and since when).
 cmd_experiment() {
   need terraform python3 ssh kubectl uv
-  local name out size sizes steps traffic
-  name="$(tf_eval var.name)"
+  local names="${EXPERIMENT:-}" name install queue="$RESULTS/queue" since
+  names="${names//,/ }"
+  [[ -n "${names// /}" ]] || fail "name the experiment" "make experiment EXPERIMENT=<name>, or several in turn (EXPERIMENT=\"application coding durability\"); one of: $(experiment_names)."
+  for name in $names; do
+    [[ -e "$LITE/experiments/$name.yaml" ]] || fail "no experiment $name" "one of: $(experiment_names), each a file in experiments/."
+    experiment_settings "$name" "$LITE/experiments/$name.yaml" >/dev/null || exit 1
+  done
+  mkdir -p "$RESULTS"
+  if [[ -e "$queue" && "$(sed -n 's/^NAMES=//p' "$queue")" == "$names" && "${NEW:-}" != 1 ]]; then
+    since="$(sed -n 's/^SINCE=//p' "$queue")"
+  else
+    since="$(date -u +%Y%m%dT%H%M%SZ)"
+    printf 'NAMES=%s\nSINCE=%s\n' "$names" "$since" >"$queue"
+  fi
+  install="$(tf_eval var.name)"
+  heading "experiment" "$names"
+  # Each size of each experiment starts from no data, so they differ in what the definition says alone.
+  confirm_delete "$install" "for each size of each experiment, every trace in $install and its Postgres, Redis and object store volumes; it reinstalls from no data" \
+    "k3s, the images it pulled, the credentials, and the earlier experiments' results" ||
+    fail "nothing changed" "the name did not match."
+  for name in $names; do
+    if [[ -n "$(finished_since "$name" "$since")" ]]; then
+      field "$name" "finished earlier in this list: kept ($(finished_since "$name" "$since"))"
+      continue
+    fi
+    EXPERIMENT="$name" CONFIRM="$install" run_experiment "$install" || exit 1
+  done
+  rm -f "$queue"
+  next "make up   (the last size stays held to its machine until a plain make up lifts the cap)"
+}
+
+# The newest finished run of an experiment started at or after the given UTC time, if any.
+finished_since() {
+  local run
+  for run in $(find "$RESULTS" -mindepth 1 -maxdepth 1 -type d -name '2*' 2>/dev/null | sort -r); do
+    [[ "$(basename "$run")" < "$2" ]] && break
+    [[ -e "$run/report" && "$(experiment_setting "$run" EXPERIMENT)" == "$1" ]] && { basename "$run"; return 0; }
+  done
+}
+
+run_experiment() {
+  local name="$1" out size sizes steps traffic
   out="$(experiment_folder)" || exit 1
   sizes="$(experiment_setting "$out" SIZES)" steps="$(experiment_setting "$out" STEPS)" traffic="$(experiment_setting "$out" TRAFFIC)"
   heading "experiment" "$(experiment_setting "$out" LABEL): each size from no data, held to its machine, verify, then $(steps_said "$steps")"
@@ -145,10 +189,6 @@ cmd_experiment() {
   for size in $sizes; do [[ -e "$out/$size/finished" ]] && field "$size" "finished earlier: kept"; done
   field "results" "${out#"$LITE"/}"
   field "root" "asked once a size, to install it"
-  # Each size starts from no data, so the sizes differ in one thing; that deletes every trace each time.
-  confirm_delete "$name" "for each size, every trace in $name and its Postgres, Redis and object store volumes; it reinstalls from no data" \
-    "k3s, the images it pulled, the credentials, and the earlier experiments' results" ||
-    fail "nothing changed" "the name did not match."
   for size in $sizes; do
     [[ -e "$out/$size/finished" ]] && continue
     # A size stopped part way is measured again from a clean install: its partial runs were taken on a
@@ -163,7 +203,6 @@ cmd_experiment() {
   heading "experiment" "every size"
   report "$out/report" "$out"/*/*x/
   cmd_compare "$out"
-  next "make up   (the last size stays held to its machine until a plain make up lifts the cap)"
 }
 
 # The experiment to run. An experiment is a definition, experiments/<name>.yaml, and its runs, each a
@@ -175,18 +214,24 @@ experiment_folder() {
   last="$(find "$RESULTS" -mindepth 1 -maxdepth 1 -type d -name '2*' 2>/dev/null | sort | tail -n 1)"
   if [[ -n "$last" && -e "$last/settings" && ! -e "$last/report" && "${NEW:-}" != 1 ]]; then
     have="$(experiment_setting "$last" EXPERIMENT)"
+    # A run started before experiments were definitions (2026-11-29) keeps settings this code cannot read.
+    [[ -n "$(experiment_setting "$last" TRAFFIC)" && "$(experiment_setting "$last" STEPS)" == "["* ]] ||
+      fail "the unfinished run ${last#"$LITE"/} predates experiment definitions" "NEW=1 starts afresh and keeps it as it is."
     [[ -z "$want" || -z "$have" || "$want" == "$have" ]] ||
       fail "the unfinished run ${last#"$LITE"/} is experiment $have, not $want" "make experiment EXPERIMENT=$have finishes it; NEW=1 starts $want and leaves it unfinished."
     echo "$last"
     return 0
   fi
-  [[ -n "$want" ]] || fail "name the experiment" "make experiment EXPERIMENT=<name>, one of: $(experiment_names)."
   spec="$LITE/experiments/$want.yaml"
   [[ -e "$spec" ]] || fail "no experiment $want" "one of: $(experiment_names), each a file in experiments/."
+  # Read and checked before the run's folder exists: made first, a definition that failed to read left an
+  # empty run the next command tried to continue (Robin's review, PR 591).
+  local settings
+  settings="$(experiment_settings "$want" "$spec")" || exit 1
   out="$RESULTS/$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$out"
   cp "$spec" "$out/experiment.yaml"
-  experiment_settings "$want" "$spec" >"$out/settings" || { rm -rf "$out"; exit 1; }
+  printf '%s\n' "$settings" >"$out/settings"
   echo "$out"
 }
 
@@ -206,13 +251,18 @@ if set(d) != {"label", "traffic", "sizes", "steps"}:
     sys.exit(f"  ERROR  {where}: its keys are label, traffic, sizes and steps, each once")
 if not d["sizes"] or set(d["sizes"]) - {"xs", "s", "m", "l"} or d["traffic"] not in ("simple", "application", "coding"):
     sys.exit(f"  ERROR  {where}: sizes are xs, s, m and l; traffic simple, application or coding")
+if not isinstance(d["steps"], list) or not d["steps"]:
+    sys.exit(f"  ERROR  {where}: steps is a list of one step or more")
 for n, step in enumerate(d["steps"], 1):
     if not isinstance(step, dict) or set(step) - {"rate", "minutes", "stall_minutes"} or not {"rate", "minutes"} <= set(step):
         sys.exit(f"  ERROR  {where}: step {n} is {{rate, minutes}} and may add stall_minutes")
-    if step["rate"] <= 0 or step["minutes"] <= 0 or step.get("stall_minutes", 0) < 0:
-        sys.exit(f"  ERROR  {where}: step {n} needs a rate and minutes above 0")
+    whole = all(isinstance(step.get(k, 0), int) and not isinstance(step.get(k, 0), bool) for k in ("minutes", "stall_minutes"))
+    if step["rate"] <= 0 or not whole or step["minutes"] <= 0 or step.get("stall_minutes", 0) < 0:
+        # Whole minutes: 7.5 passed this check and stopped the run in shell arithmetic after the size had
+        # been reinstalled (the review of PR 591, by Robin).
+        sys.exit(f"  ERROR  {where}: step {n} needs a rate above 0 and whole minutes above 0")
     # The stall starts two minutes after the two-minute ramp (prove, stall_ingest).
-    if 4 + step.get("stall_minutes", 0) >= step["minutes"]:
+    if step.get("stall_minutes", 0) and 4 + step["stall_minutes"] >= step["minutes"]:
         sys.exit(f"  ERROR  {where}: step {n}: its stall must end before the step does")
 steps = [{"rate": s["rate"], "minutes": s["minutes"], "stall_minutes": s.get("stall_minutes", 0)} for s in d["steps"]]
 for key, value in (("EXPERIMENT", name), ("TRAFFIC", d["traffic"]), ("SIZES", " ".join(d["sizes"])), ("STEPS", json.dumps(steps)),
@@ -242,14 +292,18 @@ experiment_size() {
   local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" design i=0
   heading "experiment" "size $size"
   mkdir -p "$dir"
-  export LITE_INNER=1
+  # For this size's verbs only: exported from here it outlived the experiment and hid its own last next
+  # (Robin's review, PR 591).
+  local -x LITE_INNER=1
   # From no data on the same k3s: the box keeps k3s and every image it pulled, and each size costs one
   # root step, not a down and an up (two touches, k3s installed again and every image pulled again).
-  # The cap rides on this up alone, never saved: the next plain make up lifts it.
+  # The size and the cap ride on this up alone, never saved: the size as a -var, which settings.py does not
+  # write to the tfvars (as box=<size> it was, and the next plain make up reinstalled the box as the
+  # experiment's last size; Robin's review, PR 591), so the next plain make up is the person's own box.
   # Every size runs the versions the first one resolved, so the sizes differ in their size alone.
   local versions="${dir%/*}/versions.json" from=()
   [[ -e "$versions" ]] && from=(VERSIONS_FROM="$versions")
-  env ${from[@]+"${from[@]}"} box="$size" TF_VAR_emulate_machine=true FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up || { echo install >"$dir/stopped"; return 1; }
+  env ${from[@]+"${from[@]}"} TF_VAR_emulate_machine=true FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up -var "box=$size" || { echo install >"$dir/stopped"; return 1; }
   [[ -e "$versions" ]] || cp "$INFRA/resolved.auto.tfvars.json" "$versions"
   # verify sends the simple traffic whatever the experiment's: it checks that traces flow, not a load.
   OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }

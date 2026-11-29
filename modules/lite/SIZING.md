@@ -243,7 +243,7 @@ how those runs arrive. Three experiments prove a size:
 | Experiment | Traffic | Holds when |
 |:--|:--|:--|
 | `application` | an application's agent traces over 20 projects with 23 metadata keys a run | every size at 1, 2 and 3 times its design rate: every run stored, readable within 30 s at p99, a trace opened within 5 s at p99, no read refused |
-| `coding` | a coding agent's: about 1,300 runs a trace, model calls of hundreds of KB | every size at its design rate; a size that misses at 2 or 3 times gets a stated limit |
+| `coding` | a coding agent's: about 1,300 runs a trace, model calls of hundreds of KB | `s`, `m` and `l` at their design rate, with the same targets; a size that misses at 2 or 3 times gets a stated limit (not `xs`: at 1 run/s a step sends one coding trace) |
 | `durability` | an application's, box `l` | an ingest stall of ten minutes loses no run and its backlog clears; two hours later SmithDB's memory has levelled off below its limit |
 
 **What has been measured: light traffic.** The three experiments run so far sent the load test's earlier

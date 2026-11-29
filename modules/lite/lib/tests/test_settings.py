@@ -49,6 +49,12 @@ class Answers(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ssh_host": "lab1", "box": "xl"}):
             self.assertEqual(self.settle(), 1)
 
+    def test_a_default_that_is_this_machines_is_written_without_asking(self) -> None:
+        # Terraform's own default for ssh_public_key is empty; the question's is this machine's key.
+        key = by_key("ssh_public_key")
+        self.assertEqual(settings.answer(key, {}, {}, interactive=False), (key.default, key.default is not None))
+        self.assertEqual(settings.answer(by_key("box"), {}, {}, interactive=False), ("s", False))
+
     def test_the_file_answers_without_asking(self) -> None:
         Path(self.path).write_text('ssh_host = "lab1"\nshort_ttl_days = 7\n')
         self.assertEqual(self.settle(), 0)

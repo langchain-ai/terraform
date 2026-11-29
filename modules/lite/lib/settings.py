@@ -35,6 +35,10 @@ class Question:
     pattern: str = ""
     note: str = ""  # printed once before the question is asked
     optional: bool = False  # Enter keeps Terraform's default, saved as empty so it is not asked again
+    # The default is this machine's, not Terraform's (whose is empty), so it is written even when nothing
+    # is asked: unwritten, a non-interactive run saved nothing and the plan refused an empty ssh key
+    # (Robin's review, PR 591).
+    saved_default: bool = False
 
 
 def ssh_key() -> Optional[str]:
@@ -52,7 +56,7 @@ QUESTIONS = [
     Question("ssh_host", "the machine's address, or an alias in ~/.ssh/config", when=lambda a: a["cloud"] == "baremetal"),
     Question("ssh_user", "the ssh user, with sudo (Enter: your ssh config's, or your own name)", "", when=lambda a: a["cloud"] == "baremetal", optional=True),
     Question("aws_region", "AWS region", "us-east-1", when=lambda a: a["cloud"] == "aws"),
-    Question("ssh_public_key", "the ssh public key for the instance", ssh_key(), when=lambda a: a["cloud"] == "aws"),
+    Question("ssh_public_key", "the ssh public key for the instance", ssh_key(), when=lambda a: a["cloud"] == "aws", saved_default=True),
     Question("admin_cidrs", "addresses allowed to ssh, comma-separated CIDRs", when=lambda a: a["cloud"] == "aws", kind="list"),
     Question("storage_class", "the cluster's storage class for the stores", when=lambda a: a["cloud"] == "cluster"),
     Question("scratch_storage_class", "the storage class for caches", when=lambda a: a["cloud"] == "cluster"),
@@ -138,8 +142,8 @@ def answer(q: Question, in_file: Answers, answers: Answers, interactive: bool) -
         return in_file[q.key], False
     if interactive:
         return ask(q, answers), True
-    # Terraform's own default applies; nothing is written.
-    return q.default, False
+    # Terraform's own default applies, and nothing is written; unless the default is this machine's own.
+    return q.default, q.saved_default and q.default is not None
 
 
 def settle(path: str, interactive: bool) -> int:

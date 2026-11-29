@@ -132,13 +132,21 @@ run node "wait for the node to be Ready" node_ready
 # systemd runs them in, so a small size measured on a large box (make experiment) meets its own limits.
 # set-property applies at once and persists; empty values lift a cap an earlier install set. ponytail:
 # CPU and memory only, not the disk's size or speed, nor k3s's own server, which runs outside the slice.
+# The cap is read back and checked: inside run's if, a failed set-property passed as the echo after it
+# succeeded, and an experiment could have measured a size held to no machine (Robin's review, PR 591).
 cap_pods() {
+  local want_cpu want_mem cpu mem percent="$((POD_CPU_M / 10))"
   if ((POD_CPU_M > 0)); then
-    systemctl set-property kubepods.slice CPUQuota="$((POD_CPU_M / 10))%" MemoryMax="${POD_MEM_MI}M"
+    # systemd takes whole percent, so the quota read back is that percent of a 100 ms period.
+    systemctl set-property kubepods.slice CPUQuota="${percent}%" MemoryMax="${POD_MEM_MI}M" || return 1
+    want_cpu="$((percent * 1000)) 100000" want_mem="$((POD_MEM_MI * 1048576))"
   else
-    systemctl set-property kubepods.slice CPUQuota= MemoryMax=
+    systemctl set-property kubepods.slice CPUQuota= MemoryMax= || return 1
+    want_cpu="max 100000" want_mem="max"
   fi
-  echo "kubepods.slice cpu.max: $(cat /sys/fs/cgroup/kubepods.slice/cpu.max), memory.max: $(cat /sys/fs/cgroup/kubepods.slice/memory.max)"
+  cpu="$(cat /sys/fs/cgroup/kubepods.slice/cpu.max)" && mem="$(cat /sys/fs/cgroup/kubepods.slice/memory.max)" || return 1
+  echo "kubepods.slice cpu.max: $cpu, memory.max: $mem"
+  [[ "$cpu" == "$want_cpu" && "$mem" == "$want_mem" ]] || { echo "the slice reads $cpu and $mem, not $want_cpu and $want_mem"; return 1; }
 }
 if ((POD_CPU_M > 0)); then
   run machine "every pod held to ${POD_CPU_M}m CPU and ${POD_MEM_MI}Mi memory (emulate_machine)" cap_pods
@@ -151,15 +159,21 @@ fi
 # behind, a release removed and placed again unchanged never came back (magus, 2026-11-26: after
 # FRESH=1, Grafana, the exporters and Mission Control, whose manifests are the same at every size, had
 # no HelmChart).
+# A delete that fails keeps its manifest in PENDING, outside the folder k3s watches, and the next install
+# retries it: deleted with the rest, a failed delete lost the one file that said what to remove (Robin's
+# review, PR 591).
+PENDING=/var/lib/langsmith-lite/pending-delete
 unplace() {
-  local file="$1" held status
-  held="$(mktemp -d)"
-  mv "$file" "$held/"
-  kubectl delete -f "$held/$(basename "$file")" --ignore-not-found --wait --timeout=600s &&
-    kubectl -n kube-system delete addon "$(basename "$file" .yaml)" --ignore-not-found
-  status=$?
-  rm -rf "$held"
-  return $status
+  local file="$1"
+  mkdir -p "$PENDING"
+  mv "$file" "$PENDING/"
+  retry_pending "$(basename "$file")"
+}
+retry_pending() {
+  local name="$1"
+  kubectl delete -f "$PENDING/$name" --ignore-not-found --wait --timeout=600s &&
+    kubectl -n kube-system delete addon "${name%.yaml}" --ignore-not-found &&
+    rm -f "$PENDING/$name"
 }
 
 #--- 4. A fresh start ---------------------------------------------------------------------------------
@@ -317,12 +331,23 @@ run available "every LangSmith deployment available" \
 # A manifest this bundle lacks is removed, but its objects only when no file here carries the same
 # release: deleting by file alone would uninstall a merely renamed release, stores included.
 retire() {
-  local old release
+  local old release kept=" $RELEASES base " ns pending
+  for pending in "$PENDING"/lite-*.yaml; do
+    [[ -e "$pending" ]] && { retry_pending "$(basename "$pending")" || return 1; }
+  done
+  # The tunnel is kept only while this bundle has it: kept whatever it had, turning access = tunnel off
+  # left cloudflared running and LangSmith published on its hostname (Robin's review, PR 591).
+  [[ -f "$SRC/lite-90-tunnel.yaml" ]] && kept+="tunnel "
   for old in "$MANIFESTS"/lite-*.yaml; do
     [[ -e "$old" && ! -f "$SRC/$(basename "$old")" ]] || continue
     release="$(basename "$old" .yaml | sed 's/^lite-[0-9][0-9]-//')"
-    if [[ " $RELEASES tunnel base " != *" $release "* ]]; then
+    if [[ "$kept" != *" $release "* ]]; then
+      ns=""
+      [[ "$release" == tunnel ]] && ns="$(sed -n 's/^ *namespace: *//p' "$old" | head -n 1)"
       unplace "$old" || return 1
+      # The tunnel's namespace and its token's Secret come from the base manifest, applied without prune:
+      # they go with the tunnel, or the token stays on the box.
+      [[ -z "$ns" ]] || kubectl delete namespace "$ns" --ignore-not-found --wait --timeout=300s || return 1
     else
       # A release still here under a new file name: its objects stay, and k3s forgets the old name.
       rm -f "$old"

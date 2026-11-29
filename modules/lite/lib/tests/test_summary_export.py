@@ -82,11 +82,12 @@ class Summary(unittest.TestCase):
 
 class Export(unittest.TestCase):
     def test_writes_each_release_in_order_and_the_secrets_private(self) -> None:
+        # The map in the wrong order: the declared order, not the map's, decides what installs first.
         releases = {
-            "datastores": {"chart": {"chart": "/x/datastores-0.6.0.tgz"}, "namespace": "a-data", "values": {"k": 1}, "layer": ""},
             "langsmith": {"chart": {"chart": "langsmith", "repo": "https://example.com", "version": "0.18.2"}, "namespace": "a", "values": {}, "layer": "smithdb: {}\n"},
+            "datastores": {"chart": {"chart": "/x/datastores-0.6.0.tgz"}, "namespace": "a-data", "values": {"k": 1}, "layer": ""},
         }
-        out_doc = {"cluster_yaml": "kind: Namespace\n", "secrets_yaml": "kind: Secret\n", "datastores_tgz": "datastores-0.6.0.tgz"}
+        out_doc = {"order": ["datastores", "langsmith"], "cluster_yaml": "kind: Namespace\n", "secrets_yaml": "kind: Secret\n", "datastores_tgz": "datastores-0.6.0.tgz"}
         with tempfile.TemporaryDirectory() as d:
             Path(d, "v.json").write_text(json.dumps(releases))
             Path(d, "e.json").write_text(json.dumps(out_doc))

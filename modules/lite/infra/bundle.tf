@@ -126,13 +126,19 @@ locals {
         metadata = { labels = merge({ app = "cloudflared" }, local.instance_label) }
         spec = {
           containers = [{
-            name            = "cloudflared"
-            image           = local.pins.images.cloudflared
-            args            = ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
-            env             = [{ name = "TUNNEL_TOKEN", valueFrom = { secretKeyRef = { name = "cloudflared", key = "token" } } }]
-            resources       = try(local.k8s.cloudflared, {})
-            livenessProbe   = { httpGet = { path = "/ready", port = 2000 }, initialDelaySeconds = 10, periodSeconds = 10 }
-            securityContext = { allowPrivilegeEscalation = false, readOnlyRootFilesystem = true, runAsNonRoot = true, runAsUser = 65532 }
+            name          = "cloudflared"
+            image         = local.pins.images.cloudflared
+            args          = ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
+            env           = [{ name = "TUNNEL_TOKEN", valueFrom = { secretKeyRef = { name = "cloudflared", key = "token" } } }]
+            resources     = try(local.k8s.cloudflared, {})
+            livenessProbe = { httpGet = { path = "/ready", port = 2000 }, initialDelaySeconds = 10, periodSeconds = 10 }
+            # The restricted Pod Security profile its namespace enforces also requires every capability
+            # dropped and the runtime's seccomp profile: without them admission refused the pod and the
+            # tunnel never came up (Robin's review, PR 591; the render tests run no admission).
+            securityContext = {
+              allowPrivilegeEscalation = false, readOnlyRootFilesystem = true, runAsNonRoot = true, runAsUser = 65532
+              capabilities             = { drop = ["ALL"] }, seccompProfile = { type = "RuntimeDefault" }
+            }
           }]
         }
       }
