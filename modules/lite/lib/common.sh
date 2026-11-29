@@ -11,6 +11,8 @@
 LITE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 INFRA="$LITE/infra"
 BUILD="$LITE/build"
+# Experiments' runs: evidence, kept apart from build/, which holds only what can be made again.
+RESULTS="$LITE/results"
 SECRETS_FILE="$INFRA/.secrets.env"
 DATASTORES_CHART="$LITE/../baremetal/charts/datastores"
 PLAN_FILE="$BUILD/plan.out"

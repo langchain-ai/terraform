@@ -1,0 +1,10 @@
+# What real traffic adds, one thing a step (lib/steps.yaml says what each changes and why): many
+# projects, many metadata keys, a coding agent's traces, the three together, an ingest stall and two
+# hours. Boxes s and m only: the smallest that holds a team and the middle of the range. About nine hours.
+#
+#   make experiment EXPERIMENT=customer
+label: customer-shaped traffic
+sizes: [s, m]
+traces: agent
+minutes: 10
+steps: [1, "1:projects", "1:metadata", "1:coding", "1:customer", "1:stall", "1:long"]

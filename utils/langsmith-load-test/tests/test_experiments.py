@@ -87,6 +87,12 @@ class ExperimentsTest(unittest.TestCase):
         self.assertEqual(experiments.runs(rows), ["20261126T010357Z", "20261126T204323Z", "20261128T090000Z"])
         self.assertEqual([experiments.look(rows, e) for e in experiments.runs(rows)], ["dotted", "dashed", "line"])
 
+    def test_two_runs_of_one_definition_are_told_apart_by_their_day(self) -> None:
+        rows = [{"experiment": "20261127T193317Z", "label": "every size"}, {"experiment": "20261203T080000Z", "label": "every size"},
+                {"experiment": "20261126T010357Z", "label": "simple traces"}]
+        self.assertEqual(experiments.label(rows, "20261203T080000Z"), "every size, 2026-12-03")
+        self.assertEqual(experiments.label(rows, "20261126T010357Z"), "simple traces")
+
     def test_an_experiment_is_named_by_its_label_and_each_size_read_against_its_own_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

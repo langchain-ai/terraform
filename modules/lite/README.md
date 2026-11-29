@@ -73,7 +73,7 @@ own traces: [OPERATE.md, Sending traces](OPERATE.md#sending-traces).
 | `preflight` | whether a machine can be the box: read-only, no root |
 | `verify` | do traces flow? Ten traces followed hop by hop; where they stop, that workload's logs |
 | `soak` | does it hold its design load? `STEP=1`: the rate it holds, and what breaks first |
-| `experiment` | every size from no data, held to its machine: verify, then 1x twice, 2x and 3x its design rate |
+| `experiment` | `EXPERIMENT=<name>`, a definition in `experiments/`: each size from no data, held to its machine, verify, then each of its steps |
 | `report` | the runs as figures, their numbers and the runs' own files |
 | `compare` | experiments side by side, every size on one scale, each against the plan it ran with |
 | `export` | the releases, values and Secrets for a cluster of one's own |

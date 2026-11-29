@@ -1,22 +1,23 @@
-# make experiment's step variants. A step is a multiple of the size's design rate, or a multiple and one
-# of these, written <multiple>:<variant>: STEPS="1 1 1:projects 1:coding". Each changes one thing from
-# the experiment's own traffic, so a step differs from the plain step before it in that alone; customer
-# changes three at once, after each has been seen apart.
+# make experiment's step variants. A step in an experiment's definition (experiments/) is a multiple of
+# the size's design rate, or a multiple and one of these, written <multiple>:<variant> ("1:projects").
+# Each changes one thing from the experiment's own traffic, so a step differs from the plain step before
+# it in that alone; customer changes three at once, after each has been seen apart.
 #
 #   what            said as the step starts
 #   flags           the load test's own flags for this step
-#   traces          the traces this step sends in place of the experiment's TRACES
-#   minutes         this step's length in place of MINUTES
+#   traces          the traces this step sends in place of the experiment's
+#   minutes         this step's length in place of the experiment's
 #   stall_seconds   ingest-queue stopped for this long, two minutes after the ramp, then started again
 #
 # Every number cites what it stands for: our first three experiments sent one project, no metadata, and
-# an application's traces, and SmithDB's source scales its work with each of those (learnings.md, 4b).
+# an application's traces, and SmithDB's source scales its work with each of those (SIZING.md, What the
+# experiments measured).
 
 projects:
   what: the runs spread over 50 projects, the busiest taking a fifth (Zipf 1)
   # SmithDB writes a small segment a partition (a project on a day) every flush, so 50 active projects
   # hold up to 50 times the files waiting for their merge. LangChain's 200,000 runs/s load test spread
-  # its runs over 200 projects at a skew of 1; one Apple workspace was 31% of its peak.
+  # its runs over 200 projects at a skew of 1; one customer's busiest workspace was 31% of its peak.
   flags: --projects 50 --project-skew 1
 
 metadata:

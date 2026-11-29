@@ -348,7 +348,12 @@ def look(rows: Sequence[dict[str, Any]], experiment: str) -> str:
 
 
 def label(rows: Sequence[dict[str, Any]], experiment: str) -> str:
-    return str(next(r["label"] for r in rows if r["experiment"] == experiment))
+    """The experiment's label, and the day its run started when another run shares the label: one
+    definition run twice, before and after a change, is two lines a reader must tell apart."""
+    named = str(next(r["label"] for r in rows if r["experiment"] == experiment))
+    if any(r["label"] == named and r["experiment"] != experiment for r in rows):
+        return f"{named}, {experiment[:4]}-{experiment[4:6]}-{experiment[6:8]}"
+    return named
 
 
 def experiment_legend(x: float, y: float, rows: Sequence[dict[str, Any]]) -> list[str]:

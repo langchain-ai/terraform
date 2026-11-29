@@ -173,28 +173,49 @@ cmd_experiment() {
   next "make up   (the last size stays held to its machine until a plain make up lifts the cap)"
 }
 
-# The experiment to run: the newest under build/experiment with no report yet, continued with the
-# settings it started with, or a new one when every earlier one finished or NEW=1. Stopping a run
-# (Ctrl-C, a sleeping Mac) then costs the size it was on, not the sizes before it.
+# The experiment to run. An experiment is a definition, experiments/<name>.yaml, and its runs, each a
+# folder under results/ named for the UTC time it started, holding the definition as it ran, its settings
+# and the commit. The newest run with no report continues with what it started with, so stopping one
+# (Ctrl-C, a sleeping Mac) costs the size it was on, not the sizes before it; NEW=1 starts afresh.
 experiment_folder() {
-  local last out
-  last="$(find "$BUILD/experiment" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -n 1)"
-  # One with no settings file was started before experiments could continue: it starts again.
+  local want="${EXPERIMENT:-}" last have out spec
+  last="$(find "$RESULTS" -mindepth 1 -maxdepth 1 -type d -name '2*' 2>/dev/null | sort | tail -n 1)"
   if [[ -n "$last" && -e "$last/settings" && ! -e "$last/report" && "${NEW:-}" != 1 ]]; then
-    local key
-    for key in SIZES STEPS MINUTES TRACES; do
-      [[ -z "${!key:-}" || "${!key}" == "$(experiment_setting "$last" "$key")" ]] ||
-        fail "$key differs from the unfinished experiment ${last#"$LITE"/}" "NEW=1 starts a new one with $key=${!key}."
-    done
+    have="$(experiment_setting "$last" EXPERIMENT)"
+    [[ -z "$want" || -z "$have" || "$want" == "$have" ]] ||
+      fail "the unfinished run ${last#"$LITE"/} is experiment $have, not $want" "make experiment EXPERIMENT=$have finishes it; NEW=1 starts $want and leaves it unfinished."
     echo "$last"
     return 0
   fi
-  out="$BUILD/experiment/$(date -u +%Y%m%dT%H%M%SZ)"
+  [[ -n "$want" ]] || fail "name the experiment" "make experiment EXPERIMENT=<name>, one of: $(experiment_names)."
+  spec="$LITE/experiments/$want.yaml"
+  [[ -e "$spec" ]] || fail "no experiment $want" "one of: $(experiment_names), each a file in experiments/."
+  out="$RESULTS/$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$out"
-  # LABEL names the experiment in make compare's figures; COMMIT is the tree it ran.
-  printf 'SIZES=%s\nSTEPS=%s\nMINUTES=%s\nTRACES=%s\nLABEL=%s\nCOMMIT=%s\n' "${SIZES:-xs s m l}" "${STEPS:-1 1 2 3}" "${MINUTES:-10}" "${TRACES:-agent}" \
-    "${LABEL:-}" "$(git -C "$LITE" describe --always --dirty 2>/dev/null)" >"$out/settings"
+  cp "$spec" "$out/experiment.yaml"
+  experiment_settings "$want" "$spec" >"$out/settings" || { rm -rf "$out"; exit 1; }
   echo "$out"
+}
+
+experiment_names() { find "$LITE/experiments" -name '*.yaml' -exec basename {} .yaml \; | sort | paste -sd, - | sed 's/,/, /g'; }
+
+# The definition as the settings file the run keeps (KEY=value a line, as make compare reads it), checked
+# first: a definition with a key it does not know, or without one it needs, is refused before any size is
+# deleted. LABEL names the run in make compare's figures; COMMIT is the tree it ran.
+experiment_settings() {
+  local definition
+  definition="$(tf_eval "yamldecode(file(\"$2\"))")" || fail "could not read $2" "check it is valid YAML."
+  python3 -c 'import json, sys
+d, name, commit = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+known, needed = {"label", "sizes", "steps", "traces", "minutes"}, {"label", "sizes", "steps"}
+if set(d) - known or needed - set(d):
+    sys.exit(f"  ERROR  experiments/{name}.yaml: keys are {sorted(known)}; label, sizes and steps are needed")
+if set(d["sizes"]) - {"xs", "s", "m", "l"} or d.get("traces", "agent") not in ("simple", "agent", "coding"):
+    sys.exit(f"  ERROR  experiments/{name}.yaml: sizes are xs, s, m and l; traces simple, agent or coding")
+steps = " ".join(f"{s:g}" if isinstance(s, (int, float)) else str(s) for s in d["steps"])
+for key, value in (("EXPERIMENT", name), ("SIZES", " ".join(d["sizes"])), ("STEPS", steps), ("MINUTES", d.get("minutes", 10)),
+                   ("TRACES", d.get("traces", "agent")), ("LABEL", d["label"]), ("COMMIT", commit)):
+    print(f"{key}={value}")' "$definition" "$1" "$(git -C "$LITE" describe --always --dirty 2>/dev/null)"
 }
 
 # lib/steps.yaml as JSON, through Terraform's YAML reader as infra/pins.yaml is, so no YAML library is needed.
@@ -281,7 +302,7 @@ cmd_compare() {
   need uv
   local folders=("$@") out brand=()
   if ((${#folders[@]} == 0)); then
-    for f in "$BUILD"/experiment/*/; do [[ -e "$f/settings" && -e "$f/report" ]] && folders+=("$f"); done
+    for f in "$RESULTS"/2*/; do [[ -e "$f/settings" && -e "$f/report" ]] && folders+=("$f"); done
   fi
   ((${#folders[@]})) || fail "no finished experiment to compare" "make experiment runs one; or name the folders."
   out="$BUILD/compare/$(date -u +%Y%m%dT%H%M%SZ)"

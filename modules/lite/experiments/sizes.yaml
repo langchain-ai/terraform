@@ -1,0 +1,11 @@
+# What each size holds: every size from no data, held to its machine, an application's traces at 1, 2
+# and 3 times its design rate. 1x runs twice, right after the fresh install and again once it has warmed:
+# the first experiment's first steps were each size's slowest (magus, 2026-11-26). The experiment that
+# showed the measured plan holding 3x everywhere ran it (results/20261127T193317Z).
+#
+#   make experiment EXPERIMENT=sizes
+label: every size in agent traces
+sizes: [xs, s, m, l]
+traces: agent
+minutes: 10
+steps: [1, 1, 2, 3]

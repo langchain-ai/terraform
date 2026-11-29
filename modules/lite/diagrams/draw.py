@@ -22,7 +22,9 @@ import tempfile
 from collections.abc import Callable, Sequence
 from html import escape
 from pathlib import Path
+from typing import Any
 
+import yaml
 from langsmith_sizing.figures import chrome, document, faces, logo, shoot
 
 HERE = Path(__file__).resolve().parent
@@ -243,6 +245,11 @@ def step_multiples() -> list[float]:
     if not m:
         raise SystemExit("judge.py no longer has STEPS")
     return [float(v) for v in m[1].split(",") if v.strip()]
+
+
+def sizes_experiment() -> dict[str, Any]:
+    """experiments/sizes.yaml, the experiment the figure draws: its sizes, steps and minutes."""
+    return dict(yaml.safe_load(doc("experiments/sizes.yaml")))
 
 
 def shell_default(name: str) -> str:
@@ -806,9 +813,9 @@ def step_lane(x0: float, xw: float, y: float) -> list[str]:
 
 
 def experiment_lane(x0: float, xw: float, y: float) -> list[str]:
-    steps = [float(s) for s in shell_default("STEPS").split()]
+    steps = [float(s) for s in sizes_experiment()["steps"]]
     per, top, o = (xw - 40) / 4, max(steps) * 1.3, []
-    for j, box in enumerate(shell_default("SIZES").split()):
+    for j, box in enumerate(sizes_experiment()["sizes"]):
         bx = x0 + j * per
         sw = (per - 150) / len(steps)
         d = f"M{bx + 124},{rate_y(y, 0, top)}"
@@ -827,21 +834,22 @@ def proving() -> str:
              ("make soak", "Does it hold its design load?",
               f"About {(int(shell_default('DURATION')) + int(shell_default('RAMP'))) // 60} minutes, the ramp included"),
              ("STEP=1 make soak", "What does it hold?", "until a step does not hold"),
-             ("make experiment", "What does each size hold?", "About an hour and a quarter a size")]
+             ("make experiment", "What does each size hold?", "EXPERIMENT=sizes, about an hour and a quarter a size")]
     o = []
     for i, (verb, q, takes) in enumerate(lanes):
         y = i * (LANE_H + gap)
         o += [rect(0, y, W, LANE_H, "card", 12), text(24, y + 40, verb, "m"), text(24, y + 70, q, "h"), text(24, y + 96, takes, "b")]
     o += verify_lane(x0) + soak_lane(x0, xw, LANE_H + gap) + step_lane(x0, xw, 2 * (LANE_H + gap))
     o += experiment_lane(x0, xw, 3 * (LANE_H + gap))
-    steps = shell_default("STEPS").split()
+    experiment = sizes_experiment()
+    steps = [f"{float(s):g}" for s in experiment["steps"]]
     return page(
         "Proving it works",
         "Four questions, each a command: do traces flow, does it hold its load, what does it hold, what does each size hold",
         f"Each runs the load test from the laptop through ssh, with an API key it makes and revokes. The experiment "
-        f"starts each size from no data and holds it {shell_default('MINUTES')} minutes at {join(steps)} times its design rate.",
+        f"starts each size from no data and holds it {experiment.get('minutes', 10)} minutes at {join(steps)} times its design rate.",
         svg(4 * LANE_H + 3 * gap, "".join(o)),
-        "OPERATE.md, Proving it works; lib/prove.sh; the load test's judge.py",
+        "OPERATE.md, Proving it works; lib/prove.sh; experiments/sizes.yaml; the load test's judge.py",
     )
 
 

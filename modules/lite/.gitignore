@@ -16,13 +16,17 @@ infra/*.auto.tfvars.json
 infra/.secrets.env
 infra/.secrets.env.*
 
-# The packaged datastores chart, the plan file (it holds the license key), and each run's logs.
+# The packaged datastores chart, the plan file (it holds the license key), and each run's logs: all made
+# again by the commands that wrote them.
 build/
 
-# Ideas kept for later, the comparison with another product, and the team's own record of what each
-# experiment and customer conversation taught: not part of the public module.
+# Experiments' runs and the team's record of what they showed (results/RUNS.md, FINDINGS.md, DECISIONS.md,
+# CONTEXT.md): evidence kept on the machine that ran them, not published with the module. The public docs
+# cite runs by their folder's name.
+results/
+
+# Ideas kept for later and the comparison with another product: not part of the public module.
 PROPOSALS.md
-learnings.md
 
 crash.log
 crash.*.log

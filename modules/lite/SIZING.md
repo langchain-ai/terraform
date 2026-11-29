@@ -237,8 +237,11 @@ a long TTL under 14 days, and so does the plan.
 `make experiment` installs each size from no data on one machine, holds every pod to the size's machine
 (`emulate_machine`), and soaks it ten minutes a step; `make compare` draws every experiment on one scale.
 Its two figures here and the step-by-step numbers behind them are in
-[`diagrams/experiments`](diagrams/experiments) (`steps.csv`, a row a step); the experiment folders they
-were drawn from are not in the repository.
+[`diagrams/experiments`](diagrams/experiments) (`steps.csv`, a row a step). Each run is named for its
+UTC start, as `make experiment` names its folder under `results/` (kept on the machine that ran it, not
+in the repository): `20261126T010357Z` and `20261126T204323Z` on the first plan, `20261127T193317Z` on the
+plan below.
+
 Three ran on one server (a 32-core Threadripper, 93 GiB, a PCIe 5 NVMe), chart 0.18. On 2026-11-26, on
 the first plan: the load test's simple traces at 1, 2 and 3 times each size's design rate, then agent
 traces, shaped and sized as an application's are (the load test's README, Agent traces), at 1 twice, 2
