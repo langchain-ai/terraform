@@ -278,13 +278,20 @@ def legend(items: Sequence[tuple[str, str]]) -> str:
     return '<div class="legend">' + "".join(f"<span>{key(c)}{fig.e(t)}</span>" for t, c in items) + "</div>"
 
 
+def stored_of(stats: dict[str, Any]) -> str:
+    """Runs stored of runs sent; "not read" when the count could not be read: a failed run, the one a
+    report most needs to show, stopped the report before it was written."""
+    stored = stats.get("runs_stored")
+    return f"{'not read' if stored is None else format(stored, ',')} of {stats['runs_sent']:,}"
+
+
 def run_ticks(runs: Sequence[Run], stored: bool = False) -> list[tuple[float, list[str]]]:
     """Each run under its group: its rate, what kind of run it was, and optionally what it stored."""
     out = []
     for i, r in enumerate(runs):
         lines = [f"{r.rate:g} runs/s", r.label.rsplit("/", 1)[-1]]
         if stored:
-            lines.append(f"{r.stats['runs_stored']:,} of {r.stats['runs_sent']:,}")
+            lines.append(stored_of(r.stats))
         out.append((i + 0.5, lines))
     return out
 
@@ -477,8 +484,10 @@ def write_stats(runs: Sequence[Run], out: Path) -> None:
 
 
 def copy_runs(runs: Sequence[Run], out: Path) -> None:
+    # Keyed as the runs are labelled, parent/folder: an experiment's sizes each have a 2-1x, and keyed by
+    # the folder's name alone the second size's files overwrote the first's (Robin's review, PR 591).
     for folder in dict.fromkeys(r.folder for r in runs):
-        dest = out / "runs" / folder.name
+        dest = out / "runs" / folder.parent.name / folder.name
         shutil.copytree(folder, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("kubeconfig", "*.env"))
 
 
@@ -500,7 +509,7 @@ def render(built: dict[str, str], out: Path, fonts_dir: Path | None, logos_dir: 
 def index(runs: Sequence[Run], built: dict[str, str], out: Path) -> None:
     rows = "".join(
         f"<tr><td>{fig.name(r.label)}</td><td>{r.stats['runs_per_second']:g}</td><td>{r.stats['minutes']:g}</td>"
-        f"<td>{r.stats['runs_stored']:,} of {r.stats['runs_sent']:,}</td><td>{r.stats['lag_p99_s'] or 0:.1f}</td>"
+        f"<td>{stored_of(r.stats)}</td><td>{'not read' if r.stats['lag_p99_s'] is None else format(r.stats['lag_p99_s'], '.1f')}</td>"
         f"<td>{(r.stats['redis_kib_per_run'] or 0):.2f}</td><td>{r.stats['fanout_refusals'] or 0:g}</td><td>{'yes' if r.stats['passed'] else 'no'}</td></tr>"
         for r in runs
     )

@@ -405,17 +405,29 @@ def held(rows: list[dict[str, Any]], _steps: list[Step], _plans: Plans) -> Figur
     o += legend(80, 640, [(f"box {s}", SIZE_COLOUR[s], "dot") for s in SIZES])
     o += experiment_legend(80, 680, rows)
     newest = [r for r in rows if r["experiment"] == runs(rows)[-1]]
-    worst = max(newest, key=lambda r: r["read_trace_p99_s"] or 0)
-    stored, sent = sum(r["runs_stored"] for r in rows), sum(r["runs_sent"] for r in rows)
-    return (f"Every run of {sent:,} was stored; reads slowed first, worst at box {worst['size']} {worst['multiple']:g}x in {label(rows, runs(rows)[-1])}",
-            f"Each dot one step of ten minutes, each size from a fresh install held to its machine; solid the newest experiment. "
-            f"{stored:,} of {sent:,} runs stored.", 720, o)
+    read = [r for r in newest if r["read_trace_p99_s"] is not None]
+    sent = sum(r["runs_sent"] for r in rows)
+    unread = [r for r in rows if r["runs_stored"] is None]
+    stored = sum(r["runs_stored"] for r in rows if r["runs_stored"] is not None)
+    # Said from the counts: it read "every run was stored" over steps that lost runs, and summed an unread
+    # count into a crash (Robin's review, PR 591).
+    if unread:
+        kept = f"{stored:,} of {sent:,} runs read as stored; {len(unread)} step{'s' if len(unread) != 1 else ''} not read"
+    elif stored == sent:
+        kept = f"every run of {sent:,} was stored"
+    else:
+        kept = f"{sent - stored:,} of {sent:,} runs were not stored"
+    slowest = f"; the slowest trace read in {label(rows, runs(rows)[-1])} at box {(w := max(read, key=lambda r: r['read_trace_p99_s']))['size']} {w['multiple']:g}x" if read else ""
+    return (kept[0].upper() + kept[1:] + slowest,
+            "Each dot one step, each size from a fresh install held to its machine; solid the newest experiment.", 720, o)
 
 
 def cores(rows: list[dict[str, Any]], _steps: list[Step], _plans: Plans) -> Figure:
     """Every pod's cores, stacked by workload, at each step: the bar the mean, the whisker p5 to p95, the dot the peak."""
     o: list[str] = []
-    shown = [r for r in rows if r.get("pods_cores_mean") is not None]
+    shown = [r for r in rows if r.get("pods_cores_mean") is not None and r.get("pods_cores_max") is not None]
+    if not shown:
+        return None  # no step read the machine (an install with no Prometheus, as Lite's xs)
     sizes = [s for s in SIZES if any(r["size"] == s for r in shown)]
     order = runs(shown)
     top = nice(max(r["pods_cores_max"] for r in shown) * 1.1)
@@ -478,6 +490,8 @@ def disk(rows: list[dict[str, Any]], _steps: list[Step], _plans: Plans) -> Figur
     """What a run costs the disk: bytes kept, and the write rate against the load."""
     o: list[str] = []
     kept = [r for r in rows if r.get("storage_bytes_per_run")]
+    if not kept:
+        return None  # no step read the object store's growth
     sizes = [s for s in SIZES if any(r["size"] == s for r in kept)]
     order = runs(kept)
     top = nice(max(r["storage_bytes_per_run"] for r in kept) / 1000 * 1.1)
@@ -657,6 +671,12 @@ def per_run_cost(rows: list[dict[str, Any]], _steps: list[Step], _plans: Plans) 
             "with their slope in millicores a run a second.", 650, o)
 
 
+def _seconds(value: float | None, spec: str) -> str:
+    """A p99 in seconds, or "not read": the steps that read nothing are the ones the scorecard must show,
+    and formatting their None stopped every figure after it."""
+    return "not read" if value is None else f"{format(value, spec)} s"
+
+
 def ceiling(rows: Sequence[dict[str, Any]]) -> float:
     """The highest multiple at and below which every plain step passed; 0 when the first failed. A step with a
     variant changes the traffic, and a stall step fails by design, so neither moves the ceiling."""
@@ -687,7 +707,7 @@ def scorecard(rows: list[dict[str, Any]], _steps: list[Step], _plans: Plans) -> 
                 o.append(f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{cw - 14:.1f}" height="92" rx="6" '
                          f'style="fill:var({"--card" if good else "--warn-fill"});stroke:var({"--good" if good else "--warn-line"});stroke-width:2"/>')
                 o.append(text(x0 + 16, y0 + 30, f"{step_label(r, rs)}  {r['runs_per_second']:.0f} runs/s".replace(" 0 runs", " <1 run"), "n"))
-                o.append(text(x0 + 16, y0 + 56, f"stored {r['lag_p99_s']:.0f} s, read {r['read_trace_p99_s']:.1f} s", "d"))
+                o.append(text(x0 + 16, y0 + 56, f"stored {_seconds(r['lag_p99_s'], '.0f')}, read {_seconds(r['read_trace_p99_s'], '.1f')}", "d"))
                 o.append(text(x0 + 16, y0 + 80, r["missed"] or "held", "d" if good else ""))
         y += len(sizes) * 104 + 40
     newest = runs(rows)[-1]

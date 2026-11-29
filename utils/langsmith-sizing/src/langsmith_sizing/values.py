@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 
 from langsmith_sizing.chart import Chart, merge
-from langsmith_sizing.units import KIB, KILO
+from langsmith_sizing.units import KIB, KILO, SECONDS_PER_DAY
 
 PLACEHOLDER = re.compile(r"^<[^<>]+>$")
 SMITHDB_KEYS = {
@@ -141,6 +141,23 @@ def _stores(body: Mapping[str, Any], values: dict[str, Any], chart: Chart) -> No
             _set(values, "config.blobStorage.minBlobStorageSizeKb", str(inp["offload_threshold_kib"]))
 
 
+# The retention and Redis expiry the plan sized the stores for, written where they differ from the
+# chart's: left out, a plan sized for 7 days installed a LangSmith keeping 14 (the chart's), on a bucket
+# and an object store sized for 7 (Robin's review, PR 591). The chart reads each as a string of seconds.
+RETENTION_KEYS = (
+    ("retention_days", "config.ttl.ttl_period_seconds.shortlived", SECONDS_PER_DAY),
+    ("extended_retention_days", "config.ttl.ttl_period_seconds.longlived", SECONDS_PER_DAY),
+    ("redis_expiry_seconds", "config.settings.redisRunsExpirySeconds", 1),
+)
+
+
+def _retention(body: Mapping[str, Any], values: dict[str, Any], chart: Chart) -> None:
+    for name, key, seconds in RETENTION_KEYS:
+        planned = round(body["inputs"][name] * seconds)
+        if planned != round(chart.number(key)):
+            _set(values, key, str(planned))
+
+
 def overlay(body: Mapping[str, Any], chart: Chart, keys: Mapping[str, str]) -> dict[str, Any]:
     """The values for a plan at a chart version. `keys` maps each workload's name to its chart key."""
     values: dict[str, Any] = {}
@@ -149,6 +166,7 @@ def overlay(body: Mapping[str, Any], chart: Chart, keys: Mapping[str, str]) -> d
     for path, value in body["configure"]["values"].items():
         _set(values, path, value)
     _stores(body, values, chart)
+    _retention(body, values, chart)
     # Every product switched on or off: Insights and Chat are on in the chart by default, and an
     # install that set their keys ran eight pods no plan had counted.
     return merge(values, body["products"]["values"])

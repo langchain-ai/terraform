@@ -144,6 +144,15 @@ class ExperimentsTest(unittest.TestCase):
         merged = {**before, "smithdb_merge": {"l1_timeout_minutes": 10}}
         self.assertEqual(experiments._plan_changes(merged, after)[0], "smithdb merge l1_timeout_minutes 10 -> 4")
 
+    def test_the_held_headline_says_what_the_counts_say(self) -> None:
+        def row(sent: int, stored: int | None, read: float | None = 1.0) -> dict:
+            return {"experiment": "e", "label": "e", "size": "s", "multiple": 1.0, "runs_per_second": 5.0, "lag_p99_s": 3.0,
+                    "read_trace_p99_s": read, "runs_sent": sent, "runs_stored": stored}
+        title = lambda rows: experiments.held(rows, [], {})[0]  # noqa: E731
+        self.assertTrue(title([row(100, 100)]).startswith("Every run of 100 was stored"))
+        self.assertTrue(title([row(100, 90)]).startswith("10 of 100 runs were not stored"))
+        self.assertTrue(title([row(100, 90), row(50, None, None)]).startswith("90 of 150 runs read as stored; 1 step not read"))
+
     def test_the_figures_that_need_a_plan_skip_without_one(self) -> None:
         self.assertIsNone(experiments.requests([], [], {}))
         self.assertIsNone(experiments.machine([], [], {}))

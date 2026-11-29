@@ -28,6 +28,33 @@ def sample(pending: float, rows: float | None) -> dict[str, Any]:
     return {"queues": {"ingestion_queue.pending": pending}, "smithdb": smithdb, "replicas": {"smithdb": 1}, "unread": []}
 
 
+class VerifyTest(unittest.TestCase):
+    def run_verify(self, r: dict[str, Any]) -> int:
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp, "verify.json")
+
+            def run_load(args: list[str]) -> int:
+                out.write_text(json.dumps(r))
+                return 1
+
+            with mock.patch.object(judge, "run_load", run_load), mock.patch.object(judge, "show_logs", lambda *a: None):
+                return judge.verify_main(["--namespace", "ls", "--results", str(out)])
+
+    def test_an_unread_stored_count_is_not_end_to_end(self) -> None:
+        # The stored count failed for the whole settle: no hop failed, but nothing confirmed a run readable.
+        unread = results()
+        unread["stored"] = {"missing_runs": None, "runs_stored": None, "runs_sent": 100, "error": "HTTPError: 500"}
+        self.assertEqual(self.run_verify(unread), 1)
+
+    def test_every_run_read_back_is_end_to_end(self) -> None:
+        self.assertEqual(self.run_verify(results()), 0)
+
+
 class HopsTest(unittest.TestCase):
     def verdicts(self, r: dict[str, Any], series: list[dict[str, Any]]) -> dict[str, bool | None]:
         return {hop: ok for hop, _, ok, _ in judge.hops(r, series)}

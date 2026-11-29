@@ -95,6 +95,10 @@ def cluster_options(arguments: dict[str, Any]) -> dict[str, Any]:
     return {name: arguments.pop(name) for name in CLUSTER_OPTIONS}
 
 
+# The fewest traces a rate-mode run follows until readable, whatever --lag-sample says.
+LAG_TRACES = 30
+
+
 def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile, dict[str, Any]]:
     """Fold the profile and the command line into settings; raises ValueError on a contradiction."""
     base = profile or from_params()
@@ -121,6 +125,11 @@ def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile
         arguments["users"] = users
     if arguments["reads_per_second"] is None and profile is not None and base.read_requests_per_second:
         arguments["reads_per_second"] = base.read_requests_per_second
+    # Enough traces followed for a lag to be measured: 5% of a coding agent's 15 traces in a step followed
+    # none, and readable-in-time read "not measured" (magus, 2026-11-29).
+    if rate is not None and arguments.get("lag_sample"):
+        expected = rate * (arguments["duration_seconds"] + arguments["ramp_up_seconds"] / 2)
+        arguments["lag_sample"] = max(arguments["lag_sample"], min(1.0, LAG_TRACES / expected)) if expected > 0 else 1.0
     return base, arguments
 
 
@@ -428,7 +437,8 @@ def machine_lines(m: dict[str, Any] | None) -> list[str]:
         return "not read" if v is None else f"{v:.0%}"
     cores = "not read" if m["pods_cores"] is None else f"{m['pods_cores']:.2f} cores"
     memory = "not read" if m["pods_memory_peak_mib"] is None else f"{m['pods_memory_peak_mib'] / 1024:.1f} GiB"
-    lines = [f"Every pod together: {cores}, CPU throttled in {pct(m['pods_throttled_share'])} of periods, memory peak {memory}."]
+    throttled = "throttling not read" if m.get("pods_throttled_share") is None else f"CPU throttled in {pct(m['pods_throttled_share'])} of periods"
+    lines = [f"Every pod together: {cores}, {throttled}, memory peak {memory}."]
     for device, d in m["disks"].items():
         written = "not read" if d["written_mib_per_second"] is None else f"{d['written_mib_per_second']:.1f} MiB/s"
         read = "not read" if d["read_mib_per_second"] is None else f"{d['read_mib_per_second']:.1f} MiB/s"

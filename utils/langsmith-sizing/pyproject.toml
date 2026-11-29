@@ -5,7 +5,7 @@ description = "Size and autoscale a self-hosted LangSmith install from its load:
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pyyaml==6.0.2",
+    "pyyaml==6.0.3",
     "rich==15.0.0",
 ]
 

@@ -185,7 +185,9 @@ def verify_main(argv: Sequence[str] | None = None) -> int:
     results = json.loads(results_path.read_text())
     ui.heading("Where a trace goes")
     failed = None
+    verdicts = {}
     for hop, what, ok, detail in hops(results, samples(results_path)):
+        verdicts[hop] = ok
         line = f"{hop:<10} {what}  ({detail})"
         if ok:
             ui.ok(line)
@@ -195,6 +197,12 @@ def verify_main(argv: Sequence[str] | None = None) -> int:
     if failed:
         show_logs(results, HOP_WORKLOAD[failed], _option(args, "--kube-context"))
         ui.error(f"traces stop at {failed}: {HOP_WORKLOAD[failed]} is where to look")
+        return 1
+    # A hop between may go unread (no Prometheus), but end to end is said only when the last one was read:
+    # a stored count that could not be read printed "traces flow end to end: None runs stored" and passed
+    # (Robin's review, PR 591).
+    if not verdicts.get("readable"):
+        ui.error(f"could not confirm the traces are readable: {results['stored'].get('error') or 'the stored count was not read'}")
         return 1
     ui.ok(f"traces flow end to end: {results['stored']['runs_stored']} runs stored, readable in {_seconds(results['lag'].get('p95_seconds'))} (p95)")
     return 0

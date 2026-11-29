@@ -357,3 +357,18 @@ class Helpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetentionTest(unittest.TestCase):
+    """The retention and Redis expiry a plan sized the stores for reach the chart, where they differ from its own."""
+
+    def test_a_retention_the_plan_sized_for_is_written_and_the_charts_own_is_not(self) -> None:
+        class Chart:
+            def number(self, key: str) -> float:
+                return {"config.ttl.ttl_period_seconds.shortlived": 1209600.0, "config.ttl.ttl_period_seconds.longlived": 34560000.0,
+                        "config.settings.redisRunsExpirySeconds": 21600.0}[key]
+
+        out: dict = {}
+        body = {"inputs": {"retention_days": 7, "extended_retention_days": 400, "redis_expiry_seconds": 21600}}
+        values._retention(body, out, Chart())  # type: ignore[arg-type]
+        self.assertEqual(out, {"config": {"ttl": {"ttl_period_seconds": {"shortlived": "604800"}}}})

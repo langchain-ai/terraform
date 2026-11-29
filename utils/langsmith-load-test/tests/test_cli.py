@@ -43,6 +43,13 @@ class ResolveTest(unittest.TestCase):
         _, values = resolve(arguments("--read"), from_document(profile()))
         self.assertEqual(LoadSettings(**values).reads_per_second, 20.0)
 
+    def test_a_few_traces_are_each_followed_for_their_lag(self) -> None:
+        # A coding agent's step starts 15 traces: 5% of them is none, so the share rises to follow 30.
+        _, few = resolve(arguments("--traces-per-second", "0.04", "--duration-seconds", "300", "--ramp-up-seconds", "120"), None)
+        self.assertEqual(few["lag_sample"], 1.0)
+        _, many = resolve(arguments("--traces-per-second", "50", "--duration-seconds", "600"), None)
+        self.assertEqual(many["lag_sample"], 0.05)
+
     def test_contradictions_are_refused(self) -> None:
         with self.assertRaises(ValueError):
             resolve(arguments("--users", "5", "--traces-per-second", "2"), None)

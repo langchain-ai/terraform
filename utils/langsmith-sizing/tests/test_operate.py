@@ -301,7 +301,8 @@ class Watch(unittest.TestCase):
 
     def test_every_metric_is_a_known_one(self) -> None:
         known = {*P["watch.metrics_smithdb"]["critical"], *P["watch.metrics_smithdb"]["all_only"], *P["watch.metrics_other"]}
-        self.assertTrue({i["metric"] for i in P["watch.items"]} <= known)
+        # Listed whole, or family:series, one series of a listed family.
+        self.assertTrue(all(m in known or m.rsplit(":", 1)[0] in known for m in (i["metric"] for i in P["watch.items"])))
         with self.assertRaises(ValueError):
             watch.items([{"id": "x", "metric": "made_up", "threshold": None}], known, resolve=lambda r: None, topology="cluster", scale={})
 

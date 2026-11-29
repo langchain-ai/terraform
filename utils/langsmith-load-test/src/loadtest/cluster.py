@@ -809,6 +809,9 @@ READERS: dict[str, Reader] = {
     "object_store_op_duration": _mean("object_store_op_duration"),
     "compaction_queue_job_count": _gauge("compaction_queue_job_count", per_pod=True, status="pending"),
     "ingest_pending_segment_entry_count": _gauge("ingest_pending_segment_entry_count", level="l0"),
+    # The same gauge's L1 series: small segments waiting for their merge, which every read scans. The L0
+    # series alone read 0 through a soak whose L1 pile is what slowed reads (magus, 2026-11-26 and 29).
+    "ingest_pending_segment_entry_count:l1": _gauge("ingest_pending_segment_entry_count", level="l1"),
     QUEUE_LATENCY: _oldest_task,
     f"log:{EXPIRED_LINE}": _expired,
     f"log:{INDEX_FAILED_LINE}": _index_failures,

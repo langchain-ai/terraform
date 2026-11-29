@@ -33,7 +33,8 @@ def items(
     known = set(metrics)
     out: list[dict[str, Any]] = []
     for it in table:
-        if it["metric"] not in known:
+        # A metric listed whole, or family:series, one series of a listed family (ingest_pending_segment_entry_count:l1).
+        if it["metric"] not in known and it["metric"].rsplit(":", 1)[0] not in known:
             raise ValueError(f"watch item {it['id']}: metric {it['metric']} is in neither watch.metrics list")
         if it.get("topology", topology) != topology:
             continue
