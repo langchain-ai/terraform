@@ -248,8 +248,8 @@ def step_multiples() -> list[float]:
 
 
 def sizes_experiment() -> dict[str, Any]:
-    """experiments/sizes.yaml, the experiment the figure draws: its sizes, steps and minutes."""
-    return dict(yaml.safe_load(doc("experiments/sizes.yaml")))
+    """experiments/application.yaml, the experiment the figure draws: its sizes and its steps."""
+    return dict(yaml.safe_load(doc("experiments/application.yaml")))
 
 
 def shell_default(name: str) -> str:
@@ -813,7 +813,7 @@ def step_lane(x0: float, xw: float, y: float) -> list[str]:
 
 
 def experiment_lane(x0: float, xw: float, y: float) -> list[str]:
-    steps = [float(s) for s in sizes_experiment()["steps"]]
+    steps = [float(s["rate"]) for s in sizes_experiment()["steps"]]
     per, top, o = (xw - 40) / 4, max(steps) * 1.3, []
     for j, box in enumerate(sizes_experiment()["sizes"]):
         bx = x0 + j * per
@@ -834,7 +834,7 @@ def proving() -> str:
              ("make soak", "Does it hold its design load?",
               f"About {(int(shell_default('DURATION')) + int(shell_default('RAMP'))) // 60} minutes, the ramp included"),
              ("STEP=1 make soak", "What does it hold?", "until a step does not hold"),
-             ("make experiment", "What does each size hold?", "EXPERIMENT=sizes, about an hour and a quarter a size")]
+             ("make experiment", "What does each size hold?", "EXPERIMENT=application, about an hour and ten minutes a size")]
     o = []
     for i, (verb, q, takes) in enumerate(lanes):
         y = i * (LANE_H + gap)
@@ -842,14 +842,14 @@ def proving() -> str:
     o += verify_lane(x0) + soak_lane(x0, xw, LANE_H + gap) + step_lane(x0, xw, 2 * (LANE_H + gap))
     o += experiment_lane(x0, xw, 3 * (LANE_H + gap))
     experiment = sizes_experiment()
-    steps = [f"{float(s):g}" for s in experiment["steps"]]
+    steps = [f"{float(s['rate']):g}" for s in experiment["steps"]]
     return page(
         "Proving it works",
         "Four questions, each a command: do traces flow, does it hold its load, what does it hold, what does each size hold",
         f"Each runs the load test from the laptop through ssh, with an API key it makes and revokes. The experiment "
-        f"starts each size from no data and holds it {experiment.get('minutes', 10)} minutes at {join(steps)} times its design rate.",
+        f"starts each size from no data and holds it {experiment['steps'][0]['minutes']} minutes at {join(steps)} times its design rate, in an application's traffic.",
         svg(4 * LANE_H + 3 * gap, "".join(o)),
-        "OPERATE.md, Proving it works; lib/prove.sh; experiments/sizes.yaml; the load test's judge.py",
+        "OPERATE.md, Proving it works; lib/prove.sh; experiments/application.yaml; the load test's judge.py",
     )
 
 

@@ -6,9 +6,9 @@ Every pod and volume follows from two choices: the load (`box`, or `runs_per_sec
 (`short_ttl_days`, `long_ttl_days`). The data is [`infra/sizes.yaml`](infra/sizes.yaml), the arithmetic
 [`infra/sizing.tf`](infra/sizing.tf), whose blocks follow this page's computation in order and by name.
 `make plan` prints the result and refuses a machine that cannot hold it, before any machine exists. The
-numbers come from two experiments that took every size to three times its design rate, and a third that
-ran the resulting plan and held three times at every size
-([What the experiments measured](#what-the-experiments-measured)).
+numbers come from experiments that took every size to three times its design rate in light traffic, where
+the plan below held three times at every size; the experiments in an application's and a coding agent's
+traffic are what prove it ([What the experiments measured](#what-the-experiments-measured)).
 
 ## The computation
 
@@ -69,9 +69,9 @@ deployment ([`../aws`](../aws), [`../gcp`](../gcp), [`../azure`](../azure), [`..
 `xs` runs no observability stack or Mission Control of its own (an install a fleet watches from one
 stack), which is what fits it in 2 vCPU.
 
-Each size held its design rate in realistic traces, and some held more: `xs` and `m` 3 times it, `s` and
-`l` once, both missing on reads, not on writes ([SmithDB's merges](#smithdbs-merges)). The design rate is
-the rate to plan for; the rest is headroom for a burst, not a second size.
+In light traffic every size held 3 times its design rate on the plan below ([What the experiments
+measured](#what-the-experiments-measured)). The design rate is the rate to plan for; the rest is headroom
+for a burst, not a second size.
 
 ## The cost
 
@@ -234,80 +234,59 @@ a long TTL under 14 days, and so does the plan.
 
 ## What the experiments measured
 
-`make experiment` installs each size from no data on one machine, holds every pod to the size's machine
-(`emulate_machine`), and soaks it ten minutes a step; `make compare` draws every experiment on one scale.
-Its two figures here and the step-by-step numbers behind them are in
-[`diagrams/experiments`](diagrams/experiments) (`steps.csv`, a row a step). Each run is named for its
-UTC start, as `make experiment` names its folder under `results/` (kept on the machine that ran it, not
-in the repository): `20261126T010357Z` and `20261126T204323Z` on the first plan, `20261127T193317Z` on the
-plan below.
+**How a size is proven.** `make experiment` installs each size from no data on one machine, holds every
+pod to the size's machine (`emulate_machine`), verifies it, and soaks it at each step of an experiment's
+definition ([OPERATE.md, Proving it works](OPERATE.md#proving-it-works)); `make compare` draws every
+experiment on one scale. A size is sized in runs a second, the work it does; the load test's traffic says
+how those runs arrive. Three experiments prove a size:
 
-Three ran on one server (a 32-core Threadripper, 93 GiB, a PCIe 5 NVMe), chart 0.18. On 2026-11-26, on
-the first plan: the load test's simple traces at 1, 2 and 3 times each size's design rate, then agent
-traces, shaped and sized as an application's are (the load test's README, Agent traces), at 1 twice, 2
-and 3 times. On 2026-11-27, the plan below, with agent traces, the same steps.
+| Experiment | Traffic | Holds when |
+|:--|:--|:--|
+| `application` | an application's agent traces over 20 projects with 23 metadata keys a run | every size at 1, 2 and 3 times its design rate: every run stored, readable within 30 s at p99, a trace opened within 5 s at p99, no read refused |
+| `coding` | a coding agent's: about 1,300 runs a trace, model calls of hundreds of KB | every size at its design rate; a size that misses at 2 or 3 times gets a stated limit |
+| `durability` | an application's, box `l` | an ingest stall of ten minutes loses no run and its backlog clears; two hours later SmithDB's memory has levelled off below its limit |
+
+**What has been measured: light traffic.** The three experiments run so far sent the load test's earlier
+traffic: one project, no metadata keys, an application's traces of 4 runs at the median and 34.5 KiB a
+run, and before that flat simple traces. They are valid for that traffic and are kept as such; the
+experiments above replace them as each size's proof. All ran on one server (a 32-core Threadripper, 93
+GiB, a PCIe 5 NVMe), chart 0.18. Each run is named for its UTC start, as `make experiment` names its folder
+under `results/` (kept on the machine that ran it, not in the repository): `20261126T010357Z` (simple
+traces) and `20261126T204323Z` (agent traces) on the first plan, `20261127T193317Z` (agent traces) on the
+plan below. The two figures here and the numbers behind them are in
+[`diagrams/experiments`](diagrams/experiments) (`steps.csv`, a row a step).
 
 <img alt="Every step of the three experiments, newest first: on the measured plan every size held 1, 2 and 3 times its design rate; on the first plan with agent traces s and l failed at 2 and 3 times on slow or refused reads; with simple traces l failed its first step after a fresh install." src="diagrams/experiments/scorecard.png">
 
 - **Nothing was lost:** all 1,079,858 runs sent were stored, with no restart and no pod killed for memory.
-- **The services follow the rate in a straight line, at a fraction of what was planned:** ingest-queue
-  6.9 millicores a run/s in simple traces and 4.0 in agent traces, against 35 planned; platform-backend
-  1.0 against 4.5; queue flat at 0.13 cores. The plan now uses the heavier of each.
-- **Redis held a record, not a payload:** 1.56 to 1.77 KiB a run across 44 steps, against the 8.1 KB a
-  run the first plan held for 6 hours ([Each store](#each-store)). Redis used 0.4 GiB at most, of 14
-  reserved; on the plan below, 0.4 of 5.0. A ten-minute step cannot fill Redis: at 1x for the full 6-hour
-  expiry the records fill about a third of maxmemory at every size, and the rest is the stall's hour of
-  payloads at the average mix's 8.1 KB a run. Larger payloads get less: agent traces' 34.5 KiB a run
-  would have about half an hour.
-- **Every pod together used at most 58% of a size's vCPU** in its busiest minute and 27% of its memory.
-  The busiest minutes were a fresh install's first (Postgres takes up to 1.6 cores for ten minutes, then
-  0.02 to 0.05) and the minute before a merge, when SmithDB's reads of the pile took up to 1.75 times
-  its CPU request.
-- **Reads slowed before anything else,** with the pile of segments waiting to merge, not with the
-  machine ([SmithDB's merges](#smithdbs-merges)).
-- **SmithDB's memory climbed toward its limit** at `s` on the first plan (4.6 of 6 GiB); at `m` and `l`
-  it stayed under half. With the shorter merge it peaked at 2.7, 3.5 and 3.6 GiB at `s`, `m` and `l`, but
-  was still rising slowly when each size's 48 minutes ended. RustFS peaked at 0.8 GiB at `s`, past its 768
-  MiB request, and at 1.2 GiB at `m` and `l`.
+- **The plan below holds 3 times its design rate at every size in that traffic,** where on the first
+  plan `s` and `l` failed at 2 times on slow reads ([SmithDB's merges](#smithdbs-merges)).
+- **The services follow the rate in a straight line:** ingest-queue 6.9 millicores a run/s in simple
+  traces and 3.7 to 4.0 in agent traces; platform-backend 0.6 to 1.0; queue flat at 0.13 cores. The plan
+  uses the heavier of each.
+- **Redis held a record, not a payload:** 1.56 to 1.77 KiB a run across 44 steps ([Each
+  store](#each-store)). A ten-minute step cannot fill Redis: at 1x for the full 6-hour expiry the records
+  fill about a third of maxmemory at every size, and the rest is the stall's hour of payloads.
+- **Every pod together used at most a third of each size's vCPU at 3 times its design rate** on the plan
+  below (box `l`: 3.3 of 12.8 allowed cores at 148 runs/s and 5.7 MiB/s of payload), and at most 9 GiB of
+  memory. The busiest minutes are a fresh install's first: Postgres takes up to 1.6 cores for ten minutes,
+  then 0.02 to 0.05.
+- **SmithDB's memory peaked at 2.7, 3.5 and 3.6 GiB at `s`, `m` and `l`,** still rising slowly when each
+  size's 48 minutes ended. RustFS peaked at 0.8 GiB at `s` and 1.2 at `m` and `l`.
 - **A run kept 29 KB at rest in agent traces** on box `l` (blobs 14.3, SmithDB's segments 14.8), within
-  the 25.7 KB budgeted x 1.2; the simple traces' one large field a side kept 89 to 120 KiB.
-- **The first 1x after a fresh install is not slower by a rule:** a second 1x on the same install moved
-  lag up or down by as much as 2.7 times; ten minutes is one sample, not a distribution.
+  the 25.7 KB budgeted x 1.2.
 
-What the plan changed, with these runs cited (`infra/sizes.yaml`):
-
-| | Before | Now |
-|:--|:--|:--|
-| ingest-queue, a run/s | 35 millicores, 1.3 GiB | 7 millicores, 768 MiB; its 2-CPU limit kept |
-| platform-backend, a run/s | 4.5 millicores, 615 MiB | 1.3 millicores, 308 MiB |
-| queue | 82 millicores + 5.8 a run/s, 1.9 GiB | 130 millicores flat, 1.3 GiB |
-| Redis maxmemory at `s`, `m`, `l` | 1.1, 5.3, 10.6 GiB | 0.5, 2.5, 5.0 GiB |
-| SmithDB's memory request at `s`, `m`, `l` | 3, 8, 16 GiB | 6, 12, 24 GiB: its limit |
-| RustFS's memory request at `s`, `l` | 768 MiB, 4 GiB | 1 GiB, 2 GiB |
-| SmithDB's merge timer | 10 minutes + up to 3 | 4 minutes + up to 30 s |
-
-What these runs cannot say: each core is a desktop Threadripper's, faster than a cloud vCPU; the disk is
-a PCIe 5 NVMe, never held to a cloud disk's throughput; ten-minute steps are one sample each and show
-neither the object store after a TTL's expiry, Redis at its expiry, nor SmithDB's memory after hours; and
-every size held 3x, so where each one stops is not yet measured.
-
-What these runs sent is lighter than much real traffic, and the sizes are measured for it alone: one
-project, no metadata, and an application's traces of 4 runs at the median and 34.5 KiB a run. At 3 times
-its design rate box `l` used 3.3 of its 12.8 allowed cores and took 5.7 MiB/s of payload, so for this
-traffic every size has room to spare. Real traffic adds what SmithDB's work scales with: many projects
-(each writes its own small segments), many metadata keys (each indexed), and long traces with large
-fields. LangChain's own coding agent in production sends about 1,300 runs a trace, nearly all tiny, with
-model calls of 300 KB at the median and up to 19 MB, and 23 metadata keys a run at the median. The load
-test sends that shape (`--traces coding`), and an experiment can change one of these things a step
-(OPERATE.md, `make experiment`); until such an experiment has run, treat each size's rate as holding for
-traffic like the experiments', not for a coding agent's. LangSmith's build moved during the
-experiments (the chart line resolves to a new build most days): the first plan and the measured plan ran
-the same build at `s` and `m`, and a build a day newer at `l`. An experiment now holds every size to the
-versions its first size resolved.
+**What is not yet measured.** The `application`, `coding` and `durability` experiments: so until they
+have run, a size's rate holds for light traffic only, not for many projects, many metadata keys or a
+coding agent's traces, each of which SmithDB's work scales with. Nor, by any run so far: a cloud vCPU or
+disk (the server's cores and NVMe are faster), the object store after a TTL's expiry, Redis at its expiry,
+or where each size stops (every size held 3 times). An experiment holds every size to the LangSmith
+versions its first size resolved; the chart line resolves to a new build most days, and the runs above
+ran three.
 
 | Number | Source |
 |:--|:--|
-| LangSmith's services (idle and per-unit cores, memory) | the first two experiments above; frontend and backend, which follow readers, the bare-metal lab (2026-10-31, 2026-11-01, Reed Bender) |
+| LangSmith's services (idle and per-unit cores, memory) | the first two experiments above (`20261126T010357Z`, `20261126T204323Z`); frontend and backend, which follow readers, the bare-metal lab (2026-10-31, 2026-11-01, Reed Bender) |
 | The 2-CPU limit on the Go services | ingest-queue throttled in 98% of periods under 1 CPU at 4.3 traces/s (2026-10-22; terraform#513, Michael Frederick); its workers follow the limit (Dzmitry Dubarau, 2026-10-12) |
 | What a run costs in each store | LangChain's trace payload measurements and load tests of LangSmith 0.17.6 with SmithDB (2026-11, Dzmitry Dubarau) |
 | Redis's record a run, the hour of payloads | the experiments above; LangChain's load test at 20,000 to 200,000 runs/s; the sizing calculator's `redis.trimmed_kb_per_run` and `redis.stall_hours` |

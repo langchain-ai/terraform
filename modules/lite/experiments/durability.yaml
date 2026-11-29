@@ -1,0 +1,13 @@
+# Does a box come through an ingest stall and hours of load? Box l, the most bytes a second, in application
+# traffic: a warm-up, then ingest-queue stopped for ten minutes of a thirty-minute step (how fast Redis grows
+# while nothing drains it, and how long the backlog takes to clear), then two hours (where SmithDB's memory
+# settles, compaction over many merges). The stall step misses its targets by design. About three hours.
+#
+#   make experiment EXPERIMENT=durability
+label: durability
+traffic: application
+sizes: [l]
+steps:
+  - {rate: 1, minutes: 10}
+  - {rate: 1, minutes: 30, stall_minutes: 10}
+  - {rate: 1, minutes: 120}

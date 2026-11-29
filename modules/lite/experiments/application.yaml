@@ -1,0 +1,15 @@
+# Does each size hold an application's traffic at 1, 2 and 3 times its design rate? Every size from no
+# data, held to its machine. The load test's application traffic: an application's agent traces over 20
+# projects with 23 metadata keys a run (params load.traffic.application). The first step warms the fresh
+# install and is not read: a size's first step after its install was its slowest (results/20261126T010357Z).
+# About four and a half hours.
+#
+#   make experiment EXPERIMENT=application
+label: application traffic
+traffic: application
+sizes: [xs, s, m, l]
+steps:
+  - {rate: 1, minutes: 10}
+  - {rate: 1, minutes: 10}
+  - {rate: 2, minutes: 10}
+  - {rate: 3, minutes: 10}

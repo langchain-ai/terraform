@@ -137,34 +137,54 @@ methods](https://docs.langchain.com/langsmith/authentication-methods#self-hosted
 
 ## Proving it works
 
-<img alt="Four questions, each a command. make verify, about 2 minutes: do traces flow; ten traces followed through four hops, accepted, drained from Redis, flushed by SmithDB, readable by a query. make soak, 17 minutes: does it hold its design load; a 2-minute ramp, then the design rate with its readers for 15 minutes, every target judged. STEP=1 make soak, until a step does not hold: what does it hold; the design rate times 0.5, 1, 1.5, 2, 3 and 4 in turn. make experiment, about an hour and a quarter a size: what each size holds; for xs, s, m and l, a fresh install, verify, then the design rate twice, then 2 and 3 times it." src="diagrams/proving.png">
+<img alt="Four questions, each a command. make verify, about 2 minutes: do traces flow; ten traces followed through four hops, accepted, drained from Redis, flushed by SmithDB, readable by a query. make soak, 17 minutes: does it hold its design load; a 2-minute ramp, then the design rate with its readers for 15 minutes, every target judged. STEP=1 make soak, until a step does not hold: what does it hold; the design rate times 0.5, 1, 1.5, 2, 3 and 4 in turn. make experiment EXPERIMENT=application, about an hour and ten minutes a size: what each size holds; for xs, s, m and l, a fresh install, verify, then the design rate twice, then 2 and 3 times it, in an application's traffic." src="diagrams/proving.png">
+
+Every command sends one of the load test's three traffics ([`utils/langsmith-load-test`](../../utils/langsmith-load-test), its README, Traffic), each a measured description of what a customer sends:
+
+| Traffic | What it is | Who sends it |
+|:--|:--|:--|
+| `simple` | ten runs in a flat tree, each a size from the measured mix, one project, no metadata: the same run to run | `make verify`: does every hop work |
+| `application` | an application's agent traces (about 10 runs a trace and 35 KB a run, the conversation resent each model call) over 20 projects with 23 metadata keys a run | `make soak` and the `application` experiment: what customers send |
+| `coding` | a coding agent's, as LangChain's own sends in production: about 1,300 runs a trace, nearly all tiny middleware runs, model calls of hundreds of KB | `TRAFFIC=coding make soak` and the `coding` experiment |
+
+A box is sized in runs a second, the work it does; the load test starts traces, so each command turns the
+box's rate into traces a second through the traffic's runs a trace (`load-test-traffic` prints each one's).
+A contract counted in traces maps onto a box the same way: a coding agent's trace is about 130 of an
+application's runs.
 
 | Command | Answers | Takes |
 |:--|:--|:--|
-| `make verify` | Do traces flow? Ten traces followed hop by hop: accepted by the API, Redis's ingestion queue drained, SmithDB flushed, readable by a query. Where they stop, that workload's last log lines. | about 2 minutes |
-| `make soak` | Does the box hold its design load, with reads? Every target (nothing lost, readable in time), whether ingestion kept up, and each watch item against its alarm level. | `DURATION` (900 s) plus a 120 s ramp |
-| `TRACES=agent make soak` | The same soak in realistic traces; `verify` and `experiment` take `TRACES` too. `simple`, the default for `verify` and `soak`, is ten runs in a flat tree, each a size from a measured mix: quick, and comparable run to run. `agent`, the default for `experiment`, is an application's traces as customers send them: mostly one model call, a third an agent calling tools for several turns, every model call resending the conversation so far (the load test's [`payloads/agent.py`](../../utils/langsmith-load-test/src/loadtest/payloads/agent.py)). `coding` is a coding agent's, calibrated to LangChain's own in production: about 1,300 runs a trace, nearly all tiny middleware runs, and model calls of 300 KB at the median and MBs in the tail. | the same |
+| `make verify` | Do traces flow? Ten simple traces followed hop by hop: accepted by the API, Redis's ingestion queue drained, SmithDB flushed, readable by a query. Where they stop, that workload's last log lines. | about 2 minutes |
+| `make soak` | Does the box hold its design load, with reads? An application's traffic (`TRAFFIC=coding` for a coding agent's) at the design rate: every target (nothing lost, readable in time), whether ingestion kept up, and each watch item against its alarm level. | `DURATION` (900 s) plus a 120 s ramp |
 | `STEP=1 make soak` | What does it hold? The design rate x 0.5, 1, 1.5, 2, 3 and 4 in turn, until a step does not hold, and what crossed its level there. | up to six soaks |
-| `make experiment EXPERIMENT=sizes` | What does each size hold? An experiment is a file in [`experiments/`](experiments): its label (how `make compare` names it), its sizes, its traces (`agent` unless it says), its minutes a step (10) and its steps. `sizes` takes every size to 1x twice (right after the fresh install and again once it has warmed), 2x and 3x its design rate; `customer` adds what real traffic does, one thing a step. For each size: `FRESH=1 make up` at that size, held to its machine (`emulate_machine`), `make verify`, then each step, run whether or not the last held. A step is a multiple of the design rate, or a multiple and a variant from [`lib/steps.yaml`](lib/steps.yaml) (`1:projects`): `projects` (50 projects), `metadata` (37 keys a run), `coding` (a coding agent's traces), `customer` (the three together), `stall` (ingest-queue stopped ten minutes mid-step) and `long` (two hours). A definition with an unknown key or step is refused before anything is deleted. The run is a folder under `results/` named for its UTC start, holding the definition as it ran, the commit, the LangSmith versions every size installs, each size's plan beside its steps, and a report a size and one for all. Deletes the install's data for each size, one root step a size: it asks for the install's name, or takes `CONFIRM=<name>`. Stopped part way, the next `make experiment` continues it: the sizes that finished are kept, and the one it was on is measured again from no data. `NEW=1` starts afresh. | about an hour and a quarter a size |
+| `make experiment EXPERIMENT=<name>` | What does each size hold? An experiment is a file in [`experiments/`](experiments): its label, its traffic, its sizes and its steps, each step a multiple of the design rate (`rate`), its `minutes`, and optionally `stall_minutes`, ingest-queue stopped part way. For each size: `FRESH=1 make up` at that size, held to its machine (`emulate_machine`), `make verify`, then each step, run whether or not the last held. A definition with a key, size, traffic or step it cannot run is refused before anything is deleted. Deletes the install's data for each size, one root step a size: it asks for the install's name, or takes `CONFIRM=<name>`. Stopped part way, the next `make experiment` continues it: the sizes that finished are kept, and the one it was on is measured again from no data. `NEW=1` starts afresh. | the definition's steps, plus about 15 minutes a size to install |
 | `make report` | The runs in `build/soak/`, or the folders given, as figures, their numbers and the runs' own files. | a minute |
-| `make compare` | Every finished experiment, or the folders given, on one scale: whether each step held and what failed it; the newest experiment against the one before it with the same traces, each step before and after, with how often SmithDB merged and the requests that changed most; each workload's request in the plan the newest experiment ran with against what it used (and the oldest's plan, where it differs), and each machine's reserve, requests and use; lag and reads against the rate, every pod's cores (mean, spread and busiest minute), SmithDB's memory through the run, what a run keeps and writes, SmithDB's merges against reads, and each service's cores a run a second. A row a step in `steps.csv`. `make experiment` ends with it. | a minute |
+| `make compare` | Every finished experiment, or the folders given, on one scale: whether each step held and what failed it; the newest experiment against the one before it with the same traffic, step by step; each workload's request in the plan against what it used, and each machine's reserve, requests and use; lag and reads against the rate, every pod's cores, SmithDB's memory through the run, what a run keeps and writes, SmithDB's merges against reads, and each service's cores a run a second. A row a step in `steps.csv`, with its runs, traces and payload MiB a second. `make experiment` ends with it. | a minute |
+
+The experiments:
+
+| `EXPERIMENT=` | Traffic | Sizes | Steps | Takes |
+|:--|:--|:--|:--|:--|
+| `application` | application | xs, s, m, l | 1x (warms the fresh install, not read), 1x, 2x, 3x, 10 minutes each | about 4.5 hours |
+| `coding` | coding | xs, s, m, l | the same, 20 minutes each: a trace starts every few minutes at the smaller sizes | about 7 hours |
+| `durability` | application | l | 1x, then 1x for 30 minutes with ingest-queue stopped for 10 (it misses its targets by design), then 1x for 2 hours | about 3 hours |
 
 They log in as the first admin, make an API key for the run and revoke it after; they reach the box's
-Kubernetes API and LangSmith through ssh, with no port opened. They are the load test's own commands
-([`utils/langsmith-load-test`](../../utils/langsmith-load-test)), which run the same way against a cloud
-or bare-metal install.
+Kubernetes API and LangSmith through ssh, with no port opened. They are the load test's own commands,
+which run the same way against a cloud or bare-metal install.
 
-Each run keeps, in `build/verify/`, `build/soak/` or the experiment's folder under `results/`, its results and every
-sample of the install taken every 15 s: each workload's cores and memory, the stores' included; every
-pod together against the machine, with how often the size's cap throttled them; each disk's throughput
-and busy time (those through the install's Prometheus, so a box without observability, size `xs`, reads
-none of them); the bytes each store's volume gained a run (read with `du` in its pod each minute), the
-payload bytes sent a run, Redis's memory, Postgres's connections, the queues, and SmithDB's segments,
-compactions and refused queries.
-`make experiment` writes one report a size and one for all of them. A report's figures are in the
-LangChain brand where its faces and logos are found: in the ps-ops-center and content-studio checkouts
-beside this repository (or where `PS_OPS_CENTER` and `CONTENT_STUDIO` point; `FONTS` and `LOGOS` name
-other folders), read in place and never copied in. Without them each figure is drawn as a labelled draft.
+Each run keeps, in `build/verify/`, `build/soak/` or the experiment's folder under `results/`, its results
+and every sample of the install taken every 15 s: each workload's cores and memory, the stores' included
+(through the install's Prometheus, or the cluster's metrics API where there is none, as at `xs`); every pod
+together against the machine and each disk's throughput (Prometheus only); the bytes each store's volume
+gained a run, SmithDB's own included (read with `du` in its pod each minute); the runs, traces and payload
+bytes sent; Redis's memory, Postgres's connections, the queues, and SmithDB's segments, compactions,
+refused queries and failed index builds. An experiment's folder also holds its definition as it ran, the
+commit, the LangSmith versions every size installs, each size's plan beside its steps, each step's own
+definition, and a report a size and one for all. A report's figures are in the LangChain brand where its
+faces and logos are found: in the ps-ops-center and content-studio checkouts beside this repository (or
+where `PS_OPS_CENTER` and `CONTENT_STUDIO` point; `FONTS` and `LOGOS` name other folders), read in place
+and never copied in. Without them each figure is drawn as a labelled draft.
 
 ## Watching it
 
@@ -288,6 +308,7 @@ sudo journalctl -u k3s --since -30min
 | Pods that cannot reach each other, with Docker on the box | Docker's FORWARD policy: allow the pod range (10.42.0.0/16), or stop Docker |
 | No certificate with `access = dns` | the A record does not resolve to the box, or port 80 is closed: Traefik's log says which |
 | `make verify` stops at a hop | that hop's workload printed its last log lines; the health dashboard's tab for it shows since when |
+| ingest-queue at 0 replicas, nothing ingesting | a `durability` experiment stopped during its stall, with its tunnel gone before it could start ingest-queue again (the step's `stall.log` ends at "stopped"): `kubectl -n <name> scale deploy/langsmith-ingest-queue --replicas=1` |
 | Opening a trace or the trace list slows past seconds while every core has room, and recovers on its own | SmithDB's small segments waiting for their merge: every read scans each one. The health dashboard's "Segments waiting for their L1 merge" (Compaction) shows the pile, which falls at the next merge. Lite merges every 4 minutes; held above 300, shorten `smithdb_merge.l1_timeout_minutes` ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)) |
 | A read answers 429, "Too many concurrent partitions" | SmithDB refused a query that would scan more than 10,000 partitions, a limit that protects its memory, with many segments waiting for their merge; it answers again after the merge. "Reads refused for scan fanout" (Compaction) counts them. Seen at `l`, 2x, under SmithDB's own 10-minute timer |
 | Redis's memory climbing toward its maxmemory | ingest is behind: payloads wait in Redis until ingest-queue stores them. Find why on the Ingestion tab (an old backlog, failed writes) before adding memory; a run older than `redis_runs_expiry_hours` is dropped, and full, Redis refuses new runs, which the SDK retries |

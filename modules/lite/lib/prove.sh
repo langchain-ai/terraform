@@ -16,43 +16,39 @@
 
 cmd_verify() {
   heading "verify" "traces go in, and come back out: every hop, about two minutes"
-  traces_field
-  # shellcheck disable=SC2046  # the flags split on spaces, as typed
-  prove verify $(traces_flags) || exit 1
+  local traffic="${TRAFFIC:-simple}"
+  traffic_field "$traffic"
+  prove verify --traffic "$traffic" || exit 1
   next "make soak"
 }
 
 cmd_soak() {
-  local plan rate readers
+  local plan rate readers traffic="${TRAFFIC:-application}"
   plan="$(tf_output plan)"
   rate="${RATE:-$(json_get runs_per_second <<<"$plan")}"
   readers="$(json_get readers <<<"$plan")"
   heading "soak" "$rate runs/s and $readers reader$([[ "$readers" == 1 ]] || echo s) for $(minutes "${DURATION:-900}") after a $(minutes "${RAMP:-120}") ramp${STEP:+, raised until a step fails}"
   local extra=(--runs-per-second "$rate" --readers "$readers" --duration "${DURATION:-900}" --ramp "${RAMP:-120}")
   [[ "${STEP:-}" == 1 ]] && extra+=(--step)
-  traces_field
-  # shellcheck disable=SC2046,SC2086  # the flags split on spaces, as typed
-  prove soak "${extra[@]}" $(traces_flags) ${LOADTEST_FLAGS:-} || exit 1
+  traffic_field "$traffic"
+  prove soak "${extra[@]}" --traffic "$traffic" || exit 1
 }
 
-# TRACES: the traces verify, soak and every experiment step send, the load test's --traces.
-#   simple  ten runs in a flat tree, each a size from the measured mix: quick, and comparable run to run
-#   agent   an application's traces, as customers send them: mostly one model call, a third an agent that
-#           calls tools for several turns, every model call resending the conversation so far (the load
-#           test's payloads/agent.py, calibrated in params.yaml's load.agent_trace)
-#   coding  a coding agent's: every trace calls tools for dozens of turns, its context grown to hundreds of
-#           KB a model call and then compacted (load.coding_trace, provisional until measured)
-# verify and soak send simple unless TRACES says otherwise; an experiment sends agent, as it measures
-# what a size holds for real traffic. The first experiment's simple traces put 34 KiB a run in blob
-# storage and 86 in SmithDB's segments on box l, against 25.7 KB the plan budgets (magus, 2026-11-26).
-# Checked here, in the verb's own shell: a fail inside $(traces_flags) would end only its subshell.
-traces_field() {
-  case "${TRACES:-simple}" in
-    simple | agent | coding) field "traces" "${TRACES:-simple}" ;;
-    *) fail "TRACES is simple, agent or coding, not $TRACES" "simple: the quick test traces; agent: an application's realistic ones; coding: a coding agent's." ;;
+# TRAFFIC: what verify, soak and every experiment step send, the load test's --traffic (its traffic.py;
+# params load.traffic.<name>):
+#   simple       ten runs in a flat tree, each a size from the measured mix: verify's quick check that
+#                traces flow, the same run to run. It is not a customer's traffic and sizes nothing.
+#   application  an application's agent traces over 20 projects with 23 metadata keys a run: what soak
+#                sends unless told otherwise
+#   coding       a coding agent's, as LangChain's own sends in production: about 1,300 runs a trace and
+#                model calls of hundreds of KB
+# Checked here, in the verb's own shell, before anything is installed or sent.
+traffic_field() {
+  case "$1" in
+    simple | application | coding) field "traffic" "$1" ;;
+    *) fail "TRAFFIC is simple, application or coding, not $1" "simple: verify's quick check; application: an application's agent traces; coding: a coding agent's." ;;
   esac
 }
-traces_flags() { [[ -z "${TRACES:-}" ]] || printf -- '--traces %s' "$TRACES"; }
 
 prove() {
   need terraform python3 ssh kubectl uv
@@ -102,7 +98,7 @@ prove() {
     --namespace "$(json_get langsmith <<<"$ns")" --data-namespace "$(json_get data <<<"$ns")" ${prometheus[@]+"${prometheus[@]}"} \
     --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" "$@"
   local status=$?
-  # The stall ends inside the step (check_steps), so this waits on nothing; were the load to stop early,
+  # The stall ends inside the step (experiment_settings), so this waits on nothing; were the load to stop early,
   # it waits for ingest-queue to be started again rather than leave it stopped.
   [[ -n "${STALL_PID:-}" ]] && wait "$STALL_PID"
   # The load test's own last line says what held and what did not; this adds where the run is kept.
@@ -139,16 +135,13 @@ minutes() { python3 -c "s = $1; print(f'{s / 60:g} minutes' if s % 60 == 0 else 
 # process of its own, so a size that fails is recorded and the next one still runs.
 cmd_experiment() {
   need terraform python3 ssh kubectl uv
-  local name out size sizes steps minutes traces
+  local name out size sizes steps traffic
   name="$(tf_eval var.name)"
   out="$(experiment_folder)" || exit 1
-  sizes="$(experiment_setting "$out" SIZES)" steps="$(experiment_setting "$out" STEPS)" minutes="$(experiment_setting "$out" MINUTES)"
-  traces="$(experiment_setting "$out" TRACES)"
-  STEP_VARIANTS="$(step_variants)" || exit 1
-  check_steps "$steps" "$minutes" || exit 1
-  heading "experiment" "each size from no data, held to its machine: verify, then $minutes minutes a step: ${steps// /, }"
+  sizes="$(experiment_setting "$out" SIZES)" steps="$(experiment_setting "$out" STEPS)" traffic="$(experiment_setting "$out" TRAFFIC)"
+  heading "experiment" "$(experiment_setting "$out" LABEL): each size from no data, held to its machine, verify, then $(steps_said "$steps")"
   field "sizes" "$sizes"
-  TRACES="$traces" traces_field
+  traffic_field "$traffic"
   for size in $sizes; do [[ -e "$out/$size/finished" ]] && field "$size" "finished earlier: kept"; done
   field "results" "${out#"$LITE"/}"
   field "root" "asked once a size, to install it"
@@ -163,7 +156,7 @@ cmd_experiment() {
     rm -rf "${out:?}/$size"
     # A size stops only when its down, up or verify fails, and each size after it would fail the same
     # way: magus, 2026-11-25, ran down and up for s, m and l against one timed-out sudo touch.
-    experiment_size "$size" "$out/$size" "$name" "$steps" "$minutes" "$traces" ||
+    experiment_size "$size" "$out/$size" "$name" "$steps" "$traffic" ||
       fail "size $size stopped: its $(cat "$out/$size/stopped" 2>/dev/null || echo run) did not pass" "make experiment continues from $size; the sizes that finished are kept."
   done
   # Every size's steps, not its verify: a verify is a minute of one user, not a rate.
@@ -199,51 +192,54 @@ experiment_folder() {
 
 experiment_names() { find "$LITE/experiments" -name '*.yaml' -exec basename {} .yaml \; | sort | paste -sd, - | sed 's/,/, /g'; }
 
-# The definition as the settings file the run keeps (KEY=value a line, as make compare reads it), checked
-# first: a definition with a key it does not know, or without one it needs, is refused before any size is
-# deleted. LABEL names the run in make compare's figures; COMMIT is the tree it ran.
+# The definition as the settings file the run keeps (KEY=value a line, as make compare reads it; STEPS
+# as JSON), checked first: a key it does not know, a size, traffic or step it cannot run, or a stall that
+# would outlast its step, is refused before any size is deleted. LABEL names the run in make compare's
+# figures; COMMIT is the tree it ran.
 experiment_settings() {
   local definition
   definition="$(tf_eval "yamldecode(file(\"$2\"))")" || fail "could not read $2" "check it is valid YAML."
   python3 -c 'import json, sys
 d, name, commit = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
-known, needed = {"label", "sizes", "steps", "traces", "minutes"}, {"label", "sizes", "steps"}
-if set(d) - known or needed - set(d):
-    sys.exit(f"  ERROR  experiments/{name}.yaml: keys are {sorted(known)}; label, sizes and steps are needed")
-if set(d["sizes"]) - {"xs", "s", "m", "l"} or d.get("traces", "agent") not in ("simple", "agent", "coding"):
-    sys.exit(f"  ERROR  experiments/{name}.yaml: sizes are xs, s, m and l; traces simple, agent or coding")
-steps = " ".join(f"{s:g}" if isinstance(s, (int, float)) else str(s) for s in d["steps"])
-for key, value in (("EXPERIMENT", name), ("SIZES", " ".join(d["sizes"])), ("STEPS", steps), ("MINUTES", d.get("minutes", 10)),
-                   ("TRACES", d.get("traces", "agent")), ("LABEL", d["label"]), ("COMMIT", commit)):
+where = f"experiments/{name}.yaml"
+if set(d) != {"label", "traffic", "sizes", "steps"}:
+    sys.exit(f"  ERROR  {where}: its keys are label, traffic, sizes and steps, each once")
+if not d["sizes"] or set(d["sizes"]) - {"xs", "s", "m", "l"} or d["traffic"] not in ("simple", "application", "coding"):
+    sys.exit(f"  ERROR  {where}: sizes are xs, s, m and l; traffic simple, application or coding")
+for n, step in enumerate(d["steps"], 1):
+    if not isinstance(step, dict) or set(step) - {"rate", "minutes", "stall_minutes"} or not {"rate", "minutes"} <= set(step):
+        sys.exit(f"  ERROR  {where}: step {n} is {{rate, minutes}} and may add stall_minutes")
+    if step["rate"] <= 0 or step["minutes"] <= 0 or step.get("stall_minutes", 0) < 0:
+        sys.exit(f"  ERROR  {where}: step {n} needs a rate and minutes above 0")
+    # The stall starts two minutes after the two-minute ramp (prove, stall_ingest).
+    if 4 + step.get("stall_minutes", 0) >= step["minutes"]:
+        sys.exit(f"  ERROR  {where}: step {n}: its stall must end before the step does")
+steps = [{"rate": s["rate"], "minutes": s["minutes"], "stall_minutes": s.get("stall_minutes", 0)} for s in d["steps"]]
+for key, value in (("EXPERIMENT", name), ("TRAFFIC", d["traffic"]), ("SIZES", " ".join(d["sizes"])), ("STEPS", json.dumps(steps)),
+                   ("LABEL", d["label"]), ("COMMIT", commit)):
     print(f"{key}={value}")' "$definition" "$1" "$(git -C "$LITE" describe --always --dirty 2>/dev/null)"
 }
 
-# lib/steps.yaml as JSON, through Terraform's YAML reader as infra/pins.yaml is, so no YAML library is needed.
-step_variants() { tf_eval 'yamldecode(file("../lib/steps.yaml"))' || fail "could not read lib/steps.yaml" "check it is valid YAML."; }
-
-# Every step a multiple, or a multiple and a variant lib/steps.yaml defines: checked before any size is
-# deleted, so a typo stops the experiment, not its third size an hour in.
-check_steps() {
-  python3 -c 'import json, re, sys
-variants, names = json.loads(sys.argv[1]), ", ".join(json.loads(sys.argv[1]))
-for step in sys.argv[2].split():
-    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(?::([a-z]+))?", step)
-    if not m or (m[2] and m[2] not in variants):
-        sys.exit(f"  ERROR  step {step!r}: a multiple (2, 1.5), or a multiple and one of {names} (2:projects)")
-    v = variants.get(m[2]) or {}
-    if v.get("stall_seconds") and 240 + v["stall_seconds"] >= 60 * v.get("minutes", int(sys.argv[3])):
-        sys.exit(f"  ERROR  step {step!r}: its stall must end before the step does")' "$STEP_VARIANTS" "$1" "$2"
+# The steps as the heading says them: "1x for 10 minutes, 2x for 10 minutes, ...".
+steps_said() {
+  python3 -c 'import json, sys
+said = []
+for step in json.loads(sys.argv[1]):
+    rate, minutes, stall = step["rate"], step["minutes"], step["stall_minutes"]
+    said.append(f"{rate:g}x for {minutes:g} minutes" + (f" with ingest stopped for {stall:g}" if stall else ""))
+print(", ".join(said))' "$1"
 }
 
-# A step's variant setting, empty when it has none.
-step_setting() {
-  python3 -c 'import json, sys; print((json.loads(sys.argv[1]).get(sys.argv[2]) or {}).get(sys.argv[3], ""))' "$STEP_VARIANTS" "$1" "$2"
+# One token a step, rate:minutes:stall_minutes, as the size's loop reads them.
+steps_list() {
+  python3 -c 'import json, sys
+print(" ".join(":".join(f"{step[key]:g}" for key in ("rate", "minutes", "stall_minutes")) for step in json.loads(sys.argv[1])))' "$1"
 }
 
 experiment_setting() { awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$1/settings"; }
 
 experiment_size() {
-  local size="$1" dir="$2" name="$3" steps="$4" minutes="$5" traces="$6" design k i=0
+  local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" design i=0
   heading "experiment" "size $size"
   mkdir -p "$dir"
   export LITE_INNER=1
@@ -255,27 +251,24 @@ experiment_size() {
   [[ -e "$versions" ]] && from=(VERSIONS_FROM="$versions")
   env ${from[@]+"${from[@]}"} box="$size" TF_VAR_emulate_machine=true FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up || { echo install >"$dir/stopped"; return 1; }
   [[ -e "$versions" ]] || cp "$INFRA/resolved.auto.tfvars.json" "$versions"
-  TRACES="$traces" OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }
+  # verify sends the simple traffic whatever the experiment's: it checks that traces flow, not a load.
+  OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }
   # The plan the size ran with, beside its steps: make compare sets what each workload used against what
   # it asked, and an experiment run after the sizing changed must be read against its own plan.
   tf_output plan >"$dir/plan.json"
   design="$(json_get runs_per_second <"$dir/plan.json")"
-  # Each step's folder is numbered in order, as a multiple can repeat: STEPS 1 1 2 3 runs 1x again once
-  # the install has warmed, so a first step slower than the second is the fresh install, not the load. The
-  # first experiment's first steps after a fresh install were each size's slowest (magus, 2026-11-26).
-  local step k variant what step_traces step_minutes
-  for step in $steps; do
+  # Each step's folder is numbered in order, as a rate can repeat; its step.json is the step as it ran.
+  local step rate minutes stall
+  for step in $(steps_list "$steps"); do
     i=$((i + 1))
-    k="${step%%:*}" variant=""
-    [[ "$step" == *:* ]] && variant="${step#*:}"
-    what="$(step_setting "$variant" what)" step_traces="$(step_setting "$variant" traces)" step_minutes="$(step_setting "$variant" minutes)"
-    [[ -n "$what" ]] && field "step $i" "${k}x, $what"
+    IFS=: read -r rate minutes stall <<<"$step"
+    mkdir -p "$dir/$i-${rate}x"
+    printf '{"rate": %s, "minutes": %s, "stall_minutes": %s}\n' "$rate" "$minutes" "$stall" >"$dir/$i-${rate}x/step.json"
     # A step that does not hold still runs the next: where each one fails is what this measures. A stall
     # step does not hold by design; what it measures is Redis's growth and how long the backlog took.
-    RATE="$(python3 -c "print(f'{$design * $k:g}')")" DURATION="$((${step_minutes:-$minutes} * 60))" TRACES="${step_traces:-$traces}" \
-      LOADTEST_FLAGS="$(step_setting "$variant" flags)" STALL_SECONDS="$(step_setting "$variant" stall_seconds)" \
-      OUT="$dir/$i-${k}x${variant:+-$variant}" "$LITE/bin/lite" soak ||
-      warn "$size at $step (step $i) did not hold; the next step still runs"
+    RATE="$(python3 -c "print(f'{$design * $rate:g}')")" DURATION="$((minutes * 60))" TRAFFIC="$traffic" \
+      STALL_SECONDS="$([[ "$stall" == 0 ]] || echo $((stall * 60)))" OUT="$dir/$i-${rate}x" "$LITE/bin/lite" soak ||
+      warn "$size at ${rate}x (step $i) did not hold; the next step still runs"
   done
   heading "experiment" "size $size: what it held, and what it took"
   report "$dir/report" "$dir"/*x/ --design "$design"

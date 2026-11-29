@@ -11,8 +11,9 @@ needs a LangSmith to test against.
 
 It has run on one machine so far, magus, an Arch-family server, where every one of 1,079,858
 runs sent at 1 to 3 times each size's design rate was stored, the sizing follows what those runs used,
-and on it every size held 3 times its design rate ([SIZING.md, What
-the experiments measured](SIZING.md#what-the-experiments-measured);
+and on it every size held 3 times its design rate in light traffic; the experiments in an application's
+and a coding agent's traffic come next ([SIZING.md, What the experiments
+measured](SIZING.md#what-the-experiments-measured);
 [OPERATE.md](OPERATE.md#what-the-first-install-confirms) has what the first installs still confirm). It is
 **not** highly available (the box is one failure domain), **not** a production blueprint, and **not** an
 installer LangChain supports: LangChain supports the LangSmith application under your agreement, and you

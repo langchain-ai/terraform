@@ -43,7 +43,7 @@ Install|up|ask what is missing, plan, apply, install; again to change or repair 
 Use|access|every login; tunnels to LangSmith, Grafana and Mission Control
 |status|each release, every pod, what the box uses (read-only)
 |verify|traces go in and come back out, checked hop by hop: about two minutes
-|soak|the design load with reads for DURATION=900 s; STEP=1 raises it until it breaks; TRACES=agent sends realistic traces
+|soak|the design load with reads for DURATION=900 s, in an application's traffic (TRAFFIC=coding for a coding agent's); STEP=1 raises it until it breaks
 |experiment|EXPERIMENT=<name> (experiments/): each size from no data, held to its machine: verify, then each step of the definition
 |report|the runs in build/soak (or the folders given) as figures, numbers and the runs' own files
 |compare|every finished experiment (or the folders given) on one scale: what each size held and took

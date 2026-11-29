@@ -72,7 +72,7 @@ class Driver(unittest.TestCase):
     def tearDown(self) -> None:
         self.out.cleanup()
 
-    def run_main(self, *args: str, password: str = "pw", writes: bool = True) -> tuple[int, list[tuple[str, ...]]]:
+    def run_main(self, *args: str, password: str = "pw", writes: bool = True, traffic: str = "application") -> tuple[int, list[tuple[str, ...]]]:
         ran: list[tuple[str, ...]] = []
 
         def load_test(a: object, e: dict[str, str], cmd: str, *rest: str) -> int:
@@ -81,7 +81,7 @@ class Driver(unittest.TestCase):
                 Path(self.out.name, "soak.json").write_text("{}")
             return 0 if writes else 2
 
-        argv = ["prove.py", *args, "--endpoint", self.endpoint, "--namespace", "a", "--data-namespace", "a-data", "--loadtest", "/lt", "--out", self.out.name]
+        argv = ["prove.py", *args, "--endpoint", self.endpoint, "--namespace", "a", "--data-namespace", "a-data", "--loadtest", "/lt", "--out", self.out.name, "--traffic", traffic]
         env = {"LITE_ADMIN_EMAIL": "a@b.co", "LITE_ADMIN_PASSWORD": password}
         with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, env), \
                 mock.patch.object(prove, "load_test", load_test), \
@@ -100,6 +100,10 @@ class Driver(unittest.TestCase):
         self.assertEqual([r[0] for r in ran], ["load-test", "load-test-judge"])
         self.assertIn("2.5000", ran[0])
         self.assertEqual(ran[0][ran[0].index("--reads-per-second") + 1], "3.00")
+
+    def test_the_traffic_reaches_the_load_test(self) -> None:
+        _, ran = self.run_main("soak", "--runs-per-second", "25", traffic="coding")
+        self.assertEqual(ran[0][ran[0].index("--traffic") + 1], "coding")
 
     def test_a_load_test_that_never_started_is_not_judged(self) -> None:
         code, ran = self.run_main("soak", "--runs-per-second", "25", writes=False)
