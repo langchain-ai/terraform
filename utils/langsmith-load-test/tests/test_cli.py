@@ -67,7 +67,7 @@ class ProjectsTest(unittest.TestCase):
         from uuid import uuid4
 
         from loadtest import cli
-        from loadtest.profile import Shape
+        from loadtest.traffic import Traffic
 
         made: list[str] = []
 
@@ -76,16 +76,29 @@ class ProjectsTest(unittest.TestCase):
             return SimpleNamespace(id=uuid4())
 
         client = SimpleNamespace(create_project=create_project)
-        self.assertEqual(cli._projects(client, "load-test", Shape()).names, ("load-test",))  # type: ignore[arg-type]
-        many = cli._projects(client, "load-test", Shape(projects=3, project_skew=0.5))  # type: ignore[arg-type]
+        self.assertEqual(cli._projects(client, "load-test", Traffic("t", None)).names, ("load-test",))  # type: ignore[arg-type]
+        many = cli._projects(client, "load-test", Traffic("t", None, projects=3, project_skew=0.5))  # type: ignore[arg-type]
         self.assertEqual((many.names, many.skew), (("load-test-000", "load-test-001", "load-test-002"), 0.5))
         self.assertEqual(made, ["load-test", "load-test-000", "load-test-001", "load-test-002"])
 
-    def test_the_shape_flags_replace_the_profiles(self) -> None:
-        _, values = resolve(arguments("--projects", "200", "--project-skew", "1", "--metadata-keys", "34", "--batch-runs", "40"), None)
-        self.assertNotIn("projects", values)
-        loaded, _ = resolve(arguments("--projects", "200", "--metadata-keys", "34", "--batch-runs", "40"), None)
-        self.assertEqual((loaded.shape.projects, loaded.shape.metadata_keys, loaded.shape.batch_runs), (200, 34, 40))
+    def test_traffic_is_a_name_or_a_file_and_replaces_the_profiles(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        self.assertEqual(resolve(arguments(), None)[0].traffic.name, "application")  # what customers send, by default
+        coding, values = resolve(arguments("--traffic", "coding"), None)
+        self.assertNotIn("traffic", values)
+        self.assertEqual((coding.traffic.name, coding.traffic.projects, coding.traffic.metadata_keys), ("coding", 20, 23))
+        with tempfile.TemporaryDirectory() as tmp:
+            own = Path(tmp, "mine.yaml")
+            own.write_text("tree: null\nprojects: 3\nmetadata_keys: 5\n")
+            mine, _ = resolve(arguments("--traffic", str(own)), None)
+            self.assertEqual((mine.traffic.name, mine.traffic.tree, mine.traffic.projects), ("mine", None, 3))
+            own.write_text("tree: null\nproject: 3\n")
+            with self.assertRaisesRegex(ValueError, "unknown keys project"):
+                resolve(arguments("--traffic", str(own)), None)
+        with self.assertRaisesRegex(ValueError, "neither"):
+            resolve(arguments("--traffic", "agent"), None)
 
 
 class ClusterRowsTest(unittest.TestCase):

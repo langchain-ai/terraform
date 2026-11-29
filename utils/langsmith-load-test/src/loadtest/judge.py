@@ -176,7 +176,10 @@ def verify_main(argv: Sequence[str] | None = None) -> int:
     results_path.parent.mkdir(parents=True, exist_ok=True)
     if "--results" not in args:
         args += ["--results", str(results_path)]
-    if run_load([*VERIFY_ARGS, *args]) not in (0, 1) or not results_path.exists():
+    # The simple traffic unless another is named: verify checks that traces flow, quickly and the same way
+    # run to run; a soak sends what customers send.
+    traffic_args = [] if "--traffic" in args else ["--traffic", "simple"]
+    if run_load([*VERIFY_ARGS, *traffic_args, *args]) not in (0, 1) or not results_path.exists():
         ui.error(f"the load test wrote no results to {results_path}")
         return 1
     results = json.loads(results_path.read_text())

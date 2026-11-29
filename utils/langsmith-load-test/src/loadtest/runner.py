@@ -21,7 +21,7 @@ from loadtest import results
 from loadtest.draw import Projects, share_due
 from loadtest.feedback import FeedbackSender
 from loadtest.lag import LagTracker
-from loadtest.payloads.agent import AgentModel, AgentRun, AgentTraces
+from loadtest.payloads.agent import AgentRun, AgentTraces
 from loadtest.payloads.generator import PayloadGenerator, RunPayload
 from loadtest.profile import Profile
 from loadtest.reads import Reader, TracePool
@@ -113,64 +113,43 @@ def trace_metadata(test_id: str, number: int, keys: int) -> dict[str, Any]:
     return metadata
 
 
-def post_trace(
-    client: Client, project_name: str, trace_id: UUID, number: int, test_id: str, payloads: list[RunPayload],
-    send: str = "post_then_patch", metadata_keys: int = 0,
-) -> None:
-    """One root run with its children, each carrying its own payload; every run carries the test's id.
-    post_then_patch creates each run and then updates it with its outputs, as a traced function does;
-    post_once sends each run finished, in one request, as a run logged after the fact is."""
-    metadata = trace_metadata(test_id, number, metadata_keys)
+def post_trace(client: Client, project_name: str, trace_id: UUID, number: int, test_id: str, payloads: list[RunPayload], metadata_keys: int = 0) -> None:
+    """A simple trace: one root run with its children, each carrying its own payload, each created and then
+    updated with its outputs as a traced function is; every run carries the test's id."""
     root_payload = payloads[0]
     root = RunTree(
         name="load-test-trace", run_type="chain", id=trace_id, inputs=root_payload.inputs, project_name=project_name,
-        ls_client=client, extra={"metadata": {**metadata, "load_test_payload_profile": root_payload.size_name}},
-        tags=["load-test", f"profile:{root_payload.size_name}"], attachments=root_payload.attachments,
+        ls_client=client, extra={"metadata": {**trace_metadata(test_id, number, metadata_keys), "load_test_payload_profile": root_payload.size_name}},
+        tags=["load-test", f"profile:{root_payload.size_name}"],
     )
-    once = send == "post_once"
-    if not once:
-        root.post()
+    root.post()
     for position, payload in enumerate(payloads[1:], start=1):
-        child = root.create_child(name=f"step-{position}", run_type="llm" if position % 2 else "tool", inputs=payload.inputs, attachments=payload.attachments)
-        if once:
-            child.end(outputs=payload.outputs)
-            child.post()
-            continue
+        child = root.create_child(name=f"step-{position}", run_type="llm" if position % 2 else "tool", inputs=payload.inputs)
         child.post()
         child.end(outputs=payload.outputs)
         child.patch()
     root.end(outputs=root_payload.outputs)
-    if once:
-        root.post()
-    else:
-        root.patch()
+    root.patch()
 
 
-def post_agent_trace(
-    client: Client, project_name: str, trace_id: UUID, number: int, test_id: str, trace: AgentRun,
-    send: str = "post_then_patch", metadata_keys: int = 0,
-) -> None:
-    """An agent trace, every run in its tree sent as the SDK sends a traced call: the root created first,
-    each child under its parent in the order it ran, each finished before its parent. The test's id rides
-    on the root's metadata, which every child inherits."""
+def post_tree(client: Client, project_name: str, trace_id: UUID, number: int, test_id: str, trace: AgentRun, traffic: str, metadata_keys: int = 0) -> None:
+    """A trace tree (application or coding traffic), every run sent as the SDK sends a traced call: the root
+    created first, each child under its parent in the order it ran, each finished before its parent. The
+    test's id rides on the root's metadata, which every child inherits."""
     root = RunTree(
         name=trace.name, run_type=trace.run_type, id=trace_id, inputs=trace.inputs, project_name=project_name, ls_client=client,
-        extra={"metadata": {**trace_metadata(test_id, number, metadata_keys), **trace.metadata, "load_test_traces": "agent"}},
-        tags=["load-test", "traces:agent"],
+        extra={"metadata": {**trace_metadata(test_id, number, metadata_keys), **trace.metadata, "load_test_traffic": traffic}},
+        tags=["load-test", f"traffic:{traffic}"],
     )
-    _send_run(root, trace, send == "post_once")
+    _send_run(root, trace)
 
 
-def _send_run(run: RunTree, node: AgentRun, once: bool) -> None:
-    if not once:
-        run.post()
+def _send_run(run: RunTree, node: AgentRun) -> None:
+    run.post()
     for child in node.children:
-        _send_run(run.create_child(name=child.name, run_type=child.run_type, inputs=child.inputs, extra={"metadata": child.metadata}), child, once)
+        _send_run(run.create_child(name=child.name, run_type=child.run_type, inputs=child.inputs, extra={"metadata": child.metadata}), child)
     run.end(outputs=node.outputs)
-    if once:
-        run.post()
-    else:
-        run.patch()
+    run.patch()
 
 
 class _Run:
@@ -181,13 +160,9 @@ class _Run:
         on_progress: Callable[[int, int, float], None] | None,
     ) -> None:
         self.settings, self.profile, self.client, self.projects, self.on_progress = settings, profile, client, projects, on_progress
-        shape = profile.shape
-        self.generator = PayloadGenerator(
-            profile.mix, profile.sizes_kib, settings.data_seed,
-            fields_per_side=shape.fields_per_side, content=shape.content, attachment_kib=shape.attachment_kib_per_run,
-        )
-        # Agent traces are built a trace at a time from their own seeded stream (payloads/agent.py).
-        self.agents = AgentTraces(AgentModel.from_params(shape.traces), settings.data_seed) if shape.traces != "simple" else None
+        self.generator = PayloadGenerator(profile.mix, profile.sizes_kib, settings.data_seed)
+        # Trace trees are built a trace at a time from their own seeded stream (payloads/agent.py).
+        self.trees = AgentTraces(profile.traffic.tree, settings.data_seed) if profile.traffic.tree is not None else None
         self.counts = results.WriteCounts(
             mode="open-loop" if settings.traces_per_second else "closed-loop", target_traces_per_second=settings.traces_per_second,
         )
@@ -205,14 +180,14 @@ class _Run:
 
     def build(self, number: int) -> tuple[int, int, Callable[[Client, str, UUID], None]]:
         """Trace `number`: its run count, its payload bytes, and what sends it to a project under an id."""
-        shape = self.profile.shape
-        if self.agents is not None:
-            tree = self.agents.trace(number)
+        t = self.profile.traffic
+        if self.trees is not None:
+            tree = self.trees.trace(number)
             return (sum(1 for _ in tree.walk()), tree.payload_bytes(),
-                    lambda client, project, trace_id: post_agent_trace(client, project, trace_id, number, self.test_id, tree, shape.send, shape.metadata_keys))
+                    lambda client, project, trace_id: post_tree(client, project, trace_id, number, self.test_id, tree, t.name, t.metadata_keys))
         payloads = [self.generator.next_run() for _ in range(max(1, share_due(self.profile.runs_per_trace, number)))]
         return (len(payloads), sum(p.input_bytes + p.output_bytes for p in payloads),
-                lambda client, project, trace_id: post_trace(client, project, trace_id, number, self.test_id, payloads, shape.send, shape.metadata_keys))
+                lambda client, project, trace_id: post_trace(client, project, trace_id, number, self.test_id, payloads, t.metadata_keys))
 
     async def one_trace(self, number: int) -> None:
         s, counts = self.settings, self.counts
@@ -395,11 +370,15 @@ def _write_section(write: Any, settings: LoadSettings, profile: Profile, tracing
         "traces_sent": write.traces_sent, "runs_sent": write.runs_sent, "run_errors": write.run_errors,
         "payload_bytes_sent": write.payload_bytes_sent,
         "payload_kib_per_run": write.payload_bytes_sent / 1024 / write.runs_sent if write.runs_sent else None,
+        # The three rates a load is said in: a contract counts traces, a box does runs, a disk takes bytes.
+        "achieved_runs_per_second": write.runs_sent / write.duration_seconds if write.duration_seconds else 0,
+        "payload_mib_per_second": write.payload_bytes_sent / 2**20 / write.duration_seconds if write.duration_seconds else 0,
+        "runs_per_trace": write.runs_sent / write.traces_sent if write.traces_sent else None,
         "dropped_starts": write.dropped_starts,
         "send_latency_seconds": {key: send[key] for key in ("p50", "p95", "p99", "max")},
         "schedule_lag_seconds": {key: schedule[key] for key in ("p50", "p95", "p99", "max")},
         "first_error": write.first_error or first_upload_error,
-        "payload_shape": dataclasses.asdict(profile.shape),
+        "traffic": profile.traffic.record(),
     }
 
 

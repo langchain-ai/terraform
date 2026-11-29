@@ -33,6 +33,7 @@ change that number, renaming or moving one does. `<class>` repeats once per read
 | `settings.traces_per_second` | null | traces/s | the open-loop rate, or null in users mode |
 | `settings.users` | number | users | closed-loop users |
 | `write` | object | - | what was sent |
+| `write.achieved_runs_per_second` | number | runs/s | runs sent over the whole run, the ramp included |
 | `write.achieved_traces_per_second` | number | traces/s | traces sent over the whole duration, ramp included |
 | `write.dropped_starts` | number | traces | starts dropped for being over max_in_flight, never delayed |
 | `write.duration_seconds` | number | seconds | wall time of the load |
@@ -40,17 +41,9 @@ change that number, renaming or moving one does. `<class>` repeats once per read
 | `write.mode` | string | - | open-loop (a rate) or closed-loop (users) |
 | `write.payload_bytes_sent` | number | bytes | the inputs and outputs of those runs as generated, before the SDK serialises them; the denominator of every per-run store cost |
 | `write.payload_kib_per_run` | number | KiB | the same over the runs sent; null when none were |
-| `write.payload_shape` | object | - | how each run's bytes were shaped and sent, after any flag replaced the profile's |
-| `write.payload_shape.attachment_kib_per_run` | number | KiB | attachment bytes sent with every run; 0 sent none |
-| `write.payload_shape.batch_runs` | number | runs | the most runs the SDK sent in one request |
-| `write.payload_shape.content` | string | - | text (prose), json (a message list) or base64 (incompressible bytes) |
-| `write.payload_shape.fields_per_side` | number | count | fields the input and the output each split into, the size spread evenly |
-| `write.payload_shape.metadata_keys` | number | count | metadata keys a run carried beyond the test's own |
-| `write.payload_shape.project_skew` | number | exponent | Zipf exponent of that spread; 0 is even |
-| `write.payload_shape.projects` | number | count | projects the traces spread over, the first the busiest |
-| `write.payload_shape.send` | string | - | post_then_patch (a create, then an update) or post_once (a finished run in one request) |
-| `write.payload_shape.traces` | string | - | simple (a flat tree of runs, each a size from the mix) or agent (an agent's model and tool calls) |
+| `write.payload_mib_per_second` | number | MiB/s | payload bytes sent over the whole run |
 | `write.run_errors` | number | errors | runs the SDK reported an error for |
+| `write.runs_per_trace` | number | runs | runs sent a trace, on average |
 | `write.runs_sent` | number | runs | runs in those traces |
 | `write.schedule_lag_seconds` | object | - | how late each open-loop start was |
 | `write.schedule_lag_seconds.max` | number | seconds | largest; null when nothing was measured |
@@ -67,6 +60,13 @@ change that number, renaming or moving one does. `<class>` repeats once per read
 | `write.traces_sent` | number | traces | traces handed to the SDK |
 | `write.traces_started` | number | traces | starts the schedule made, open-loop only |
 | `write.tracing_enabled` | boolean | - | false means payloads were generated and nothing was uploaded |
+| `write.traffic` | object | - | the traffic sent (simple, application, coding, or a file's name) and the parts beside its tree |
+| `write.traffic.batch_runs` | number | runs | the most runs the SDK sent in one request |
+| `write.traffic.metadata_keys` | number | count | metadata keys a run carried beyond the test's own |
+| `write.traffic.name` | string | - | simple (flat trees of the mix's sizes), application (an application's agent traces) or coding (a coding agent's) |
+| `write.traffic.project_skew` | number | exponent | Zipf exponent of that spread; 0 is even |
+| `write.traffic.projects` | number | count | projects the traces spread over, the first the busiest |
+| `write.traffic.tree` | boolean | - | true when the runs were trace trees, false for simple |
 | `feedback` | object | - | feedback writes |
 | `feedback.errors` | number | errors | writes that failed or were still pending after the drain |
 | `feedback.per_trace` | number | feedback/trace | the rate the profile asks for |

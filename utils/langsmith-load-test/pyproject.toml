@@ -20,6 +20,7 @@ load-test-experiments = "loadtest.experiments:main"
 load-test-judge = "loadtest.judge:judge_main"
 load-test-step = "loadtest.judge:step_main"
 load-test-report = "loadtest.report:main"
+load-test-traffic = "loadtest.traffic:main"
 
 [tool.uv.sources]
 langsmith-sizing = { path = "../langsmith-sizing", editable = true }

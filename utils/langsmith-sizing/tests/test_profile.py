@@ -16,6 +16,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(prof["write"]["payload"]["sizes_kib"], {"small": {"in": 4, "out": 4}, "medium": {"in": 32, "out": 32}, "large": {"in": 750, "out": 750}})
         self.assertEqual(prof["read"]["requests_per_second"], 20)  # 2 a user, from the scale guide
         self.assertIn("heavy_filter", prof["read"]["mix"])
+        self.assertEqual(prof["write"]["traffic"], "application")  # the mix sizes the stores; this is what is sent
 
     def test_a_known_busiest_hour_replaces_the_peak_factor(self) -> None:
         prof = profile.load_profile(inputs.Inputs(chart_version=CHART, users=5, traces_per_second=10, peak_traces_per_second=12), chart_at(CHART), params.load(), citations.load())

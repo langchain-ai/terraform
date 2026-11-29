@@ -454,55 +454,70 @@ params:
     source: {kind: decision, ref: "the load test's default share since its first release (utils/langsmith-load-test, 2026-09)"}
     by: Hari Narayan
     since: 2026-09-24
-  load.payload_shape:
-    value: {traces: simple, fields_per_side: 1, content: text, send: post_then_patch, projects: 1, project_skew: 1.0, metadata_keys: 0, batch_runs: 100}
-    unit: "simple (runs_per_trace runs in a flat tree, each a size from the mix) or agent (load.agent_trace); fields an input and an output each split into; text, json or base64; post_then_patch or post_once; projects and the Zipf exponent of their spread; metadata keys a run; the most runs a request"
-    chart_has_no_key: "how a test shapes the bytes it sends; the chart has no setting for the traffic it will see"
-    why: "The ingest cost a core carries depends on more than a run's size: offload to the bucket is decided per field, prose, JSON and base64 compress differently, a run sent as a create then an update is two requests where a finished run is one, one project concentrates its runs on the same SmithDB ingestion pods, metadata is indexed, and fewer runs a request means more requests and more object-store writes (40 runs a request rate-limited S3 at 200,000 runs/s where 100 did not, in LangChain's v18 load test). A test that varies one of these against the default measures what it costs; every run sent with these defaults is comparable with the last."
-    source: {kind: decision, ref: "the shape the load test sent before it could vary any of them: one input and one output field of prose, each run created then updated, into one project, with no metadata of its own and the SDK's 100 runs a request (utils/langsmith-load-test, 2026-09)"}
-    by: Reed Bender
-    since: 2026-11-18
-  load.agent_trace:
+  load.traffic.simple:
     value:
-      agentic_share: 0.3
-      tool_turns: 3.0
-      tools_per_turn: [0.85, 0.1, 0.05]
-      wrappers: 1.0
-      history_messages: 6.0
-      system_kib: {median: 6.0, sigma: 0.6}
-      user_kib: {median: 0.2, sigma: 1.0}
-      history_kib: {median: 1.0, sigma: 1.2}
-      arguments_kib: {median: 0.1, sigma: 0.6}
-      result_kib: {median: 3.0, sigma: 1.6, max: 2048}
-      call_kib: {median: 0.1, sigma: 0.6}
-      answer_kib: {median: 0.4, sigma: 0.9}
-    unit: "agentic_share: the share of traces that call tools; tool_turns: the mean model calls past the first in such a trace (1 plus a geometric count); tools_per_turn: the weights of 1, 2 and 3 calls a turn; wrappers and history_messages: geometric means; *_kib: lognormal sizes (median KiB, the sigma of the log, an optional max)"
-    chart_has_no_key: "how a test shapes the traces it sends; the chart has no setting for the traffic it will see"
-    why: "An application's trace for --traces agent: a root holding the new message and the answer, a model node a turn with its wrapper chains and its chat-model call, and a tools node with a tool run a call for every turn that calls one. Every model call and its wrappers carry the conversation so far, so a large tool result or a long thread is sent again by every later run. Calibrated on 20,000 planned traces to what customers send: runs a trace median 4, mean 10.2, p99 69 (LangSmith's own trace data: median 3 to 4, mean 9 to 11, p99 73 to 95); model calls a trace mean 2.2, median 1 (2.0 to 2.6, median 1); a run's inputs and outputs median 16.8 KiB, p95 148, mean 40 (a customer's week of production runs: median about 16 KB, p95 about 180, mean about 42); non-root chains 68% of the bytes and model calls 28% (that week: 71% and 28%)."
-    source: {kind: decision, ref: "calibrated to LangSmith's sampled trace data (December 2025 to March 2026) and one customer's week of production runs (November 2026), LangChain-internal measurements (utils/langsmith-load-test, payloads/agent.py, 2026-11-26)"}
+      tree: null
+      projects: 1
+      project_skew: 1.0
+      metadata_keys: 0
+      batch_runs: 100
+    unit: "tree, the trace a run belongs to (null: simple, a flat tree of runs_per_trace runs each a size from payload.mix_default), its keys as payloads/agent.py reads them: agentic_share, tool_turns, tools_per_turn, wrappers, history_messages, lognormal *_kib sizes (median KiB, sigma of the log, optional max), and optionally wrapper_kib, context_kib, summary_kib; projects and project_skew, the Zipf spread of traces over projects; metadata_keys a run beyond the test's own; batch_runs, the most runs a request"
+    chart_has_no_key: "what a test sends; the chart has no setting for the traffic it will see"
+    why: "The quick check that traces flow end to end: ten runs in a flat tree, each a size from the measured mix, into one project with no metadata. It is not a customer's traffic and sizes nothing; verify sends it because every hop is checked the same way run to run."
+    source: {kind: decision, ref: "the load test's original traffic (utils/langsmith-load-test, 2026-09), kept for verify when realistic traffic became the default for soaks and experiments (Reed Bender, 2026-11-29)"}
     by: Reed Bender
-    since: 2026-11-26
-  load.coding_trace:
+    since: 2026-11-29
+  load.traffic.application:
     value:
-      agentic_share: 1.0
-      tool_turns: 5.7
-      tools_per_turn: [0.3, 0.3, 0.4]
-      wrappers: 160.0
-      history_messages: 0.0
-      system_kib: {median: 16.0, sigma: 0.2}
-      user_kib: {median: 160.0, sigma: 1.55, max: 18000}
-      history_kib: {median: 1.0, sigma: 1.0}
-      arguments_kib: {median: 0.3, sigma: 1.2, max: 64}
-      result_kib: {median: 3.3, sigma: 1.5, max: 17000}
-      call_kib: {median: 1.0, sigma: 0.8}
-      answer_kib: {median: 2.0, sigma: 0.8}
-      wrapper_kib: {median: 0.04, sigma: 1.0}
-      context_kib: 4000.0
-      summary_kib: 40.0
-    unit: "load.agent_trace's keys, plus wrapper_kib: a middleware run's own payload (its wrappers then carry no conversation), context_kib: the context at which the agent compacts it, and summary_kib: the summary that replaces it"
-    chart_has_no_key: "how a test shapes the traces it sends; the chart has no setting for the traffic it will see"
-    why: "A coding agent's trace for --traces coding. Calibrated to LangChain's production coding agent over 5.8 days (44.6M runs, 34,300 traces): runs a trace median 803, p95 4,462, p99 8,481, max 109,623, mean 1,300; 98.4% of runs framework chains, 0.5% model calls (6.7 a trace), 1.1% tool calls (14 a trace); a model call's input median 300 KB, p95 2.6 MB, p99 5.8 MB, max 19 MB, 99.4% of its bytes; a tool's output median 3.3 KB, p95 42 KB, p99 127 KB; metadata keys a run median 23, p95 86. Its traces are heavy per model call and per trace, not per run: about 13 KB a run across all runs (a lower bound: most chain sizes are not exported). The same export for LangChain's deepagents coding agent (174 traces) agreed on model calls (median 295 KB, p99 4.2 MB) with shorter traces (median 43 runs) and 65 metadata keys."
-    source: {kind: measurement, ref: "LangChain's SmithDB runs export (BigQuery), its production coding agents, 2026-11-21 to 2026-11-26, measured by Robin for Reed Bender on 2026-11-28; messages a model call, attachments and the overlap of resent context are not in the export"}
+      tree:
+        agentic_share: 0.3
+        tool_turns: 3.0
+        tools_per_turn: [0.85, 0.1, 0.05]
+        wrappers: 1.0
+        history_messages: 6.0
+        system_kib: {median: 6.0, sigma: 0.6}
+        user_kib: {median: 0.2, sigma: 1.0}
+        history_kib: {median: 1.0, sigma: 1.2}
+        arguments_kib: {median: 0.1, sigma: 0.6}
+        result_kib: {median: 3.0, sigma: 1.6, max: 2048}
+        call_kib: {median: 0.1, sigma: 0.6}
+        answer_kib: {median: 0.4, sigma: 0.9}
+      projects: 20
+      project_skew: 1.0
+      metadata_keys: 23
+      batch_runs: 100
+    unit: "tree, the trace a run belongs to (null: simple, a flat tree of runs_per_trace runs each a size from payload.mix_default), its keys as payloads/agent.py reads them: agentic_share, tool_turns, tools_per_turn, wrappers, history_messages, lognormal *_kib sizes (median KiB, sigma of the log, optional max), and optionally wrapper_kib, context_kib, summary_kib; projects and project_skew, the Zipf spread of traces over projects; metadata_keys a run beyond the test's own; batch_runs, the most runs a request"
+    chart_has_no_key: "what a test sends; the chart has no setting for the traffic it will see"
+    why: "An application built on a chat model and tools, as customers run one: a root holding the new message and the answer, a model node a turn with its wrapper chains and its chat-model call, and a tools node with a tool run a call. Every model call and its wrappers carry the conversation so far. The tree is calibrated on 20,000 planned traces: runs a trace median 4, mean 10.2, p99 69 (LangSmith's sampled trace data: median 3 to 4, mean 9 to 11, p99 73 to 95); model calls a trace mean 2.2, median 1 (2.0 to 2.6, median 1); a run's inputs and outputs median 16.8 KiB, p95 148, mean 40 (a customer's production week: about 16, 180 and 42 KB); non-root chains 68% of the bytes and model calls 28% (that week: 71% and 28%). Projects and metadata are what one project and none hid: SmithDB writes a small segment a project each flush and indexes every metadata key. 23 keys a run is the one measured figure (LangChain's coding agent in production, median); 20 projects at a Zipf skew of 1 is an assumption, no install's count having been measured."
+    source: {kind: decision, ref: "the tree calibrated to LangSmith's sampled trace data (December 2025 to March 2026) and a customer's production week (November 2026); metadata keys from SmithDB's runs export of LangChain's coding agent, 2026-11-21 to 26 (Robin for Reed Bender, 2026-11-28); 20 projects assumed (Reed Bender, 2026-11-29)"}
+    by: Reed Bender
+    since: 2026-11-29
+  load.traffic.coding:
+    value:
+      tree:
+        agentic_share: 1.0
+        tool_turns: 5.7
+        tools_per_turn: [0.3, 0.3, 0.4]
+        wrappers: 160.0
+        history_messages: 0.0
+        system_kib: {median: 16.0, sigma: 0.2}
+        user_kib: {median: 160.0, sigma: 1.55, max: 18000}
+        history_kib: {median: 1.0, sigma: 1.0}
+        arguments_kib: {median: 0.3, sigma: 1.2, max: 64}
+        result_kib: {median: 3.3, sigma: 1.5, max: 17000}
+        call_kib: {median: 1.0, sigma: 0.8}
+        answer_kib: {median: 2.0, sigma: 0.8}
+        wrapper_kib: {median: 0.04, sigma: 1.0}
+        context_kib: 4000.0
+        summary_kib: 40.0
+      projects: 20
+      project_skew: 1.0
+      metadata_keys: 23
+      batch_runs: 100
+    unit: "tree, the trace a run belongs to (null: simple, a flat tree of runs_per_trace runs each a size from payload.mix_default), its keys as payloads/agent.py reads them: agentic_share, tool_turns, tools_per_turn, wrappers, history_messages, lognormal *_kib sizes (median KiB, sigma of the log, optional max), and optionally wrapper_kib, context_kib, summary_kib; projects and project_skew, the Zipf spread of traces over projects; metadata_keys a run beyond the test's own; batch_runs, the most runs a request"
+    chart_has_no_key: "what a test sends; the chart has no setting for the traffic it will see"
+    why: "A coding agent. Calibrated to LangChain's production coding agent over 5.8 days (44.6M runs, 34,300 traces): runs a trace median 803, p95 4,462, p99 8,481, max 109,623, mean 1,300; 98.4% of runs framework chains, 0.5% model calls (6.7 a trace), 1.1% tool calls (14 a trace); a model call's input median 300 KB, p95 2.6 MB, p99 5.8 MB, max 19 MB, 99.4% of its bytes; a tool's output median 3.3 KB, p95 42 KB, p99 127 KB; metadata keys a run median 23, p95 86. Heavy per model call and per trace, not per run: about 13 KB a run across all runs (a lower bound: most chain sizes are not exported). LangChain's deepagents coding agent agreed on model calls (median 295 KB, p99 4.2 MB) with shorter traces (median 43). Projects as load.traffic.application, assumed."
+    source: {kind: measurement, ref: "SmithDB's runs export (BigQuery), LangChain's production coding agents, 2026-11-21 to 2026-11-26, measured by Robin for Reed Bender on 2026-11-28; messages a model call, attachments and the overlap of resent context are not in the export"}
     by: Reed Bender
     since: 2026-11-28
   load.read_mix:

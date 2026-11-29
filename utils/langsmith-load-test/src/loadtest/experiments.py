@@ -57,7 +57,8 @@ class Step:
     samples: list[dict[str, Any]]
     label: str = ""
     plan: dict[str, Any] | None = None  # the size's plan as it ran (Lite's plan.json), when recorded
-    variant: str = ""  # what the step changed from the experiment's own traffic (Lite's lib/steps.yaml)
+    variant: str = ""  # "stall" for a step that stopped ingest part way; a variant's name in runs before 2026-11-29
+    minutes: float | None = None  # the step's length, from its step.json (Lite's experiment definition)
     minute0: float = 0.0  # minutes from the size's first sample to this step's first
     rows: dict[str, Any] = field(default_factory=dict)
 
@@ -67,8 +68,9 @@ class Step:
         return float(w.get("from", 0)), float(w.get("to", math.inf))
 
 
-# A step's folder: its number, its multiple and its variant (Lite's lib/steps.yaml): 3-2x, 5-1x-coding; 2x
-# from before steps were numbered.
+# A step's folder: its number and its multiple, 3-2x; 2x from before steps were numbered, and a variant's
+# name after the multiple (5-1x-coding) from the step variants of 2026-11-28. A step's own definition is
+# its step.json.
 STEP_FOLDER = re.compile(r"(?:(\d+)-)?(\d+(?:\.\d+)?)x(?:-([a-z]+))?")
 
 
@@ -101,8 +103,13 @@ def load(experiment: Path) -> list[Step]:
         for index, multiple, variant, folder in _step_folders(experiment / size):
             soak = json.loads((folder / "soak.json").read_text())
             samples = [json.loads(x) for x in (folder / "soak.metrics.jsonl").read_text().splitlines() if x.strip()]
-            traces = (soak.get("write", {}).get("payload_shape") or {}).get("traces", "simple")
-            step = Step(experiment.name, traces, size, index, multiple, soak, samples, named or f"{traces} traces", plan, variant)
+            # The traffic's name; a result written before traffic existed says its traces in payload_shape.
+            write = soak.get("write", {})
+            traces = (write.get("traffic") or {}).get("name") or (write.get("payload_shape") or {}).get("traces", "simple")
+            # A step's own definition, when its run wrote one: a stall step misses its targets by design.
+            defined = json.loads((folder / "step.json").read_text()) if (folder / "step.json").exists() else {}
+            variant = "stall" if defined.get("stall_minutes") else variant
+            step = Step(experiment.name, traces, size, index, multiple, soak, samples, named or f"{traces} traces", plan, variant, defined.get("minutes"))
             first = first if first is not None else (samples[0]["t"] if samples else 0.0)
             step.minute0 = ((samples[0]["t"] if samples else first) - first) / 60
             steps.append(step)
@@ -194,8 +201,10 @@ def describe(step: Step) -> dict[str, Any]:
     coefficients = c.get("coefficients") or {}
     disk = c.get("disk_bytes_per_run") or {}
     row: dict[str, Any] = {
-        "experiment": step.experiment, "label": step.label, "traces": step.traces, "size": step.size, "step": step.index, "multiple": step.multiple, "variant": step.variant,
+        "experiment": step.experiment, "label": step.label, "traces": step.traces, "size": step.size, "step": step.index, "multiple": step.multiple, "variant": step.variant, "minutes": step.minutes,
         "runs_per_second": c.get("runs_per_second_sent"), "runs_sent": s["stored"]["runs_sent"], "runs_stored": s["stored"]["runs_stored"],
+        "traces_per_second": s["write"].get("steady_traces_per_second") or s["write"].get("achieved_traces_per_second"),
+        "payload_mib_per_second": s["write"].get("payload_mib_per_second"),
         "payload_kib_per_run": s["write"].get("payload_kib_per_run"), "passed": s.get("passed"),
         "lag_p50_s": s["lag"].get("p50_seconds"), "lag_p99_s": s["lag"].get("p99_seconds"),
         "read_trace_p99_s": (reads.get("read_trace") or {}).get("p99_seconds"),
@@ -367,9 +376,13 @@ Plans = dict[tuple[str, str], dict[str, Any]]
 
 
 def step_label(row: dict[str, Any], same: Sequence[dict[str, Any]]) -> str:
-    """'2x', '1x coding' for a step with a variant, or '1x again' for a plain multiple the size ran before."""
+    """'2x', '1x stall', '1x 120 min' for a step longer than the size's first, or '1x again' for a plain
+    multiple the size ran before."""
     if row.get("variant"):
         return f"{row['multiple']:g}x {row['variant']}"
+    first = min(same, key=lambda r: r["step"]).get("minutes") if same else None
+    if row.get("minutes") and first and row["minutes"] != first:
+        return f"{row['multiple']:g}x {row['minutes']:g} min"
     again = any(r["multiple"] == row["multiple"] and not r.get("variant") and r["step"] < row["step"] for r in same)
     return f"{row['multiple']:g}x" + (" again" if again else "")
 

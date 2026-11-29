@@ -78,6 +78,19 @@ class ExperimentsTest(unittest.TestCase):
         same = [{"multiple": 1.0, "step": 1, "variant": ""}, {"multiple": 1.0, "step": 2, "variant": "coding"}, {"multiple": 1.0, "step": 3, "variant": ""}]
         self.assertEqual([experiments.step_label(r, same) for r in same], ["1x", "1x coding", "1x again"])
 
+    def test_a_step_reads_its_own_definition_and_a_stall_is_marked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (rate, minutes, stall) in enumerate(((1, 10, 0), (1, 30, 10), (1, 120, 0)), 1):
+                d = Path(tmp, "l", f"{i}-{rate}x")
+                d.mkdir(parents=True)
+                (d / "soak.json").write_text(json.dumps(soak()))
+                (d / "soak.metrics.jsonl").write_text(json.dumps(sample(0, 0, 0)) + "\n")
+                (d / "step.json").write_text(json.dumps({"rate": rate, "minutes": minutes, "stall_minutes": stall}))
+            steps = experiments.load(Path(tmp))
+        rows = [experiments.describe(s) for s in steps]
+        self.assertEqual([r["variant"] for r in rows], ["", "stall", ""])
+        self.assertEqual([experiments.step_label(r, rows) for r in rows], ["1x", "1x stall", "1x 120 min"])
+
     def test_a_repeated_multiple_is_labelled_again(self) -> None:
         same = [{"multiple": 1.0, "step": 1}, {"multiple": 1.0, "step": 2}, {"multiple": 2.0, "step": 3}]
         self.assertEqual([experiments.step_label(r, same) for r in same], ["1x", "1x again", "2x"])

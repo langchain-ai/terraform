@@ -10,7 +10,7 @@ from unittest import mock
 from uuid import uuid4
 
 from fakes import FakeClient
-from loadtest import runner
+from loadtest import runner, traffic
 from loadtest.draw import Projects
 from loadtest.payloads.generator import KIB
 from loadtest.profile import from_document
@@ -18,8 +18,9 @@ from loadtest.runner import EndpointGone, LoadSettings, build_report, run_load_t
 from profiles import document
 
 
-def small_profile(runs_per_trace: float = 3, feedback_per_trace: float = 0.5, size_kib: float = 1):
+def small_profile(runs_per_trace: float = 3, feedback_per_trace: float = 0.5, size_kib: float = 1, traffic: str = "simple"):
     doc = document()
+    doc["write"]["traffic"] = traffic
     doc["write"]["runs_per_trace"] = runs_per_trace
     doc["write"]["feedback_per_trace"] = feedback_per_trace
     doc["write"]["payload"]["mix"] = {"small": 100.0}
@@ -80,24 +81,11 @@ class ClosedLoopTest(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(len(text.encode()), 2 * KIB - 16)
         self.assertEqual(len(client.patched), 12)
 
-    async def test_post_once_sends_each_run_finished_with_its_attachment_in_one_request(self) -> None:
-        loaded = small_profile()
-        loaded = dataclasses.replace(loaded, shape=dataclasses.replace(loaded.shape, send="post_once", attachment_kib_per_run=3, fields_per_side=2, content="json"))
-        client = FakeClient()
-        await run(client, loaded, run_limit=2, users=1)
-        self.assertEqual((len(client.created), len(client.patched)), (6, 0))
-        for run_ in client.created:
-            self.assertIsNotNone(run_.get("end_time"))
-            self.assertEqual(set(run_["outputs"]), {"output_0", "output_1"})
-            self.assertIsInstance(run_["inputs"]["input_0"], list)
-            self.assertEqual(len(run_["attachments"]["file"][1]), 3 * KIB)  # the SDK passes it on as (mime type, bytes)
-
-    async def test_agent_traces_send_every_run_nested_under_its_parent_with_the_test_id(self) -> None:
-        loaded = small_profile()
-        loaded = dataclasses.replace(loaded, shape=dataclasses.replace(loaded.shape, traces="agent"))
+    async def test_application_traffic_sends_every_run_nested_under_its_parent_with_the_test_id(self) -> None:
+        loaded = small_profile(traffic="application")
         client = FakeClient()
         outcome, report = await run(client, loaded, run_limit=6, users=1)
-        trees = [runner.AgentTraces(runner.AgentModel.from_params(), 1).trace(n) for n in range(1, 7)]
+        trees = [runner.AgentTraces(traffic.load("application").tree, 1).trace(n) for n in range(1, 7)]
         self.assertEqual(outcome.write.runs_sent, sum(sum(1 for _ in t.walk()) for t in trees))
         self.assertEqual(len(client.created), outcome.write.runs_sent)
         self.assertEqual(outcome.write.payload_bytes_sent, sum(t.payload_bytes() for t in trees))
@@ -109,11 +97,12 @@ class ClosedLoopTest(unittest.IsolatedAsyncioTestCase):
             if run_["run_type"] == "tool":
                 self.assertEqual(by_id[run_["parent_run_id"]]["name"], "tools")
         self.assertEqual((outcome.stored.traces, outcome.stored.runs), (6, outcome.write.runs_sent))
-        self.assertEqual(report["write"]["payload_shape"]["traces"], "agent")
+        self.assertEqual(report["write"]["traffic"]["name"], "application")
+        self.assertEqual(report["write"]["runs_per_trace"], outcome.write.runs_sent / 6)
 
     async def test_traces_spread_over_projects_by_rank_and_feedback_follows_each_trace(self) -> None:
         loaded = small_profile(runs_per_trace=1, feedback_per_trace=1)
-        loaded = dataclasses.replace(loaded, shape=dataclasses.replace(loaded.shape, metadata_keys=10))
+        loaded = dataclasses.replace(loaded, traffic=dataclasses.replace(loaded.traffic, metadata_keys=10))
         projects = Projects(("p-000", "p-001", "p-002"), (uuid4(), uuid4(), uuid4()), skew=1.0)
         client = FakeClient()
         config = settings(run_limit=600, users=4)

@@ -747,27 +747,19 @@ The same fields as the plan's `stores` and `warnings`, written for provisioning.
 | `write` | object | - | what to send |
 | `write.feedback_per_trace` | number | feedback/trace | feedback writes for each trace (it can exceed one) |
 | `write.payload` | object | - | the payload shape |
-| `write.payload.attachment_kib_per_run` | number | KiB | attachment bytes the test sends with each run; 0 sends none |
-| `write.payload.batch_runs` | number | runs | the most runs the SDK sends in one request |
 | `write.payload.compression` | number | ratio | multiplier on the measured storage bytes the model sizes at; 1 is the measurements |
-| `write.payload.content` | string | - | text (prose), json (a message list) or base64 (incompressible bytes) |
-| `write.payload.fields_per_side` | number | count | fields the input and the output each split into, the size spread evenly |
-| `write.payload.metadata_keys` | number | count | metadata keys a run carries beyond the test's own |
 | `write.payload.mix` | object | - | share of runs by size |
 | `write.payload.mix.<size>` | number | % | share of runs of that size; the sizes sum to 100 |
-| `write.payload.project_skew` | number | exponent | Zipf exponent of that spread; 0 is even |
-| `write.payload.projects` | number | count | projects the test's traces spread over, the first the busiest |
-| `write.payload.send` | string | - | post_then_patch (a create, then an update) or post_once (a finished run in one request) |
 | `write.payload.single_run_kib` | list or null | KiB | [input, output] when one size replaces the mix, else null |
 | `write.payload.single_run_kib[]` | number | KiB | the input size, then the output size |
 | `write.payload.sizes_kib` | object | - | the size of each class |
 | `write.payload.sizes_kib.<size>` | object | - | one size |
 | `write.payload.sizes_kib.<size>.in` | number | KiB | input size |
 | `write.payload.sizes_kib.<size>.out` | number | KiB | output size |
-| `write.payload.traces` | string | - | simple (a flat tree of runs, each a size from the mix), agent (an agent's model and tool calls, params load.agent_trace) or coding (a coding agent's, params load.coding_trace) |
 | `write.peak_traces_per_second` | number | traces/s | the busiest hour's rate |
 | `write.runs_per_trace` | number | runs | runs in one trace |
 | `write.traces_per_second` | number | traces/s | the average rate |
+| `write.traffic` | string | - | the traffic a test sends: simple (verify's flat trees), application (an application's agent traces) or coding (a coding agent's), params load.traffic.<name> |
 | `read` | object | - | what to read |
 | `read.heavy_window_days` | number | days | how far back the heavy filter looks |
 | `read.mix` | object | - | the read classes |

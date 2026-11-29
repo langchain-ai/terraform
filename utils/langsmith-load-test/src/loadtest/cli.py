@@ -21,9 +21,9 @@ from langsmith import Client
 from langsmith.utils import tracing_is_enabled
 from langsmith_sizing import ui
 from langsmith_sizing.summary import Table
-from loadtest import cluster
+from loadtest import cluster, traffic
 from loadtest.draw import Projects, project_names
-from loadtest.profile import CONTENTS, SENDS, TRACES, Profile, ProfileError, Shape, from_file, from_params
+from loadtest.profile import Profile, ProfileError, from_file, from_params
 from loadtest.results import NOT_READ, short_error
 from loadtest.runner import LoadOutcome, LoadSettings, build_report, run_load_test
 from rich.console import Console
@@ -61,16 +61,7 @@ def build_parser(defaults: LoadSettings) -> argparse.ArgumentParser:
     load.add_argument("--simulated-delay-ms", type=float, default=defaults.simulated_delay_ms, help="add this many milliseconds of local work before each trace")
     load.add_argument("--feedback-per-trace", type=float, help="feedback writes per trace; the profile's or the model's default (load.feedback_per_trace) when omitted; 0 disables")
     load.add_argument("--data-seed", type=int, help="seed for repeatable text and size draws")
-    shape = parser.add_argument_group("payload shape (each replaces the profile's; vary one at a time to measure what it costs)")
-    shape.add_argument("--traces", choices=TRACES, help="simple (a flat tree of runs, each a size from the mix), agent (an application's model and tool calls, its context resent every call) or coding (a coding agent: every trace tools for dozens of turns, its context grown to hundreds of KB and then compacted)")
-    shape.add_argument("--fields-per-side", type=int, help="fields an input and an output each split into, the size spread evenly")
-    shape.add_argument("--content", choices=CONTENTS, help="text (prose), json (a message list) or base64 (incompressible bytes)")
-    shape.add_argument("--send", choices=SENDS, help="post_then_patch (a create, then an update) or post_once (a finished run in one request)")
-    shape.add_argument("--attachment-kib", type=float, help="attachment KiB sent with every run; 0 sends none")
-    shape.add_argument("--projects", type=int, help="projects the traces spread over (named <LANGSMITH_PROJECT>-000 on), the first the busiest")
-    shape.add_argument("--project-skew", type=float, help="Zipf exponent of that spread: 0 is even, 1 puts a third of 10 projects' traces on the first")
-    shape.add_argument("--metadata-keys", type=int, help="metadata keys a run carries beyond the test's own, every fifth a per-trace id")
-    shape.add_argument("--batch-runs", type=int, help="the most runs the SDK sends in one request (its default 100)")
+    load.add_argument("--traffic", help=f"what to send: {', '.join(traffic.TRAFFIC)} (params load.traffic.<name>), or a YAML file of the same keys; the profile's when omitted. simple is verify's quick flat trees, application an application's agent traces, coding a coding agent's")
     reads = parser.add_argument_group("reads")
     reads.add_argument("--read", action="store_true", help="send read load across the profile's read mix")
     reads.add_argument("--reads-per-second", type=float, help="read rate; the profile's read.requests_per_second when --profile is given")
@@ -104,18 +95,6 @@ def cluster_options(arguments: dict[str, Any]) -> dict[str, Any]:
     return {name: arguments.pop(name) for name in CLUSTER_OPTIONS}
 
 
-SHAPE_FLAGS = {
-    "traces": "traces", "fields_per_side": "fields_per_side", "content": "content", "send": "send", "attachment_kib": "attachment_kib_per_run",
-    "projects": "projects", "project_skew": "project_skew", "metadata_keys": "metadata_keys", "batch_runs": "batch_runs",
-}
-
-
-def _with_shape_flags(base: Profile, arguments: dict[str, Any]) -> Profile:
-    """The profile's payload shape with each shape flag given replacing its part."""
-    given = {field: value for flag, field in SHAPE_FLAGS.items() if (value := arguments.pop(flag)) is not None}
-    return dataclasses.replace(base, shape=dataclasses.replace(base.shape, **given))
-
-
 def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile, dict[str, Any]]:
     """Fold the profile and the command line into settings; raises ValueError on a contradiction."""
     base = profile or from_params()
@@ -124,7 +103,12 @@ def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile
     feedback = arguments.pop("feedback_per_trace")
     if feedback is not None:
         base = dataclasses.replace(base, feedback_per_trace=feedback)
-    base = _with_shape_flags(base, arguments)
+    named = arguments.pop("traffic")
+    if named is not None:
+        try:
+            base = dataclasses.replace(base, traffic=traffic.load(named))
+        except traffic.TrafficError as error:
+            raise ValueError(str(error)) from error
     if peak and profile is None:
         raise ValueError("--peak needs a --profile")
     rate = arguments["traces_per_second"]
@@ -195,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             ui.console.print(line, style=style)
 
     client = None
-    projects = Projects(project_names(project_name, profile.shape.projects), tuple(uuid4() for _ in range(profile.shape.projects)), profile.shape.project_skew)
+    projects = Projects(project_names(project_name, profile.traffic.projects), tuple(uuid4() for _ in range(profile.traffic.projects)), profile.traffic.project_skew)
     app_version = None
     try:
         if tracing_enabled:
@@ -234,21 +218,21 @@ def _settings(parser: argparse.ArgumentParser, arguments: dict[str, Any], profil
 def _connect(profile: Profile, project_name: str, workspace_id: str | None, upload_errors: SimpleQueue[Exception]) -> tuple[Client, Projects, str | None]:
     """The SDK client, the test's projects, and the version the install reports."""
     # The SDK reads its cap on runs a request from here once, when it first sends.
-    os.environ[BATCH_RUNS_ENV] = str(profile.shape.batch_runs)
+    os.environ[BATCH_RUNS_ENV] = str(profile.traffic.batch_runs)
     client = Client(
         api_url=os.environ["LANGSMITH_ENDPOINT"], api_key=os.environ["LANGSMITH_API_KEY"],
         workspace_id=workspace_id, max_batch_size_bytes=6 * 1024 * 1024, tracing_error_callback=upload_errors.put,
     )
-    projects = _projects(client, project_name, profile.shape)
+    projects = _projects(client, project_name, profile.traffic)
     app_version = _app_version(client)
     ui.note(f"{len(projects.names)} project(s) from {projects.names[0]}, LangSmith {app_version or 'version not read'}")
     return client, projects, app_version
 
 
-def _projects(client: Client, base: str, shape: Shape) -> Projects:
-    names = project_names(base, shape.projects)
+def _projects(client: Client, base: str, t: traffic.Traffic) -> Projects:
+    names = project_names(base, t.projects)
     ids = tuple(client.create_project(project_name=name, upsert=True).id for name in names)
-    return Projects(names, ids, shape.project_skew)
+    return Projects(names, ids, t.project_skew)
 
 
 def _banner(settings: LoadSettings, profile_path: Path | None) -> None:
@@ -290,7 +274,10 @@ def _cluster(samples: list[dict[str, Any]], watch: dict[str, Any], outcome: Any,
     start = outcome.started_at.timestamp() + settings.ramp_up_seconds
     write = outcome.write
     traces = write.steady_traces_sent / settings.duration_seconds if write.mode == "open-loop" else write.traces_sent / (write.duration_seconds or 1)
-    metrics, section = cluster.summarize(samples, (start, start + settings.duration_seconds), traces * profile.runs_per_trace if traces else None)
+    # Runs a trace as sent, not the profile's: a tree's length varies by trace, and the simple traffic's
+    # ten made a coding agent's 1,300-run traces read as 130 times fewer runs than went out.
+    runs_per_trace = write.runs_sent / write.traces_sent if write.traces_sent else None
+    metrics, section = cluster.summarize(samples, (start, start + settings.duration_seconds), traces * runs_per_trace if traces and runs_per_trace else None)
     return metrics, {"namespace": watch["namespace"], "release": watch["release"], "sample_seconds": watch["sample_seconds"], **section}
 
 

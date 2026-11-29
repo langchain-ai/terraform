@@ -160,10 +160,10 @@ the backfill completes, so they are not in the totals: leave room for `smithdb.b
 
 `load-profile` writes the load once, from `params.yaml`, so the plan and the load test share it: write
 rate (average and peak), runs a trace, payload mix and sizes, feedback per trace, read rate and mix, the
-SLO targets, the payload's shape (attachments, fields a side, content, how a run is sent, projects and
-their skew, metadata keys and runs a request, defaults in `load.payload_shape`), and the provenance of each
-figure. The load test reads it with `--profile`, and each shape flag of its own replaces one part for a
-run; it needs neither `helm` nor a chart.
+SLO targets, the traffic a test sends at that rate (`write.traffic`, one of `load.traffic.<name>`: the
+payload mix sizes the stores, the traffic is what is sent), and the provenance of each figure. The load
+test reads it with `--profile`, and its `--traffic` replaces the profile's traffic for a run; it needs
+neither `helm` nor a chart.
 
 ## Schemas for tool authors
 

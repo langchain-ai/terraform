@@ -1,5 +1,6 @@
 """The collector reads what the install did through kubectl alone, and reads a missing value as unknown."""
 
+import json
 import time
 import unittest
 
@@ -50,7 +51,7 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(s["redis"], {})
         self.assertNotIn("oldest_task_seconds", s["queues"])
         self.assertEqual(s["postgres"], {})
-        self.assertEqual(sorted(s["unread"]), ["each pod's CPU and memory (the kubelet's cAdvisor on 1 of 1 nodes refused, and no --prometheus)", "platform-backend queues", "postgres connections", "redis INFO"])
+        self.assertEqual(sorted(s["unread"]), ["each pod's CPU and memory in ls (no Prometheus, no kubelet, and no metrics API)", "platform-backend queues", "postgres connections", "redis INFO"])
         _, section = cluster.summarize(samples(7, unreadable=("cadvisor",)), WINDOW, 100.0)
         self.assertEqual(section["coefficients"], {})
 
@@ -161,6 +162,24 @@ class SummaryTest(unittest.TestCase):
         window = [{"t": 0.0, "disk": {"rustfs:/data": 1000}}, {"t": 30.0, "disk": {}}, {"t": 60.0, "disk": {"rustfs:/data": 1600}}]
         self.assertEqual(cluster.disk_per_run(window, 10.0), {"rustfs:/data": 600 * 1024 / 600})
         self.assertIsNone(cluster.disk_per_run(window[:2], 10.0))
+
+    def test_without_prometheus_or_the_kubelet_cpu_comes_from_the_metrics_api_integrated(self) -> None:
+        # Lite's xs runs no Prometheus and its operator may not reach the kubelet: the metrics API is all there is.
+        doc = {"items": [{"metadata": {"name": "smithdb-0"}, "containers": [{"name": "smithdb", "usage": {"cpu": "500m", "memory": "2Gi"}}]},
+                         {"metadata": {"name": "other-0"}, "containers": [{"name": "x", "usage": {"cpu": "1", "memory": "1Ki"}}]}]}
+
+        def kube(args: list[str]) -> str | None:
+            return json.dumps(doc) if "/apis/metrics.k8s.io/" in args[-1] else None
+
+        clock = iter((100.0, 130.0))
+        collector = cluster.Collector(kube, NS, RELEASE, STEP_SECONDS, clock=lambda: next(clock))
+        pods = [{"name": "smithdb-0", "workload": "smithdb", "node": "box"}]
+        for _ in range(2):
+            sample: dict = {"t": collector.clock(), "cpu": {}, "unread": []}
+            collector._cpu(sample, pods)
+        self.assertEqual(sample["cpu"], {"smithdb-0/smithdb": {"workload": "smithdb", "seconds": 15.0, "memory": 2 * 2**30}})
+        self.assertEqual(cluster.quantity("123456n", cluster.CPU_UNITS), 123456e-9)
+        self.assertIsNone(cluster.quantity("12x", cluster.CPU_UNITS))
 
     def test_runs_skipped_as_expired_are_counted_from_the_logs_when_sampling_stops(self) -> None:
         fake = FakeCluster()

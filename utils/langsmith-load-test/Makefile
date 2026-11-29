@@ -13,7 +13,7 @@ RAMP ?= 60
 PEAK ?=
 # The namespace LangSmith runs in: with it the test also reads the install through kubectl.
 NAMESPACE ?=
-# Any other flag, for example ARGS="--max-in-flight 2000" or a payload shape, ARGS="--send post_once".
+# Any other flag, for example ARGS="--max-in-flight 2000" or a traffic, ARGS="--traffic coding".
 ARGS ?=
 LOGS := out/.logs
 

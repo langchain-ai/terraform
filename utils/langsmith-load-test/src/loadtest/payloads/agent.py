@@ -1,4 +1,5 @@
-"""Agent traces: what an application built on a chat model and tools sends, for --traces agent and coding.
+"""Trace trees: what an application built on a chat model and tools sends, and what a coding agent sends,
+for the application and coding traffic (traffic.py).
 
 The simple traces (payloads/generator.py) give every run a size drawn on its own, in a flat tree of
 ten. Real traces are shaped otherwise, and the shape decides how many runs a trace holds, where its
@@ -15,10 +16,10 @@ bytes are and how much of them repeat:
 Most traces are one model call; about one in three is an agent that calls tools for several turns.
 Every model call carries the conversation so far, so a large tool result or a long thread is sent
 again by every later run; the root holds only the new message and the answer, the thread being the
-application's own state. Sizes and counts come from params.yaml's load.agent_trace, calibrated to what
-customers send (its source says which measurements).
+application's own state. Sizes and counts come from params.yaml's load.traffic.application, calibrated to
+what customers send (its source says which measurements).
 
-A coding agent (--traces coding, load.coding_trace) is the same tree with another calibration: every
+A coding agent (load.traffic.coding) is the same tree with another calibration: every
 trace calls tools, its first message carries the task and the repository's context (hundreds of KB, MBs
 in the tail), every model call resends it, and each call is wrapped in many tiny middleware runs
 (wrapper_kib) rather than wrappers that carry the conversation. Should the context reach the model's
@@ -38,8 +39,6 @@ import random
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
-
-from langsmith_sizing import params as sizing_params
 
 from .english_text import generate_text
 
@@ -69,7 +68,7 @@ class Spread:
 
 @dataclass(frozen=True)
 class AgentModel:
-    """params.yaml's load.agent_trace."""
+    """A trace model: params.yaml's load.traffic.<name>.tree."""
 
     agentic_share: float
     tool_turns: float
@@ -86,11 +85,6 @@ class AgentModel:
     context_kib: float = math.inf
     summary_kib: float = 0.0
     wrapper: Spread | None = None  # a wrapper's own payload; None: it carries the conversation
-
-    @classmethod
-    def from_params(cls, traces: str = "agent") -> AgentModel:
-        """params.yaml's load.<traces>_trace: agent or coding."""
-        return cls.from_value(sizing_params.values(sizing_params.load())[f"load.{traces}_trace"])
 
     @classmethod
     def from_value(cls, v: Mapping[str, Any]) -> AgentModel:

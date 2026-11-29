@@ -7,8 +7,8 @@ two things a plan promises: how long a sent run takes to become readable, and wh
 stored. It calls no model provider, so it incurs no model charges; your usual infrastructure costs apply.
 
 It is the last step of the loop in [`../langsmith-sizing`](../langsmith-sizing/README.md): size, deploy,
-load test, compare. That package writes the load profile this tool reads (payload mix, runs a trace,
-feedback, read rate and read mix, targets), so the load exists once, in its `params.yaml`. The load test
+load test, compare. That package writes the load profile this tool reads (the rate, the traffic, feedback,
+the read rate and read mix, targets), so the load exists once, in its `params.yaml`. The load test
 needs neither `helm` nor a chart.
 
 ## Set up
@@ -83,24 +83,32 @@ without one those `params.yaml` sets itself; a level read from a chart or a plan
 and that item is observed. A hop or a level not read is shown as not read, never as passing.
 `--data-namespace` (Redis and Postgres in a namespace of their own) and `--kube-context` pass through.
 
-## What it sends
+## Traffic: what it sends
 
-Each trace is a root run with child runs, `runs_per_trace` of them (a fractional value alternates, so 7.5
-gives 7 and 8), built directly with the SDK's `RunTree`. Each run draws a size from the payload mix, by
-default 70% small (4 KiB in, 4 out), 25% medium (32, 32) and 5% large (750, 750), from Dzmitry Dubarau's
-trace payload measurements. Its input and output are fresh text of that size, so storage and compression
-behave like unique data. The text comes from a 10,000-word vocabulary with English's Zipf frequency,
-seeded by `--data-seed`; `tests/test_text.py` holds its zlib compression ratio to a band for English
-prose. Every run carries the test's unique id in its metadata.
+A traffic is one description of what a customer sends: the trace each run belongs to, how many projects
+the traces spread over and how unevenly, how many metadata keys a run carries, and how many runs a
+request batches. Three are named in `langsmith-sizing`'s `params.yaml` (`load.traffic.<name>`), each with
+the measurements it was calibrated to:
 
-Feedback is `feedback_per_trace` writes a trace (default 0.5, and it can exceed one), spread evenly. It is
-sent from its own threads so a slow server does not slow the trace schedule, and drained after the load.
+| `--traffic` | Runs a trace | KB a run | Projects | Metadata keys | What it is for |
+|:--|--:|--:|--:|--:|:--|
+| `simple` | 10 | 99 | 1 | 0 | `load-test-verify`'s check that every hop works: the same run to run. Not a customer's traffic; it sizes nothing |
+| `application` | 10 | 35 | 20 | 23 | an application built on a chat model and tools: the default |
+| `coding` | about 1,270 | 13 | 20 | 23 | a coding agent, as LangChain's own sends in production |
 
-### Agent traces: `--traces agent`
+`load-test-traffic` prints those runs a trace and KB a run from 2,000 planned traces of each: they turn a
+rate in runs a second (what a box does) into the traces a second this tool starts. `--traffic FILE` sends
+anyone's own, a YAML file of the same keys (`tree`, `projects`, `project_skew`, `metadata_keys`,
+`batch_runs`); a key it does not know is refused. Every result records the traffic it sent
+(`write.traffic`) and its rates three ways: traces, runs and payload MiB a second.
 
-The traces above are quick to send and the same run to run, which suits `verify` and a rate held for a
-while. Real traces are shaped otherwise, and `--traces agent` sends an application's, as
-[`payloads/agent.py`](src/loadtest/payloads/agent.py) builds them:
+**simple.** Each trace is a root run with child runs, `runs_per_trace` of them, built directly with the
+SDK's `RunTree`. Each run draws a size from the payload mix, 70% small (4 KiB in, 4 out), 25% medium (32,
+32) and 5% large (750, 750), from Dzmitry Dubarau's trace payload measurements, its input and output one
+field of fresh text each.
+
+**application.** An application's traces, as [`payloads/agent.py`](src/loadtest/payloads/agent.py)
+builds them:
 
 ```
 agent                    chain   the new message                    the answer
@@ -114,61 +122,34 @@ agent                    chain   the new message                    the answer
 
 Most traces are one model call; about a third are an agent that calls tools for several turns, so a
 trace holds 4 runs at the median and 10 on average, with a long tail. Every model call and its wrappers
-carry the conversation so far, so one large tool result or a long thread is sent again by every later
-run of the trace: a run's inputs and outputs are 16 KiB at the median and 40 on average. Sizes and counts
-are params.yaml's `load.agent_trace`, which says what they were calibrated against, and
-`tests/test_agent.py` fails when a change to them moves the traces off it. Trace N is drawn from its own
-stream, seeded by `--data-seed` (a fixed default without one) and N, so two runs send the same traces.
+carry the conversation so far, so one large tool result or a long thread is sent again by every later run
+of the trace: a run's inputs and outputs are 16 KiB at the median and 40 on average. The tree is
+calibrated to LangSmith's sampled trace data and a customer's production week. The traces spread over 20
+projects at a Zipf skew of 1 (an assumption: no install's project count has been measured) and carry 23
+metadata keys a run (the one measured figure, LangChain's coding agent's median), every fifth a
+per-trace id as a thread or user id is. Projects and metadata matter because SmithDB writes a small
+segment a project each flush and indexes every metadata key.
 
-Because the context repeats, these bytes compress far better together than field by field: zstd at
-level 3 makes 2.7:1 of a field alone and 20:1 of a trace's fields in one stream. Blob storage compresses
-a field at a time; SmithDB's segments hold many runs, so its bucket shows which it gets (RustFS's
-buckets are read apart, `cluster.disk_bytes_per_run`).
-
-### Coding agents' traces: `--traces coding`
-
-The same tree with a coding agent's calibration, params.yaml's `load.coding_trace`, measured on
-LangChain's own coding agent in production (5.8 days, 44.6M runs, from SmithDB's runs export). Every
-trace calls tools, about seven model calls and 14 tool calls a trace. Each model call is wrapped in many
-tiny middleware runs that carry their own few bytes, not the conversation, so a trace holds about 1,300
-runs, 98% of them chains. The first message carries the task and the repository's context, and every
-model call resends it: a model call's input is 300 KB at the median, 2.6 MB at p95 and up to 19 MB. A
-run averages only about 13 KB, so a coding agent is heavy per model call and per trace (megabytes at the
-median, hundreds of megabytes in the tail), not per run. If the context reaches the model's window
-(`context_kib`), the agent replaces it with a summary. What the export could not say (messages a call,
+**coding.** The same tree, calibrated to LangChain's coding agent in production (44.6 million runs over
+5.8 days, from SmithDB's runs export). Every trace calls tools, about seven model calls and 14 tool calls a
+trace. Each model call is wrapped in many tiny middleware runs that carry their own few bytes, so a trace
+holds about 1,300 runs, 98% of them chains. The first message carries the task and the repository's
+context, and every model call resends it: a model call's input is 300 KB at the median, 2.6 MB at p95 and
+up to 19 MB. A run averages about 13 KB, so a coding agent is heavy per model call and per trace
+(megabytes at the median, hundreds in the tail), not per run. Should the context reach the model's
+window, the agent replaces it with a summary. What the export could not say (messages a call,
 attachments, how much of a call's context repeats the last one's) is not modelled.
 
-### The payload's shape
+The text in every traffic comes from a 10,000-word vocabulary with English's Zipf frequency, seeded by
+`--data-seed`, so storage and compression behave like unique prose; `tests/test_text.py` holds its zlib
+ratio to a band for English. A tree's trace N is drawn from its own stream, so two runs send the same
+traces. Because a tree's context repeats, its bytes compress far better together than field by field
+(zstd at level 3: 2.7:1 a field, 20:1 a trace's fields in one stream); blob storage compresses a field at a
+time, SmithDB's segments many runs at once. `tests/test_agent.py` and `tests/test_traffic.py` hold each
+traffic to the bands it was calibrated to. Every run carries the test's unique id in its metadata.
 
-A run's size is not the only thing that moves what ingest costs a core, so the shape is a profile field
-(`write.payload`, defaults in `langsmith-sizing`'s params `load.payload_shape`) and each part has a flag
-that replaces it for one run:
-
-| Flag | Default | Why it can change the cost |
-|:--|:--|:--|
-| `--traces simple\|agent` | simple | A flat tree of independent sizes, or an application's traces (above): how many runs a trace holds, where its bytes are, and how much of them repeat. |
-| `--fields-per-side N` | 1 | Offload to the bucket is decided per field: ten 4 KiB fields stay inline where one 40 KiB field is offloaded. |
-| `--content text\|json\|base64` | text | Prose, a message list and encoded bytes compress differently in Redis and in storage. |
-| `--send post_then_patch\|post_once` | post_then_patch | A run created and then updated is two requests; a finished run is one. |
-| `--attachment-kib K` | the profile's (0) | Attachments go to the LangSmith bucket at the bytes sent; `langsmith-sizing --attachment-kib-per-run` sizes them. |
-| `--projects N` | 1 | SmithDB partitions by project: one busy project concentrates its runs on the same ingestion pods. |
-| `--project-skew S` | 1.0 | How unevenly traces spread over the projects (Zipf over rank; 0 is even). |
-| `--metadata-keys K` | 0 | SmithDB indexes metadata; every fifth key is a per-trace id, as a thread or user id is. |
-| `--batch-runs R` | 100 | The most runs the SDK sends a request; fewer runs a request is more requests and more object-store writes. |
-
-To learn what one of them costs, hold everything else and change one flag between two runs that read the
-install (below), with the same rate, duration and ramp:
-
-```bash
-uv run load-test --traces-per-second 200 --duration-seconds 900 --ramp-up-seconds 120 --namespace langsmith --results a.json
-uv run load-test --traces-per-second 200 --duration-seconds 900 --ramp-up-seconds 120 --namespace langsmith --results b.json --send post_once
-```
-
-Then set `cluster.coefficients.ingest-queue.runs_per_core` (and platform-backend's and SmithDB ingestion's)
-of `b.json` against `a.json`'s, after checking `cluster.kept_up` in both: a run whose backlog was still
-climbing measured a queue filling, not what the workers carry. `write.payload_shape` in each result says
-what was sent. To send a load shaped like LangChain's 200,000 runs/s test, add `--projects 200
---metadata-keys 34` and a run size near its 130 KB average.
+Feedback is `feedback_per_trace` writes a trace (default 0.5, and it can exceed one), spread evenly. It is
+sent from its own threads so a slow server does not slow the trace schedule, and drained after the load.
 
 ## The install under the load
 
@@ -348,7 +329,7 @@ times. Every field, with its type, unit and meaning, is in [docs/results-fields.
 | Group | Options |
 | --- | --- |
 | load | `--profile`, `--traces-per-second`, `--peak`, `--users`, `--duration-seconds` (10), `--ramp-up-seconds` (0), `--run-limit`, `--max-in-flight` (256), `--pause-seconds` (0), `--simulated-delay-ms` (0), `--feedback-per-trace`, `--data-seed` |
-| payload shape | `--fields-per-side`, `--content`, `--send`, `--attachment-kib`, `--projects`, `--project-skew`, `--metadata-keys`, `--batch-runs` |
+| traffic | `--traffic simple\|application\|coding\|FILE` (the profile's, `application` without one) |
 | the install's own metrics | `--namespace`, `--release` (langsmith), `--kube-context`, `--sample-seconds` (15) |
 | reads | `--read`, `--reads-per-second`, `--read-min-age-seconds` (60) |
 | lag and loss | `--lag-sample` (0.05), `--lag-deadline-seconds` (120), `--lag-poll-seconds` (2), `--settle-seconds` (60) |
@@ -356,7 +337,8 @@ times. Every field, with its type, unit and meaning, is in [docs/results-fields.
 
 ## Limits
 
-One process generates about 70 traces a second; the stored count reads the test's projects, so use projects
+One process generates about 70 simple traces a second, and builds a coding agent's at hundreds of MB a
+second; the stored count reads the test's projects, so use projects
 only this test writes to. Without `--namespace` it sees what a client sees and reports no server metric;
 with it, a managed Redis or Postgres is still read through its cloud's monitoring, and the expired-run
 count reads every ingest-queue pod's logs once at the end, which is slow at hundreds of pods.
@@ -376,6 +358,7 @@ Every module under `src/loadtest/` is listed here; `tests/test_readme.py` fails 
 
 - `cli.py`: options, profile resolution, connection and summary.
 - `profile.py`: the load profile and the model's defaults, read from `langsmith-sizing`.
+- `traffic.py`: what a test sends: simple, application, coding, or a file of the same keys; and each one's runs a trace and bytes a run (`load-test-traffic`).
 - `runner.py`: trace sending in both modes, and the report.
 - `feedback.py`: feedback on its own threads, drained after the load.
 - `schedule.py`: the open-loop scheduler and ramp.
@@ -389,9 +372,9 @@ Every module under `src/loadtest/` is listed here; `tests/test_readme.py` fails 
 - `cluster.py`: reads the install through kubectl while the load runs, and turns the samples into watch readings and cores used.
 - `plot.py`: draws a run's samples as one HTML page (`load-test-plot`).
 - `report.py`: a set of runs as branded figures, their numbers as JSON and CSV, and the runs' own files (`load-test-report`).
-- `experiments.py`: experiment folders compared, every size and both kinds of traces on one scale, a row a step in steps.csv (`load-test-experiments`).
+- `experiments.py`: experiment folders compared, every size and every traffic on one scale, a row a step in steps.csv (`load-test-experiments`).
 - `fields.py`: the unit and meaning of every results field; [docs/results-fields.md](docs/results-fields.md) is generated from it (`make reference` in `../langsmith-sizing`).
-- `payloads/`: payload sizes from the mix, an agent's traces (`agent.py`) and the English-like text.
+- `payloads/`: the simple traffic's runs from the mix (`generator.py`), the application and coding traffic's trace trees (`agent.py`) and the English-like text.
 
 ## Credits
 

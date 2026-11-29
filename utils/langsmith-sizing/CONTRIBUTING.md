@@ -30,7 +30,8 @@ make figures                           # draw each figure whose data changed, li
 - **Measured on your install.** The load test, run with `--namespace`, reads the plan's watch items and
   each workload's runs a core from the install it loads (`../langsmith-load-test/src/loadtest/cluster.py`).
   A coefficient in `params.yaml` that such runs can replace should cite the results file that measured it;
-  vary one payload-shape flag at a time (`load.payload_shape`), so a difference has one cause.
+  compare runs that differ in one thing (the rate, or the traffic, `load.traffic.<name>`), so a difference
+  has one cause.
 - **No stray numbers.** `tests/test_literals.py` fails a number in the code that is not a parameter, a
   citation, the chart or an input.
 - **The plan matches what the chart renders.** `tests/test_values.py` renders the chart with each

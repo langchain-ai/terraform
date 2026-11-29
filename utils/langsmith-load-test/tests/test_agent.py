@@ -1,5 +1,5 @@
 """Agent traces: the same trace for the same seed, an agent's structure, its context resent, and sizes on
-the calibration params.yaml states (load.agent_trace)."""
+the calibration params.yaml states (load.traffic.application and load.traffic.coding)."""
 
 import dataclasses
 import json
@@ -7,9 +7,11 @@ import random
 import statistics
 import unittest
 
-from loadtest.payloads.agent import KIB, WRAPPERS, AgentModel, AgentRun, AgentTraces, plan, runs_per_trace
+from loadtest import traffic
+from loadtest.payloads.agent import KIB, WRAPPERS, AgentRun, AgentTraces, plan, runs_per_trace
 
-MODEL = AgentModel.from_params()
+MODEL = traffic.load("application").tree
+assert MODEL is not None
 
 
 def model_calls(trace: AgentRun) -> list[AgentRun]:
@@ -62,7 +64,7 @@ class AgentTraceTest(unittest.TestCase):
 
 
 class CalibrationTest(unittest.TestCase):
-    """The bands params.yaml's load.agent_trace says the model lands in, over 4,000 planned traces: a change
+    """The bands params.yaml's load.traffic.application says the model lands in, over 4,000 planned traces: a change
     to its numbers that moves the traces off what customers send fails here."""
 
     @classmethod
@@ -93,12 +95,14 @@ class CalibrationTest(unittest.TestCase):
 
 
 class CodingTest(unittest.TestCase):
-    """load.coding_trace lands on what LangChain's production coding agent sent (params.yaml's source): traces
+    """load.traffic.coding lands on what LangChain's production coding agent sent (params.yaml's source): traces
     of about 1,300 runs, nearly all tiny middleware chains, model calls of hundreds of KB, about 13 KB a run."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.model = AgentModel.from_params("coding")
+        model = traffic.load("coding").tree
+        assert model is not None
+        cls.model = model
         source = random.Random(1)
         cls.plans = [plan(cls.model, source) for _ in range(600)]
         cls.runs = [r for p in cls.plans for r in p.walk()]

@@ -203,12 +203,42 @@ def _add_container(out: dict[str, dict[str, Any]], text: str, markers: Sequence[
             out.setdefault(f"{pod}/{container}", {"workload": owners[pod]})[CONTAINER_FIELD[name]] = value
 
 
+# Kubernetes quantities as the metrics API writes them: CPU in cores ("250m", "123456n", "1") and memory
+# in bytes ("123456Ki", "2Gi", "1000").
+CPU_UNITS = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0}
+MEMORY_UNITS = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "k": 1e3, "M": 1e6, "G": 1e9, "": 1.0}
+QUANTITY = re.compile(r"^([0-9.]+)([A-Za-z]*)$")
+
+
+def quantity(text: str, units: dict[str, float]) -> float | None:
+    m = QUANTITY.match(text or "")
+    return float(m[1]) * units[m[2]] if m and m[2] in units else None
+
+
+def metrics_api_pods(doc: dict[str, Any], owners: dict[str, str]) -> dict[str, tuple[str, float, float]]:
+    """Each container's cores and memory bytes from the metrics API's pod list, keyed pod/container, for
+    the pods whose workload is known."""
+    out = {}
+    for item in doc.get("items", []):
+        pod = item.get("metadata", {}).get("name")
+        if pod not in owners:
+            continue
+        for c in item.get("containers", []):
+            cores, memory = quantity(c.get("usage", {}).get("cpu", ""), CPU_UNITS), quantity(c.get("usage", {}).get("memory", ""), MEMORY_UNITS)
+            if cores is not None and memory is not None:
+                out[f"{pod}/{c['name']}"] = (owners[pod], cores, memory)
+    return out
+
+
 class Collector:
     """Samples the install on a thread until stopped; each sample is also appended to series_path."""
 
     def __init__(self, kube: Kube, namespace: str, release: str, interval_seconds: float, series_path: Path | None = None,
                  clock: Callable[[], float] = time.time, data_namespace: str | None = None, prometheus: str | None = None) -> None:
         self.kube, self.ns, self.release, self.prometheus = kube, namespace, release, prometheus
+        # The metrics API's cores, integrated into CPU-seconds a container, as cAdvisor's counter reads:
+        # {pod/container: (time read, seconds so far)}.
+        self._integrated: dict[str, tuple[float, float]] = {}
         self.data_ns = data_namespace or namespace
         self.interval = interval_seconds
         self.series_path = series_path
@@ -388,10 +418,28 @@ class Collector:
             return self.kube(["get", "--raw", f"/api/v1/nodes/{node}/proxy/metrics/cadvisor"])
         with ThreadPoolExecutor(max_workers=min(16, len(nodes) or 1)) as pool:
             texts = list(pool.map(read, nodes))
-        if any(t is None for t in texts):
-            sample["unread"].append(f"each pod's CPU and memory (the kubelet's cAdvisor on {sum(t is None for t in texts)} of {len(nodes)} nodes refused, and no --prometheus)")
-        for text in texts:
-            _add_container(sample["cpu"], text or "", markers, owners)
+        if texts and all(t is not None for t in texts):
+            for text in texts:
+                _add_container(sample["cpu"], text or "", markers, owners)
+            return
+        self._metrics_api(sample, owners, namespaces)
+
+    def _metrics_api(self, sample: Sample, owners: dict[str, str], namespaces: Sequence[str]) -> None:
+        """Without Prometheus or the kubelet (an operator's kubeconfig reaches neither; Lite's xs runs no
+        Prometheus), the metrics API: metrics-server's cores averaged over its window, integrated here into
+        the CPU-seconds the rest of this module reads as a counter. It reads no throttling and no machine
+        totals, so those stay unread. Without it, xs's runs read no CPU or memory at all (magus, 2026-11-26)."""
+        now = sample["t"]
+        for ns in namespaces:
+            doc = self._json("get", "--raw", f"/apis/metrics.k8s.io/v1beta1/namespaces/{ns}/pods")
+            if doc is None:
+                sample["unread"].append(f"each pod's CPU and memory in {ns} (no Prometheus, no kubelet, and no metrics API)")
+                continue
+            for key, (workload, cores, memory) in metrics_api_pods(doc, owners).items():
+                last_t, seconds = self._integrated.get(key, (now, 0.0))
+                seconds += cores * max(0.0, now - last_t)
+                self._integrated[key] = (now, seconds)
+                sample["cpu"][key] = {"workload": workload, "seconds": seconds, "memory": memory}
 
     def _machine(self, sample: Sample) -> None:
         assert self.prometheus is not None

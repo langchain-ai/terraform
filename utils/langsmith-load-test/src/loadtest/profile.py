@@ -15,43 +15,11 @@ from typing import Any
 
 from langsmith_sizing import params as sizing_params
 from langsmith_sizing.profile import SCHEMA
+from loadtest import traffic
+from loadtest.traffic import Traffic
 
 READ_CLASSES = ("list_traces", "read_trace", "project_stats", "feedback_stats", "heavy_filter")
 SINGLE = "single"
-CONTENTS = ("text", "json", "base64")
-SENDS = ("post_then_patch", "post_once")
-TRACES = ("simple", "agent", "coding")
-
-
-@dataclass(frozen=True)
-class Shape:
-    """How a run's bytes are shaped and sent, beyond their size (params load.payload_shape)."""
-
-    traces: str = "simple"
-    fields_per_side: int = 1
-    content: str = "text"
-    send: str = "post_then_patch"
-    attachment_kib_per_run: float = 0.0
-    projects: int = 1
-    project_skew: float = 1.0
-    metadata_keys: int = 0
-    batch_runs: int = 100
-
-    def __post_init__(self) -> None:
-        for name in ("fields_per_side", "projects", "batch_runs"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ProfileError(f"{name} must be a whole number of at least 1, got {value!r}")
-        if isinstance(self.metadata_keys, bool) or not isinstance(self.metadata_keys, int) or self.metadata_keys < 0:
-            raise ProfileError(f"metadata_keys must be a whole number of 0 or more, got {self.metadata_keys!r}")
-        _number(self.project_skew, "project_skew")
-        if self.content not in CONTENTS:
-            raise ProfileError(f"content is one of {', '.join(CONTENTS)}, got {self.content!r}")
-        if self.traces not in TRACES:
-            raise ProfileError(f"traces is one of {', '.join(TRACES)}, got {self.traces!r}")
-        if self.send not in SENDS:
-            raise ProfileError(f"send is one of {', '.join(SENDS)}, got {self.send!r}")
-        _number(self.attachment_kib_per_run, "attachment_kib_per_run")
 
 
 class ProfileError(ValueError):
@@ -70,7 +38,7 @@ class Profile:
     read_mix: dict[str, dict[str, Any]]
     heavy_window_days: float
     targets: dict[str, float]
-    shape: Shape = field(default_factory=Shape)
+    traffic: Traffic
     document: dict[str, Any] = field(default_factory=dict)
 
 
@@ -107,13 +75,11 @@ def _payload(mix: dict[str, Any], sizes: dict[str, Any], single: Any) -> tuple[d
     }
 
 
-def _shape(payload: dict[str, Any]) -> Shape:
-    return Shape(
-        traces=_get(payload, "traces"), fields_per_side=_get(payload, "fields_per_side"), content=_get(payload, "content"), send=_get(payload, "send"),
-        attachment_kib_per_run=_number(_get(payload, "attachment_kib_per_run"), "write.payload.attachment_kib_per_run"),
-        projects=_get(payload, "projects"), project_skew=_number(_get(payload, "project_skew"), "write.payload.project_skew"),
-        metadata_keys=_get(payload, "metadata_keys"), batch_runs=_get(payload, "batch_runs"),
-    )
+def _traffic(spec: Any) -> Traffic:
+    try:
+        return traffic.load(str(spec))
+    except traffic.TrafficError as error:
+        raise ProfileError(str(error)) from error
 
 
 def _read_mix(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -153,7 +119,7 @@ def from_document(document: dict[str, Any]) -> Profile:
         read_mix=_read_mix(_get(document, "read", "mix")),
         heavy_window_days=_number(_get(document, "read", "heavy_window_days"), "read.heavy_window_days", positive=True),
         targets=_targets(_get(document, "targets")),
-        shape=_shape(_get(document, "write", "payload")),
+        traffic=_traffic(_get(document, "write", "traffic")),
         document=document,
     )
 
@@ -167,7 +133,8 @@ def from_file(path: Path) -> Profile:
 
 
 def from_params() -> Profile:
-    """The model's defaults, with no rate: the rate comes from the command line."""
+    """The model's defaults, with no rate: the rate comes from the command line. The traffic is an
+    application's (load.traffic.application): a test sends what customers send unless told otherwise."""
     p = sizing_params.values(sizing_params.load())
     mix, sizes = _payload(p["payload.mix_default"], p["payload.bucket_kib"], None)
     return Profile(
@@ -181,6 +148,6 @@ def from_params() -> Profile:
         read_mix=_read_mix(p["load.read_mix"]),
         heavy_window_days=_number(p["load.heavy_window_days"], "load.heavy_window_days", positive=True),
         targets=_targets({"stored_within_seconds": p["slo.stored_within_seconds"], "trace_load_seconds": p["slo.trace_load_seconds"]}),
-        shape=_shape({**p["load.payload_shape"], "attachment_kib_per_run": 0.0}),
+        traffic=_traffic("application"),
         document={"schema": SCHEMA, "source": "langsmith_sizing params defaults"},
     )
