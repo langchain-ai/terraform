@@ -172,7 +172,7 @@ run "engine_without_byo_iam" {
     condition = (
       keys(azurerm_role_assignment.identity) == ["prod/engine-foundry"] &&
       azurerm_role_assignment.identity["prod/engine-foundry"].principal_id == "55555555-5555-5555-5555-555555555555" &&
-      data.azurerm_user_assigned_identity.observed["prod/workload"].name == "langsmith-workload-identity" &&
+      data.azurerm_user_assigned_identity.engine_workload["prod"].name == "langsmith-workload-identity" &&
       length(azurerm_role_assignment.langsmith_delegated) == 0
     )
     error_message = "after_active grants without byo_iam go to the identity that LangSmith created, with no delegation."

@@ -25,7 +25,7 @@ output "grants" {
   value = {
     for id, grant in merge(local.module_grants, local.delegated_grants) : id => {
       identity   = grant.identity
-      role       = coalesce(grant.role, "custom")
+      role       = coalesce(lookup(grant, "role", null), "custom")
       scope      = grant.scope
       created_by = contains(keys(local.module_grants), id) ? "module" : "langsmith"
     }
