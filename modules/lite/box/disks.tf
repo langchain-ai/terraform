@@ -14,8 +14,12 @@ locals {
   provider_machine   = var.cloud != "baremetal"
   data_disk_separate = local.provider_machine || var.data_path != ""
   fill               = local.sizes.disk_fill_max
+  # A provider's data disk only grows: EBS refuses a smaller size, so every later make up failed once a
+  # setting lowered the plan's, and Azure plans a smaller managed disk as a new one, without the stores on
+  # it (Robin's review, PR 591). The disk as it is comes back from box/<cloud> in var.host.
+  data_disk_now_gi = try(coalesce(var.host.data_disk_gi, 0), 0)
   data_disk_gi = (
-    local.provider_machine ? coalesce(var.data_disk_gi, ceil(local.volumes / local.fill / 10) * 10) :
+    local.provider_machine ? max(coalesce(var.data_disk_gi, ceil(local.volumes / local.fill / 10) * 10), local.data_disk_now_gi) :
     var.data_path != "" ? try(local.machine.data_disk_gi, 0) : 0
   )
   system_disk_gi = local.provider_machine ? local.sizes.system_disk_gi : local.machine.disk_gi

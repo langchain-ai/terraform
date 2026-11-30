@@ -192,7 +192,10 @@ resource "azurerm_data_protection_backup_vault" "this" {
   resource_group_name = azurerm_resource_group.this.name
   datastore_type      = "VaultStore"
   redundancy          = "LocallyRedundant"
-  tags                = local.tags
+  # Off: azurerm's default keeps a deleted disk backup 14 days, Azure refuses to delete a vault holding
+  # one, and make down stopped with the resource group half deleted (Robin's review, PR 591).
+  soft_delete = "Off"
+  tags        = local.tags
 
   identity {
     type = "SystemAssigned"

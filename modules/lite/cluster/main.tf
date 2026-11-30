@@ -37,7 +37,8 @@ locals {
 # What cluster this needs, which make up hands to cluster/<cloud>: known at plan time, before the cluster
 # exists. A dedicated tenant's pool is one node of its size's machine, the same machine a box of that size
 # gets, so a size means the same thing on both shapes. The shared pool holds the shared tenants and grows
-# with them: one size-l machine for every four tenants, at least one.
+# with them: one size-l machine for every four tenants (nodes), at least one. AKS scales its pool between
+# min and max; EKS runs no autoscaler here, so cluster/aws makes nodes fixed nodes.
 locals {
   cluster_request = !local.provider_made ? null : {
     cloud              = var.cloud
@@ -52,6 +53,7 @@ locals {
     }
     shared_pool = {
       instance_type = coalesce(var.shared_instance_type, local.sizes.sizes.l[var.cloud])
+      nodes         = ceil(length(local.shared) / 4)
       min           = length(local.shared) > 0 ? 1 : 0
       max           = length(local.shared) > 0 ? ceil(length(local.shared) / 4) + 1 : 0
     }

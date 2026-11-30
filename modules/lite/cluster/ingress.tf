@@ -31,7 +31,14 @@ resource "helm_release" "ingress" {
     ports        = { web = { http = { redirections = { entryPoint = { to = "websecure", scheme = "https", permanent = true } } } } }
     # One replica: Let's Encrypt's account and certificates live on its one volume, which a second replica
     # could not share.
-    deployment            = { replicas = 1 }
+    deployment = { replicas = 1 }
+    # The volume is ReadWriteOnce: a surge pod beside the old one could not attach it, and every upgrade
+    # hung until the helm timeout. Recreate stops the old pod first (Robin's review, PR 591).
+    updateStrategy = { type = "Recreate", rollingUpdate = null }
+    # Traefik runs as 65532 and a fresh EBS or Azure disk's root is root's: without the group it could not
+    # write acme.json, and no tenant got a certificate (Robin's review, PR 591; the chart's own Let's
+    # Encrypt example sets it).
+    podSecurityContext    = { fsGroup = 65532, fsGroupChangePolicy = "OnRootMismatch", runAsGroup = 65532, runAsUser = 65532, runAsNonRoot = true, seccompProfile = { type = "RuntimeDefault" } }
     certificatesResolvers = { le = { acme = { email = var.acme_email, storage = "/data/acme.json", httpChallenge = { entryPoint = "web" } } } }
     persistence           = { enabled = true, size = "128Mi", storageClass = local.storage_class }
     service               = { type = "LoadBalancer" }

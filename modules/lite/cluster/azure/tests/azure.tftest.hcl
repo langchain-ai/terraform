@@ -23,7 +23,7 @@ variables {
     cloud       = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
     admin_cidrs = ["203.0.113.7/32"]
     system_pool = { instance_type = "Standard_D4s_v5", min = 2, max = 3 }
-    shared_pool = { instance_type = "Standard_E8s_v5", min = 1, max = 4 }
+    shared_pool = { instance_type = "Standard_E8s_v5", nodes = 3, min = 1, max = 4 }
     tenant_pools = {
       "acme-prod" = { instance_type = "Standard_E4s_v5", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
     }
@@ -69,7 +69,7 @@ run "no_shared_pool_when_its_max_is_zero" {
       cloud        = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "Standard_D4s_v5", min = 2, max = 3 }
-      shared_pool  = { instance_type = "Standard_E8s_v5", min = 0, max = 0 }
+      shared_pool  = { instance_type = "Standard_E8s_v5", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
@@ -86,7 +86,7 @@ run "ninety_nine_tenants_pass_the_pool_limit_by_one_with_the_shared_pool" {
       cloud        = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "Standard_D4s_v5", min = 2, max = 3 }
-      shared_pool  = { instance_type = "Standard_E8s_v5", min = 1, max = 4 }
+      shared_pool  = { instance_type = "Standard_E8s_v5", nodes = 3, min = 1, max = 4 }
       tenant_pools = { for i in range(99) : "t-${i}" => { instance_type = "Standard_E4s_v5", labels = { tenant = "t-${i}" }, taint = { key = "tenant", value = "t-${i}", effect = "NoSchedule" } } }
     }
   }
@@ -100,7 +100,7 @@ run "an_aws_request_is_refused_here" {
       cloud        = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "m6i.xlarge", min = 2, max = 3 }
-      shared_pool  = { instance_type = "r7i.2xlarge", min = 1, max = 4 }
+      shared_pool  = { instance_type = "r7i.2xlarge", nodes = 3, min = 1, max = 4 }
       tenant_pools = {}
     }
   }
@@ -114,7 +114,7 @@ run "an_open_api_server_is_refused" {
       cloud        = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
       admin_cidrs  = ["0.0.0.0/0"]
       system_pool  = { instance_type = "Standard_D4s_v5", min = 2, max = 3 }
-      shared_pool  = { instance_type = "Standard_E8s_v5", min = 1, max = 4 }
+      shared_pool  = { instance_type = "Standard_E8s_v5", nodes = 3, min = 1, max = 4 }
       tenant_pools = {}
     }
   }

@@ -63,7 +63,7 @@ variables {
     cloud       = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
     admin_cidrs = ["203.0.113.7/32"]
     system_pool = { instance_type = "m7i.large", min = 2, max = 3 }
-    shared_pool = { instance_type = "m7i.xlarge", min = 1, max = 4 }
+    shared_pool = { instance_type = "m7i.xlarge", nodes = 2, min = 1, max = 3 }
     tenant_pools = {
       acme = { instance_type = "r7i.xlarge", labels = { "langsmith-lite/tenant" = "acme" }, taint = { key = "langsmith-lite/tenant", value = "acme", effect = "NoSchedule" } }
       beta = { instance_type = "r7i.2xlarge", labels = { "langsmith-lite/tenant" = "beta" }, taint = { key = "langsmith-lite/tenant", value = "beta", effect = "NoSchedule" } }
@@ -115,20 +115,20 @@ run "no_shared_group_when_the_shared_pool_is_zero" {
       cloud        = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "m7i.large", min = 2, max = 3 }
-      shared_pool  = { instance_type = "m7i.xlarge", min = 0, max = 0 }
+      shared_pool  = { instance_type = "m7i.xlarge", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
   assert {
     condition     = toset(keys(output.node_groups)) == toset(["system"])
-    error_message = "shared_pool.max = 0 should leave the system group alone."
+    error_message = "no shared nodes should leave the system group alone."
   }
 }
 
 run "the_system_group_is_not_tainted" {
   command = plan
   assert {
-    condition     = !can(output.node_groups["system"].taints) && toset(keys(output.node_groups)) == toset(["system", "shared", "tenant-acme", "tenant-beta"])
+    condition     = !can(output.node_groups["system"].taints) && toset(keys(output.node_groups)) == toset(["system", "shared-0", "shared-1", "tenant-acme", "tenant-beta"])
     error_message = "the system group runs the shared ingress and observability, so it takes no taint."
   }
 }
@@ -153,7 +153,7 @@ run "tenants_over_the_node_group_quota_are_refused" {
       cloud       = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
       admin_cidrs = ["203.0.113.7/32"]
       system_pool = { instance_type = "m7i.large", min = 2, max = 3 }
-      shared_pool = { instance_type = "m7i.xlarge", min = 1, max = 4 }
+      shared_pool = { instance_type = "m7i.xlarge", nodes = 2, min = 1, max = 3 }
       tenant_pools = { for i in range(29) : "t${i}" => {
         instance_type = "r7i.xlarge", labels = { "langsmith-lite/tenant" = "t${i}" }
         taint         = { key = "langsmith-lite/tenant", value = "t${i}", effect = "NoSchedule" }
@@ -170,7 +170,7 @@ run "an_azure_request_is_refused_here" {
       cloud        = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "Standard_D2s_v5", min = 2, max = 3 }
-      shared_pool  = { instance_type = "Standard_D4s_v5", min = 0, max = 0 }
+      shared_pool  = { instance_type = "Standard_D4s_v5", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
@@ -184,9 +184,20 @@ run "an_api_open_to_the_world_is_refused" {
       cloud        = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32", "0.0.0.0/0"]
       system_pool  = { instance_type = "m7i.large", min = 2, max = 3 }
-      shared_pool  = { instance_type = "m7i.xlarge", min = 0, max = 0 }
+      shared_pool  = { instance_type = "m7i.xlarge", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
   expect_failures = [var.request]
+}
+
+run "the_shared_tenants_get_every_node_they_need" {
+  command = plan
+  assert {
+    condition = alltrue([for g in ["shared-0", "shared-1"] :
+      output.node_groups[g].min_size == 1 && output.node_groups[g].max_size == 1 && output.node_groups[g].desired_size == 1
+      && output.node_groups[g].labels["langsmith-lite/pool"] == "shared" && !can(output.node_groups[g].taints)
+    ])
+    error_message = "each shared node should be a group of exactly one, so the pool is as large as the tenants need with no autoscaler."
+  }
 }

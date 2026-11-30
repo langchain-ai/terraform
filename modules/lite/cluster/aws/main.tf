@@ -1,6 +1,6 @@
 #------------------------------------------------------------------------------
 # One EKS cluster for many single-tenant Lites: a VPC of its own, a system node group (the shared ingress
-# and observability run there), an optional node group for tenants on shared nodes, and one node group per
+# and observability run there), a node group a node for tenants on shared nodes, and one node group per
 # tenant that asked for its own node. The cluster root installs Lite onto it.
 #
 # Why not ../../aws's modules: they install their own ingress, gateway and add-ons (a load balancer
@@ -48,20 +48,21 @@ locals {
         block_device_mappings    = local.root_disk
       }
     },
-    var.request.shared_pool.max > 0 ? {
-      shared = {
-        name                     = "shared"
-        iam_role_name            = "${var.request.name}-shared"
-        use_name_prefix          = false
-        iam_role_use_name_prefix = false
-        instance_types           = [var.request.shared_pool.instance_type]
-        min_size                 = var.request.shared_pool.min
-        max_size                 = var.request.shared_pool.max
-        desired_size             = var.request.shared_pool.min
-        labels                   = { "langsmith-lite/pool" = "shared" }
-        block_device_mappings    = local.root_disk
-      }
-    } : {},
+    # One group of one node for each node the shared tenants need. A managed node group never moves
+    # between min and max without an autoscaler, and the eks module ignores a later desired_size, so one
+    # group of 1 to n stayed at one node however many tenants were added (Robin's review, PR 591).
+    { for i in range(var.request.shared_pool.nodes) : "shared-${i}" => {
+      name                     = "shared-${i}"
+      iam_role_name            = "${var.request.name}-shared-${i}"
+      use_name_prefix          = false
+      iam_role_use_name_prefix = false
+      instance_types           = [var.request.shared_pool.instance_type]
+      min_size                 = 1
+      max_size                 = 1
+      desired_size             = 1
+      labels                   = { "langsmith-lite/pool" = "shared" }
+      block_device_mappings    = local.root_disk
+    } },
     {
       for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
         name = "tenant-${tenant}"
@@ -89,14 +90,14 @@ locals {
 }
 
 # A cluster over the quota plans clean and then fails at apply, node group by node group, leaving the
-# tenants that came first running and the rest without a node. The two are the system and shared groups,
-# counted even when no shared group exists so the quota is never one short. Not a depends_on of the
+# tenants that came first running and the rest without a node. Beside the tenants' groups: the system group
+# and a group a shared node, at least one counted so the quota is never one short. Not a depends_on of the
 # cluster: that would defer every data source in the eks module to apply, and the plan fails earlier anyway.
 resource "terraform_data" "quota" {
   lifecycle {
     precondition {
-      condition     = length(local.tenant_pools) + 2 <= var.max_node_groups
-      error_message = "${length(local.tenant_pools)} tenant pools and the system and shared groups exceed ${var.max_node_groups} managed node groups. EKS allows 30 a cluster by default: raise 'Managed node groups per cluster' in Service Quotas and set max_node_groups to match, or split the tenants over more clusters."
+      condition     = length(local.tenant_pools) + 1 + max(1, var.request.shared_pool.nodes) <= var.max_node_groups
+      error_message = "${length(local.tenant_pools)} tenant pools, the system group and ${max(1, var.request.shared_pool.nodes)} shared exceed ${var.max_node_groups} managed node groups. EKS allows 30 a cluster by default: raise 'Managed node groups per cluster' in Service Quotas and set max_node_groups to match, or split the tenants over more clusters."
     }
   }
 }

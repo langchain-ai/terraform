@@ -43,6 +43,10 @@ resource "terraform_data" "host" {
       error_message = "cloud = ${var.cloud} with machine set needs instance_type: an instance or VM size with at least that machine's vCPUs and memory."
     }
     precondition {
+      condition     = local.host_request == null || var.data_disk_gi == null || var.data_disk_gi >= local.data_disk_now_gi
+      error_message = "data_disk_gi = ${coalesce(var.data_disk_gi, 0)} is smaller than the data disk the box has (${local.data_disk_now_gi} GiB), and a disk cannot shrink: set it to ${local.data_disk_now_gi} or more, or remove it."
+    }
+    precondition {
       condition     = local.host_request == null || length(var.admin_cidrs) > 0
       error_message = "cloud = ${var.cloud} needs admin_cidrs: without ssh from somewhere nothing can install the box."
     }

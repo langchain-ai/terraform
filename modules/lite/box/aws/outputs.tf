@@ -7,8 +7,10 @@ output "host" {
     # Nitro names NVMe devices in attach order, not by the name asked for: the volume's id is in the
     # device's by-id link.
     data_devices = ["/dev/disk/by-id/*${replace(aws_ebs_volume.data.id, "-", "")}*"]
+    # The volume as it is: the next plan never asks for less (box/disks.tf).
+    data_disk_gi = aws_ebs_volume.data.size
   }
-  description = "The instance as the install reaches it: its fixed address, ssh user and host key, and where its data volume appears."
+  description = "The instance as the install reaches it: its fixed address, ssh user and host key, where its data volume appears, and its size."
 }
 
 output "instance_id" {

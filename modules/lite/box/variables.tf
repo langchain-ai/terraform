@@ -143,9 +143,10 @@ variable "host" {
     user         = string
     host_key     = string
     data_devices = list(string)
+    data_disk_gi = optional(number)
   })
   default     = null
-  description = "cloud = aws or azure: the machine box/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, and the device paths its data disk may appear at."
+  description = "cloud = aws or azure: the machine box/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, the device paths its data disk may appear at, and that disk's size."
 }
 
 #--- Reaching it --------------------------------------------------------------

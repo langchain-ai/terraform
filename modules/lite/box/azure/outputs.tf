@@ -7,8 +7,10 @@ output "host" {
     # The data disk at LUN 0: SCSI sizes link it under scsi1 (the Azure Linux agent's udev rules), NVMe
     # sizes under data/by-lun (azure-vm-utils); the install mounts the first that exists.
     data_devices = ["/dev/disk/azure/scsi1/lun0", "/dev/disk/azure/data/by-lun/0"]
+    # The disk as it is: the next plan never asks for less (box/disks.tf).
+    data_disk_gi = azurerm_managed_disk.data.disk_size_gb
   }
-  description = "The VM as the install reaches it: its fixed address, ssh user and host key, and where its data disk appears."
+  description = "The VM as the install reaches it: its fixed address, ssh user and host key, where its data disk appears, and its size."
 }
 
 output "resource_group" {

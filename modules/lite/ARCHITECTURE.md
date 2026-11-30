@@ -156,7 +156,7 @@ credentials, not by the machine.
 
 **The limits a cluster meets.** AKS allows 100 node pools a cluster (1,000 nodes a pool), so at most 98
 dedicated tenants beside the system and shared pools; EKS allows 30 managed node groups by default, a quota
-that can be raised. Both are checked at plan time (`cluster/azure`, `cluster/aws`). Past them, more
+that can be raised, and there each shared node is a group of its own. Both are checked at plan time (`cluster/azure`, `cluster/aws`). Past them, more
 clusters: each cluster is one folder of settings and state, so a provider running hundreds of tenants runs
 several, all from the same pins. A dedicated tenant costs about what a box of its size does (one node of the
 same machine), so what a cluster buys over boxes is operating them together, not a lower price.

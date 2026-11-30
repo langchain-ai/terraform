@@ -108,8 +108,9 @@ json.dump({"request": r}, open(sys.argv[1], "w"), indent=2)' "$ROOT/$CLOUD/reque
 }
 
 # The machine first, then what it made into the install's var.host. A host that changed (a new machine, a
-# new address) is planned into the install again before it applies: that plan differs from the one asked
-# about only by the machine's own facts.
+# new address) is planned into the install again before it applies, with the same arguments, so that plan
+# differs from the one asked about only by the machine's own facts: planned without them, make up
+# ARGS=... applied a plan that left them out (Robin's review, PR 591).
 apply_host() {
   local facts="$ROOT/host.auto.tfvars.json" before=""
   [[ -f "$facts" ]] && before="$(cat "$facts")"
@@ -118,7 +119,7 @@ apply_host() {
   host_tf output -json host | python3 -c 'import json,sys; json.dump({"host": json.load(sys.stdin)}, open(sys.argv[1], "w"), indent=2)' "$facts" ||
     fail "box/$CLOUD has no host output" "make up again: it picks up where it stopped."
   if [[ "$(cat "$facts")" != "$before" ]]; then
-    run replan "plan again with the machine's address and host key" tf plan -input=false -out="$PLAN_FILE"
+    run replan "plan again with the machine's address and host key" tf plan -input=false -out="$PLAN_FILE" "$@"
     PLAN_CHANGES=1
   fi
 }
@@ -149,7 +150,7 @@ cmd_up() {
     [[ "$answer" == [yY]* ]] || { rm -f "$PLAN_FILE" "$HOST_PLAN_FILE"; fail "nothing changed." "make plan VERBOSE=1 shows every change."; }
   fi
   printf '\n'
-  [[ "$CLOUD" == baremetal ]] || apply_host
+  [[ "$CLOUD" == baremetal ]] || apply_host "$@"
   ((PLAN_CHANGES == 0)) || run apply "terraform apply" tf apply -input=false "$PLAN_FILE"
   rm -f "$PLAN_FILE"
   install_bundle

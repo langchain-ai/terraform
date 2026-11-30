@@ -83,7 +83,8 @@ same computation (`install/sizing.tf`). Where it runs decides the rest:
   so a size that fits a box fits its node. AKS reserves more of a node than k3s does; a tenant that fits
   with little room on a box should be planned against the provider's allocatable before it is relied on.
 - **On shared nodes** nothing is fitted: the scheduler places each tenant by its requests. The shared pool
-  starts at one size-`l` machine for every four shared tenants, plus one, autoscaling from one; that is a
+  is one size-`l` machine for every four shared tenants: on AKS a pool that autoscales from one to that
+  plus one, on EKS that many node groups of one node each, since Lite runs no autoscaler there. That is a
   starting rule, not a measurement, and the pool is the cluster's to grow.
 - **The cluster's own pieces** (its system pool, two to three 4-vCPU, 16-GiB machines for the add-ons and
   the one Traefik) are not part of any tenant's size.

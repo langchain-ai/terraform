@@ -180,3 +180,23 @@ run "a_data_path_with_a_shell_metacharacter_is_refused" {
   }
   expect_failures = [var.data_path]
 }
+
+run "the_data_disk_never_plans_smaller_than_it_is" {
+  command = plan
+  variables {
+    host = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/by-id/*vol0*"], data_disk_gi = 900 }
+  }
+  assert {
+    condition     = output.host_request.data_disk_gi == 900 && output.plan.disks.data_gi == 900
+    error_message = "a data disk larger than the plan needs should be kept at its size, never planned smaller."
+  }
+}
+
+run "a_data_disk_set_smaller_than_it_is_is_refused" {
+  command = plan
+  variables {
+    data_disk_gi = 200
+    host         = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/by-id/*vol0*"], data_disk_gi = 900 }
+  }
+  expect_failures = [terraform_data.host]
+}

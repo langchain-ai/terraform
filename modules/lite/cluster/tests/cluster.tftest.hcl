@@ -65,7 +65,7 @@ run "aws_is_asked_for_a_pool_for_each_dedicated_tenant" {
       output.cluster_request.tenant_pools.acme.instance_type == "r7i.large" &&
       output.cluster_request.tenant_pools.acme.taint.value == "acme" &&
       !contains(keys(output.cluster_request.tenant_pools), "globex") &&
-      output.cluster_request.shared_pool.min == 1 && output.cluster_request.kubernetes_version == "1.35"
+      output.cluster_request.shared_pool.min == 1 && output.cluster_request.shared_pool.nodes == 1 && output.cluster_request.kubernetes_version == "1.35"
     )
     error_message = "size xs's dedicated pool should be r7i.large, tainted for its tenant; the shared tenant should go on the shared pool."
   }
