@@ -596,6 +596,11 @@ fi
 PG_INSTANCE="$(_existing "postgres_instance_type" "$([[ "$PROFILE" == "prod" ]] && echo "db.r6g.xlarge" || echo "db.t3.large")")"
 PG_STORAGE="$(_existing "postgres_storage_gb" "$([[ "$PROFILE" == "prod" ]] && echo "50" || echo "20")")"
 PG_MAX_STORAGE="$(_existing "postgres_max_storage_gb" "$([[ "$PROFILE" == "prod" ]] && echo "500" || echo "100")")"
+# A 0.17 install pins its running major version, 16, because 0.18 defaults to 18
+# and RDS refuses that upgrade in place; dropping the pin would fail the next apply.
+PG_ENGINE_HCL=""
+_ex_pg_engine=$(_existing "postgres_engine_version" "")
+[[ -z "$_ex_pg_engine" ]] || PG_ENGINE_HCL="postgres_engine_version      = \"${_ex_pg_engine}\""$'\n'
 if [[ "$PROFILE" == "prod" ]]; then
   PG_DELETION_PROTECTION="true"
   PG_SKIP_FINAL_SNAPSHOT="false"
@@ -1339,7 +1344,7 @@ postgres_storage_gb          = ${PG_STORAGE}
 postgres_max_storage_gb      = ${PG_MAX_STORAGE}
 postgres_deletion_protection = ${PG_DELETION_PROTECTION}
 postgres_skip_final_snapshot = ${PG_SKIP_FINAL_SNAPSHOT}
-
+${PG_ENGINE_HCL}
 # Redis (ElastiCache)
 redis_instance_type = "${REDIS_INSTANCE}"
 TFVARS

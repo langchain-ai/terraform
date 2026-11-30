@@ -324,6 +324,29 @@ namespace and release name, `langsmith`.
    kubectl delete pvc -n langsmith data-langsmith-postgres-0
    ```
 
+### Keep the RDS PostgreSQL version
+
+0.17 defaulted `postgres_engine_version` to `16`, and 0.18 defaults it to `18`. RDS
+refuses a major version upgrade in place unless it is allowed, and the module does not
+allow it, so on an install that never set the variable the first 0.18 apply would fail
+partway, as would every apply after it. `make apply` stops on a 0.17 state until
+`terraform.tfvars` sets it. Read the version the instance runs:
+
+```bash
+aws rds describe-db-instances --query "DBInstances[?ends_with(DBInstanceIdentifier, '-pg')].[DBInstanceIdentifier,EngineVersion]" --output text
+```
+
+and pin its major version, `16` unless you changed it:
+
+```hcl
+postgres_engine_version = "16"
+```
+
+QuickStart keeps the line. To move to 18 later, take a snapshot, upgrade the instance
+with the AWS guide to
+[upgrading the PostgreSQL engine](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_UpgradeDBInstance.PostgreSQL.MajorVersion.html),
+then set `"18"`.
+
 ### Move an in-cluster Redis to ElastiCache
 
 From 0.18 the module always creates ElastiCache, and `redis_source = "in-cluster"`
@@ -1450,7 +1473,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `postgres_storage_gb` | `10` | no | Initial RDS storage in GB |
 | `postgres_max_storage_gb` | `100` | no | Maximum RDS storage in GB (autoscaling) |
 | `postgres_username` | `langsmith` | no | RDS database username |
-| `postgres_engine_version` | `18` | no | PostgreSQL engine version for RDS |
+| `postgres_engine_version` | `18` | no | PostgreSQL engine version for RDS. A 0.17 install sets the version it runs, `16` unless changed; see [Keep the RDS PostgreSQL version](#keep-the-rds-postgresql-version) |
 | `postgres_password` | `""` | when external | RDS password — use `TF_VAR_postgres_password` |
 | `postgres_iam_database_authentication_enabled` | `true` | no | Enable IAM database authentication on RDS |
 | `postgres_deletion_protection` | `true` | no | Enable deletion protection on RDS |

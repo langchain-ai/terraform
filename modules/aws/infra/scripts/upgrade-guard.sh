@@ -22,6 +22,10 @@
 #   defaults to true. Left unset, the first apply would switch the install to
 #   querying a SmithDB that holds none of its ClickHouse history. A 0.17 state
 #   is one without the smithdb_query_enabled output that 0.18 added.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves
+#   postgres_engine_version to its default. 0.17 defaulted it to 16 and 0.18 to
+#   18, and the module does not allow a major version upgrade, so RDS rejects the
+#   change and the apply fails partway, as does every apply after it.
 #
 # A new install (no state) passes. A failed read of the state refuses, because
 # it cannot show the apply is safe.
@@ -60,6 +64,12 @@ fi
 _outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \
   || _refuse "could not read the Terraform outputs, so the upgrade checks cannot run: $_outputs"
 grep -q '"smithdb_query_enabled"' <<< "$_outputs" && exit 0
+
+if grep -qE '(^|\.)module\.postgres(\[0\])?\.aws_db_instance\.this$' <<< "$_state" \
+  && ! _parse_tfvar "postgres_engine_version" > /dev/null; then
+  _refuse "0.18 moves the postgres_engine_version default from 16 to 18, and RDS refuses that major upgrade in place, so this apply would fail partway. This install predates it: set postgres_engine_version in terraform.tfvars to the version its RDS instance runs, \"16\" unless you changed it." \
+    'README.md, "Keep the RDS PostgreSQL version"'
+fi
 
 _parse_tfvar "enable_smithdb" > /dev/null \
   || _refuse "0.18 turns SmithDB on by default. This install predates it: set enable_smithdb in terraform.tfvars, false to keep it off or true to turn it on."

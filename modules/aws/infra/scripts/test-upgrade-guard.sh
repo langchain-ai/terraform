@@ -83,6 +83,15 @@ run "0.17 state with the Karpenter pools refuses" 1 "Karpenter SmithDB node pool
 run "0.18 state with the Karpenter controller refuses" 1 "Karpenter SmithDB node pools" "$R" 'module.eks.module.eks_blueprints_addons.aws_iam_role.karpenter[0]' "$V018"
 run "Karpenter pools under a wrapper module refuse" 1 "Karpenter SmithDB node pools" "$R" 'module.langsmith.kubectl_manifest.smithdb_nodepool_compute[0]' "$V018"
 run "0.18 state with SmithDB on managed nodes passes" 0 "" "$R" 'module.smithdb.aws_db_instance.metastore[0]\nkubectl_manifest.fleet_stream_httproute[0]' "$V018"
+# 0.17 defaulted postgres_engine_version to 16 and 0.18 defaults it to 18; RDS
+# refuses the major upgrade in place. Only the LangSmith RDS instance counts.
+PG='module.eks.x\nmodule.postgres[0].aws_db_instance.this'
+S0="${R}enable_smithdb = false\n"
+run "0.17 state with RDS and no postgres_engine_version refuses" 1 "set postgres_engine_version" "$S0" "$PG"
+run "0.17 state with RDS and postgres_engine_version = 16 passes" 0 "" "${S0}postgres_engine_version = \"16\"\n" "$PG"
+run "0.17 state with RDS under a wrapper module refuses" 1 "set postgres_engine_version" "$S0" 'module.langsmith.module.postgres[0].aws_db_instance.this'
+run "0.17 state with only the SmithDB metastore passes" 0 "" "$S0" 'module.smithdb.aws_db_instance.metastore[0]'
+run "0.18 state with RDS and the default version passes" 0 "" "$R" "$PG" "$V018"
 
 # nginx_stop <name> <want exit> <enable_nginx_ingress output, empty when absent> <tfvars>
 nginx_stop() {
