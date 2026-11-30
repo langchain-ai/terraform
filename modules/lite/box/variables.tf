@@ -147,6 +147,14 @@ variable "host" {
   })
   default     = null
   description = "cloud = aws or azure: the machine box/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, the device paths its data disk may appear at, and that disk's size."
+
+  # The device paths reach a shell on the box (make preflight, the install's lite.env), so only a path
+  # under /dev of plain characters and the glob AWS's needs is accepted: a tampered host.auto.tfvars.json
+  # could otherwise run a command there (Corridor's review, PR 591).
+  validation {
+    condition     = var.host == null || alltrue([for d in try(var.host.data_devices, []) : can(regex("^/dev/[A-Za-z0-9._/*-]+$", d))])
+    error_message = "host.data_devices must be paths under /dev of letters, digits and . _ - / * only. host.auto.tfvars.json is written by make up from box/<cloud>'s outputs: make up again rewrites it."
+  }
 }
 
 #--- Reaching it --------------------------------------------------------------

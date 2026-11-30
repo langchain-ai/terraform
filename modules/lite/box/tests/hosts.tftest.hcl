@@ -200,3 +200,11 @@ run "a_data_disk_set_smaller_than_it_is_is_refused" {
   }
   expect_failures = [terraform_data.host]
 }
+
+run "a_data_device_with_a_shell_metacharacter_is_refused" {
+  command = plan
+  variables {
+    host = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/sdb'; touch /tmp/x; '"] }
+  }
+  expect_failures = [var.host]
+}
