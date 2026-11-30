@@ -14,7 +14,7 @@ from langsmith._openapi_client.resources.traces import AsyncTracesResource
 from langsmith._openapi_client.types import RunSelectField
 from loadtest.draw import Projects
 from loadtest.profile import from_document
-from loadtest.reads import FEEDBACK_KEY, TRACE_WINDOW, Reader, TracePool
+from loadtest.reads import TRACE_WINDOW, Reader, TracePool
 from profiles import document
 
 NOW = datetime.datetime.now(datetime.UTC)
@@ -102,6 +102,18 @@ class ReaderTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["list_traces"]["errors"], 0)
         self.assertIsNotNone(report["list_traces"]["p99_seconds"])
 
+    async def test_feedback_stats_reads_one_project_as_the_project_page_does(self) -> None:
+        # Across all 20 projects with a feedback-key filter, SmithDB refused it at box m (results
+        # 20261129T221406Z): no page asks that, so the test must not either.
+        client = RecordingClient()
+        ids = tuple(uuid4() for _ in range(20))
+        reader = Reader(client, Projects(tuple(f"p{i}" for i in range(20)), ids), "tid", NOW,  # type: ignore[arg-type]
+                        from_document(document()).read_mix, 30, TracePool(0), 1)
+        for _ in range(10):
+            await reader.calls["feedback_stats"]()
+        asked = [kwargs["project_ids"] for _, kwargs in client.named("get_run_stats")]
+        self.assertTrue(all(len(p) == 1 and p[0] in {str(i) for i in ids} for p in asked), asked)
+
     async def test_read_trace_is_skipped_until_a_trace_is_old_enough(self) -> None:
         client = RecordingClient()
         reader = make_reader(client, TracePool(min_age_seconds=10_000))
@@ -129,8 +141,10 @@ class ReaderTest(unittest.IsolatedAsyncioTestCase):
         (_, stats), = client.named("read_project")
         self.assertEqual(stats, {"project_id": project, "include_stats": True})
         (_, feedback), = client.named("get_run_stats")
-        self.assertEqual((feedback["project_ids"], feedback["is_root"]), ([PROJECT], True))
-        self.assertEqual(feedback["filter"], f'eq(feedback_key, "{FEEDBACK_KEY}")')
+        self.assertEqual((feedback["project_ids"], feedback["is_root"]), ([project], True))
+        self.assertEqual(feedback["start_time"], (NOW - TRACE_WINDOW).isoformat())
+        self.assertIn("end_time", feedback)
+        self.assertNotIn("filter", feedback)  # the page's feedback column filters nothing
         (_, heavy), = client.named("runs.query")
         self.assertIn('"tid"', heavy["filter"])
         self.assertEqual(heavy["project_ids"], [project])

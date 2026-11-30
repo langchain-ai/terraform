@@ -287,11 +287,13 @@ found, and those reads count as errors.
 | `list_traces` | `client.traces.query(project_id, min_start_time, page_size=20)` | query |
 | `read_trace` | `client.traces.list_runs(trace_id, project_id, ...)` on a trace sent at least `--read-min-age-seconds` ago | query |
 | `project_stats` | `client.read_project(project_id, include_stats=True)` | stats-query |
-| `feedback_stats` | `client.get_run_stats(project_ids, is_root=True, filter=feedback_key)` | stats-query |
+| `feedback_stats` | `client.get_run_stats(project_ids=[project_id], is_root=True, start_time, end_time)` | stats-query |
 | `heavy_filter` | `client.runs.query(project_ids, filter=<test id>, min_start_time=now - heavy_window_days)` | query |
 
-The SDK has no feedback-statistics method, so `feedback_stats` uses the run-statistics endpoint over runs
-that carry the test's feedback key. Results give each class's count, errors, skipped (a `read_trace` with
+The SDK has no feedback-statistics method, so `feedback_stats` asks the run-statistics endpoint what the
+project page's feedback column asks: one project's root runs over the test's window. It once asked across
+every project with a feedback-key filter, a request no page makes, and SmithDB refused it at box `m` for
+scanning over 10,000 partitions (Lite's results `20261129T221406Z`). Results give each class's count, errors, skipped (a `read_trace` with
 no old enough trace yet), p50, p95 and p99.
 
 ## Lag and loss

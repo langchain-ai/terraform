@@ -14,7 +14,6 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
-from uuid import UUID
 
 from langsmith import Client
 from loadtest.draw import Projects, weighted_choice
@@ -126,11 +125,15 @@ class Reader:
         return await asyncio.to_thread(self.client.read_project, project_id=self._project(), include_stats=True)
 
     async def feedback_stats(self) -> object:
-        # The SDK has no feedback-statistics method. Client.get_run_stats (POST /runs/stats) over the
-        # project's root runs that carry the test's feedback key returns run_count and feedback_stats.
+        # The project page's feedback column: POST /runs/stats over one project's root runs in the time
+        # picker's window (smith-frontend useProjectRunStats.tsx). It once asked across every project with a
+        # feedback-key filter, which no page does: the key takes the query off SmithDB's rolled-up stats onto
+        # one scan partition a segment, every project's segments add up, and at box m, application traffic,
+        # 108 to 127 a step were refused as over 10,000 partitions (HTTP 429, results 20261129T221406Z).
+        now = datetime.datetime.now(datetime.UTC)
         return await asyncio.to_thread(
-            self.client.get_run_stats, project_ids=list[UUID | str](self.projects.ids), is_root=True,
-            start_time=self.started.isoformat(), filter=f'eq(feedback_key, "{FEEDBACK_KEY}")',
+            self.client.get_run_stats, project_ids=[self._project()], is_root=True,
+            start_time=(self.started - TRACE_WINDOW).isoformat(), end_time=now.isoformat(),
         )
 
     async def heavy_filter(self) -> object:

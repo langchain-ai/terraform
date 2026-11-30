@@ -443,12 +443,11 @@ def reads(runs: Sequence[Run], _design: float | None) -> Made:
     if goal:
         inner.append(frame.limit(goal))
     over = [r for r in runs if (r.stats["read_p99_s"].get("read_trace") or 0) > (goal or math.inf)]
-    failed = sum(r.stats["read_errors"].get("feedback_stats", 0) for r in runs)
-    title = ("Opening a trace stayed under its target in every run; feedback stats is the slowest read and the only one refused"
-             if not over and failed else "Opening a trace stayed under its target in every run" if not over
+    failed = {READS[c]: n for c in classes if (n := sum(r.stats["read_errors"].get(c, 0) for r in runs))}
+    title = ("Opening a trace stayed under its target in every run" if not over
              else f"Opening a trace missed its target at {', '.join(f'{r.rate:g}' for r in over)} runs/s")
     sub = (f"The 99th percentile of each read a person makes in the UI, made at {statistics.fmean(r.results['reads'].get('target_requests_per_second') or 0 for r in runs):g} "
-           f"a second while the load ran. Feedback stats was refused {failed:,} times in all: SmithDB refusing a query over too many partitions.")
+           "a second while the load ran." + (" Failed: " + ", ".join(f"{name} {n:,} times" for name, n in failed.items()) + "." if failed else ""))
     items = [(READS[c], colour[c]) for c in classes] + ([(f"target to open a trace: p99 under {goal:g} s", LIMIT)] if goal else [])
     return title, sub, legend(items) + svg(frame, inner)
 
