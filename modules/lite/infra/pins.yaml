@@ -22,8 +22,15 @@ charts:
   postgres-exporter: { repo: https://prometheus-community.github.io/helm-charts, chart: prometheus-postgres-exporter, version: "~8.3.0" }
 
 images:
-  # Postgres, and what waits for it before the SmithDB metastore migration: one image, already on the box.
+  # Postgres, and what every LangSmith and SmithDB pod waits for it with: one image, already on the box.
   postgres: docker.io/library/postgres:18.6
+  # RustFS 1.0.6 over the datastores chart's 1.0.1. On one drive, 1.0.1 keeps memory it takes for PUT,
+  # list and delete and never gives it back (rustfs#9145, #8121, #8961): SmithDB writes and deletes a
+  # small segment a partition a second, and at box l RustFS climbed to its 8 GiB limit in 40 minutes at
+  # 1x, was killed for memory, and restarted 11 times in the next 80, losing 34,897 runs (results
+  # 20261130T095922Z). 1.0.5 and 1.0.6 carry the fixes (#8971, #9112, #9193), and on 1.0.6 a single
+  # drive that OOM-looped on 1.0.4 held flat for four days (rustfs#9145). 1.0.7 was four days old.
+  rustfs: docker.io/rustfs/rustfs:1.0.6
   cloudflared: docker.io/cloudflare/cloudflared:2026.10.0
 
 # The chart's observability bundle at the installed langsmith release ({release}): its Grafana 13

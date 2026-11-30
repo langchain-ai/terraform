@@ -59,10 +59,16 @@ locals {
     }
   }]
 
+  # ingest-queue's workers, a number of the module's, not of the machine's CPUs (variables.tf,
+  # ingest_workers_per_cpu): each waits on SmithDB's flush, so their count is ingest's ceiling.
+  service_env = {
+    ingestQueue = [{ name = "GO_INGESTION_CONCURRENCY_PER_CPU", value = tostring(var.ingest_workers_per_cpu) }]
+  }
+
   langsmith_values = merge(
     # One replica each, said here: the chart's defaults rendered three times the pods the plan sized
     # (3 platform-backends, 3 ingest-queues, 2 backends; found rendering 0.18.2, 2026-11-24).
-    { for c in local.services : c => { deployment = jsondecode(contains(keys(local.k8s), c) ? jsonencode({ replicas = 1, resources = local.k8s[c] }) : jsonencode({ replicas = 0 })) } },
+    { for c in local.services : c => { deployment = jsondecode(contains(keys(local.k8s), c) ? jsonencode({ replicas = 1, resources = local.k8s[c], extraEnv = lookup(local.service_env, c, []) }) : jsonencode({ replicas = 0 })) } },
     {
       commonLabels         = local.instance_label
       commonInitContainers = local.wait_for_postgres
@@ -203,6 +209,7 @@ locals {
     rustfs = {
       enabled    = true
       namespace  = local.ns.data
+      image      = local.pins.images.rustfs
       buckets    = [local.s3.smithdb, local.s3.blobs]
       ttlBuckets = [local.s3.blobs]
       ttlDays    = { short = local.short_ttl, long = local.long_ttl }

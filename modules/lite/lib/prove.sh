@@ -100,7 +100,11 @@ prove() {
   local status=$?
   # The stall ends inside the step (experiment_settings), so this waits on nothing; were the load to stop early,
   # it waits for ingest-queue to be started again rather than leave it stopped.
-  [[ -n "${STALL_PID:-}" ]] && wait "$STALL_PID"
+  # A stall that never stopped ingest fails the step: it measured a hold, not a stall (results 20261130T095922Z).
+  if [[ -n "${STALL_PID:-}" ]] && ! wait "$STALL_PID"; then
+    warn "the stall did not stop ingest-queue: $(tail -1 "$work/stall.log")"
+    status=1
+  fi
   # The load test's own last line says what held and what did not; this adds where the run is kept.
   field "results" "${work#"$LITE"/}"
   return "$status"
@@ -115,12 +119,15 @@ prove() {
 stall_ingest() {
   local ns="$1" after="$2" seconds="$3" log="$4" deploy="deploy/langsmith-ingest-queue" replicas
   sleep "$after"
-  replicas="$(kubectl -n "$ns" get "$deploy" -o jsonpath='{.spec.replicas}')" || return 1
+  replicas="$(kubectl -n "$ns" get "$deploy" -o jsonpath='{.spec.replicas}')" || { echo "$(date -u +%s) failed: could not read $deploy" >>"$log"; return 1; }
   # shellcheck disable=SC2064  # $replicas expanded now
-  trap "kubectl -n '$ns' scale '$deploy' --replicas='$replicas' >/dev/null && echo \"\$(date -u +%s) started\" >>'$log'" EXIT
+  trap "kubectl -n '$ns' scale '$deploy' --replicas='$replicas' >>'$log' 2>&1 && echo \"\$(date -u +%s) started\" >>'$log'" EXIT
   trap 'exit 1' INT TERM
+  # Logged as stopped only once the scale is accepted, its refusal kept in the log: the operator could not
+  # scale, the refusal went to /dev/null, and a stall that never stopped ingest was logged and read as one
+  # (results 20261130T095922Z).
+  kubectl -n "$ns" scale "$deploy" --replicas=0 >>"$log" 2>&1 || { echo "$(date -u +%s) failed: ingest-queue was not stopped" >>"$log"; return 1; }
   echo "$(date -u +%s) stopped" >>"$log"
-  kubectl -n "$ns" scale "$deploy" --replicas=0 >/dev/null
   # Waited on, not slept in the foreground: bash runs a trap only once a foreground command ends, and a
   # stall stopped part way kept ingest-queue stopped until its whole sleep was out (a fake kubectl, 2026-11-28).
   sleep "$seconds" &

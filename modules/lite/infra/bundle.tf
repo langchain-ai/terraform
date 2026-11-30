@@ -105,6 +105,18 @@ locals {
         roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "Role", name = "${local.operator_name}-forward" }
         subjects   = [{ kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" }]
       },
+      # In LangSmith's namespace: ingest-queue's replicas, nothing else, for the durability experiment's
+      # stall and for starting it again (OPERATE.md). Without it the stall's scale to 0 was refused, unseen,
+      # and the stall ran with ingest never stopped (results 20261130T095922Z).
+      {
+        apiVersion = "rbac.authorization.k8s.io/v1", kind = "Role", metadata = { name = "${local.operator_name}-stall", namespace = local.ns.langsmith, labels = local.instance_label }
+        rules      = [{ apiGroups = ["apps"], resources = ["deployments/scale"], resourceNames = ["langsmith-ingest-queue"], verbs = ["get", "patch", "update"] }]
+      },
+      {
+        apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-stall", namespace = local.ns.langsmith, labels = local.instance_label }
+        roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "Role", name = "${local.operator_name}-stall" }
+        subjects   = [{ kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" }]
+      },
     ],
     [for n in local.namespaces : {
       apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-operate", namespace = n.name, labels = local.instance_label }

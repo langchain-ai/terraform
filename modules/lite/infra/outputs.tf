@@ -54,7 +54,8 @@ output "plan" {
     }
     volumes_gi = local.volumes
     # The merge timing: make compare lists it beside the requests when an experiment changes it.
-    smithdb_merge = var.smithdb_merge
+    smithdb_merge          = var.smithdb_merge
+    ingest_workers_per_cpu = var.ingest_workers_per_cpu
     data = {
       runs_a_day               = floor(local.runs_a_day)
       kb_a_run                 = local.kb

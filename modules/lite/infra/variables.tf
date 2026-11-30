@@ -268,6 +268,19 @@ variable "blob_min_kb" {
   description = "Payloads at or above this many KB go to the object store rather than SmithDB's rows (config.blobStorage.minBlobStorageSizeKb)."
 }
 
+variable "ingest_workers_per_cpu" {
+  type        = number
+  default     = 32
+  description = <<-EOT
+    Ingest tasks ingest-queue runs at once, per CPU of its limit (GO_INGESTION_CONCURRENCY_PER_CPU; smith-go queue/asynq_helpers.go). SmithDB answers an ingest call only once the session's segment is flushed (smithdb-ingestion ingestion_grpc_service.rs, send_batch_and_wait_for_flush), about smithdb_merge.l0_flush_ms later, so a worker spends most of a task waiting and the count of workers, not CPU, sets how fast ingest drains. Unset, smith-go runs 8 a CPU capped at the machine's CPU count: 16 on the lab's slices, 8 on a real 8-CPU box m. Those 16 fell behind from 78 runs/s of application traffic, using 0.32 of their 2 cores, whatever the box (results 20261130T014714Z: m 3x, l 2x and 3x). 32 a CPU, 64 workers at a 2-CPU limit, the same on any machine, is set for box l's 3x (150 runs/s) with room over it.
+  EOT
+
+  validation {
+    condition     = var.ingest_workers_per_cpu >= 1 && var.ingest_workers_per_cpu <= 128 && floor(var.ingest_workers_per_cpu) == var.ingest_workers_per_cpu
+    error_message = "ingest_workers_per_cpu must be a whole number, 1 to 128."
+  }
+}
+
 variable "smithdb_merge" {
   type = object({
     l0_flush_ms        = optional(number, 1000)
@@ -276,7 +289,7 @@ variable "smithdb_merge" {
   })
   default     = {}
   description = <<-EOT
-    How SmithDB batches what it ingests (SIZING.md, SmithDB's merges). It writes a small segment for a partition at most every l0_flush_ms, and merges a partition's segments into one L1 segment every l1_timeout_minutes (plus up to l1_jitter_seconds, and the 30-second check) or at 25,000 rows. Every read scans the segments still waiting, and a query over more than 10,000 scan partitions is refused, so the timeout bounds how slow a read gets and how many fail. The pile grows with the rate and with the projects written at once: SmithDB's own defaults (500 ms, 10 minutes, 3 minutes) let up to 1,200 segments pile up on one project, and Lite's earlier 4 minutes let 1,510 pile up over 20 projects at box m (results 20261129T221406Z). One minute keeps it near a third of that; the cost, more L1 segments for compaction, is work a box's idle cores do.
+    How SmithDB batches what it ingests (SIZING.md, SmithDB's merges). It writes a small segment for a partition at most every l0_flush_ms, and merges a partition's segments into one L1 segment every l1_timeout_minutes (plus up to l1_jitter_seconds, and the 30-second check) or at 25,000 rows. Every read scans the segments still waiting, and a query over more than 10,000 scan partitions is refused, so the timeout bounds how slow a read gets and how many fail. The pile grows with the rate and with the projects written at once: SmithDB's own defaults (500 ms, 10 minutes, 3 minutes) let up to 1,200 segments pile up on one project, and Lite's earlier 4 minutes let 1,510 pile up over 20 projects at box m (results 20261129T221406Z). One minute about halves it (808 at box m 2x, 955 at l 3x; results 20261130T014714Z), and no query was refused; the cost, more L1 segments for compaction, is work a box's idle cores do.
   EOT
 
   validation {

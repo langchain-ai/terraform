@@ -118,7 +118,21 @@ D16s v5, and Google Cloud's n2-highmem-2, -4 and -8 and n2-standard-16, have the
 | ace-backend | custom code evaluators | off: `code_evaluators = true` runs it | |
 
 The other sizes scale the same rows; `make plan` lists every pod. ingest-queue asks 90m but keeps a
-2-CPU limit: it starts as many workers as its limit allows, so a smaller limit backlogs with the CPU idle.
+2-CPU limit, and its workers, not its CPU, set how fast ingest drains. SmithDB answers an ingest call
+only once that project's segment is flushed, about a second later (smithdb-ingestion
+`ingestion_grpc_service.rs`), so each worker spends most of a task waiting. Left alone, smith-go starts 8
+workers a CPU of the limit, capped at the machine's CPU count (`queue/asynq_helpers.go`): 16 on the lab,
+8 on a real 8-CPU box. Those 16 fell behind from 78 runs/s of application traffic at 0.32 of their 2
+cores, at `m` and at `l` alike (results `20261130T014714Z`: at `l`, 2x, the oldest task waited 304 s and
+13,225 runs were not stored a minute after the step). Lite sets 32 workers a CPU
+(`ingest_workers_per_cpu`), 64 at every size and on any machine.
+
+RustFS is the one pod measured at its limit. On one drive, RustFS 1.0.1, the datastores chart's,
+keeps the memory it takes for writes, lists and deletes (rustfs#9145), and SmithDB writes and deletes a
+small segment a project every second: at `l`, 1x, it rose from 1.3 to 8 GiB, its limit, in 40 minutes,
+was killed for memory, and restarted 11 times in the next 80, each restart failing SmithDB's writes, and
+34,897 runs were lost (results `20261130T095922Z`). Raising the limit only moved the kill: it was
+killed 9 times at 2 GiB on the bare-metal lab first. Lite runs 1.0.6, which carries the fixes.
 
 ## What the chart runs, and what Lite keeps
 
@@ -222,10 +236,15 @@ as well as with the rate: application traffic over 20 projects piled up 430 segm
 stored and every trace read passed, but sent to readable rose to 20.7 s at p99 against the 30 s target,
 and the one read that asked across all 20 projects at once was refused 108 to 127 times a step: SmithDB
 counts one scan partition for each segment a feedback query reads (smithdb-query
-`table_provider/feedbacks.rs`, v18), and refuses a query over 10,000. Lite now merges every minute with
-up to 10 seconds of jitter, checked every 30 seconds: a segment waits about 1.5 minutes, not 4.75, so the
-pile is expected near a third. Its cost, more L1 segments, falls on compaction, which held no queue and
-SmithDB used 1.3 of its 4 cores at `m`, 2x.
+`table_provider/feedbacks.rs`, v18), and refuses a query over 10,000. No page asks that way, and the load
+test now asks per project. Lite now merges every minute with up to 10 seconds of jitter, checked every 30
+seconds: a segment waits about 1.5 minutes, not 4.75. Measured, the pile about halved, not to a third:
+178 at `s`, 3x, 808 at `m`, 2x, and 955 at `l`, 3x (results `20261130T014714Z`). It did not matter to
+reads: a read scans one project's partition, a twentieth of that pile, and every trace read stayed within
+0.12 s at p99 at `m` and `l` while ingest kept up, with no query refused in 34 steps. A total pile is
+therefore not a health level; the pile's low point rising is (`infra/health.yaml`, segments-not-draining).
+The merge's cost, more L1 segments, falls on compaction, which kept up at every step, with SmithDB at 1.7
+of its 4 cores at `l`, 3x.
 
 ## The retention
 

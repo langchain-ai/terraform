@@ -121,6 +121,28 @@ run "smithdb_merge_timing_reaches_the_unified_pod" {
   }
 }
 
+# The ingest workers are set, so smith-go never falls back to its CPU-count cap, and only on ingest-queue.
+run "ingest_workers_reach_ingest_queue_and_nothing_else" {
+  command = plan
+  assert {
+    condition = (
+      output.values.langsmith.values.ingestQueue.deployment.extraEnv == [{ name = "GO_INGESTION_CONCURRENCY_PER_CPU", value = "32" }]
+      && output.values.langsmith.values.platformBackend.deployment.extraEnv == []
+      && output.plan.ingest_workers_per_cpu == 32
+    )
+    error_message = "ingest-queue alone should run 32 ingest workers a CPU, and the plan should say so."
+  }
+}
+
+# RustFS is Lite's pin, not the datastores chart's 1.0.1, which kept its memory until killed.
+run "rustfs_runs_the_pinned_image" {
+  command = plan
+  assert {
+    condition     = output.values.datastores.values.rustfs.image == "docker.io/rustfs/rustfs:1.0.6"
+    error_message = "RustFS should run the image pins.yaml names."
+  }
+}
+
 run "a_merge_timeout_past_an_hour_is_refused" {
   command = plan
   variables {
@@ -203,6 +225,16 @@ run "mission_control_is_strictly_read_only" {
   assert {
     condition     = output.values["mission-control"].values.config.strictReadOnly && !output.values["mission-control"].values.config.features.chat
     error_message = "Mission Control should run strictly read-only (no write verb, no Secret create), with chat off."
+  }
+}
+
+# The durability experiment's stall scales ingest-queue as the operator; without this Role the scale was
+# refused unseen and the stall never stopped ingest (results 20261130T095922Z).
+run "the_operator_may_scale_ingest_queue_in_langsmiths_namespace" {
+  command = plan
+  assert {
+    condition     = contains(output.box.objects, "Role/langsmith-lite/langsmith-lite-operator-stall") && contains(output.box.objects, "RoleBinding/langsmith-lite/langsmith-lite-operator-stall")
+    error_message = "the operator should have its stall Role, bound in LangSmith's namespace only."
   }
 }
 
