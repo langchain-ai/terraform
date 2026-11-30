@@ -15,7 +15,7 @@ output "instance" {
 }
 
 output "ssh" {
-  value       = { host = local.host, user = var.ssh_user != "" ? var.ssh_user : try(var.host.user, null), port = var.ssh_port, host_key = try(var.host.host_key, null) }
+  value       = { host = local.host, user = var.ssh_user != "" ? var.ssh_user : try(var.host.user, null), port = var.ssh_port, host_key = var.ssh_host_key != "" ? trimspace(var.ssh_host_key) : try(var.host.host_key, null) }
   description = "Where the commands reach the box."
 }
 

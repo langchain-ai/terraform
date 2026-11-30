@@ -125,18 +125,22 @@ ssh_to() {
   [[ -z "$3" || "$3" == None ]] || SSH_OPTS+=(-p "$3")
 }
 
-# An instance Lite made has a Terraform-generated host key, checked strictly in a known_hosts of its
-# own. A machine of your own keeps accept-new: its key is yours to know.
+# pin_host_key HOST KEY: check the box's key strictly, in a known_hosts of its own. An instance Lite made
+# has a Terraform-generated key; a machine of your own has one when ssh_host_key names it, and otherwise
+# keeps accept-new. HostKeyAlias makes HOST the name looked up: an ssh alias resolves to its HostName, which
+# the file would not have held.
+pin_host_key() {
+  [[ -n "$2" ]] || return 0
+  mkdir -p "$BUILD"
+  printf '%s %s\n' "$1" "$2" >"$BUILD/known_hosts"
+  SSH_OPTS=("${SSH_OPTS[@]/StrictHostKeyChecking=accept-new/StrictHostKeyChecking=yes}" -o UserKnownHostsFile="$BUILD/known_hosts" -o HostKeyAlias="$1")
+}
+
 ssh_from_outputs() {
-  local s key
+  local s
   s="$(tf_output ssh)"
   ssh_to "$(json_get user <<<"$s" | sed 's/^None$//')" "$(json_get host <<<"$s")" "$(json_get port <<<"$s")"
-  key="$(json_get host_key <<<"$s" | sed 's/^None$//')"
-  if [[ -n "$key" ]]; then
-    mkdir -p "$BUILD"
-    printf '%s %s\n' "$(json_get host <<<"$s")" "$key" >"$BUILD/known_hosts"
-    SSH_OPTS=("${SSH_OPTS[@]/StrictHostKeyChecking=accept-new/StrictHostKeyChecking=yes}" -o UserKnownHostsFile="$BUILD/known_hosts")
-  fi
+  pin_host_key "$(json_get host <<<"$s")" "$(json_get host_key <<<"$s" | sed 's/^None$//')"
 }
 
 # A new instance takes a minute or two to answer on sshd; the install's first ssh failed there.

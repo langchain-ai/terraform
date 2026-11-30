@@ -8,6 +8,9 @@
 cloud    = "baremetal"
 ssh_host = "lite.example.internal"
 # ssh_user = "ubuntu"
+# The machine's host key, so even the first ssh, which carries the license key, checks it. Unset, the first
+# ssh trusts the key it is shown. From the machine: cat /etc/ssh/ssh_host_ed25519_key.pub
+# ssh_host_key = "ssh-ed25519 AAAA..."
 # The machine as it is, when it is not the size's. make preflight and the install refuse less.
 # machine = { cpu = 8, memory_gi = 32, disk_gi = 256 }
 

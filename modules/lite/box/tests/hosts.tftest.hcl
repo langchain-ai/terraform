@@ -208,3 +208,26 @@ run "a_data_device_with_a_shell_metacharacter_is_refused" {
   }
   expect_failures = [var.host]
 }
+
+run "a_named_host_key_is_the_one_ssh_checks" {
+  command = plan
+  variables {
+    cloud        = "baremetal"
+    ssh_host     = "box.example"
+    ssh_host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhostkey"
+  }
+  assert {
+    condition     = output.ssh.host_key == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhostkey"
+    error_message = "a bare-metal box's named host key should be the one every ssh checks."
+  }
+}
+
+run "a_host_key_with_a_comment_or_two_keys_is_refused" {
+  command = plan
+  variables {
+    cloud        = "baremetal"
+    ssh_host     = "box.example"
+    ssh_host_key = "ssh-ed25519 AAAAkey\nssh-rsa AAAAother"
+  }
+  expect_failures = [var.ssh_host_key]
+}

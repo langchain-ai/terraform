@@ -4,53 +4,226 @@
     {
       "Sid": "Read",
       "Effect": "Allow",
-      "Action": ["ec2:Describe*", "sts:GetCallerIdentity"],
+      "Action": [
+        "ec2:Describe*",
+        "sts:GetCallerIdentity"
+      ],
       "Resource": "*"
     },
     {
       "Sid": "AwsInstance",
       "Effect": "Allow",
       "Action": [
-        "ec2:RunInstances",
         "ec2:TerminateInstances",
         "ec2:StopInstances",
         "ec2:StartInstances",
         "ec2:ModifyInstanceAttribute",
-        "ec2:ModifyInstanceMetadataOptions",
+        "ec2:ModifyInstanceMetadataOptions"
+      ],
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsInstanceRun",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsInstanceRunWith",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": [
+        "arn:aws:ec2:*::image/*",
+        "arn:aws:ec2:*:*:subnet/*",
+        "arn:aws:ec2:*:*:network-interface/*",
+        "arn:aws:ec2:*:*:security-group/*",
+        "arn:aws:ec2:*:*:volume/*",
+        "arn:aws:ec2:*:*:key-pair/*"
+      ]
+    },
+    {
+      "Sid": "TagOnCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": [
+            "RunInstances",
+            "CreateVolume",
+            "AllocateAddress",
+            "ImportKeyPair",
+            "CreateSecurityGroup",
+            "AuthorizeSecurityGroupIngress",
+            "AuthorizeSecurityGroupEgress"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "TagLite",
+      "Effect": "Allow",
+      "Action": [
         "ec2:CreateTags",
         "ec2:DeleteTags"
       ],
-      "Resource": "*"
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
     },
     {
       "Sid": "AwsEbsVolume",
       "Effect": "Allow",
-      "Action": ["ec2:CreateVolume", "ec2:DeleteVolume", "ec2:ModifyVolume", "ec2:DeleteSnapshot"],
-      "Resource": "*"
+      "Action": [
+        "ec2:DeleteVolume",
+        "ec2:ModifyVolume"
+      ],
+      "Resource": "arn:aws:ec2:*:*:volume/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEbsVolumeCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateVolume",
+      "Resource": "arn:aws:ec2:*:*:volume/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEbsSnapshot",
+      "Effect": "Allow",
+      "Action": "ec2:DeleteSnapshot",
+      "Resource": "arn:aws:ec2:*::snapshot/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
     },
     {
       "Sid": "AwsVolumeAttachment",
       "Effect": "Allow",
-      "Action": ["ec2:AttachVolume", "ec2:DetachVolume"],
-      "Resource": "*"
+      "Action": [
+        "ec2:AttachVolume",
+        "ec2:DetachVolume"
+      ],
+      "Resource": [
+        "arn:aws:ec2:*:*:instance/*",
+        "arn:aws:ec2:*:*:volume/*"
+      ],
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
     },
     {
       "Sid": "AwsEip",
       "Effect": "Allow",
-      "Action": ["ec2:AllocateAddress", "ec2:AssociateAddress", "ec2:DisassociateAddress", "ec2:ReleaseAddress"],
-      "Resource": "*"
+      "Action": [
+        "ec2:AssociateAddress",
+        "ec2:DisassociateAddress",
+        "ec2:ReleaseAddress"
+      ],
+      "Resource": "arn:aws:ec2:*:*:elastic-ip/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEipAllocate",
+      "Effect": "Allow",
+      "Action": "ec2:AllocateAddress",
+      "Resource": "arn:aws:ec2:*:*:elastic-ip/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEipTo",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AssociateAddress",
+        "ec2:DisassociateAddress"
+      ],
+      "Resource": [
+        "arn:aws:ec2:*:*:instance/*",
+        "arn:aws:ec2:*:*:network-interface/*"
+      ]
     },
     {
       "Sid": "AwsKeyPair",
       "Effect": "Allow",
-      "Action": ["ec2:ImportKeyPair", "ec2:DeleteKeyPair"],
-      "Resource": "*"
+      "Action": "ec2:DeleteKeyPair",
+      "Resource": "arn:aws:ec2:*:*:key-pair/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsKeyPairImport",
+      "Effect": "Allow",
+      "Action": "ec2:ImportKeyPair",
+      "Resource": "arn:aws:ec2:*:*:key-pair/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
     },
     {
       "Sid": "AwsSecurityGroup",
       "Effect": "Allow",
-      "Action": ["ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup"],
-      "Resource": "*"
+      "Action": "ec2:DeleteSecurityGroup",
+      "Resource": "arn:aws:ec2:*:*:security-group/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsSecurityGroupCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSecurityGroup",
+      "Resource": "arn:aws:ec2:*:*:security-group/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsSecurityGroupIn",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSecurityGroup",
+      "Resource": "arn:aws:ec2:*:*:vpc/*"
     },
     {
       "Sid": "AwsVpcSecurityGroupIngressRule",
@@ -61,7 +234,12 @@
         "ec2:ModifySecurityGroupRules",
         "ec2:UpdateSecurityGroupRuleDescriptionsIngress"
       ],
-      "Resource": "*"
+      "Resource": "arn:aws:ec2:*:*:security-group/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
     },
     {
       "Sid": "AwsVpcSecurityGroupEgressRule",
@@ -72,7 +250,24 @@
         "ec2:ModifySecurityGroupRules",
         "ec2:UpdateSecurityGroupRuleDescriptionsEgress"
       ],
-      "Resource": "*"
+      "Resource": "arn:aws:ec2:*:*:security-group/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsVpcSecurityGroupRules",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:ModifySecurityGroupRules"
+      ],
+      "Resource": "arn:aws:ec2:*:*:security-group-rule/*"
     },
     {
       "Sid": "AwsIamRole",
@@ -94,10 +289,15 @@
     {
       "Sid": "AwsIamRolePolicyAttachment",
       "Effect": "Allow",
-      "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+      "Action": [
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
       "Resource": "arn:aws:iam::*:role/*-snapshots",
       "Condition": {
-        "ArnEquals": { "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole" }
+        "ArnEquals": {
+          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+        }
       }
     },
     {
@@ -120,7 +320,11 @@
       "Effect": "Allow",
       "Action": "iam:PassRole",
       "Resource": "arn:aws:iam::*:role/*-snapshots",
-      "Condition": { "StringEquals": { "iam:PassedToService": "dlm.amazonaws.com" } }
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "dlm.amazonaws.com"
+        }
+      }
     }
   ]
 }

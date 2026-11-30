@@ -21,6 +21,7 @@ cmd_preflight() {
   else
     port="$(tf_eval 'var.ssh_port == null ? "" : tostring(var.ssh_port)')"
     ssh_to "$(tf_eval var.ssh_user)" "$(tf_eval var.ssh_host)" "$port"
+    pin_host_key "$(tf_eval var.ssh_host)" "$(tf_eval 'trimspace(var.ssh_host_key)')"
   fi
   machine="$(tf_eval '{ cpu = local.machine.cpu, memory_gi = local.machine.memory_gi, system_gi = local.system_disk_gi, data_gi = local.data_disk_gi, data_mount = local.data_mount }')"
   start_log "$BUILD/logs"

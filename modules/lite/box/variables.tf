@@ -64,6 +64,19 @@ variable "ssh_port" {
   description = "The ssh port. Empty: ~/.ssh/config's Port for ssh_host, else 22."
 }
 
+variable "ssh_host_key" {
+  type        = string
+  default     = ""
+  description = "cloud = baremetal: the machine's ssh host public key (ssh-ed25519 AAAA..., from ssh-keyscan on a network you trust, or /etc/ssh/ssh_host_ed25519_key.pub on the machine). Set, every ssh checks it strictly, the first included; empty, the first ssh trusts the key it is shown and refuses any change after."
+
+  # The first ssh carries the license key and every generated password, so a machine's key can be named
+  # before it is ever reached (Corridor's review, PR 591).
+  validation {
+    condition     = var.ssh_host_key == "" || can(regex("^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+) [A-Za-z0-9+/=]+$", trimspace(var.ssh_host_key)))
+    error_message = "ssh_host_key must be one OpenSSH public key, type and key only (ssh-ed25519 AAAA...)."
+  }
+}
+
 variable "data_path" {
   type        = string
   default     = ""

@@ -14,7 +14,7 @@ cloud, a VM on a laptop. Nothing is copied to it by hand: `make up` sends what i
 
 | `cloud` | The machine | Its data |
 |:--|:--|:--|
-| `baremetal` | `ssh_host` (an address, or an alias in `~/.ssh/config`) and `ssh_user` (one with sudo) | on the system disk, or `data_path`: a mounted disk of its own, with `machine.data_disk_gi` its size |
+| `baremetal` | `ssh_host` (an address, or an alias in `~/.ssh/config`) and `ssh_user` (one with sudo); `ssh_host_key`, its host public key, so even the first ssh checks it (unset, the first ssh trusts the key it is shown) | on the system disk, or `data_path`: a mounted disk of its own, with `machine.data_disk_gi` its size |
 | `aws` | an EC2 instance of the size's type (`box/aws`), reached as `ubuntu` | a gp3 volume of its own, mounted at k3s's storage folder, kept when the instance is replaced, snapshotted daily |
 | `azure` | a VM of the size's type (`box/azure`), reached as `azureuser`, in a resource group named for the install | a Premium SSD of its own at LUN 0, mounted at k3s's storage folder, kept when the VM is replaced, backed up daily by Azure Backup |
 
@@ -35,8 +35,8 @@ With `cloud = "aws"`, the credentials `make up` and `make down` run with need wh
 
 | For | Allowed |
 |:--|:--|
-| the instance, its data volume, address, security group and key pair | the EC2 actions that create, change and delete each, and every `ec2:Describe*` |
-| the daily snapshots | Data Lifecycle Manager's policy actions, and `ec2:DeleteSnapshot` for removing them after `make down` |
+| the instance, its data volume, address, security group and key pair | creating each only with the `langsmith-lite` tag, and changing or deleting only what carries it; every `ec2:Describe*` |
+| the daily snapshots | Data Lifecycle Manager's policy actions, and `ec2:DeleteSnapshot` on snapshots carrying the tag (each copies its volume's) for removing them after `make down` |
 | the snapshot policy's role | IAM actions on roles named `*-snapshots` only, attaching only AWS's `AWSDataLifecycleManagerServiceRole` policy, passed to `dlm.amazonaws.com` only |
 
 Attach it to the user or role that runs Lite:
@@ -52,6 +52,11 @@ file("<path>/iam-policy.json") }`. To hold it to one region, add `"Condition": {
 default VPC, or the subnet `subnet_id` names, which must give it a public address. `make check` fails
 when the AWS host makes a resource the policy has no statement for; the policy itself is first exercised
 by the first AWS install.
+
+Lite's Terraform tags everything it makes `langsmith-lite = <name>`, and the policy turns on that tag: these
+credentials can stop, change or delete only what some Lite made, never another workload in the account, and
+can tag only what they are creating (Corridor's review, PR 591). Any Lite's credentials can still reach any
+other Lite's resources in the same account; give each its own account, or a policy with the tag's value.
 
 ### Azure permissions
 
