@@ -365,6 +365,20 @@ for key in fleet_storage polly_storage; do
   fi
 done
 
+# A 0.17 install pins postgres_engine_version to its running 16; a new one
+# leaves it to the 18 default.
+lacks_key "a new install leaves postgres_engine_version to its default" "$DEFAULT_INFRA/terraform.tfvars" "postgres_engine_version"
+PG_INFRA="$TMP/pg-engine"
+mkdir -p "$PG_INFRA"
+{ cat "$SMITHDB_INFRA/terraform.tfvars"; printf 'postgres_engine_version = "16"\n'; } > "$PG_INFRA/terraform.tfvars"
+write_update_defaults "$TMP/pg-engine.answers" true
+run_wizard "update mode completes with postgres_engine_version set" "$PG_INFRA" "$TMP/pg-engine.answers" "$TMP/pg-engine.log"
+if awk '$1 == "postgres_engine_version" { found = ($3 == "\"16\"") } END { exit !found }' "$PG_INFRA/terraform.tfvars"; then
+  ok "update mode keeps postgres_engine_version = 16"
+else
+  bad "update mode keeps postgres_engine_version = 16"
+fi
+
 echo "10. Update mode stops on a file that runs NGINX ingress, and accepts a false one"
 NGINX_INFRA="$TMP/nginx"
 mkdir -p "$NGINX_INFRA"
