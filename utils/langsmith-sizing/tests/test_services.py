@@ -1,6 +1,7 @@
 import unittest
 
 from helpers import P, blend
+
 from langsmith_sizing.model import services
 
 PTS = P["ingest.runs_per_core_points"]

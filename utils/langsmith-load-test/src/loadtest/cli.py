@@ -21,12 +21,13 @@ from langsmith import Client
 from langsmith.utils import tracing_is_enabled
 from langsmith_sizing import ui
 from langsmith_sizing.summary import Table
+from rich.console import Console
+
 from loadtest import cluster, traffic
 from loadtest.draw import Projects, project_names
 from loadtest.profile import Profile, ProfileError, from_file, from_params
 from loadtest.results import NOT_READ, short_error
 from loadtest.runner import LoadOutcome, LoadSettings, build_report, run_load_test
-from rich.console import Console
 
 SETUP_ERROR = 2
 

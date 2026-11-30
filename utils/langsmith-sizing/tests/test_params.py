@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from helpers import chart_at, needs_helm
+
 from langsmith_sizing import PLANNED_CHARTS, citations, params
 
 GOOD = {"value": 3, "unit": "x", "why": "a reason", "source": {"kind": "field", "ref": "where"}, "by": "someone", "since": "2026-11-13"}

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from langsmith import Client
+
 from loadtest.draw import Projects, weighted_choice
 from loadtest.stats import summarize
 

@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from langsmith import Client
+
 from loadtest.reads import run_filter
 
 SETTLE_POLL_SECONDS = 5.0

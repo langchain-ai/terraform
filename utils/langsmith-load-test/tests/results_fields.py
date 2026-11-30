@@ -9,11 +9,12 @@ import sys
 from pathlib import Path
 
 from fake_cluster import STEP_SECONDS, samples
+from profiles import document
+from test_results import outcome
+
 from loadtest import cluster, fields, runner
 from loadtest.profile import from_document
 from loadtest.reads import ClassStats, Reader
-from profiles import document
-from test_results import outcome
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "results-fields.md"
 

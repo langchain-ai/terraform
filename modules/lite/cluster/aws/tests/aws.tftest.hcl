@@ -26,6 +26,9 @@ mock_provider "aws" {
   mock_data "aws_service_principal" {
     defaults = { name = "eks.amazonaws.com", dns_name = "eks.amazonaws.com", suffix = "amazonaws.com" }
   }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lite-test" }
+  }
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
   }

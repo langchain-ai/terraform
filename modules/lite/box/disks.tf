@@ -36,11 +36,13 @@ locals {
   hourly        = coalesce(var.hourly_usd, try(local.price.instance_hourly_usd[local.instance_type], null), 0)
   # Azure bills a Premium SSD by the smallest tier at least its size. A disk past the largest tier has no
   # price: the plan fails here rather than read it as free.
-  azure_disk_usd = { for gi in [local.sizes.system_disk_gi, local.data_disk_gi] : tostring(gi) => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
+  # Keyed by role, not size: a data disk the system's size made both the same key and stopped every plan
+  # (Robin's review, PR 591).
+  azure_disk_usd = { for role, gi in { system = local.sizes.system_disk_gi, data = local.data_disk_gi } : role => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly * local.hours
     disks = var.cloud == "aws" ? (local.sizes.system_disk_gi + local.data_disk_gi) * local.price.gp3_gb_month_usd : (
-      local.azure_disk_usd[tostring(local.sizes.system_disk_gi)] + local.azure_disk_usd[tostring(local.data_disk_gi)]
+      local.azure_disk_usd.system + local.azure_disk_usd.data
     )
     # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'
     # planned size is the bound.

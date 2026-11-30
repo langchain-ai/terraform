@@ -156,3 +156,27 @@ run "the_box_is_reached_as_its_host_says" {
     error_message = "the box should be reached at the host's address, as its user, trusting its key."
   }
 }
+
+# A data disk the system's size keyed both disks the same and stopped every plan (Robin's review, PR 591).
+run "a_data_disk_the_systems_size_still_plans" {
+  command = plan
+  variables {
+    cloud        = "azure"
+    data_disk_gi = 40
+    lite         = { size = "xs", short_ttl_days = 3, long_ttl_days = 14 }
+  }
+  assert {
+    condition     = output.plan.cost_usd_a_month.disks > 20.4 && output.plan.cost_usd_a_month.disks < 20.5
+    error_message = "two 40 GiB Premium SSDs should cost two P6 tiers, $20.41; got ${output.plan.cost_usd_a_month.disks}."
+  }
+}
+
+run "a_data_path_with_a_shell_metacharacter_is_refused" {
+  command = plan
+  variables {
+    cloud     = "baremetal"
+    ssh_host  = "box.example"
+    data_path = "/srv/data' && reboot && echo '"
+  }
+  expect_failures = [var.data_path]
+}

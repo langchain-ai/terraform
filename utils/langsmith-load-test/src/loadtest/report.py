@@ -29,6 +29,7 @@ from langsmith_sizing import figures as fig
 from langsmith_sizing import params as sizing_params
 from langsmith_sizing import ui
 from langsmith_sizing.summary import Table
+
 from loadtest.cluster import smithdb_counter, smithdb_read
 
 Sample = dict[str, Any]

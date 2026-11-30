@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from fake_cluster import STEP_SECONDS, samples
+
 from loadtest import cluster, plot
 
 

@@ -1,6 +1,7 @@
 import unittest
 
 from helpers import CITED, P, blend
+
 from langsmith_sizing.model import stores
 
 NODES = {m: CITED["scale.clickhouse_setup"][m] for m in ("single", "replicated")}

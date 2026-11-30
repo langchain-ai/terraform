@@ -70,8 +70,10 @@ variable "data_path" {
   description = "cloud = baremetal: a mounted filesystem for every store's volume (a second disk, a RAID, a SAN volume), kept apart from the system. Set machine.data_disk_gi to its size. Empty: the volumes go on the root filesystem."
 
   validation {
-    condition     = var.data_path == "" || startswith(var.data_path, "/")
-    error_message = "data_path must be an absolute path."
+    # Letters, digits and . _ - / only: make down passes it to a root shell on the box, where a quote or a
+    # metacharacter would run as a command (Corridor's review, PR 591).
+    condition     = var.data_path == "" || can(regex("^/[A-Za-z0-9._/-]+$", var.data_path))
+    error_message = "data_path must be an absolute path of letters, digits and . _ - / only."
   }
 }
 

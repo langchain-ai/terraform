@@ -4,6 +4,7 @@ import unittest
 from typing import Any
 
 from helpers import CHART, P, chart_at, chart_or_skip, needs_helm, size
+
 from langsmith_sizing import PLANNED_CHARTS, params
 from langsmith_sizing.model import configure, regime, scale, watch
 

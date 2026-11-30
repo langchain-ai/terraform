@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 from langsmith_sizing import params as sizing_params
+
 from loadtest.payloads.agent import KIB, AgentModel, plan
 
 TRAFFIC = ("simple", "application", "coding")

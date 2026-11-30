@@ -10,12 +10,13 @@ from unittest import mock
 from uuid import uuid4
 
 from fakes import FakeClient
+from profiles import document
+
 from loadtest import runner, traffic
 from loadtest.draw import Projects
 from loadtest.payloads.generator import KIB
 from loadtest.profile import from_document
 from loadtest.runner import EndpointGone, LoadSettings, build_report, run_load_test
-from profiles import document
 
 
 def small_profile(runs_per_trace: float = 3, feedback_per_trace: float = 0.5, size_kib: float = 1, traffic: str = "simple"):

@@ -29,7 +29,7 @@ cmd_preflight() {
   [[ -n "$GREEN" ]] && colour=1
   # shellcheck disable=SC2029  # the machine's size is read here and passed to the box
   cat "$LITE/lib/ui.sh" "$LITE/box/machine/checks.sh" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval var.access) bash -s" ||
+    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval local.settings.access) bash -s" ||
     exit 1  # checks.sh named what failed
   next "make up"
 }

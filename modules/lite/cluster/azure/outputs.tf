@@ -11,7 +11,7 @@ output "cluster" {
 }
 
 output "kubeconfig" {
-  value       = azurerm_kubernetes_cluster.this.kube_admin_config_raw
+  value       = azurerm_kubernetes_cluster.this.kube_config_raw
   sensitive   = true
   description = "The admin kubeconfig, written to a file for the cluster root's kubernetes and helm providers."
 }

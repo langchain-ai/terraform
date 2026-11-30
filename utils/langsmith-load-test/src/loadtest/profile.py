@@ -15,6 +15,7 @@ from typing import Any
 
 from langsmith_sizing import params as sizing_params
 from langsmith_sizing.profile import SCHEMA
+
 from loadtest import traffic
 from loadtest.traffic import Traffic
 

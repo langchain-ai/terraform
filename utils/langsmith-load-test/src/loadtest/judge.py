@@ -31,6 +31,7 @@ from langsmith_sizing import compare, ui
 from langsmith_sizing import params as sizing_params
 from langsmith_sizing.model import watch
 from langsmith_sizing.summary import Table
+
 from loadtest import cluster
 
 VERIFY_ARGS = ("--users", "1", "--run-limit", "10", "--duration-seconds", "60", "--pause-seconds", "0.5", "--lag-sample", "1",
@@ -243,7 +244,9 @@ def reading_text(entry: dict[str, Any]) -> str:
     unit = entry.get("unit", "")
     if "completed_in_window" in entry:
         kinds = {key.rsplit("job_kind=", 1)[-1].rstrip("}"): n for key, n in entry["completed_in_window"].items()}
-        return f"{_number(sum(kinds.values()))} {unit} ({', '.join(f'{k.removesuffix('_compaction')} {_number(n)}' for k, n in kinds.items())})"
+        # Built apart: a quote reused inside an f-string is Python 3.12's, and the package runs on 3.11.
+        each = ", ".join(f"{k.removesuffix('_compaction')} {_number(n)}" for k, n in kinds.items())
+        return f"{_number(sum(kinds.values()))} {unit} ({each})"
     if "peak" in entry:
         return f"peak {_number(entry['peak'])}, end {_number(entry['end'])} {unit}"
     for key, words in (("during_run", "during the run"), ("mean", "mean"), ("share", "share")):

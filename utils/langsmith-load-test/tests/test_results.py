@@ -1,12 +1,13 @@
 import datetime
 import unittest
 
+from profiles import document as profile
+
 from loadtest import results, runner
 from loadtest.lag import LagTracker
 from loadtest.profile import from_document
 from loadtest.reads import ClassStats, Reader
 from loadtest.verify import Stored
-from profiles import document as profile
 
 TARGETS = {"stored_within_seconds": 30.0, "trace_load_seconds": 5.0}
 

@@ -1,7 +1,8 @@
 import unittest
 
-from loadtest import fields
 from results_fields import DOC, render, reports
+
+from loadtest import fields
 
 
 class ResultsFieldsTest(unittest.TestCase):

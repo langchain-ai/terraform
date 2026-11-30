@@ -6,6 +6,7 @@ from unittest import mock
 from uuid import uuid4
 
 from fakes import FakeClient
+
 from loadtest import verify
 from loadtest.reads import run_filter
 

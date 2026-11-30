@@ -2,6 +2,7 @@ import re
 import unittest
 
 from helpers import CITED, P, chart_at, needs_helm, size
+
 from langsmith_sizing import inputs
 from langsmith_sizing.chart import SMITHDB_RENDERABLE, merge
 from langsmith_sizing.model import smithdb

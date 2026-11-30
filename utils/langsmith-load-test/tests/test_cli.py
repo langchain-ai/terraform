@@ -1,10 +1,11 @@
 import unittest
 
+from profiles import document as profile
+
 from loadtest.cli import build_parser, cluster_options, cluster_rows, machine_lines, resolve
 from loadtest.profile import from_document
 from loadtest.results import ERROR_CHARS, short_error
 from loadtest.runner import LoadSettings
-from profiles import document as profile
 
 
 def parse(*argv: str) -> dict:

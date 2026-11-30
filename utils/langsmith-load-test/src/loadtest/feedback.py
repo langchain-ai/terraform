@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from langsmith import Client
+
 from loadtest import results
 from loadtest.draw import share_due
 from loadtest.reads import FEEDBACK_KEY

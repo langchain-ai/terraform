@@ -8,9 +8,9 @@ mock_provider "azurerm" {
   }
   mock_resource "azurerm_kubernetes_cluster" {
     defaults = {
-      id                    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.ContainerService/managedClusters/lite-test"
-      fqdn                  = "lite-test-abc123.hcp.eastus.azmk8s.io"
-      kube_admin_config_raw = "apiVersion: v1\nkind: Config\n"
+      id              = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.ContainerService/managedClusters/lite-test"
+      fqdn            = "lite-test-abc123.hcp.eastus.azmk8s.io"
+      kube_config_raw = "apiVersion: v1\nkind: Config\n"
     }
   }
   mock_resource "azurerm_kubernetes_cluster_node_pool" {

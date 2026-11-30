@@ -74,6 +74,7 @@ misconfigurations:
   - id: AZU-0040
     paths:
       - "modules/azure/infra/modules/k8s-cluster/main.tf"
+      - "modules/lite/cluster/azure/main.tf"
     statement: |
       Azure Monitor/OMS integration requires an operator-provided Log Analytics
       workspace and cost/retention decisions. The starter AKS module leaves that
@@ -114,6 +115,7 @@ misconfigurations:
   - id: AZU-0065
     paths:
       - "modules/azure/infra/modules/k8s-cluster/main.tf"
+      - "modules/lite/cluster/azure/main.tf"
     statement: |
       Private AKS control plane is intentionally not the starter default because
       Terraform-managed Helm/kubectl bootstrap steps must reach the API server
@@ -124,6 +126,7 @@ misconfigurations:
   - id: AZU-0066
     paths:
       - "modules/azure/infra/modules/k8s-cluster/main.tf"
+      - "modules/lite/cluster/azure/main.tf"
     statement: |
       Azure Policy add-on is an optional governance control. The starter module
       leaves policy framework selection to the operator because some deployments
@@ -133,6 +136,7 @@ misconfigurations:
   - id: AZU-0067
     paths:
       - "modules/azure/infra/modules/k8s-cluster/main.tf"
+      - "modules/lite/cluster/azure/main.tf"
     statement: |
       AKS disk encryption set IDs require customer-managed key infrastructure and
       operational key-rotation ownership. The starter module relies on Azure
@@ -266,4 +270,52 @@ misconfigurations:
       Test fixture that maintainers apply to a throwaway subscription to exercise
       the attach path. It keeps the starter posture of
       modules/azure/infra/modules/k8s-cluster, which suppresses the same check.
+    expired_at: 2027-01-01
+
+  # LangSmith Lite (modules/lite). Each finding was read against the code on 2026-11-30.
+  - id: AWS-0104
+    paths:
+      - "modules/lite/box/aws/main.tf"
+      - "terraform-aws-modules/eks/aws/node_groups.tf"
+    statement: |
+      A Lite box installs k3s, pulls its charts and images and renews its Let's Encrypt
+      certificate from the internet, and a cluster's nodes pull images the same way, so
+      egress is open. Ingress stays limited to admin_cidrs and access_cidrs. A customer
+      with a mirror and a proxy narrows egress in their own deployment.
+    expired_at: 2027-01-01
+
+  - id: AWS-0040
+    paths:
+      - "terraform-aws-modules/eks/aws/main.tf"
+    statement: |
+      modules/lite/cluster/aws installs every tenant with Helm from the operator's machine,
+      so the EKS API is public and limited to var.admin_cidrs (endpoint_public_access_cidrs),
+      the same reason modules/azure keeps AKS public behind authorized_ip_ranges (AZU-0065).
+    expired_at: 2027-01-01
+
+  - id: AWS-0027
+    paths:
+      - "modules/lite/box/aws/main.tf"
+    statement: |
+      The box's data volume is encrypted with the AWS-managed EBS key. A customer-managed
+      key needs key infrastructure and rotation the operator owns, the same reason as
+      AZU-0067 for AKS disks.
+    expired_at: 2027-01-01
+
+  - id: AZU-0068
+    paths:
+      - "modules/lite/box/azure/main.tf"
+    statement: |
+      The box's NSG admits ssh from var.admin_cidrs and LangSmith's ports from
+      var.access_cidrs only; a public source appears only when the operator sets one,
+      for access = ip or dns.
+    expired_at: 2027-01-01
+
+  - id: AZU-0076
+    paths:
+      - "modules/lite/box/azure/main.tf"
+    statement: |
+      A Lite box is installed and operated over ssh from the operator's machine, so its
+      NIC has a public address; the NSG associated with that NIC admits only
+      admin_cidrs and access_cidrs.
     expired_at: 2027-01-01

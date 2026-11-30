@@ -38,6 +38,7 @@ locals {
     {
       system = {
         name                     = "system"
+        iam_role_name            = "${var.request.name}-system"
         use_name_prefix          = false
         iam_role_use_name_prefix = false
         instance_types           = [var.request.system_pool.instance_type]
@@ -50,6 +51,7 @@ locals {
     var.request.shared_pool.max > 0 ? {
       shared = {
         name                     = "shared"
+        iam_role_name            = "${var.request.name}-shared"
         use_name_prefix          = false
         iam_role_use_name_prefix = false
         instance_types           = [var.request.shared_pool.instance_type]
@@ -62,7 +64,10 @@ locals {
     } : {},
     {
       for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
-        name                     = "tenant-${tenant}"
+        name = "tenant-${tenant}"
+        # IAM role names are unique across the account: each carries its cluster's name, and a tenant's a hash
+        # of its own so the name stays inside IAM's 64 characters (Robin's review, PR 591).
+        iam_role_name            = "${var.request.name}-t-${substr(sha1(tenant), 0, 12)}"
         use_name_prefix          = false
         iam_role_use_name_prefix = false
         instance_types           = [pool.instance_type]
@@ -126,6 +131,13 @@ module "vpc" {
 
   public_subnet_tags  = { "kubernetes.io/role/elb" = "1" }
   private_subnet_tags = { "kubernetes.io/role/internal-elb" = "1" }
+
+  # Every flow in and out of the tenants' network, kept 30 days: the record a question about one tenant's
+  # traffic reaching another's is answered from.
+  enable_flow_log                                 = true
+  create_flow_log_cloudwatch_log_group            = true
+  create_flow_log_cloudwatch_iam_role             = true
+  flow_log_cloudwatch_log_group_retention_in_days = 30
 }
 
 module "eks" {
@@ -144,6 +156,11 @@ module "eks" {
 
   # The identity that runs Terraform is the one the cluster root installs with.
   enable_cluster_creator_admin_permissions = true
+
+  # Every control-plane log, kept 30 days: who read or changed which tenant's objects, from the API
+  # server's audit log above all.
+  enabled_log_types                      = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+  cloudwatch_log_group_retention_in_days = 30
 
   # v21 no longer installs vpc-cni, kube-proxy and coredns at creation, and the first two must exist
   # before the nodes join or no node reaches Ready.

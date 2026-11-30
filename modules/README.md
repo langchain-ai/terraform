@@ -53,7 +53,7 @@ Worked examples of one way to run LangSmith outside the supported providers. Lan
 | Directory | Example | Status |
 |---|---|---|
 | `baremetal/` | LangSmith with SmithDB on an existing self-managed Kubernetes cluster (tested on kubeadm and k3s): in-cluster load balancing, ingress, storage, Postgres, Redis and S3-compatible storage | Example |
-| `lite/` | LangSmith tracing on one box: k3s, every store beside the app, Prometheus and Grafana, Mission Control, installed over ssh on a machine you have or an EC2 instance it makes | Example |
+| `lite/` | A tenant's LangSmith, tracing only, with its own stores: on a box (k3s on a machine you have, an EC2 instance or an Azure VM, installed over ssh) or as one of many tenants on a cluster (EKS, AKS or yours, each on nodes of its own or shared) | Example |
 
 ## Capabilities
 

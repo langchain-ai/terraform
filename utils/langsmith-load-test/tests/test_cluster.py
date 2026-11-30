@@ -5,6 +5,7 @@ import time
 import unittest
 
 from fake_cluster import NS, RELEASE, STEP_SECONDS, FakeCluster, samples
+
 from loadtest import cluster
 
 WINDOW = (1_000.0 + STEP_SECONDS, 1_000.0 + 6 * STEP_SECONDS)

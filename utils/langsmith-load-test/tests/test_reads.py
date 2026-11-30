@@ -12,10 +12,11 @@ from langsmith import Client
 from langsmith._openapi_client.resources.runs.runs import AsyncRunsResource
 from langsmith._openapi_client.resources.traces import AsyncTracesResource
 from langsmith._openapi_client.types import RunSelectField
+from profiles import document
+
 from loadtest.draw import Projects
 from loadtest.profile import from_document
 from loadtest.reads import TRACE_WINDOW, Reader, TracePool
-from profiles import document
 
 NOW = datetime.datetime.now(datetime.UTC)
 PROJECT = uuid4()

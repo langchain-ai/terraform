@@ -4,8 +4,9 @@ import unittest
 from pathlib import Path
 
 import profiles
-from loadtest.profile import SINGLE, ProfileError, from_document, from_file, from_params
 from profiles import document as profile
+
+from loadtest.profile import SINGLE, ProfileError, from_document, from_file, from_params
 
 
 class ProfileTest(unittest.TestCase):

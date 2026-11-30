@@ -242,7 +242,8 @@ cmd_down() {
     # Built apart: inside ${data_path:+...} the } of find's {} ended the expansion, so find got "{ +}" and
     # failed, and make down kept the state with the volumes still there (Robin's review, PR 591).
     local volumes=""
-    [[ -n "$data_path" ]] && volumes=" && sudo find '$data_path' -maxdepth 1 -name 'pvc-*' -exec rm -rf {} +"
+    # Quoted for the box's shell as well as checked by box/variables.tf: it reaches a root command (Corridor).
+    [[ -n "$data_path" ]] && volumes=" && sudo find $(printf '%q' "$data_path") -maxdepth 1 -name 'pvc-*' -exec rm -rf {} +"
     # The uninstaller traces every command it runs (set -x): kept to the box and shown only when it fails,
     # it filled the screen with hundreds of lines on every down (magus, 2026-11-25).
     # shellcheck disable=SC2016  # expands on the box

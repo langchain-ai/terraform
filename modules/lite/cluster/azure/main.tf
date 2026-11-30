@@ -37,6 +37,9 @@ resource "azurerm_kubernetes_cluster" "this" {
   # The cluster root reads an admin kubeconfig from a file: its kubernetes and helm providers have no
   # Entra login to use. The API server's address list is the guard.
   local_account_disabled = false
+  # Kubernetes RBAC on, said rather than left to the provider's default: the operator's access and every
+  # tenant's ServiceAccounts rest on it.
+  role_based_access_control_enabled = true
 
   identity {
     type = "SystemAssigned"

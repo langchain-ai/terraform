@@ -41,7 +41,7 @@ infrastructure these examples add.
 | Example | Guide | Cluster | Status |
 |---|---|---|---|
 | Self-managed Kubernetes | [`modules/baremetal/`](modules/baremetal/README.md) | an existing cluster (tested on kubeadm and k3s) | Example |
-| LangSmith Lite, tracing on one box | [`modules/lite/`](modules/lite/README.md) | k3s on one machine it installs, yours or an EC2 instance | Example |
+| LangSmith Lite, a tenant's tracing on a box or a cluster of tenants | [`modules/lite/`](modules/lite/README.md) | a box: k3s on a machine of yours, an EC2 instance or an Azure VM; a cluster: EKS, AKS or yours, one Lite a tenant | Example |
 
 ## What you get
 
