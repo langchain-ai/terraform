@@ -1,0 +1,25 @@
+variable "request" {
+  type = object({
+    cloud              = string
+    name               = string
+    region             = string
+    kubernetes_version = string
+    admin_cidrs        = list(string)
+    system_pool        = object({ instance_type = string, min = number, max = number })
+    shared_pool        = object({ instance_type = string, min = number, max = number })
+    tenant_pools       = map(object({ instance_type = string, labels = map(string), taint = object({ key = string, value = string, effect = string }) }))
+  })
+  description = "The cluster Lite needs: written by the cluster root to request.auto.tfvars.json. Never set by hand."
+
+  validation {
+    condition     = var.request.cloud == "azure"
+    error_message = "this is the Azure cluster: request.cloud must be azure."
+  }
+
+  # An open API server is reachable by anyone who finds the endpoint, and the admin kubeconfig is a
+  # credential in state.
+  validation {
+    condition     = !contains(var.request.admin_cidrs, "0.0.0.0/0") && length(var.request.admin_cidrs) > 0
+    error_message = "request.admin_cidrs must name who may reach the API server and never 0.0.0.0/0."
+  }
+}

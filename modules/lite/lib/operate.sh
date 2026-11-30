@@ -6,14 +6,14 @@
 
 # Using a box: preflight, access, status, values. Sourced by bin/lite. None needs root on the box.
 
-# box/checks.sh over ssh as the ssh user, before anything is installed; make up runs the same checks
+# box/machine/checks.sh over ssh as the ssh user, before anything is installed; make up runs the same checks
 # on the box first, so a box passes or fails the same way either way.
 cmd_preflight() {
   heading "preflight" "can this machine be the box? read-only, no root"
   settings
   need ssh
   local cloud machine port colour=0
-  cloud="$(tf_eval var.cloud)" || fail "could not read the configuration" "check infra/terraform.tfvars."
+  cloud="$(tf_eval var.cloud)" || fail "could not read the configuration" "check $SHAPE/terraform.tfvars."
   if [[ "$cloud" != baremetal ]]; then
     [[ -n "$(tf_eval 'try(var.host.address, "")')" ]] ||
       fail "the machine does not exist yet" "make up makes it, then runs these checks on it before installing."
@@ -28,7 +28,7 @@ cmd_preflight() {
   printf '\n'
   [[ -n "$GREEN" ]] && colour=1
   # shellcheck disable=SC2029  # the machine's size is read here and passed to the box
-  cat "$LITE/lib/ui.sh" "$LITE/box/checks.sh" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
+  cat "$LITE/lib/ui.sh" "$LITE/box/machine/checks.sh" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
     "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval var.access) bash -s" ||
     exit 1  # checks.sh named what failed
   next "make up"

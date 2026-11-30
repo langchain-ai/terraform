@@ -1,0 +1,5 @@
+apiVersion: v2
+name: lite-objects
+description: What a Lite tenant needs before its releases (its namespaces, network policies, priority class and Secrets), rendered as given, so they belong to one release and go with it.
+type: application
+version: 1.0.0

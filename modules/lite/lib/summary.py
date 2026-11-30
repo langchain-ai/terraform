@@ -29,7 +29,7 @@ def machine(p: dict, outputs: dict, cloud: str) -> None:
     """Where it runs, the load it is sized for, and its requests against what the machine allows."""
     m, req, allowed = p["machine"], p["requested"], p["allowed"]
     host = outputs.get("ssh", {}).get("value", {}).get("host") or f"(the {cloud} machine, once made)"
-    field("box", f"{p['box']}: {m['cpu']} vCPU, {m['memory_gi']} GiB, on {host}")
+    field("box", f"size {p['size']}: {m['cpu']} vCPU, {m['memory_gi']} GiB, on {host}")
     field("sized for", f"{p['runs_per_second']} runs/s at peak, {p['readers']} reader{'s' if p['readers'] != 1 else ''}; {p['data']['runs_a_day']:,} runs a day")
     field("cpu", share(req["cpu_m"] / 1000, allowed["cpu_m"] / 1000, "vCPU requested"))
     field("memory", share(req["mem_mi"] / 1024, allowed["mem_mi"] / 1024, "GiB requested"))
@@ -56,7 +56,7 @@ def retention(ret: dict) -> None:
         field("retention", text)
         return
     field("retention", f"{BOLD}{YELLOW}{text}: the defaults{OFF}")
-    field("", f"{YELLOW}set short_ttl_days and long_ttl_days in infra/terraform.tfvars to what you must keep: they size the disk{OFF}")
+    field("", f"{YELLOW}set short_ttl_days and long_ttl_days in box/terraform.tfvars's lite block to what you must keep: they size the disk{OFF}")
 
 
 def the_rest(p: dict, outputs: dict, cloud: str) -> None:
@@ -107,6 +107,24 @@ def main() -> int:
     return 0
 
 
+def cluster() -> int:
+    """A cluster's plan: each tenant on a line, where its pods run, what it asks and keeps, where it answers."""
+    plan = json.load(sys.stdin)
+    outputs = plan.get("planned_values", {}).get("outputs", {})
+    tenants = outputs.get("tenants", {}).get("value")
+    if tenants is None:
+        print(f"  {RED}the plan has no tenants output{OFF}")
+        return 1
+    print()
+    for name, t in sorted(tenants.items()):
+        req = t["requested"]
+        field(name, f"size {t['size']}, {t['nodes']} nodes: {req['cpu_m'] / 1000:.1f} vCPU, {req['mem_mi'] / 1024:.1f} GiB requested, "
+              f"{t['volumes_gi']} GiB of volumes; {t['url']}")
+    counts = changes(plan)
+    field("changes", f"{counts['create']} to add, {counts['update']} to change, {counts['delete']} to destroy")
+    return 0
+
+
 def count() -> int:
     """make up's question: the number of changes to apply, outputs included."""
     print(sum(changes(json.load(sys.stdin)).values()))
@@ -114,4 +132,4 @@ def count() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(count() if sys.argv[1:] == ["--count"] else main())
+    sys.exit({"--count": count, "--cluster": cluster}.get(sys.argv[1] if sys.argv[1:] else "", main)())

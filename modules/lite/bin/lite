@@ -28,42 +28,75 @@ source "$here/lib/operate.sh"
 source "$here/lib/prove.sh"
 # shellcheck source=lib/develop.sh
 source "$here/lib/develop.sh"
+# shellcheck source=lib/cluster.sh
+source "$here/lib/cluster.sh"
 
 usage() {
-  printf '\n%sLangSmith Lite%s  %sone box, everything on it%s\n' "$BOLD" "$OFF" "$DIM" "$OFF"
+  local title verbs
+  case "$SHAPE" in
+    box) title="a box: one Lite on one machine" verbs="$BOX_VERBS" ;;
+    cluster) title="a cluster: many Lites on one Kubernetes cluster, each a tenant" verbs="$CLUSTER_VERBS" ;;
+    *) title="the module's own verbs; a box's are make -C box, a cluster's make -C cluster" verbs="$MODULE_VERBS" ;;
+  esac
+  printf '\n%sLangSmith Lite%s  %s%s%s\n' "$BOLD" "$OFF" "$DIM" "$title" "$OFF"
   local section verb what
   while IFS='|' read -r section verb what; do
     [[ -n "$section" ]] && printf '\n%s%s%s\n' "$BOLD" "$section" "$OFF"
     printf '  %s%-10s%s %s\n' "$CYAN" "$verb" "$OFF" "$what"
-  done <<'EOF'
-Install|up|ask what is missing, plan, apply, install; again to change or repair it
+  done <<<"$verbs"
+  [[ "$SHAPE" == module ]] && { printf '\n'; return; }
+  printf '\n  %sSettings on the command line are saved in %s/terraform.tfvars: make up size=m%s.%s\n' "$DIM" "$SHAPE" "$([[ "$SHAPE" == box ]] && echo " ssh_host=lab1")" "$OFF"
+  printf '  %sYES=1 asks nothing (what is missing fails). VERBOSE=1 prints the full plan. ARGS passes Terraform flags.%s\n\n' "$DIM" "$OFF"
+}
+
+BOX_VERBS='Install|up|ask what is missing, plan, apply, install; again to change or repair it
 |plan|the same plan, shown and not applied: nothing is changed
 |preflight|check the machine can be the box: read-only, no root
 Use|access|every login; tunnels to LangSmith, Grafana and Mission Control
 |status|each release, every pod, what the box uses (read-only)
 |verify|traces go in and come back out, checked hop by hop: about two minutes
-|soak|the design load with reads for DURATION=900 s, in an application's traffic (TRAFFIC=coding for a coding agent's); STEP=1 raises it until it breaks
+|soak|the design load with reads for DURATION=900 s, in an application'"'"'s traffic (TRAFFIC=coding for a coding agent'"'"'s); STEP=1 raises it until it breaks
 |experiment|EXPERIMENT=<name> (experiments/): each size from no data, held to its machine: verify, then each step of the definition
-|report|the runs in build/soak (or the folders given) as figures, numbers and the runs' own files
-|compare|every finished experiment (or the folders given) on one scale: what each size held and took
-|down|delete the install and every trace in it
-Inspect and change|secrets|change the license key or the tunnel token (infra/.secrets.env, mode 600)
-|values|every release's chart and values, as the box gets them
-|pins|each pinned chart line against its live repo
+|down|delete the box'"'"'s Lite and every trace in it
+Inspect and change|secrets|change the license key or the tunnel token (box/.secrets.env, mode 600)
+|values|every release'"'"'s chart and values, as the box gets them
+|tf|any terraform command in box/: make tf ARGS="state list"'
+
+CLUSTER_VERBS='Install|up|plan and apply the cluster, its node pools, its shared ingress and observability, then every tenant
+|plan|the same plan, shown and not applied: nothing is changed
+Use|access|every tenant'"'"'s login and URL; a tunnel to the cluster'"'"'s Grafana
+|status|each tenant'"'"'s releases and pods, and each node pool (read-only)
+|verify|TENANT=<name>: traces go in and come back out of that tenant, checked hop by hop
+|soak|TENANT=<name>: that tenant'"'"'s design load with reads for DURATION=900 s
+|down|delete the cluster and every tenant in it, or TENANT=<name> from it
+Inspect and change|secrets|change the license key (cluster/.secrets.env, mode 600)
+|values|every tenant'"'"'s releases, as the cluster gets them
+|tf|any terraform command in cluster/: make tf ARGS="state list"'
+
+MODULE_VERBS='Develop|check|offline: fmt, validate, tflint, every root'"'"'s plan tests, shellcheck, Python tests and quality
 |render|render every release through its real chart (network)
-|check|offline: fmt, validate, tflint, plan tests, shellcheck, Python tests and quality
-|tf|any terraform command in infra/: make tf ARGS="state list"
-EOF
-  printf '\n  %sSettings on the command line are saved in infra/terraform.tfvars: make up box=m ssh_host=lab1.%s\n' "$DIM" "$OFF"
-  printf '  %sYES=1 asks nothing (what is missing fails). VERBOSE=1 prints the full plan. ARGS passes Terraform flags.%s\n\n' "$DIM" "$OFF"
-}
+|pins|each pinned chart line against its live repo
+Read runs|report|the runs in build/soak (or the folders given) as figures, numbers and the runs'"'"' own files
+|compare|every finished experiment (or the folders given) on one scale: what each size held and took'
 
 verb="${1:-help}"
 shift || true
+# Each verb belongs to one shape (or to the module): asked of another, it says where it lives.
+verbs_of() { cut -d'|' -f2 <<<"$1" | tr '\n' ' '; }
 case "$verb" in
-  secrets | preflight | plan | up | access | status | verify | soak | experiment | report | compare | down | values | pins | render | check)
-    "cmd_$verb" "$@" ;;
-  tf) need terraform && tf "$@" ;;
-  help | -h | --help) usage ;;
-  *) usage >&2 && fail "no verb $verb" ;;
+  help | -h | --help) usage; exit 0 ;;
+esac
+case "$SHAPE" in
+  box) known="$BOX_VERBS" ;;
+  cluster) known="$CLUSTER_VERBS" ;;
+  *) known="$MODULE_VERBS" ;;
+esac
+case " $(verbs_of "$known") " in
+  *" $verb "*) ;;
+  *) usage >&2 && fail "no verb $verb for the $SHAPE" "make in modules/lite lists the module's verbs, make -C box a box's, make -C cluster a cluster's." ;;
+esac
+case "$SHAPE:$verb" in
+  *:tf) need terraform && tf "$@" ;;
+  cluster:*) "cmd_cluster_$verb" "$@" ;;
+  *) "cmd_$verb" "$@" ;;
 esac

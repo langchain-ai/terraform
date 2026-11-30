@@ -9,13 +9,17 @@
 # shellcheck disable=SC2034  # the paths are read by the files bin/lite sources after this one
 
 LITE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-INFRA="$LITE/infra"
+# The shape a verb acts on, box or cluster: each a Terraform root of its own, with its settings, state and
+# secrets beside it. Its Makefile says which.
+SHAPE="${LITE_SHAPE:-box}"
+# The module's own verbs that need a root (render's cases, pins' versions) read the box's.
+ROOT="$LITE/$([[ "$SHAPE" == module ]] && echo box || echo "$SHAPE")"
 BUILD="$LITE/build"
 # Experiments' runs: evidence, kept apart from build/, which holds only what can be made again.
 RESULTS="$LITE/results"
-SECRETS_FILE="$INFRA/.secrets.env"
+SECRETS_FILE="$ROOT/.secrets.env"
 DATASTORES_CHART="$LITE/../baremetal/charts/datastores"
-PLAN_FILE="$BUILD/plan.out"
+PLAN_FILE="$BUILD/$SHAPE.plan.out"
 
 # Each tool a command needs, the oldest version that works, and how to read it: checked up front, as a
 # missing tool used to surface halfway through as "command not found".
@@ -55,7 +59,7 @@ need() {
   ((${#problems[@]} == 0)) || fail "missing tools" "${problems[@]}" "README.md, Quick start, lists what each is for."
 }
 
-# Terraform in infra/, with the license key and tunnel token passed as TF_VAR_ environment variables,
+# Terraform in the shape's root, with the license key and tunnel token passed as TF_VAR_ environment variables,
 # never as -var arguments, which any process on the machine could read.
 tf() {
   local line
@@ -69,12 +73,12 @@ tf() {
       esac
     done <"$SECRETS_FILE"
   fi
-  if [[ ! -d "$INFRA/.terraform" && "${1:-}" != init ]]; then
+  if [[ ! -d "$ROOT/.terraform" && "${1:-}" != init ]]; then
     mkdir -p "$BUILD"
-    terraform -chdir="$INFRA" init -input=false >"$BUILD/init.log" 2>&1 ||
+    terraform -chdir="$ROOT" init -input=false >"$BUILD/init.log" 2>&1 ||
       fail "terraform init failed" "its output: build/init.log"
   fi
-  terraform -chdir="$INFRA" "$@"
+  terraform -chdir="$ROOT" "$@"
 }
 
 tf_output() {

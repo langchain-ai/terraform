@@ -1,0 +1,104 @@
+# One Lite, apart from any shape: its settings are checked once here, for a box and a cluster's tenants
+# alike, and what a shape gives it (platform) reaches every pod it runs.
+
+variables {
+  settings = { size = "s" }
+  platform = {
+    storage_class         = "managed-csi-retain"
+    scratch_storage_class = "managed-csi"
+    ingress               = { enabled = true, class = "traefik", annotations = {}, namespaces = ["lite-ingress"] }
+    fit                   = false
+    observability_default = false
+  }
+}
+
+run "a_long_ttl_under_the_charts_minimum_is_refused" {
+  command = plan
+  variables {
+    settings = { long_ttl_days = 7 }
+  }
+  expect_failures = [var.settings]
+}
+
+run "a_merge_timeout_past_an_hour_is_refused" {
+  command = plan
+  variables {
+    settings = { smithdb_merge = { l1_timeout_minutes = 90 } }
+  }
+  expect_failures = [var.settings]
+}
+
+run "an_unknown_size_is_refused" {
+  command = plan
+  variables {
+    settings = { size = "xl" }
+  }
+  expect_failures = [var.settings]
+}
+
+# A tenant on shared nodes: the cluster's storage classes and ingress, no observability or Mission Control
+# of its own, no k3s pods in its requests, nothing pinned.
+run "a_tenant_on_shared_nodes" {
+  command = plan
+  variables {
+    settings = { name = "acme", size = "xs", access = "dns", domain = "acme.langsmith.example.com" }
+  }
+  assert {
+    condition = (
+      output.releases.each.datastores.namespace == "acme-data" &&
+      output.releases.each.datastores.values.storageClass == "managed-csi-retain" &&
+      output.releases.each.langsmith.values.ingress.enabled &&
+      output.releases.each.langsmith.values.config.hostname == "https://acme.langsmith.example.com" &&
+      output.releases.order == ["datastores", "langsmith"] &&
+      !contains(keys(output.plan.pods), "k3s-coredns") &&
+      !can(output.releases.each.langsmith.values.backend.deployment.nodeSelector)
+    )
+    error_message = "a tenant on shared nodes: its own namespaces, the cluster's storage class and ingress, no observability, no k3s pods, nothing pinned."
+  }
+  assert {
+    condition     = contains([for o in output.objects : o.metadata.name if o.kind == "NetworkPolicy"], "langsmith-lite-ingress") && contains(flatten([for o in output.objects : [for r in try(o.spec.ingress, []) : [for f in r.from : f.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]]] if o.kind == "NetworkPolicy" && o.metadata.namespace == "acme"]), "lite-ingress")
+    error_message = "the tenant's namespace should admit the cluster's ingress controller's namespace and refuse the rest."
+  }
+}
+
+# A tenant on its own nodes: every Deployment and Job of LangSmith and SmithDB, and every store, carries
+# the node pool's selector and toleration, so nothing lands on another tenant's node, from the first
+# install (local-path binds a volume to the node its pod first lands on).
+run "a_tenant_on_its_own_nodes_has_every_pod_pinned" {
+  command = plan
+  variables {
+    settings = { name = "acme", size = "xs", access = "dns", domain = "acme.langsmith.example.com" }
+    platform = {
+      storage_class         = "managed-csi-retain"
+      scratch_storage_class = "managed-csi"
+      ingress               = { enabled = true, class = "traefik", annotations = {}, namespaces = ["lite-ingress"] }
+      fit                   = true
+      observability_default = false
+      placement = {
+        node_selector = { "langsmith-lite/tenant" = "acme" }
+        tolerations   = [{ key = "langsmith-lite/tenant", operator = "Equal", value = "acme", effect = "NoSchedule" }]
+      }
+    }
+  }
+  assert {
+    condition = alltrue([for v in [
+      output.releases.each.langsmith.values.backend.deployment,
+      output.releases.each.langsmith.values.backend.migrations,
+      output.releases.each.langsmith.values.backend.backfillCheck,
+      output.releases.each.langsmith.values.backend.authBootstrap,
+      output.releases.each.langsmith.values.frontend.deployment,
+      output.releases.each.langsmith.values.platformBackend.deployment,
+      output.releases.each.langsmith.values.ingestQueue.deployment,
+      output.releases.each.langsmith.values.queue.deployment,
+      output.releases.each.langsmith.values.smithdb.unified.deployment,
+      output.releases.each.langsmith.values.smithdb.metastoreMigration.job,
+      output.releases.each.langsmith.values.smithdb.migration.job,
+      output.releases.each.datastores.values,
+    ] : v.nodeSelector["langsmith-lite/tenant"] == "acme" && v.tolerations[0].value == "acme"])
+    error_message = "every LangSmith and SmithDB Deployment and Job, and the stores, should carry the tenant's node selector and toleration."
+  }
+  assert {
+    condition     = length(output.plan.fit_problems) == 0
+    error_message = "size xs should fit its own node."
+  }
+}

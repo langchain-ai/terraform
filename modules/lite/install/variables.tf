@@ -1,0 +1,232 @@
+#------------------------------------------------------------------------------
+# One Lite: a tenant's LangSmith, tracing only, as data. Two inputs: what a person chooses for it
+# (settings), and what the shape it runs in gives it (platform: a box, or a cluster's tenant). Every
+# default is the size's (sizes.yaml); SIZING.md says where each number comes from.
+#------------------------------------------------------------------------------
+
+variable "settings" {
+  type = object({
+    name      = optional(string, "langsmith-lite")
+    namespace = optional(string)
+    size      = optional(string, "s")
+
+    runs_per_second = optional(number)
+    readers         = optional(number)
+    payload_mix_pct = optional(object({ small = number, medium = number, large = number }))
+    storage_factor  = optional(number, 1)
+
+    code_evaluators = optional(bool, false)
+    observability   = optional(bool)
+    mission_control = optional(bool)
+    resources       = optional(map(object({ cpu_m = number, mem_mi = number, lim_cpu_m = number, lim_mem_mi = number })), {})
+
+    short_ttl_days         = optional(number)
+    long_ttl_days          = optional(number)
+    extended_retention_pct = optional(number, 5)
+    attachment_kib_per_run = optional(number, 0)
+    query_hot_days         = optional(number, 7)
+    volumes = optional(object({
+      postgres_gi      = optional(number)
+      redis_gi         = optional(number)
+      object_store_gi  = optional(number)
+      smithdb_cache_gi = optional(number)
+      prometheus_gi    = optional(number)
+    }), {})
+
+    postgres_max_connections  = optional(number)
+    max_payload_mb            = optional(number, 25)
+    blob_min_kb               = optional(number, 20)
+    ingest_workers_per_cpu    = optional(number, 32)
+    smithdb_merge             = optional(object({ l0_flush_ms = optional(number, 1000), l1_timeout_minutes = optional(number, 1), l1_jitter_seconds = optional(number, 10) }), {})
+    redis_runs_expiry_hours   = optional(number, 6)
+    prometheus_retention_days = optional(number, 15)
+
+    access      = optional(string, "localhost")
+    domain      = optional(string, "")
+    admin_email = optional(string, "admin@langsmith.lite")
+  })
+  default     = {}
+  description = <<-EOT
+    What a person chooses for one Lite. On a box, its tfvars' lite = { ... }; on a cluster, each entry of tenants.
+
+    name                      Names the Lite: its namespaces, its objects' label, its cloud resources.
+    namespace                 LangSmith's namespace; the stores go in <namespace>-data. Unset: name.
+    size                      xs (2 vCPU, 16 GiB, 1 run/s), s (4, 32, 5), m (8, 64, 25) or l (16, 64, 50): the machine
+                              (on a cluster, the node), the design load and every per-size number (sizes.yaml).
+    runs_per_second           Peak runs a second it is sized for; sizes the services by the measured model. Unset: the size's.
+    readers                   People reading traces at once; sizes the frontend and backend. Unset: the size's.
+    payload_mix_pct           Share of runs that are small, medium and large (sizes.yaml, storage). Unset: 70, 25, 5.
+    storage_factor            How many times the measured storage your runs take (0.5 to 10); scales the object store.
+    code_evaluators           Run ace-backend, which executes custom code evaluators. Off: Lite is tracing.
+    observability             Prometheus, Grafana and the exporters of its own. Unset: the size's on a box (off at xs);
+                              off on a cluster, which watches every tenant from one stack.
+    mission_control           Mission Control of its own. Unset: as observability.
+    resources                 Requests and limits that replace a pod's computed ones, keyed as in the plan's pods. For
+                              a size a load test measured; cite the run beside it.
+    short_ttl_days            Days a trace is kept, the largest lever on the disk. Unset: 14, said on every plan.
+    long_ttl_days             Days on extended retention, and SmithDB's long retention (14 or more). Unset: 30.
+    extended_retention_pct    Percent of runs on extended retention.
+    attachment_kib_per_run    Average KiB of attachments a run carries; they go to the blob bucket.
+    query_hot_days            Days of recent traces SmithDB's query cache holds on local disk.
+    volumes                   Volume sizes in GiB, each defaulting to the computed one.
+    postgres_max_connections  Unset: derived from the pods' pools; set it only from what the dashboard showed in use.
+    max_payload_mb            Largest request body the frontend accepts (nginx client_max_body_size).
+    blob_min_kb               Payloads at or above this many KB go to the object store (minBlobStorageSizeKb).
+    ingest_workers_per_cpu    Ingest tasks ingest-queue runs at once a CPU of its limit (GO_INGESTION_CONCURRENCY_PER_CPU).
+                              SmithDB answers an ingest call only once the session's segment is flushed (smithdb-ingestion
+                              ingestion_grpc_service.rs), so a worker spends most of a task waiting and their count, not
+                              CPU, sets how fast ingest drains. Unset, smith-go runs 8 a CPU capped at the machine's CPUs:
+                              16 on the lab's slices, 8 on a real 8-CPU box. Those 16 fell behind from 78 runs/s of
+                              application traffic at 0.32 of 2 cores (results 20261130T014714Z). 32, 64 workers on any
+                              machine, is set for size l's 3x (150 runs/s) with room.
+    smithdb_merge             How SmithDB batches what it ingests (SIZING.md, SmithDB's merges): a small segment a
+                              partition at most every l0_flush_ms; a partition's merged into one L1 segment every
+                              l1_timeout_minutes (plus up to l1_jitter_seconds and the 30-second check) or at 25,000 rows.
+                              SmithDB's own 10 minutes let up to 1,200 segments wait on one project; Lite's earlier 4 let
+                              1,510 wait over 20 projects at m (results 20261129T221406Z); one minute about halves it
+                              (results 20261130T014714Z).
+    redis_runs_expiry_hours   Hours a run waits in Redis for the ingest workers before it is dropped (1 or more).
+    prometheus_retention_days Days of metrics its own Prometheus keeps.
+    access                    How LangSmith is reached. localhost: not served on the box's addresses, make access
+                              forwards it; ip: HTTPS on the box's address, self-signed; dns: HTTPS on domain, Let's
+                              Encrypt; tunnel: a Cloudflare Tunnel to domain. A tenant is dns, on the cluster's ingress.
+    domain                    The hostname for dns and tunnel.
+    admin_email               The first organization admin's login; its password is generated.
+  EOT
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,40}$", var.settings.name)) && (var.settings.namespace == null || can(regex("^[a-z][a-z0-9-]{0,40}$", var.settings.namespace)))
+    error_message = "name and namespace must be lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
+  }
+  validation {
+    condition     = contains(["xs", "s", "m", "l"], var.settings.size)
+    error_message = "size must be xs, s, m or l; past l, a full deployment: a cloud module (../aws, ../gcp, ../azure)."
+  }
+  validation {
+    condition     = (var.settings.runs_per_second == null || try(var.settings.runs_per_second > 0, false)) && (var.settings.readers == null || try(var.settings.readers >= 1, false))
+    error_message = "runs_per_second must be above 0 and readers at least 1."
+  }
+  validation {
+    condition     = var.settings.payload_mix_pct == null || try(var.settings.payload_mix_pct.small + var.settings.payload_mix_pct.medium + var.settings.payload_mix_pct.large > 0 && min(var.settings.payload_mix_pct.small, var.settings.payload_mix_pct.medium, var.settings.payload_mix_pct.large) >= 0, false)
+    error_message = "payload_mix_pct needs shares of at least 0 that sum to more than 0."
+  }
+  validation {
+    condition     = var.settings.storage_factor >= 0.5 && var.settings.storage_factor <= 10
+    error_message = "storage_factor must be from 0.5 to 10."
+  }
+  validation {
+    condition     = alltrue([for r in values(var.settings.resources) : r.cpu_m > 0 && r.mem_mi > 0 && r.lim_mem_mi >= r.mem_mi && (r.lim_cpu_m == 0 || r.lim_cpu_m >= r.cpu_m)])
+    error_message = "Each resources entry needs requests above 0, a memory limit at least its request, and a CPU limit at least its request (or 0 for none)."
+  }
+  validation {
+    condition     = (var.settings.short_ttl_days == null || try(var.settings.short_ttl_days >= 1 && floor(var.settings.short_ttl_days) == var.settings.short_ttl_days, false)) && (var.settings.long_ttl_days == null || try(var.settings.long_ttl_days >= 14 && floor(var.settings.long_ttl_days) == var.settings.long_ttl_days, false))
+    error_message = "short_ttl_days must be a whole number of days, at least 1; long_ttl_days at least 14 (the chart refuses less)."
+  }
+  validation {
+    condition     = var.settings.extended_retention_pct >= 0 && var.settings.extended_retention_pct <= 100 && var.settings.attachment_kib_per_run >= 0 && var.settings.query_hot_days >= 1
+    error_message = "extended_retention_pct must be from 0 to 100, attachment_kib_per_run 0 or more, query_hot_days at least 1."
+  }
+  validation {
+    condition     = var.settings.max_payload_mb >= 1 && floor(var.settings.max_payload_mb) == var.settings.max_payload_mb
+    error_message = "max_payload_mb must be a whole number of MB, at least 1."
+  }
+  validation {
+    condition     = var.settings.ingest_workers_per_cpu >= 1 && var.settings.ingest_workers_per_cpu <= 128 && floor(var.settings.ingest_workers_per_cpu) == var.settings.ingest_workers_per_cpu
+    error_message = "ingest_workers_per_cpu must be a whole number, 1 to 128."
+  }
+  validation {
+    condition     = var.settings.smithdb_merge.l0_flush_ms >= 1 && var.settings.smithdb_merge.l0_flush_ms <= 30000 && var.settings.smithdb_merge.l1_jitter_seconds >= 0 && var.settings.smithdb_merge.l1_jitter_seconds <= 900
+    error_message = "smithdb_merge.l0_flush_ms must be 1 to 30000 and l1_jitter_seconds 0 to 900, the ranges SmithDB accepts."
+  }
+  validation {
+    condition     = var.settings.smithdb_merge.l1_timeout_minutes >= 1 && var.settings.smithdb_merge.l1_timeout_minutes <= 60 && floor(var.settings.smithdb_merge.l1_timeout_minutes) == var.settings.smithdb_merge.l1_timeout_minutes
+    error_message = "smithdb_merge.l1_timeout_minutes must be a whole number of minutes, 1 to 60."
+  }
+  validation {
+    condition     = var.settings.redis_runs_expiry_hours >= 1
+    error_message = "redis_runs_expiry_hours must be at least 1: below it a short outage of the workers loses runs."
+  }
+  validation {
+    condition     = contains(["localhost", "ip", "dns", "tunnel"], var.settings.access)
+    error_message = "access must be localhost, ip, dns or tunnel."
+  }
+  validation {
+    condition     = var.settings.domain == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.settings.domain))
+    error_message = "domain must be a DNS name such as langsmith.example.com, without a scheme or port."
+  }
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.settings.admin_email))
+    error_message = "admin_email must be an email address."
+  }
+}
+
+variable "platform" {
+  type = object({
+    # Where its volumes go: on a box k3s's local-path with Retain, which the box makes; on a cluster the
+    # cluster's own classes, one that keeps a volume when its claim is deleted.
+    storage_class         = string
+    scratch_storage_class = string
+    # Its Ingress, and who besides itself may reach its pods: the ingress controller's namespace.
+    ingress = object({
+      enabled     = bool
+      class       = string
+      annotations = map(string)
+      namespaces  = list(string)
+    })
+    # Whether its pods are fitted to one machine: a box's, or a tenant's dedicated node. Not on shared
+    # nodes, where the cluster's scheduler places them.
+    fit = bool
+    # The machine, when it is not the size's: a box of another shape.
+    machine = optional(object({
+      cpu          = number
+      memory_gi    = number
+      disk_gi      = number
+      data_disk_gi = optional(number)
+    }))
+    # The share of the machine's allocatable CPU and memory its pods may request.
+    max_request_ratio = optional(number, 0.85)
+    # Its pods held to a tenant's own nodes; null on a box or shared nodes.
+    placement = optional(object({
+      node_selector = map(string)
+      tolerations   = list(object({ key = string, operator = string, value = optional(string), effect = string }))
+    }))
+    # The box's own: k3s's pods counted in the fit, a Cloudflare tunnel, where the data disk is mounted
+    # (the disk alert), and the address an ip-access URL names.
+    k3s        = optional(bool, false)
+    tunnel     = optional(bool, false)
+    data_mount = optional(string, "/")
+    address    = optional(string, "")
+    # A box runs its own observability unless asked not to; a cluster's tenants share the cluster's.
+    observability_default = bool
+  })
+  description = "What the shape gives this Lite: set by box/ for a box, by cluster/ for each tenant. Never set by hand."
+
+  validation {
+    condition     = var.platform.max_request_ratio > 0 && var.platform.max_request_ratio <= 1
+    error_message = "platform.max_request_ratio must be above 0 and at most 1."
+  }
+}
+
+variable "resolved" {
+  type = object({
+    charts        = map(string)
+    app_versions  = map(string)
+    scrape_values = optional(string, "")
+  })
+  default     = null
+  description = "The exact versions pins.yaml's lines resolve to, their appVersions and the chart's scrape values at that release, written by make plan (lib/versions.sh). null in the offline tests, where each chart keeps its line."
+}
+
+variable "license_key" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "The LangSmith license key, kept in the shape's .secrets.env and passed as TF_VAR_langsmith_license_key."
+}
+
+variable "tunnel_token" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "access = tunnel on a box: the Cloudflare Tunnel's token."
+}

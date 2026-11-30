@@ -3,8 +3,9 @@
 > **Status:** current · **Last verified:** 2026-11-27 (installed, verified and soaked on an Arch-family server, every size twice; dashboards and alerts on Grafana 13.3.1 locally)
 
 Choosing and checking a machine, reaching it, proving it works, watching it, changing it, keeping its
-data, handing an install to a cluster, and what to do when an install stops. Every command is a `make`
-target in this folder, run from your laptop.
+data, running a cluster, and what to do when a Lite stops. Every command is a `make` target run from your
+laptop: a box's in `box/`, a cluster's in `cluster/`, and the module's own (`check`, `render`, `pins`,
+`report`, `compare`) in `modules/lite`.
 
 ## The machine
 
@@ -14,23 +15,23 @@ cloud, a VM on a laptop. Nothing is copied to it by hand: `make up` sends what i
 | `cloud` | The machine | Its data |
 |:--|:--|:--|
 | `baremetal` | `ssh_host` (an address, or an alias in `~/.ssh/config`) and `ssh_user` (one with sudo) | on the system disk, or `data_path`: a mounted disk of its own, with `machine.data_disk_gi` its size |
-| `aws` | an EC2 instance of the size's type (`hosts/aws`), reached as `ubuntu` | a gp3 volume of its own, mounted at k3s's storage folder, kept when the instance is replaced, snapshotted daily |
-| `azure` | a VM of the size's type (`hosts/azure`), reached as `azureuser`, in a resource group named for the install | a Premium SSD of its own at LUN 0, mounted at k3s's storage folder, kept when the VM is replaced, backed up daily by Azure Backup |
+| `aws` | an EC2 instance of the size's type (`box/aws`), reached as `ubuntu` | a gp3 volume of its own, mounted at k3s's storage folder, kept when the instance is replaced, snapshotted daily |
+| `azure` | a VM of the size's type (`box/azure`), reached as `azureuser`, in a resource group named for the install | a Premium SSD of its own at LUN 0, mounted at k3s's storage folder, kept when the VM is replaced, backed up daily by Azure Backup |
 
-On `aws` and `azure` the machine is a Terraform of its own, `hosts/<cloud>`, which `make up` plans and
+On `aws` and `azure` the machine is a Terraform of its own, `box/<cloud>`, which `make up` plans and
 applies before the install's: Azure's provider signs in as soon as it is configured, so a machine in the
 install's own Terraform would have made every plan, bare metal's too, need a cloud login. The install says
 what it needs (its `host_request` output: the type, the disks, who may reach it); the machine's Terraform
 makes it and hands back its address, ssh user, host key and the paths its data disk appears at. Both
-states are kept beside each other (`infra/terraform.tfstate`, `hosts/<cloud>/terraform.tfstate`), and both
+states are kept beside each other (`box/terraform.tfstate`, `box/<cloud>/terraform.tfstate`), and both
 hold secrets. The settings are the same for both: `region`, `subnet_id`, `instance_type`, `data_disk_gi`,
 `backup_snapshot_days`, `hourly_usd`, `ssh_public_key` and `admin_cidrs`. Everything after the machine is
-the same on all three. Many installs on one Kubernetes cluster are `modules/lite-cluster`'s.
+the same on all three. Many Lites on one Kubernetes cluster are a cluster's ([A cluster](#a-cluster)).
 
 ### AWS permissions
 
 With `cloud = "aws"`, the credentials `make up` and `make down` run with need what
-[`hosts/aws/iam-policy.json`](hosts/aws/iam-policy.json) grants, and no more:
+[`box/aws/iam-policy.json`](box/aws/iam-policy.json) grants, and no more:
 
 | For | Allowed |
 |:--|:--|
@@ -41,7 +42,7 @@ With `cloud = "aws"`, the credentials `make up` and `make down` run with need wh
 Attach it to the user or role that runs Lite:
 
 ```bash
-aws iam create-policy --policy-name langsmith-lite --policy-document file://hosts/aws/iam-policy.json
+aws iam create-policy --policy-name langsmith-lite --policy-document file://box/aws/iam-policy.json
 aws iam attach-user-policy --user-name <user> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite
 ```
 
@@ -216,7 +217,7 @@ Grafana's "LangSmith Lite" folder holds the two dashboards that matter most:
 | LangSmith Self-Hosted (the chart's own, from its [observability bundle](https://docs.langchain.com/langsmith/self-host-observability-dashboards)) | SmithDB; Sandboxes, empty on Lite, which runs none | why: every SmithDB and LangSmith metric in depth |
 
 Node Exporter, Redis and PostgreSQL dashboards are there too. Every signal on the health dashboard is one
-alert rule in Grafana (Alerting, Alert rules), from one list, [`infra/health.yaml`](infra/health.yaml):
+alert rule in Grafana (Alerting, Alert rules), from one list, [`install/health.yaml`](install/health.yaml):
 LangSmith's [recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts)
 (runs lost, an old backlog, Redis nearly full, failed or slow writes and queries, a saturated metastore,
 compaction behind or stopped, a component with no pods, restarts) and the bounds the plan sized (the
@@ -234,7 +235,7 @@ case.
 
 ## Changing and upgrading it
 
-Change a setting in `infra/terraform.tfvars`, or on the command line (`make up box=m`), then `make up`:
+Change a setting in `box/terraform.tfvars`, or on the command line (`make up size=m`), then `make up`:
 it shows the plan, asks, applies what changed and reinstalls only the releases whose manifests changed.
 `make plan` shows the same without changing anything. Volumes are folders on the data disk, not
 resizable claims, so a larger size needs a disk that holds it, which the plan checks.
@@ -250,7 +251,7 @@ make up      # resolves the lines again: a new LangSmith patch shows as a change
 ```
 
 A patch inside a pinned line arrives with any `make up`. A new line (LangSmith 0.19, k3s 1.37) is an edit
-to `infra/pins.yaml`, made on purpose: read the chart's changelog, then `make render` before any box gets
+to `install/pins.yaml`, made on purpose: read the chart's changelog, then `make render` before any box gets
 it.
 
 An upgrade is the chart's own: k3s's helm-controller runs `helm upgrade` for each changed release, the
@@ -269,8 +270,8 @@ install is the test.
 | What | Where | Copy |
 |:--|:--|:--|
 | Traces, payloads, SmithDB's segments; users, projects, the metastore | the data disk: on AWS and Azure its own disk, else `data_path` or the system disk, under k3s's storage folder | on AWS and Azure, the daily snapshots (`backup_snapshot_days`, 7 by default); elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
-| Every credential | `infra/terraform.tfstate` on the laptop | beside the box's backups: without it the stores' passwords are lost |
-| The license key | `infra/.secrets.env` on the laptop | where licenses live |
+| Every credential | `box/terraform.tfstate` (a cluster's: `cluster/terraform.tfstate`) on the laptop | beside the box's backups: without it the stores' passwords are lost |
+| The license key | `box/.secrets.env` (`cluster/.secrets.env`) on the laptop | where licenses live |
 
 On AWS the data volume outlives the instance: replacing the instance (a new type, a new image) keeps the
 data on it. A new k3s on the new instance makes new volume folders beside the old ones (local-path names
@@ -287,12 +288,43 @@ On AWS the snapshots already taken are kept, as the last copy of the data, and b
 `make down` prints the commands that list and delete them. A script confirms with
 `CONFIRM=<name> make down`.
 
-## Many installs on one cluster
+## A cluster
 
-A Kubernetes cluster that hosts many Lites, each a tenant with its own data and its own access, is
-`modules/lite-cluster`, with its own guide. One Lite is always a box.
+A cluster runs many Lites on one Kubernetes cluster, each a tenant with its own namespaces, data,
+credentials and domain ([ARCHITECTURE.md, A cluster](ARCHITECTURE.md#a-cluster)). Its settings are
+`cluster/terraform.tfvars` (start from `cluster/terraform.tfvars.example`; every setting in
+`cluster/variables.tf`): where the cluster comes from, who may reach its API, the email Let's Encrypt
+registers to, and the tenants, each a Lite's settings plus where its pods run.
 
-## When an install stops
+| `cloud` | The cluster | A tenant on nodes of its own | Storage |
+|:--|:--|:--|:--|
+| `aws` | EKS, made by `cluster/aws` (a Terraform of its own, applied first) in a VPC of its own; network policies enforced through the VPC CNI | a managed node group of one node of its size's machine (r7i, m7i), labelled and tainted for it | `lite-retain` (gp3, Retain) and `lite-scratch`, made by Lite |
+| `azure` | AKS, made by `cluster/azure` in a resource group of its own; Cilium enforces network policies | a node pool of one node of its size's VM (E-series v5, D16s v5), labelled and tainted for it | `lite-retain` (Premium SSD, Retain) and `lite-scratch`, made by Lite |
+| `existing` | yours, through `kubeconfig` and `kube_context`; its CNI must enforce network policies | the node you name in `node`, which Lite labels and taints | yours: `storage_class` (Retain) and `scratch_storage_class` |
+
+```bash
+make up                    # on aws or azure the first time: makes the cluster (15 to 25 minutes), then every tenant
+make access                # each tenant's login and URL, and the load balancer each domain must point at
+make verify TENANT=acme    # traces into one tenant and back out, through its own domain
+make soak TENANT=acme      # its design load, through its own domain
+make down TENANT=acme      # one tenant: its releases, namespaces and credentials (its volumes are Retain)
+make down                  # every tenant, and on aws or azure the cluster itself
+```
+
+Each tenant is reached on its own domain through the cluster's one Traefik, with a Let's Encrypt
+certificate: point the domain's A record (or a CNAME, for an AWS load balancer's name) at the address
+`make up` and `make access` print. Adding a tenant is a new entry in `tenants` and `make up`; on aws and
+azure a dedicated one gets its node pool first. AKS allows 100 node pools a cluster and EKS 30 managed node
+groups by default; the plan refuses more, and past them a provider runs several clusters, each its own
+folder. A cluster runs no observability of its own yet ([ARCHITECTURE.md, A cluster](ARCHITECTURE.md#a-cluster)):
+watch its tenants with the cluster's monitoring until the shared stack lands.
+
+On `aws` the credentials need what EKS, its VPC, its node groups and the EBS CSI driver's IAM role need; on
+`azure` Contributor on the subscription. The cluster's kubeconfig is written to `build/<name>.kubeconfig`
+(mode 600) from its own Terraform's output, and both states are kept beside each other
+(`cluster/terraform.tfstate`, `cluster/<cloud>/terraform.tfstate`).
+
+## When a Lite stops
 
 The install stops at the first step that fails, prints the end of its log, and keeps every step's log
 under `/var/lib/langsmith-lite/logs/` on the box (root only). `make up` again resumes it. On the box, as
@@ -311,7 +343,7 @@ sudo journalctl -u k3s --since -30min
 | A pod `Pending`, "Insufficient cpu" or "memory" | the machine is smaller than the plan's `machine`, or a `resources` override outgrew it: `make plan` says |
 | `helm-install-<release>` failing on a value | the chart refused it: `make render` shows which, without a box |
 | A pod `OOMKilled` | raise its memory with `resources`, citing what Grafana showed it use |
-| RustFS `OOMKilled`, then restarting every few minutes, SmithDB's writes failing | a RustFS that keeps the memory of its writes and deletes; more memory only delays the next kill. Check it runs the image `infra/pins.yaml` names (1.0.6 or later): 1.0.1 climbed to 8 GiB in 40 minutes at `l`, 1x |
+| RustFS `OOMKilled`, then restarting every few minutes, SmithDB's writes failing | a RustFS that keeps the memory of its writes and deletes; more memory only delays the next kill. Check it runs the image `install/pins.yaml` names (1.0.6 or later): 1.0.1 climbed to 8 GiB in 40 minutes at `l`, 1x |
 | ingest-queue's backlog growing while it uses a fraction of its CPU | its workers are all waiting on SmithDB's flush, about a second a task: raise `ingest_workers_per_cpu` before its CPU. 16 workers fell behind from 78 runs/s of application traffic |
 | Pods that cannot reach each other, with Docker on the box | Docker's FORWARD policy: allow the pod range (10.42.0.0/16), or stop Docker |
 | No certificate with `access = dns` | the A record does not resolve to the box, or port 80 is closed: Traefik's log says which |

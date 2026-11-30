@@ -7,13 +7,13 @@ one it is, and how it differs from the other modules.
 
 ## From make up to a running box
 
-<img alt="Two lanes. On the laptop, bin/lite: 1 ask what the settings lack; 2 resolve each chart line against the live Helm repos to an exact version; 3 terraform plan sizes every pod and volume, checks the fit and renders the bundle; 4 show the plan and ask once, where make plan stops; 5 terraform apply makes the credentials and, on AWS, the instance, its volume and its snapshots. One ssh session, with sudo asked once, carries the bundle, the datastores chart and box/ to the box, where box/install.sh runs as root: checks.sh again; on AWS only, the data volume mounted at k3s's storage folder; k3s at the pinned version; the node Ready; with emulate_machine, every pod held to the size's machine; with FRESH=1, this install's releases, namespaces and volumes removed; namespaces, their policies, the storage class and Traefik; every credential applied server-side; the ssh user's kubeconfig, the operator's and not admin; each release's HelmChart in order (datastores, langsmith, prometheus, grafana, redis-exporter, postgres-exporter, mission-control), the stores first, k3s's helm-controller running each install Job; every LangSmith deployment available; and what an earlier install had and this one lacks removed. Nothing on the laptop talks to Kubernetes. With cloud = cluster there is no machine and no ssh: make export writes the same releases." src="diagrams/install.png">
+<img alt="Two lanes. On the laptop, bin/lite: 1 ask what the settings lack; 2 resolve each chart line against the live Helm repos to an exact version; 3 terraform plan sizes every pod and volume, checks the fit and renders the bundle; 4 show the plan and ask once, where make plan stops; 5 terraform apply makes the credentials and, on AWS, the instance, its volume and its snapshots. One ssh session, with sudo asked once, carries the bundle, the datastores chart and box/ to the box, where box/install.sh runs as root: checks.sh again; on AWS only, the data volume mounted at k3s's storage folder; k3s at the pinned version; the node Ready; with emulate_machine, every pod held to the size's machine; with FRESH=1, this install's releases, namespaces and volumes removed; namespaces, their policies, the storage class and Traefik; every credential applied server-side; the ssh user's kubeconfig, the operator's and not admin; each release's HelmChart in order (datastores, langsmith, prometheus, grafana, redis-exporter, postgres-exporter, mission-control), the stores first, k3s's helm-controller running each install Job; every LangSmith deployment available; and what an earlier install had and this one lacks removed. Nothing on the laptop talks to Kubernetes. A cluster has no machine of its own and no ssh: cluster/ applies the same Lite with Helm, once a tenant." src="diagrams/install.png">
 
 During an install nothing on the laptop talks to the box's Kubernetes API (later, `status`, `access`,
 `verify` and `soak` reach it through ssh). Terraform has no Kubernetes or Helm
 provider: it sizes the box, renders the bundle and generates the credentials. With `cloud = aws` or
-`azure`, `hosts/<cloud>`, a Terraform of its own applied first, makes the machine (OPERATE.md, The machine). `infra/releases.tf` says what each release is (chart, namespace, values, order);
-`infra/bundle.tf` how they reach a k3s box; `modules/lite-cluster` deploys the same releases once a tenant. The
+`azure`, `box/<cloud>`, a Terraform of its own applied first, makes the machine (OPERATE.md, The machine). `install/releases.tf` says what each release is (chart, namespace, values, order);
+`box/bundle.tf` how they reach a k3s box; a cluster (`cluster/tenant`) applies the same releases with Helm, once a tenant. The
 box installs itself with k3s's own controllers: k3s applies whatever is in
 `/var/lib/rancher/k3s/server/manifests`, and its helm-controller installs each `HelmChart` there. The
 plan therefore runs before any machine exists, a second `make up` changes only what differs, and the
@@ -43,7 +43,7 @@ SmithDB's 10 ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)).
 |:--|:--|
 | k3s | One binary with an ingress (Traefik), a load balancer (servicelb), storage (local-path), metrics-server, and a controller that installs Helm charts from files. On one machine, these replace the MetalLB, Envoy Gateway, local-path and metrics-server the bare-metal module installs |
 | LangSmith chart, tracing only | The supported chart at 0.18, with SmithDB as one unified pod and every other product off; playground never runs, and ace-backend only with `code_evaluators` |
-| The bare-metal module's `charts/datastores` | Postgres, Redis and RustFS as StatefulSets on their official images, already proven under load with that module: NetworkPolicies, PodDisruptionBudgets, Redis at `noeviction`, Postgres's buffers from its limit, the buckets and their expiry rules made by Jobs. Shared, not copied; Lite sets one value over it, RustFS's image (`infra/pins.yaml`: 1.0.1 kept its memory until killed) |
+| The bare-metal module's `charts/datastores` | Postgres, Redis and RustFS as StatefulSets on their official images, already proven under load with that module: NetworkPolicies, PodDisruptionBudgets, Redis at `noeviction`, Postgres's buffers from its limit, the buckets and their expiry rules made by Jobs. Shared, not copied; Lite sets one value over it, RustFS's image (`install/pins.yaml`: 1.0.1 kept its memory until killed) |
 | One Postgres | LangSmith's database and SmithDB's metastore as two databases on one instance |
 | RustFS | S3 on the box's disk: SmithDB's segments and the payload blobs (blob storage is required from chart 0.18) |
 | Prometheus, Grafana | The chart's own scrape annotations and dashboard, the kubelet's per-container use, node, Redis and Postgres dashboards |
@@ -51,14 +51,14 @@ SmithDB's 10 ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)).
 
 | Namespace (`<ns>` is `namespace`, by default the install's `name`) | Holds | Admits traffic from |
 |:--|:--|:--|
-| `<ns>` | LangSmith's pods, SmithDB, Mission Control | itself, `<ns>-observe`, `<ns>-tunnel`, the ingress controller's (`ingress_namespaces`) |
+| `<ns>` | LangSmith's pods, SmithDB, Mission Control | itself, `<ns>-observe`, `<ns>-tunnel`, the ingress controller's (k3s's Traefik on a box, the cluster's Traefik for a tenant) |
 | `<ns>-data` | Postgres, Redis, RustFS | `<ns>` and `<ns>-observe` (the datastores chart's policies) |
 | `<ns>-observe` | Prometheus, Grafana, kube-state-metrics, node-exporter, the Redis and Postgres exporters | itself |
 | `<ns>-tunnel` | cloudflared, with `access = tunnel`. It takes requests from the internet, so it runs in a namespace of its own, which the stores do not admit | nothing |
 | `kube-system` | k3s's own, each release's `HelmChart`, the operator's ServiceAccount | |
 
-The stores' volumes use `local-path-retain` (`storage_class`), so a deleted claim never deletes data;
-SmithDB's cache and Prometheus use k3s's `local-path` (`scratch_storage_class`), since both rebuild.
+On a box the stores' volumes use `local-path-retain`, so a deleted claim never deletes data;
+SmithDB's cache and Prometheus use k3s's `local-path`, since both rebuild.
 Every volume is a folder on one data disk, with no cloud disk per volume and no CSI driver ([OPERATE.md,
 The machine](OPERATE.md#the-machine), says which disk). The plan keeps every disk at most 80% full once
 the stores hold their retention: on a one-disk box that disk also holds the images, and k3s's kubelet
@@ -71,11 +71,11 @@ what it decides.
 
 | Read at the installed release, never copied | Decided here, as data |
 |:--|:--|
-| Each chart's exact version, resolved from its pinned line (`infra/pins.yaml`) before every plan; a plan without it is refused | The chart lines, and k3s's exact version |
-| Mission Control's image tag: the chart's `appVersion` | Which products run: tracing only (`infra/values.tf`) |
-| LangSmith's metrics ports: the chart's `prometheus-values.yaml`, applied as a second values layer | Every pod's and volume's size ([`infra/sizes.yaml`](infra/sizes.yaml), [SIZING.md](SIZING.md)) |
+| Each chart's exact version, resolved from its pinned line (`install/pins.yaml`) before every plan; a plan without it is refused | The chart lines, and k3s's exact version |
+| Mission Control's image tag: the chart's `appVersion` | Which products run: tracing only (`install/values.tf`) |
+| LangSmith's metrics ports: the chart's `prometheus-values.yaml`, applied as a second values layer | Every pod's and volume's size ([`install/sizes.yaml`](install/sizes.yaml), [SIZING.md](SIZING.md)) |
 | The official dashboard, from the chart's repo at the release tag | The stores' layout: one Postgres, one Redis, one RustFS |
-| k3s's installer, from its release's own tag | Retention, payload and access settings (`infra/variables.tf`) |
+| k3s's installer, from its release's own tag | Retention, payload and access settings (`install/variables.tf`) |
 
 What stays a contract with the chart: the names of the values Lite sets, and the Secret keys it reads.
 `make render` renders every release at the resolved versions with the plan's values, so a chart that
@@ -87,8 +87,8 @@ renamed a value fails there, before it reaches a box.
 
 | Concern | What Lite does |
 |:--|:--|
-| Credentials | Terraform generates every one (`infra/secrets.tf`) and keeps it in its state, local and gitignored; the license key and a tunnel token are typed once into `infra/.secrets.env` (mode 600) and reach Terraform as environment variables, never as arguments. The plan file holds them too: mode 600, removed once applied or declined. No credential is in any Helm value (`make values` shows them) or any log. |
-| On the box | The bundle travels inside ssh and is deleted after the install; Secrets are applied server-side (a client-side apply copies them into an annotation), their file deleted, and k3s encrypts Secrets at rest. `make export` writes `secrets.yaml` mode 600, to apply server-side and delete. |
+| Credentials | Terraform generates every one (`install/secrets.tf`) and keeps it in its state, local and gitignored; the license key and a tunnel token are typed once into the shape's `.secrets.env` (`box/` or `cluster/`, mode 600) and reach Terraform as environment variables, never as arguments. The plan file holds them too: mode 600, removed once applied or declined. No credential is in any Helm value (`make values` shows them) or any log. |
+| On the box | The bundle travels inside ssh and is deleted after the install; Secrets are applied server-side (a client-side apply copies them into an annotation), their file deleted, and k3s encrypts Secrets at rest. On a cluster the Secrets are a tenant's objects release, in Helm's release record, which Kubernetes keeps as a Secret. |
 | ssh | An AWS instance's host key is generated by Terraform, given to it at boot and checked strictly; a machine of your own is trusted on first use (its key is yours to know) and refused if its key changes. `admin_cidrs` refuses the whole internet. |
 | Root | sudo runs the install and the removal, and nothing after: k3s and its config, the data disk's mount (formatting a blank AWS volume, its fstab line, the rule that k3s waits for it), k3s's manifests; `make down` removes them and the volume folders, and `FRESH=1 make up` this install's volumes in the same step as its install. Asked once a command. |
 | The cluster | The ssh user's kubeconfig is the operator ServiceAccount's: read the install, its logs, tunnels and exec in its own namespaces, a tunnel to Traefik, and ingest-queue's replica count (the `durability` experiment stops and starts it); not cluster-admin and not `nodes/proxy` (whose GET opens a kubelet exec). k3s's admin kubeconfig stays root-only. |
@@ -108,53 +108,71 @@ Known limits, each a deliberate corner cut:
   front of the hostname, since LangSmith's login is then on the internet.
 - Not built yet, and where each would plug in without a change of shape ([OPERATE.md, A real
   endpoint](OPERATE.md#a-real-endpoint-dns-certificates-sso)): SSO is one setting that adds the chart's
-  OIDC values (`infra/values.tf`, beside `authType: mixed` and the hostname Lite already sets), its
-  client secret in the Secret Lite already makes (`infra/secrets.tf`), and basic auth off; your own
+  OIDC values (`install/values.tf`, beside `authType: mixed` and the hostname Lite already sets), its
+  client secret in the Secret Lite already makes (`install/secrets.tf`), and basic auth off; your own
   certificate is a TLS Secret and Traefik's default certificate (`traefik_values`); an internal CA for
   outbound calls is the chart's `config.customCa`.
 - Not built yet: Postgres and the object store outside the box, for a managed database's backups and
-  zone redundancy. LangSmith already reaches both as external services (`postgres.external`, and
+  zone redundancy. Lite's stores are single instances on one volume each, which LangChain's own docs
+  call fit for proof and test, not production: the chart's bundled RustFS "runs as a single pod with one
+  persistent volume, so it has no replication", and production should use S3, GCS or Azure Blob
+  ([Configure blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)). On a cluster on
+  AWS or Azure this is the first production step: a bucket and a managed Postgres a tenant. LangSmith already reaches both as external services (`postgres.external`, and
   `blobStorage` and SmithDB's object store as S3 at an endpoint), so the plug-in is one setting that
   points those at a managed Postgres and bucket, puts their credentials in the Secrets Lite makes, and
   leaves the datastores chart's instance off; the plan then drops their pods and volumes from the fit.
 
-## Many installs
+## A cluster
 
-<img alt="Two shapes from one sizing. Left, a machine an install, cloud = baremetal or aws, make up: three machines (your server, a VM on a laptop, an EC2 instance with a gp3 data volume), each with k3s on one node, the install's namespace (LangSmith, SmithDB), its data namespace (Postgres, Redis, RustFS), its observe namespace (Prometheus, Grafana) and its own data disk; the laptop keeps a checkout or a state an install, plans, and ssh carries the bundle. Nothing is shared. Right, a namespace an install, cloud = cluster, make export: your cluster's ingress controller, named in each install's ingress_namespaces, reaches each install's namespace; each has its own data namespace on the cluster's storage class, and each namespace refuses another install's traffic. Every install schedules on the same nodes today. Not built: an install on a node pool of its own; the chart takes a node selector and tolerations a component, and the datastores chart and one Lite setting would carry them. No observability or Mission Control an install: one stack serves the cluster." src="diagrams/two-shapes.png">
+<img alt="One Lite, two shapes. Left, a box: one Lite, one machine, cloud = baremetal, aws or azure, make up in box/: three machines (your server, a VM on a laptop, an EC2 or Azure VM with a data disk of its own), each with k3s on one node, the Lite's namespace (LangSmith, SmithDB), its data namespace (Postgres, Redis, RustFS), its observe namespace (Prometheus, Grafana) and its own data disk; the laptop keeps a folder of settings and state a box, and ssh carries the bundle. Nothing is shared. Right, a cluster: many Lites, each a tenant, cloud = aws, azure or existing, make up in cluster/: EKS, AKS or a cluster you run, with one Traefik routing a domain and a certificate to each tenant; each tenant has its namespace and its data namespace on a Retain class, and each tenant's namespaces refuse every other tenant; tenant a and tenant b each on a node of its own, the rest on shared nodes, a node pool a tenant labelled and tainted for it alone. Not built: one Prometheus and Grafana for every tenant. Shared: the API server, etcd, the network, the ingress and the administrators." src="diagrams/two-shapes.png">
 
-Lite is built to be one of many, one install a customer, driven by a system above it that is not built
-here. What that system needs, Lite gives:
+A box is one Lite on one machine. A cluster is many Lites on one Kubernetes cluster, each a **tenant**:
+its own namespaces, data, credentials and domain, managed together. Both are the same Lite (`install/`),
+which knows nothing of the shape it runs in: the shape gives it a platform (its storage classes, its
+ingress, the machine its pods are fitted to, the nodes they are held to), and installs what it returns.
 
-- **One install is one folder.** Everything an install is follows from its tfvars, and its Terraform
-  state is a local file beside them (`infra/backend.tf`), so a system driving many keeps one checkout
-  (or one state backend) per install. Nothing is asked with `YES=1 make up`, and `make down` takes
-  `CONFIRM=<name>` in place of the typed name.
-- **Every object carries the install's name** (`langsmith-lite/instance=<name>`): namespaces, Secrets,
-  HelmCharts, the stores' pods, the node; Prometheus labels every series with it.
-- **Every output is data, keyed the same for every install:** `instance`, `plan` (sizes, disks, cost,
-  retention, versions), `values`, `namespaces`, `box`; `make values` prints the releases as JSON.
-- **Two shapes from one sizing.** A box per install (k3s, `cloud = baremetal` or `aws`), or many installs
-  on one Kubernetes cluster (`cloud = cluster`, one namespace each, the cluster's storage classes):
-  the same releases and values, written by `make export` for Helm or Argo CD.
-- **Independent stores.** Each install has its own Postgres, Redis and RustFS, its own credentials and its
-  own priority class, in namespaces named for it that refuse other installs' traffic (the cluster's CNI
-  must enforce NetworkPolicies). Installs share a cluster's nodes and nothing else.
-- **A node pool an install, not built.** On a cluster every install schedules on the same nodes, held
-  apart by its namespaces, its credentials and its requests, not by the machine. Where a customer's data
-  must not share a node either, the plug-in is one setting that pins every release to a pool: the
-  LangSmith chart takes a `nodeSelector` and `tolerations` on each component, the datastores chart does
-  not yet, and a node pool with a taint per install is the cluster's to make. Until then, a node of its
-  own is a machine of its own: `cloud = baremetal` or `aws`. This is the shape for a provider that runs
-  one install per customer of its own, tens to hundreds of them: each customer's data on nodes of its
-  own, and every install sized, upgraded and watched from one cluster and one set of pins.
-- **One upgrade path for every install.** Each install pins the same chart lines (`infra/pins.yaml`), so
-  a fleet moves one line at a time, one install first ([OPERATE.md, Changing and upgrading
-  it](OPERATE.md#changing-and-upgrading-it)).
-- **Watched from one place, later.** On a cluster an install runs no observability stack or Mission
-  Control of its own, since their roles are cluster-wide. The health dashboard and its alerts are
-  grouped by namespace, with an install picker, ready for one shared stack; that stack is not built
-  here. It would run in a namespace of its own, named in every install's `ingress_namespaces` so their
-  policies admit its scrapes.
+| | Box (`box/`) | Cluster (`cluster/`) |
+|:--|:--|:--|
+| Kubernetes | k3s, installed on the machine over ssh | the cluster's own: EKS (`cloud = aws`), AKS (`azure`), or one you run (`existing`) |
+| Where it comes from | your machine; `box/aws` or `box/azure`, each a Terraform of its own, applied first | `cluster/aws` or `cluster/azure`, each a Terraform of its own, applied first; or your kubeconfig |
+| How releases go on | k3s's helm-controller, from a bundle sent over ssh | Helm, from the laptop through the cluster's API: per tenant its objects (namespaces, network policies, Secrets), its stores, LangSmith (`cluster/tenant`) |
+| Ingress | k3s's Traefik on the box | one Traefik for every tenant, behind one load balancer, a domain and a Let's Encrypt certificate a tenant (`cluster/ingress.tf`) |
+| Storage | k3s's local-path, with Retain for the stores | a Retain class Lite makes from the cluster's CSI driver (`lite-retain`), or yours on `existing` |
+| Isolation | a machine of its own | namespaces, network policies and credentials; and with `nodes = "dedicated"` nodes of its own |
+| Observability | Prometheus, Grafana and the health dashboard on the box | not yet: one shared stack is the plan (below) |
+
+<img alt="A cluster. Left, make up in cluster/, five steps: 1 say what the cluster needs, a node pool a dedicated tenant, read before the cluster exists; 2 make the cluster, EKS or AKS, each a Terraform of its own (cluster/aws, cluster/azure), or yours; 3 storage and one ingress, Retain classes from its CSI driver, one Traefik, one load balancer; 4 each tenant with Helm, its objects (namespaces, policies, Secrets), its stores, LangSmith; 5 point each domain at it, an A record a tenant, Let's Encrypt issues its certificate. On aws and azure the first make up asks once, makes the cluster in 15 to 25 minutes, then plans and installs every tenant. Right, a tenant on nodes of its own: separated, its node of its size's machine, labelled and tainted for it alone, every Deployment, Job and store pinned there from the first install, its namespaces, Secrets, volumes, domain and certificate; shared, the API server and etcd, the network where the network policies are the wall, the ingress, the administrators and the upgrades. AKS allows 100 node pools a cluster and EKS 30 node groups by default; past them, another cluster." src="diagrams/cluster.png">
+
+**What a tenant on nodes of its own separates, and what it shares.** With `nodes = "dedicated"` a tenant
+gets a node pool of one node of its size's machine (on `existing`, the node you name), labelled and tainted
+`langsmith-lite/tenant=<name>`; every Deployment and Job of LangSmith and SmithDB, and every store,
+carries that selector and toleration from the first install, since a local volume binds to the node its pod
+first lands on. No other tenant's pod can schedule there. Separated: CPU, memory, the kernel and local
+disk. Shared: the API server and etcd (every tenant's Secrets, encrypted at rest), the cluster network
+(network policies are the wall: each tenant's namespaces admit the ingress's namespace and their own, and
+nothing else; EKS's VPC CNI and AKS's Cilium enforce them, set in `cluster/aws` and `cluster/azure`), the
+cluster's administrators, and its upgrades. Tenants on shared nodes are held apart by the same policies and
+credentials, not by the machine.
+
+**The limits a cluster meets.** AKS allows 100 node pools a cluster (1,000 nodes a pool), so at most 98
+dedicated tenants beside the system and shared pools; EKS allows 30 managed node groups by default, a quota
+that can be raised. Both are checked at plan time (`cluster/azure`, `cluster/aws`). Past them, more
+clusters: each cluster is one folder of settings and state, so a provider running hundreds of tenants runs
+several, all from the same pins. A dedicated tenant costs about what a box of its size does (one node of the
+same machine), so what a cluster buys over boxes is operating them together, not a lower price.
+
+**What a system driving many needs, Lite gives.** Every object carries its Lite's name
+(`langsmith-lite/instance=<name>`), Prometheus labels every series with it, and every output is data keyed
+the same for every tenant (`tenants`, `plans`, `values`); a box or a cluster is one folder whose state is a
+local file beside its settings (`box/backend.tf`, `cluster/versions.tf`), and nothing is asked with
+`YES=1 make up`. Every Lite pins the same chart lines (`install/pins.yaml`), so many move one line at a
+time, one first ([OPERATE.md, Changing and upgrading it](OPERATE.md#changing-and-upgrading-it)).
+
+**Not built yet.** A cluster's shared observability: one Prometheus and Grafana for every tenant, the
+health dashboard with its tenant picker and an alert set a tenant, which the dashboard and the alerts are
+already written for (they group by namespace). Until then a tenant is watched with the cluster's own
+monitoring. The plug-in is install/values.tf's observability block applied once a cluster, with each
+tenant's exporters in its own namespace.
 
 ## Beside the other modules
 

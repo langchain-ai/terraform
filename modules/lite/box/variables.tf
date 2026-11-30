@@ -1,0 +1,194 @@
+#------------------------------------------------------------------------------
+# A box: one Lite on one machine. Where the machine comes from and how it is reached; the Lite itself is
+# lite = { ... }, whose every field install/variables.tf types, defaults and documents.
+#------------------------------------------------------------------------------
+
+variable "lite" {
+  type        = any
+  default     = {}
+  description = "The Lite on this box: size, retention, access and the rest, as install/variables.tf's settings describe them. Typed and checked there, once for a box and a cluster's tenants alike."
+}
+
+#--- The machine --------------------------------------------------------------
+
+variable "cloud" {
+  type        = string
+  default     = "baremetal"
+  description = "Where the box comes from. baremetal: a machine you have, reached over ssh. aws: an EC2 instance, azure: a VM, each made by its own Terraform in box/<cloud>, which make up applies first. Everything after the machine is the same on all three. Many Lites on one Kubernetes cluster are cluster/'s; gcp is to come, until then a VM there with baremetal."
+
+  validation {
+    condition     = contains(["baremetal", "aws", "azure"], var.cloud)
+    error_message = "cloud must be baremetal, aws or azure."
+  }
+}
+
+variable "machine" {
+  type = object({
+    cpu          = number
+    memory_gi    = number
+    disk_gi      = number
+    data_disk_gi = optional(number)
+  })
+  default     = null
+  description = "The machine as it is, when it differs from the size's (a bare-metal box or a VM): vCPUs, GiB of memory, GiB of disk, and with data_path the GiB of that disk. make preflight and the install refuse a machine smaller than this."
+}
+
+variable "emulate_machine" {
+  type        = bool
+  default     = false
+  description = "cloud = baremetal: cap every pod together at the size's machine, less what the size reserves for the system, so a smaller size is measured faithfully on a larger box (make experiment sets it). CPU and memory are capped; the disk's size and speed are not."
+
+  validation {
+    condition     = !var.emulate_machine || var.cloud == "baremetal"
+    error_message = "emulate_machine is for cloud = baremetal: an AWS instance or Azure VM is already the size's machine."
+  }
+}
+
+#--- A machine you ssh to ----------------------------------------------------
+
+variable "ssh_host" {
+  type        = string
+  default     = ""
+  description = "cloud = baremetal: the box's address or ssh alias. Ignored for aws and azure, which use the address their machine was given."
+}
+
+variable "ssh_user" {
+  type        = string
+  default     = ""
+  description = "The ssh user. Empty: ~/.ssh/config's User for ssh_host on bare metal, the machine's own user on AWS and Azure. It needs sudo to install and remove k3s (make up, make down), asked once per command; make status and make access run without it."
+}
+
+variable "ssh_port" {
+  type        = number
+  default     = null
+  description = "The ssh port. Empty: ~/.ssh/config's Port for ssh_host, else 22."
+}
+
+variable "data_path" {
+  type        = string
+  default     = ""
+  description = "cloud = baremetal: a mounted filesystem for every store's volume (a second disk, a RAID, a SAN volume), kept apart from the system. Set machine.data_disk_gi to its size. Empty: the volumes go on the root filesystem."
+
+  validation {
+    condition     = var.data_path == "" || startswith(var.data_path, "/")
+    error_message = "data_path must be an absolute path."
+  }
+}
+
+#--- AWS and Azure ------------------------------------------------------------
+
+variable "region" {
+  type        = string
+  default     = null
+  description = "cloud = aws or azure: the region. Unset: us-east-1 on AWS, eastus on Azure, whose list prices the plan's cost uses; elsewhere set hourly_usd."
+}
+
+variable "subnet_id" {
+  type        = string
+  default     = ""
+  description = "cloud = aws or azure: a subnet with a route to the internet for the machine. Empty: AWS's default VPC's first subnet; on Azure a virtual network of the install's own."
+}
+
+variable "instance_type" {
+  type        = string
+  default     = ""
+  description = "cloud = aws or azure: the EC2 instance type or Azure VM size. Empty: the box preset's (sizes.yaml). One with the preset's vCPUs and memory or more."
+}
+
+variable "data_disk_gi" {
+  type        = number
+  default     = null
+  description = "cloud = aws or azure: GiB of the data disk, which holds every store's volume apart from the system disk and outlives the machine. Unset: the plan's volumes plus a fifth."
+}
+
+variable "backup_snapshot_days" {
+  type        = number
+  default     = 7
+  description = "cloud = aws or azure: days of daily snapshots of the data disk kept (AWS Data Lifecycle Manager; Azure Backup's disk backup). 0 turns them off."
+
+  validation {
+    condition     = var.backup_snapshot_days >= 0 && floor(var.backup_snapshot_days) == var.backup_snapshot_days
+    error_message = "backup_snapshot_days must be a whole number of days, 0 or more."
+  }
+}
+
+variable "hourly_usd" {
+  type        = number
+  default     = null
+  description = "cloud = aws or azure: the machine's price an hour, for the plan's cost estimate, when it is not the list price sizes.yaml holds (another region, a reservation, a discount)."
+}
+
+variable "ssh_public_key" {
+  type        = string
+  default     = ""
+  description = "cloud = aws or azure: the public key the machine admits for its user."
+}
+
+variable "admin_cidrs" {
+  type        = list(string)
+  default     = []
+  description = "cloud = aws or azure: who may reach ssh (port 22). Your address, as a /32."
+
+  validation {
+    condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
+    error_message = "admin_cidrs must be CIDR blocks, such as 203.0.113.7/32, and never the whole internet: ssh to the box is root through sudo."
+  }
+}
+
+variable "host" {
+  type = object({
+    address      = string
+    user         = string
+    host_key     = string
+    data_devices = list(string)
+  })
+  default     = null
+  description = "cloud = aws or azure: the machine box/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, and the device paths its data disk may appear at."
+}
+
+#--- Reaching it --------------------------------------------------------------
+
+variable "access_cidrs" {
+  type        = list(string)
+  default     = []
+  description = "Who may reach HTTPS on an aws or azure box with access = ip or dns. Empty: nobody but through make access. Let's Encrypt's HTTP challenge needs port 80 open to 0.0.0.0/0."
+
+  validation {
+    condition     = alltrue([for c in var.access_cidrs : can(cidrhost(c, 0))])
+    error_message = "access_cidrs must be CIDR blocks, such as 203.0.113.0/24."
+  }
+}
+
+variable "acme_email" {
+  type        = string
+  default     = ""
+  description = "The email Let's Encrypt registers the certificate to, for lite.access = dns."
+}
+
+#--- Versions -----------------------------------------------------------------
+
+variable "resolved" {
+  type = object({
+    charts        = map(string)
+    app_versions  = map(string)
+    scrape_values = optional(string, "")
+  })
+  default     = null
+  description = "Written to box/resolved.auto.tfvars.json by make plan (lib/versions.sh): the exact versions pins.yaml's lines resolve to, their appVersions, and the chart's own Prometheus scrape values at that release. null in the offline tests, where each chart keeps its line."
+}
+
+#--- Secrets: from box/.secrets.env as TF_VAR_ variables, never in a tfvars ---
+
+variable "langsmith_license_key" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "The LangSmith license key. make up asks for it once and keeps it in box/.secrets.env (make secrets changes it); bin/lite passes it to Terraform as TF_VAR_langsmith_license_key."
+}
+
+variable "tunnel_token" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "access = tunnel: the Cloudflare Tunnel's token. make secrets saves it."
+}

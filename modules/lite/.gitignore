@@ -4,20 +4,19 @@
 *.tfstate
 *.tfstate.*
 
-# Each install's own settings, and the versions make plan resolves. The repo ignores every tfvars; the
-# example and the render cases are the module's own, so they are kept.
-infra/terraform.tfvars
-!infra/terraform.tfvars.example
-!infra/tests/render-*.tfvars
-infra/*.auto.tfvars
-infra/*.auto.tfvars.json
-# What make up hands a provider's machine (its request) and what that machine hands back (its address and
-# host key): written from the two Terraforms' outputs, never by hand.
-hosts/*/*.auto.tfvars.json
+# Each box's and cluster's own settings, the versions make plan resolves, and what make up hands a provider's
+# machine and gets back from it: all written by the commands or by the person, never the module's. The
+# repo ignores every tfvars; the examples and the render cases are the module's own, so they are kept.
+*/terraform.tfvars
+!*/terraform.tfvars.example
+!*/tests/render-*.tfvars
+*/*.auto.tfvars
+*/*.auto.tfvars.json
+*/*/*.auto.tfvars.json
 
 # The license key and tunnel token, mode 600, where every module keeps its secrets.
-infra/.secrets.env
-infra/.secrets.env.*
+*/.secrets.env
+*/.secrets.env.*
 
 # The packaged datastores chart, the plan file (it holds the license key), and each run's logs: all made
 # again by the commands that wrote them.

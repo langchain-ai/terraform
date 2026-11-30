@@ -1,0 +1,158 @@
+# cloud = aws or azure, the install's side: the machine it asks hosts/<cloud> for (host_request), the data
+# on a disk of its own with daily snapshots, the cost, and the box reached as hosts/<cloud> says. The
+# machine itself is hosts/<cloud>'s Terraform and is tested there. No cloud credentials: this root has
+# no cloud provider.
+
+variables {
+  cloud                 = "aws"
+  ssh_public_key        = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test"
+  admin_cidrs           = ["203.0.113.7/32"]
+  langsmith_license_key = "test"
+  resolved = {
+    charts       = { langsmith = "0.18.2", "mission-control" = "1.2.10", prometheus = "30.0.0", grafana = "14.5.0", "redis-exporter" = "6.38.0", "postgres-exporter" = "8.3.0", datastores = "0.6.0-test" }
+    app_versions = { "mission-control" = "1.2.10" }
+  }
+  lite = { size = "s" }
+}
+
+run "each_preset_asks_for_its_instance_on_each_provider" {
+  command = plan
+  assert {
+    condition     = output.host_request.instance_type == "r7i.xlarge" && output.host_request.region == "us-east-1" && output.host_request.arch == "amd64"
+    error_message = "box s on AWS should ask for r7i.xlarge (4 vCPU, 32 GiB) in us-east-1."
+  }
+}
+
+run "azure_asks_for_the_vm_with_the_same_vcpus_and_memory" {
+  command = plan
+  variables {
+    cloud = "azure"
+  }
+  assert {
+    condition     = output.host_request.instance_type == "Standard_E4s_v5" && output.host_request.region == "eastus"
+    error_message = "box s on Azure should ask for Standard_E4s_v5 (4 vCPU, 32 GiB) in eastus."
+  }
+}
+
+run "bare_metal_asks_for_no_machine" {
+  command = plan
+  variables {
+    cloud    = "baremetal"
+    ssh_host = "box.example"
+  }
+  assert {
+    condition     = output.host_request == null && output.plan.cost_usd_a_month == null
+    error_message = "bare metal makes no machine and has no list price."
+  }
+}
+
+# The data disk holds the plan's volumes at 80% full at most, rounded up to 10 GiB; the system keeps 40.
+run "the_data_has_a_disk_of_its_own" {
+  command = plan
+  assert {
+    condition     = output.plan.disks.data_separate && output.plan.disks.system_gi == 40 && output.plan.disks.data_gi * 0.8 >= output.plan.disks.volumes_gi
+    error_message = "on a provider's machine the volumes should be on a data disk of their own, at most 80% full."
+  }
+  assert {
+    condition     = output.plan.disks.data_mount == "/var/lib/rancher/k3s/storage" && output.plan.disks.snapshot_days == 7
+    error_message = "the data disk should mount at k3s's storage folder, with seven days of daily snapshots."
+  }
+  assert {
+    condition     = output.host_request.data_disk_gi == output.plan.disks.data_gi && output.host_request.system_disk_gi == 40
+    error_message = "the machine should be asked for the disks the plan sized."
+  }
+}
+
+run "snapshots_can_be_turned_off" {
+  command = plan
+  variables {
+    backup_snapshot_days = 0
+  }
+  assert {
+    condition     = output.plan.disks.snapshot_days == 0 && output.plan.cost_usd_a_month.snapshots == 0 && output.host_request.backup_snapshot_days == 0
+    error_message = "backup_snapshot_days = 0 should make no snapshots and cost none."
+  }
+}
+
+# r7i.xlarge at $0.2646 x 730 h, 40 + 130 GiB of gp3 at $0.08, snapshots of 107 GiB at $0.05, an address.
+run "the_aws_cost_is_the_instance_the_disks_the_snapshots_and_the_address" {
+  command = plan
+  assert {
+    condition     = output.plan.cost_usd_a_month.total >= 205 && output.plan.cost_usd_a_month.total <= 225
+    error_message = "box s on AWS should cost about $216 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
+  }
+}
+
+# Standard_E4s_v5 at $0.252 x 730 h, a P6 system disk ($10.21) and a P15 data disk ($38.01, the tier for
+# 130 GiB), snapshots of 107 GiB at $0.05, an address: about $242.
+run "the_azure_cost_prices_each_disk_by_its_tier" {
+  command = plan
+  variables {
+    cloud = "azure"
+  }
+  assert {
+    condition     = output.plan.cost_usd_a_month.total >= 235 && output.plan.cost_usd_a_month.total <= 250 && output.plan.cost_usd_a_month.disks > 48 && output.plan.cost_usd_a_month.disks < 49
+    error_message = "box s on Azure should cost about $242 a month, $48.22 of it the two disks' tiers; got ${output.plan.cost_usd_a_month.total}."
+  }
+}
+
+run "a_negotiated_price_replaces_the_list_price" {
+  command = plan
+  variables {
+    hourly_usd = 0.1
+  }
+  assert {
+    condition     = output.plan.cost_usd_a_month.instance == 73
+    error_message = "hourly_usd should price the instance at 0.1 x 730 h."
+  }
+}
+
+run "the_web_ports_follow_the_access_mode" {
+  command = plan
+  variables {
+    acme_email   = "ops@example.com"
+    access_cidrs = ["0.0.0.0/0"]
+    lite         = { size = "s", access = "dns", domain = "langsmith.example.com" }
+  }
+  assert {
+    condition     = jsonencode(output.host_request.web_ports) == jsonencode([80, 443]) && jsonencode(output.host_request.access_cidrs) == jsonencode(["0.0.0.0/0"])
+    error_message = "dns should ask for 80 (redirect and Let's Encrypt) and 443, open to access_cidrs."
+  }
+}
+
+run "a_provider_box_needs_an_ssh_source" {
+  command = plan
+  variables {
+    admin_cidrs = []
+  }
+  expect_failures = [terraform_data.host]
+}
+
+run "a_custom_machine_needs_its_instance_type" {
+  command = plan
+  variables {
+    machine = { cpu = 32, memory_gi = 128, disk_gi = 512 }
+  }
+  expect_failures = [terraform_data.host]
+}
+
+run "ssh_is_never_open_to_the_internet" {
+  command = plan
+  variables {
+    admin_cidrs = ["0.0.0.0/0"]
+  }
+  expect_failures = [var.admin_cidrs]
+}
+
+# make up writes hosts/<cloud>'s output into var.host: the box is then reached at its address, as its
+# user, trusting only its generated key, and its data disk is looked for where that host said.
+run "the_box_is_reached_as_its_host_says" {
+  command = plan
+  variables {
+    host = { address = "198.51.100.4", user = "azureuser", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/azure/scsi1/lun0", "/dev/disk/azure/data/by-lun/0"] }
+  }
+  assert {
+    condition     = output.ssh.host == "198.51.100.4" && output.ssh.user == "azureuser" && output.ssh.host_key == "ssh-ed25519 AAAAhostkey" && output.ssh.port == null
+    error_message = "the box should be reached at the host's address, as its user, trusting its key."
+  }
+}

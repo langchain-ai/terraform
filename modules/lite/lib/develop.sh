@@ -6,40 +6,55 @@
 
 # Changing Lite itself: render and check. Sourced by bin/lite.
 
-# Every release through its real chart, at the resolved versions with helm-controller's values layers,
-# per infra/tests/render-*.tfvars case: what terraform test cannot see is whether the charts accept the
-# values. Needs the Helm repos, so it is not in check.
+# Every release through its real chart, at the resolved versions with their values layers, for each case in
+# box/tests/render-*.tfvars (a box) and install/tests/render-*.tfvars (a cluster's tenant, which sets keys no
+# box does: its placement on every Deployment and Job): what terraform test cannot see is whether the charts
+# accept the values. Needs the Helm repos, so it is not in check.
 cmd_render() {
   need terraform helm python3 curl
-  heading "render" "every release through its real chart, for each case in infra/tests/render-*.tfvars"
+  heading "render" "every release through its real chart, for each case in box/tests and install/tests"
   start_log "$BUILD/logs"
   resolve_versions
-  local vars label work
+  local vars label work root output
   work="$(mktemp -d)"
   # Expanded now: a local is gone by the time EXIT runs (see install_bundle).
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" EXIT
-  for vars in "$INFRA"/tests/render-*.tfvars; do
-    label="$(basename "$vars" .tfvars)"
-    run "${label#render-}" "plan the case" tf plan -input=false -lock=false -var-file="$vars" -out="$work/$label.plan"
-    tf show -json "$work/$label.plan" | python3 -c '
+  for vars in "$LITE"/box/tests/render-*.tfvars "$LITE"/install/tests/render-*.tfvars; do
+    root="$(dirname "$(dirname "$vars")")"
+    label="$(basename "$root")-$(basename "$vars" .tfvars)"
+    # A box names its releases values; the unit alone, releases.each.
+    output="$([[ "$(basename "$root")" == box ]] && echo values || echo releases.each)"
+    run "${label#*render-}" "plan the case" render_plan "$root" "$vars" "$work/$label.plan"
+    terraform -chdir="$root" show -json "$work/$label.plan" | python3 -c '
 import json, sys
 out = sys.argv[1]
-for name, r in json.load(sys.stdin)["planned_values"]["outputs"]["values"]["value"].items():
+# The output as the plan knows it: its known parts (output_changes after). A value derived from a credential
+# not yet generated, such as the Secrets hash on the pods, is unknown in a root with no state, and planned_values
+# then leaves the whole output out.
+name, *path = sys.argv[2].split(".")
+releases = json.load(sys.stdin)["output_changes"][name]["after"]
+for key in path:
+    releases = releases[key]
+for name, r in releases.items():
     json.dump(r["values"], open(f"{out}/{name}.json", "w"))
     open(f"{out}/{name}.layer.yaml", "w").write(r["layer"] or "{}\n")
     c = r["chart"]
     print(name, r["namespace"], c.get("repo", "-"), c["chart"], c.get("version", "-"))
-' "$work" >"$work/releases"
+' "$work" "$output" >"$work/releases"
     while read -r name ns repo chart version; do
-      run "$name" "helm template, ${label#render-}" render_one "$work" "$name" "$ns" "$repo" "$chart" "$version"
+      run "$name" "helm template, ${label#*render-}" render_one "$work" "$name" "$ns" "$repo" "$chart" "$version"
     done <"$work/releases"
-    # A box's Traefik; a tenant's ingress is the Lite cluster's.
-    if ! grep -q '^target *= *"tenant"' "$vars"; then
-      run traefik "k3s's Traefik with Lite's settings, ${label#render-}" render_traefik "$work" "$work/$label.plan"
-    fi
+    # A box's Traefik; a tenant's ingress is its cluster's.
+    [[ "$(basename "$root")" != box ]] || run traefik "k3s's Traefik with Lite's settings, ${label#*render-}" render_traefik "$work" "$work/$label.plan"
   done
   printf '\n'
+}
+
+# One case planned in its own root, with the versions make plan resolved for the box.
+render_plan() {
+  [[ -d "$1/.terraform" ]] || terraform -chdir="$1" init -input=false >/dev/null || return 1
+  terraform -chdir="$1" plan -input=false -lock=false -var-file="$2" -var-file="$LITE/box/resolved.auto.tfvars.json" -out="$3"
 }
 
 # Lite's Traefik settings over k3s's own, against the chart the pinned k3s release bundles (its manifest
@@ -47,12 +62,12 @@ for name, r in json.load(sys.stdin)["planned_values"]["outputs"]["values"]["valu
 # Traefik image k3s runs with it.
 render_traefik() {
   local work="$1" plan="$2" k3s manifest version
-  k3s="$(json_get k3s_version <<<"$(tf show -json "$plan" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["planned_values"]["outputs"]["box"]["value"]))')")"
+  k3s="$(json_get k3s_version <<<"$(terraform -chdir="$LITE/box" show -json "$plan" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["planned_values"]["outputs"]["box"]["value"]))')")"
   manifest="$(curl -fsS --max-time 30 "https://raw.githubusercontent.com/k3s-io/k3s/${k3s//+/%2B}/manifests/traefik.yaml")" || return 1
   version="$(sed -n 's|.*/static/charts/traefik-\([0-9][^/]*\)\.tgz|\1|p' <<<"$manifest" | tail -1)"
   [[ -n "$version" ]] || { echo "no Traefik chart version in k3s $k3s's manifest"; return 1; }
   awk '/name: traefik$/ { t = 1 } t && /valuesContent: \|-/ { v = 1; next } v && /^  [a-z]/ { exit } v { sub(/^    /, ""); print }' <<<"$manifest" >"$work/traefik.k3s.yaml"
-  tf show -json "$plan" | python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["planned_values"]["outputs"]["box"]["value"]["traefik_values"], open(sys.argv[1], "w"))' "$work/traefik.lite.json"
+  terraform -chdir="$LITE/box" show -json "$plan" | python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["planned_values"]["outputs"]["box"]["value"]["traefik_values"], open(sys.argv[1], "w"))' "$work/traefik.lite.json"
   echo "k3s $k3s bundles Traefik chart $version"
   helm template traefik traefik --repo https://k3s-io.github.io/k3s-charts --version "$version" -n kube-system \
     -f "$work/traefik.k3s.yaml" -f "$work/traefik.lite.json"
@@ -69,23 +84,28 @@ render_one() {
 check_fmt() {
   local files
   # Files as they are on disk: the index still lists a file moved or deleted until the change is committed.
-  files="$(cd "$LITE" && git ls-files --cached --others --exclude-standard -- 'infra/*.tf' 'infra/*.tfvars' 'infra/*.tftest.hcl' 'hosts/*.tf' 'hosts/*.tftest.hcl' | while read -r f; do [[ -f "$f" ]] && echo "$f"; done)"
-  [[ -n "$files" ]] || { echo "git lists no Terraform files under infra or hosts"; return 1; }
+  files="$(cd "$LITE" && git ls-files --cached --others --exclude-standard -- '*.tf' '*.tftest.hcl' '*/tests/*.tfvars' | while read -r f; do [[ ! -f "$f" ]] || echo "$f"; done)"
+  [[ -n "$files" ]] || { echo "git lists no Terraform files under modules/lite"; return 1; }
   # shellcheck disable=SC2086  # one file a word; none has a space
   (cd "$LITE" && terraform fmt -check $files)
 }
 
-# Each provider's machine is a Terraform of its own (infra/hosts.tf), so scripts/plan-tests.sh, which plans
-# infra/, never sees it: its tests run here, in a copy, for the same reasons (no person's tfvars, no init
-# under whoever ran it).
-host_tests() {
-  local host work status=0
-  for host in "$LITE"/hosts/*/; do
-    work="$(mktemp -d)"
-    cp -R "$host"/*.tf "$host/tests" "$work/" 2>/dev/null || { echo "could not copy $host"; rm -rf "$work"; return 1; }
-    echo "== $(basename "$host")"
-    (cd "$work" && terraform init -backend=false -input=false -no-color >/dev/null && terraform test -no-color) || status=1
-    rm -rf "$work"
+# Every Lite root with tests: install/ (one Lite, apart from any shape), box/ and its machines, cluster/
+# and its clusters. scripts/plan-tests.sh plans one infra/ root a module and skips Lite for this. Each runs in one
+# copy of the module, for the reasons that script gives (no person's tfvars or state, no init under whoever
+# ran it), and a whole copy, since every root reaches ../install.
+root_tests() {
+  local work dir status=0 dirs=()
+  work="$(mktemp -d)"
+  # shellcheck disable=SC2064  # $work expanded now
+  trap "rm -rf '$work'" RETURN
+  (cd "$LITE" && git ls-files --cached --others --exclude-standard -- '*.tf' '*.tftest.hcl' '*.yaml' '*.json' | while read -r f; do [[ ! -f "$f" ]] || echo "$f"; done) |
+    (cd "$LITE" && tar -cf - -T -) | tar -C "$work" -xf - || { echo "could not copy the module"; return 1; }
+  while IFS= read -r dir; do dirs+=("${dir%/tests}"); done < <(cd "$work" && find . -type d -name tests -not -path '*/.terraform/*' | sed 's|^\./||' | sort)
+  ((${#dirs[@]})) || { echo "no root with tests under modules/lite"; return 1; }
+  for dir in "${dirs[@]}"; do
+    echo "== $dir"
+    (cd "$work/$dir" && terraform init -backend=false -input=false -no-color >/dev/null && terraform test -no-color) || status=1
   done
   return "$status"
 }
@@ -96,23 +116,22 @@ cmd_check() {
   start_log "$BUILD/logs"
   run fmt "terraform fmt" check_fmt
   run validate "validate and tflint (scripts/check.sh)" bash "$LITE/../../scripts/check.sh" modules/lite
-  run tests "the plan tests (scripts/plan-tests.sh)" bash "$LITE/../../scripts/plan-tests.sh" modules/lite
-  run hosts "each provider's machine, its own plan tests" host_tests
-  run shell "shellcheck" shellcheck -S style -x "$LITE/bin/lite" "$LITE"/lib/*.sh "$LITE"/box/*.sh
+  run tests "the plan tests of every root: install, box and its machines, cluster and its clusters" root_tests
+  run shell "shellcheck" shellcheck -S style -x "$LITE/bin/lite" "$LITE"/lib/*.sh "$LITE"/box/machine/*.sh
   run iam "the AWS policy covers every resource the AWS host makes" check_iam_policy
   run quality "Python: tests, cc < 15, crap < 30, no dead code" check_python
-  # A figure draws its numbers from SIZING.md and its steps from box/install.sh: one whose source moved
+  # A figure draws its numbers from SIZING.md and its steps from box/machine/install.sh: one whose source moved
   # is stale, and the docs would show the old number.
   run figures "the docs' figures match their sources" uv run --quiet --project "$LITE/../../utils/langsmith-sizing" python "$LITE/diagrams/draw.py" --check
   printf '\n'
 }
 
 
-# hosts/aws/iam-policy.json has one statement a resource type, its Sid the type in CamelCase
+# box/aws/iam-policy.json has one statement a resource type, its Sid the type in CamelCase
 # (aws_ebs_volume -> AwsEbsVolume): a resource added to the host without its permissions would fail
 # only at an apply, with someone else's credentials.
 check_iam_policy() {
-  python3 - "$LITE/hosts/aws" <<'PY'
+  python3 - "$LITE/box/aws" <<'PY'
 import json, re, sys
 d = sys.argv[1]
 sids = {s["Sid"] for s in json.load(open(f"{d}/iam-policy.json"))["Statement"]}

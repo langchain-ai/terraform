@@ -1,0 +1,186 @@
+#------------------------------------------------------------------------------
+# One EKS cluster for many single-tenant Lites: a VPC of its own, a system node group (the shared ingress
+# and observability run there), an optional node group for tenants on shared nodes, and one node group per
+# tenant that asked for its own node. The cluster root installs Lite onto it.
+#
+# Why not ../../aws's modules: they install their own ingress, gateway and add-ons (a load balancer
+# controller, an autoscaler, Karpenter), none of which Lite runs; Lite installs one shared Traefik itself.
+# This root takes the same two registry modules at the same pins and nothing above them.
+#------------------------------------------------------------------------------
+
+locals {
+  tenant_pools = var.request.tenant_pools
+
+  # EKS's API spells a taint effect in capitals; Kubernetes spells it NoSchedule.
+  taint_effects = {
+    NoSchedule       = "NO_SCHEDULE"
+    PreferNoSchedule = "PREFER_NO_SCHEDULE"
+    NoExecute        = "NO_EXECUTE"
+  }
+
+  # The node root disk is 100 GiB gp3: the images of every tenant's pods land on it, and the 20 GiB
+  # default fills at the second tenant.
+  root_disk = {
+    xvda = {
+      device_name = "/dev/xvda"
+      ebs = {
+        volume_size           = 100
+        volume_type           = "gp3"
+        encrypted             = true
+        delete_on_termination = true
+      }
+    }
+  }
+
+  # ponytail: x86_64 AL2023 only (the module's default ami_type), so Graviton types are refused at
+  # apply; add an ami_type per pool in the request to lift it.
+  node_groups = merge(
+    {
+      system = {
+        name                     = "system"
+        use_name_prefix          = false
+        iam_role_use_name_prefix = false
+        instance_types           = [var.request.system_pool.instance_type]
+        min_size                 = var.request.system_pool.min
+        max_size                 = var.request.system_pool.max
+        desired_size             = var.request.system_pool.min
+        block_device_mappings    = local.root_disk
+      }
+    },
+    var.request.shared_pool.max > 0 ? {
+      shared = {
+        name                     = "shared"
+        use_name_prefix          = false
+        iam_role_use_name_prefix = false
+        instance_types           = [var.request.shared_pool.instance_type]
+        min_size                 = var.request.shared_pool.min
+        max_size                 = var.request.shared_pool.max
+        desired_size             = var.request.shared_pool.min
+        labels                   = { "langsmith-lite/pool" = "shared" }
+        block_device_mappings    = local.root_disk
+      }
+    } : {},
+    {
+      for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
+        name                     = "tenant-${tenant}"
+        use_name_prefix          = false
+        iam_role_use_name_prefix = false
+        instance_types           = [pool.instance_type]
+        min_size                 = 1
+        max_size                 = 1
+        desired_size             = 1
+        labels                   = pool.labels
+        taints = {
+          tenant = {
+            key    = pool.taint.key
+            value  = pool.taint.value
+            effect = local.taint_effects[pool.taint.effect]
+          }
+        }
+        block_device_mappings = local.root_disk
+      }
+    },
+  )
+}
+
+# A cluster over the quota plans clean and then fails at apply, node group by node group, leaving the
+# tenants that came first running and the rest without a node. The two are the system and shared groups,
+# counted even when no shared group exists so the quota is never one short. Not a depends_on of the
+# cluster: that would defer every data source in the eks module to apply, and the plan fails earlier anyway.
+resource "terraform_data" "quota" {
+  lifecycle {
+    precondition {
+      condition     = length(local.tenant_pools) + 2 <= var.max_node_groups
+      error_message = "${length(local.tenant_pools)} tenant pools and the system and shared groups exceed ${var.max_node_groups} managed node groups. EKS allows 30 a cluster by default: raise 'Managed node groups per cluster' in Service Quotas and set max_node_groups to match, or split the tenants over more clusters."
+    }
+  }
+}
+
+data "aws_availability_zones" "available" {
+  filter {
+    name   = "opt-in-status"
+    values = ["opt-in-not-required"]
+  }
+}
+
+locals {
+  azs = slice(data.aws_availability_zones.available.names, 0, 3)
+}
+
+module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "5.21.0"
+
+  name = var.request.name
+  cidr = "10.0.0.0/16"
+  azs  = local.azs
+
+  private_subnets = [for i in range(3) : cidrsubnet("10.0.0.0/16", 4, i + 1)]
+  public_subnets  = [for i in range(3) : cidrsubnet("10.0.0.0/16", 8, i)]
+
+  # One NAT gateway for the three AZs: about a third of the cost of one each, and the single point of
+  # failure of every node's way out. A NAT AZ outage stops image pulls and updates, not the pods running.
+  enable_nat_gateway   = true
+  single_nat_gateway   = true
+  enable_dns_hostnames = true
+
+  public_subnet_tags  = { "kubernetes.io/role/elb" = "1" }
+  private_subnet_tags = { "kubernetes.io/role/internal-elb" = "1" }
+}
+
+module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "21.24.0"
+
+  name               = var.request.name
+  kubernetes_version = var.request.kubernetes_version
+
+  vpc_id     = module.vpc.vpc_id
+  subnet_ids = module.vpc.private_subnets
+
+  endpoint_public_access       = true
+  endpoint_private_access      = true
+  endpoint_public_access_cidrs = var.request.admin_cidrs
+
+  # The identity that runs Terraform is the one the cluster root installs with.
+  enable_cluster_creator_admin_permissions = true
+
+  # v21 no longer installs vpc-cni, kube-proxy and coredns at creation, and the first two must exist
+  # before the nodes join or no node reaches Ready.
+  addons = {
+    vpc-cni = {
+      before_compute = true
+      # The VPC CNI does not enforce NetworkPolicy unless asked. Without this every NetworkPolicy is
+      # accepted and ignored, and any pod reaches every tenant's stores.
+      configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+    }
+    kube-proxy = { before_compute = true }
+    coredns    = {}
+  }
+
+  eks_managed_node_groups = local.node_groups
+}
+
+data "aws_iam_policy" "ebs_csi" {
+  arn = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+}
+
+# The driver's role, as ../../aws's eks module makes it (IRSA).
+module "irsa_ebs_csi" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-assumable-role-with-oidc"
+  version = "4.24.1"
+
+  create_role                   = true
+  role_name                     = "AmazonEKSTFEBSCSIRole-${module.eks.cluster_name}"
+  provider_url                  = module.eks.oidc_provider
+  role_policy_arns              = [data.aws_iam_policy.ebs_csi.arn]
+  oidc_fully_qualified_subjects = ["system:serviceaccount:kube-system:ebs-csi-controller-sa"]
+}
+
+resource "aws_eks_addon" "ebs_csi" {
+  cluster_name             = module.eks.cluster_name
+  addon_name               = "aws-ebs-csi-driver"
+  service_account_role_arn = module.irsa_ebs_csi.iam_role_arn
+
+  depends_on = [module.eks]
+}

@@ -2,9 +2,9 @@
 
 > **Status:** current · **Last verified:** 2026-11-27 (plan output at each size; every size measured twice on one box)
 
-Every pod and volume follows from two choices: the load (`box`, or `runs_per_second`) and the retention
-(`short_ttl_days`, `long_ttl_days`). The data is [`infra/sizes.yaml`](infra/sizes.yaml), the arithmetic
-[`infra/sizing.tf`](infra/sizing.tf), whose blocks follow this page's computation in order and by name.
+Every pod and volume follows from two choices: the load (`size`, or `runs_per_second`) and the retention
+(`short_ttl_days`, `long_ttl_days`). The data is [`install/sizes.yaml`](install/sizes.yaml), the arithmetic
+[`install/sizing.tf`](install/sizing.tf), whose blocks follow this page's computation in order and by name.
 `make plan` prints the result and refuses a machine that cannot hold it, before any machine exists. The
 numbers come from experiments that took every size to three times its design rate in light traffic, where
 the plan below held three times at every size; the experiments in an application's and a coding agent's
@@ -52,7 +52,7 @@ peak      <= 50 runs/s                                      # past it: a full de
 
 At the default TTLs (14 days, 30 extended), each size at its design rate:
 
-| `box` | Machine | Peak runs/s | Runs a day | Requests of allowed | Volumes | Object store | Redis maxmemory |
+| `size` | Machine | Peak runs/s | Runs a day | Requests of allowed | Volumes | Object store | Redis maxmemory |
 |:--|:--|--:|--:|:--|--:|--:|--:|
 | `xs` | 2 vCPU, 16 GiB, 100 GiB | 1 | 28,800 | 1.30 of 1.36 vCPU, 9.1 of 12.8 GiB | 36 GiB | 15 GiB | 256 MiB |
 | `s` | 4 vCPU, 32 GiB, 200 GiB | 5 | 144,000 | 2.19 of 2.98 vCPU, 13.4 of 25.9 GiB | 106 GiB | 71 GiB | 516 MiB |
@@ -73,9 +73,26 @@ In light traffic every size held 3 times its design rate on the plan below ([Wha
 measured](#what-the-experiments-measured)). The design rate is the rate to plan for; the rest is headroom
 for a burst, not a second size.
 
+## A cluster's sizes
+
+A tenant is sized exactly as a box of its size is: the same pods, requests, volumes and retention, from the
+same computation (`install/sizing.tf`). Where it runs decides the rest:
+
+- **On nodes of its own** (`nodes = "dedicated"`) its node is one of its size's machine, the same instance
+  type or VM size a box gets, and its pods are fitted to it with the same reservation and request ratio,
+  so a size that fits a box fits its node. AKS reserves more of a node than k3s does; a tenant that fits
+  with little room on a box should be planned against the provider's allocatable before it is relied on.
+- **On shared nodes** nothing is fitted: the scheduler places each tenant by its requests. The shared pool
+  starts at one size-`l` machine for every four shared tenants, plus one, autoscaling from one; that is a
+  starting rule, not a measurement, and the pool is the cluster's to grow.
+- **The cluster's own pieces** (its system pool, two to three 4-vCPU, 16-GiB machines for the add-ons and
+  the one Traefik) are not part of any tenant's size.
+
+Nothing on a cluster has been measured under load yet; every number above comes from the boxes' runs.
+
 ## The cost
 
-On AWS and Azure, at on-demand list prices (`infra/sizes.yaml`: AWS us-east-1 read 2026-11; Azure eastus
+On AWS and Azure, at on-demand list prices (`install/sizes.yaml`: AWS us-east-1 read 2026-11; Azure eastus
 from its Retail Prices API, 2026-11-30), a month of 730 hours. On AWS:
 
 ```
@@ -85,7 +102,7 @@ snapshots = the volumes x $0.05                         # incremental; the volum
 address   = $0.005 x 730                                # the instance's fixed public address
 ```
 
-| `box` | Instance | Instance | Disks | Snapshots | Address | Total |
+| `size` | Instance | Instance | Disks | Snapshots | Address | Total |
 |:--|:--|--:|--:|--:|--:|--:|
 | `xs` | r7i.large | $96.58 | $7.20 | $1.80 | $3.65 | about $110 |
 | `s` | r7i.xlarge | $193.16 | $14.40 | $5.30 | $3.65 | about $217 |
@@ -95,7 +112,7 @@ address   = $0.005 x 730                                # the instance's fixed p
 On Azure, the VM with the same vCPUs and memory, and each disk a Premium SSD billed by the smallest tier
 that holds it (P6 64 GiB for the system; the data disk's P6 to P40):
 
-| `box` | VM size | VM | Disks | Snapshots | Address | Total |
+| `size` | VM size | VM | Disks | Snapshots | Address | Total |
 |:--|:--|--:|--:|--:|--:|--:|
 | `xs` | Standard_E2s_v5 | $91.98 | $20.41 (P6, P6) | $1.80 | $3.65 | about $118 |
 | `s` | Standard_E4s_v5 | $183.96 | $48.22 (P6, P15) | $5.30 | $3.65 | about $242 |
@@ -256,7 +273,7 @@ seconds: a segment waits about 1.5 minutes, not 4.75. Measured, the pile about h
 178 at `s`, 3x, 808 at `m`, 2x, and 955 at `l`, 3x (results `20261130T014714Z`). It did not matter to
 reads: a read scans one project's partition, a twentieth of that pile, and every trace read stayed within
 0.12 s at p99 at `m` and `l` while ingest kept up, with no query refused in 34 steps. A total pile is
-therefore not a health level; the pile's low point rising is (`infra/health.yaml`, segments-not-draining).
+therefore not a health level; the pile's low point rising is (`install/health.yaml`, segments-not-draining).
 The merge's cost, more L1 segments, falls on compaction, which kept up at every step, with SmithDB at 1.7
 of its 4 cores at `l`, 3x.
 
@@ -345,9 +362,9 @@ below the chart's smallest tier, with the metastore a second database in the one
 
 ## Settings
 
-| Setting | Default | Drives |
+| Setting (a box's `lite`, a cluster's tenant) | Default | Drives |
 |:--|:--|:--|
-| `box`, `machine` | `s`, the size's | the design load and every per-box size; `machine` for a box of another shape |
+| `size`, `machine` | `s`, the size's | the design load and every per-size number; `machine` for a box of another shape |
 | `runs_per_second`, `readers` | the size's | LangSmith's pods, the object store, Redis |
 | `short_ttl_days`, `long_ttl_days` | asked; 14 and 30 | LangSmith's TTLs, SmithDB's retention, the bucket's expiry rules, the object store |
 | `extended_retention_pct` | 5 | the share of traces kept for the long TTL |
@@ -358,7 +375,7 @@ below the chart's smallest tier, with the metastore a second database in the one
 | `postgres_max_connections` | derived (200) | Postgres's connection limit |
 | `max_payload_mb`, `blob_min_kb` | 25, 20 | the largest request; the size a payload goes to RustFS at |
 | `prometheus_retention_days` | 15 | days of metrics |
-| `observability`, `mission_control` | on, but off at `xs` and on a cluster | the stack on the box |
+| `observability`, `mission_control` | on, but off at `xs` and for a cluster's tenants | the stack on the box |
 | `code_evaluators` | off | ace-backend, for custom code evaluators |
-| `resources`, `volumes`, `max_request_ratio` | none, none, 0.85 | a measured size in place of a computed one; the share of the machine pods may request |
-| `emulate_machine` | off | bare metal: every pod together held to the size's machine less its reservation, to measure a smaller size on a larger box (`make experiment` sets it for its own installs) |
+| `resources`, `volumes` | none | a measured size in place of a computed one |
+| `emulate_machine` (a box's own, beside `lite`) | off | bare metal: every pod together held to the size's machine less its reservation, to measure a smaller size on a larger box (`make experiment` sets it for its own installs) |

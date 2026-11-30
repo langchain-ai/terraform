@@ -7,7 +7,7 @@ figures.py), so every figure in this repository shares one palette and one rende
 The faces and the logo are read where they are and never copied here; without them a figure is drawn as
 a labelled draft and not recorded. Every number on a figure is read from where the docs keep it (SIZING.md's
 tables, the load test's steps, the soak's defaults) and every install step is checked against
-box/install.sh, so a figure whose source moved fails here rather than drifting. rendered.json holds the
+box/machine/install.sh, so a figure whose source moved fails here rather than drifting. rendered.json holds the
 hash of each page as last drawn.
 """
 
@@ -209,7 +209,7 @@ def millicores(cell: str) -> float:
     return float(m[1]) * (1 if m[2] == "m" else 1000)
 
 
-SIZES_HEAD = "| `box` | Machine | Peak runs/s | Runs a day"
+SIZES_HEAD = "| `size` | Machine | Peak runs/s | Runs a day"
 
 
 def sizes() -> list[dict[str, float | str]]:
@@ -260,14 +260,14 @@ def shell_default(name: str) -> str:
 
 
 def install_step(label: str) -> str:
-    """A box step's label, refused if box/install.sh no longer runs a step by that name."""
-    if not re.search(rf"^\s*run {label} ", doc("box/install.sh"), re.M):
-        raise SystemExit(f"box/install.sh has no step {label}: the install figure is out of date")
+    """A box step's label, refused if box/machine/install.sh no longer runs a step by that name."""
+    if not re.search(rf"^\s*run {label} ", doc("box/machine/install.sh"), re.M):
+        raise SystemExit(f"box/machine/install.sh has no step {label}: the install figure is out of date")
     return label
 
 
 def release_order() -> list[str]:
-    src = doc("infra/releases.tf")
+    src = doc("install/releases.tf")
     return re.findall(r'"([a-z-]+)"', src[src.index("release_order = concat(") :].split("\n  )")[0])
 
 
@@ -299,7 +299,7 @@ def full_deployment() -> list[str]:
 
 def lite_silos(x0: float) -> list[str]:
     o = [rect(x0, 0, 716, 720, "frame", 16), text(x0 + 24, 40, "LangSmith Lite", "hl"),
-         text(x0 + 24, 66, "modules/lite: an install a tenant", "mm")]
+         text(x0 + 24, 66, "modules/lite: a Lite a tenant, on a box or a cluster", "mm")]
     for i, c in enumerate(TENANTS):
         sx, letter = x0 + 24 + i * 171, "ABCD"[i]
         o += [rect(sx, 96, 155, 538, "card", 12, f"stroke:{c};stroke-width:var(--lc-stroke)"),
@@ -311,13 +311,13 @@ def lite_silos(x0: float) -> list[str]:
         o += [rect(sx + 12, 540, 131, 28, "", 6, f"fill:{c};fill-opacity:0.45"),
               text(sx + 77, 559, "Its own disk", "", "middle"), text(sx + 77, 604, "Its own keys", "b", "middle")]
     return o + [text(x0 + 24, 668, "Separation is physical: its own processes, databases, disk and credentials.", "b"),
-                text(x0 + 24, 694, "Up to 50 runs/s an install, tracing only; each install is one failure domain.", "b")]
+                text(x0 + 24, 694, "Up to 50 runs/s a Lite, tracing only; a box is one failure domain.", "b")]
 
 
 def standard_vs_lite() -> str:
     return page(
         "Where Lite fits",
-        "A full deployment keeps every tenant in one set of stores; Lite gives each install stores of its own",
+        "A full deployment keeps every tenant in one set of stores; Lite gives each tenant stores of its own",
         "Both run the same LangSmith chart and images. They differ in where the data lives, and so in what one "
         "tenant's data shares with another's.",
         svg(720, "".join(full_deployment() + lite_silos(756))),
@@ -326,10 +326,10 @@ def standard_vs_lite() -> str:
 
 
 def machine_per_install() -> list[str]:
-    o = [rect(0, 0, 716, 760, "frame", 16), text(24, 40, "A machine an install", "hl"),
-         text(24, 66, "cloud = baremetal or aws; make up", "mm")]
+    o = [rect(0, 0, 716, 760, "frame", 16), text(24, 40, "A box: one Lite, one machine", "hl"),
+         text(24, 66, "box: cloud = baremetal, aws or azure; make up in box/", "mm")]
     for i, (what, note) in enumerate((("your server", "or a VM in any cloud"), ("a VM", "on a laptop: Lima, UTM"),
-                                      ("an EC2 instance", "a gp3 data volume"))):
+                                      ("an EC2 or Azure VM", "a data disk of its own"))):
         x, c, n = 24 + i * 228, TENANTS[i], "abc"[i]
         o += [rect(x, 96, 212, 400, "card", 12, f"stroke:{c};stroke-width:var(--lc-stroke)"), text(x + 16, 126, what, "h"),
               text(x + 16, 148, note, "b"), rect(x + 14, 166, 184, 34, "key", 6), text(x + 26, 189, "k3s, one node", "cap")]
@@ -339,48 +339,89 @@ def machine_per_install() -> list[str]:
             o += [rect(x + 14, y, 184, 60, "card", 6), text(x + 26, y + 24, ns, "m"), text(x + 26, y + 46, holds, "b")]
         o += [cylinder(x + 14, 428, 184, 54, [c], 0.3), text(x + 106, 466, "The data disk", "", "middle"),
               line(x + 106, 560, x + 106, 504, "wr", "w")]
-    return o + [rect(24, 564, 668, 84, "card", 12), text(44, 594, "Your laptop: a checkout, or a state, an install", "h"),
+    return o + [rect(24, 564, 668, 84, "card", 12), text(44, 594, "Your laptop: a folder of settings and state a box", "h"),
                 text(44, 620, "make up plans, ssh carries the bundle, and the box installs itself", "b"),
-                text(24, 694, "Nothing shared: a machine, a k3s and a disk an install.", "b"),
-                text(24, 720, "The machine is the install's failure domain, and its bill.", "b")]
+                text(24, 694, "Nothing shared: a machine, a k3s and a disk a Lite.", "b"),
+                text(24, 720, "The machine is the Lite's failure domain, and its bill.", "b")]
 
 
-def namespace_per_install(x0: float) -> list[str]:
-    o = [rect(x0, 0, 716, 760, "frame", 16), text(x0 + 24, 40, "A namespace an install", "hl"),
-         text(x0 + 24, 66, "cloud = cluster; make export, then your Helm or Argo CD", "mm"),
-         rect(x0 + 24, 90, 668, 556, "card", 14), text(x0 + 44, 118, "Your Kubernetes cluster", "cap"),
+def tenants_on_a_cluster(x0: float) -> list[str]:
+    o = [rect(x0, 0, 716, 760, "frame", 16), text(x0 + 24, 40, "A cluster: many Lites, each a tenant", "hl"),
+         text(x0 + 24, 66, "cluster: cloud = aws, azure or existing; make up in cluster/", "mm"),
+         rect(x0 + 24, 90, 668, 556, "card", 14), text(x0 + 44, 118, "EKS, AKS, or a cluster you run", "cap"),
          rect(x0 + 44, 134, 628, 44, "key", 8),
-         text(x0 + 60, 162, "Your ingress controller, its namespace named in each install's ingress_namespaces", "b")]
+         text(x0 + 60, 162, "One Traefik for every tenant: a domain and a certificate each", "b")]
     for i in range(3):
         x, c, n = x0 + 44 + i * 216, TENANTS[i], "abc"[i]
         o += [line(x + 98, 178, x + 98, 216, "w", "w"),
               rect(x, 220, 196, 76, "card", 8, f"stroke:{c};stroke-width:var(--lc-stroke)"), text(x + 14, 246, n, "m"),
               text(x + 14, 270, "LangSmith, a pod each", "b"), line(x + 98, 296, x + 98, 322, "w", "w"),
               rect(x, 326, 196, 92, "card", 8, f"stroke:{c};stroke-width:var(--lc-stroke)"), text(x + 14, 352, f"{n}-data", "m"),
-              text(x + 14, 376, ["Postgres, Redis, RustFS", "on storage_class"], "b", lh=19)]
+              text(x + 14, 376, ["Postgres, Redis, RustFS", "on a Retain class"], "b", lh=19)]
         if i:
             o += [line(x - 10, 214, x - 10, 424, "wg"), cross(x - 10, 319, 7)]
-    for k in range(4):
+    for k, label in enumerate(("Tenant a's node", "Tenant b's node", "Shared", "Shared")):
         x = x0 + 44 + k * 160
-        o += [rect(x, 470, 148, 52, "track", 8), text(x + 74, 502, f"Node {k + 1}", "b", "middle")]
+        o += [rect(x, 470, 148, 52, "track", 8), text(x + 74, 502, label, "b", "middle")]
     return o + [
-        text(x0 + 44, 446, "Each namespace refuses another install's traffic (NetworkPolicy).", "b"),
-        text(x0 + 44, 546, "Every install schedules on the same nodes today.", "b"),
+        text(x0 + 44, 446, "Each tenant's namespaces refuse every other tenant (NetworkPolicy).", "b"),
+        text(x0 + 44, 546, "Dedicated: a node pool a tenant, labelled and tainted for it alone.", "b"),
         rect(x0 + 44, 562, 628, 70, "gap", 8),
-        text(x0 + 60, 588, "Not built: an install on a node pool of its own. The chart takes a nodeSelector", "gt"),
-        text(x0 + 60, 610, "and tolerations a component; the datastores chart and one Lite setting would carry them.", "gt"),
-        text(x0 + 24, 694, "Separate stores, credentials and namespaces an install; the nodes are shared.", "b"),
-        text(x0 + 24, 720, "No observability or Mission Control an install: one stack serves the cluster.", "b")]
+        text(x0 + 60, 588, "Not built: one Prometheus and Grafana for every tenant.", "gt"),
+        text(x0 + 60, 610, "The dashboard and the alerts are written for it, grouped by namespace.", "gt"),
+        text(x0 + 24, 694, "Separate stores, credentials, namespaces and domain a tenant; nodes its own or shared.", "b"),
+        text(x0 + 24, 720, "Shared: the API server, etcd, the network, the ingress and the administrators.", "b")]
 
 
 def two_shapes() -> str:
     return page(
-        "Many installs",
-        "One sizing, two shapes: a machine an install, or a namespace an install on a cluster you run",
-        "The same releases, values and Secrets either way. On a machine Lite installs k3s and everything on it; "
-        "on a cluster it writes the files and your cluster's operator applies them.",
-        svg(760, "".join(machine_per_install() + namespace_per_install(756))),
-        "ARCHITECTURE.md, Many installs; infra/releases.tf",
+        "A box or a cluster",
+        "One Lite, two shapes: a machine of its own, or a tenant on a cluster with many",
+        "The same Lite (install/) either way. On a box Lite installs k3s and everything on it; on a cluster "
+        "it installs each tenant with Helm, on nodes of its own or shared, behind one ingress.",
+        svg(760, "".join(machine_per_install() + tenants_on_a_cluster(756))),
+        "ARCHITECTURE.md, A cluster; install/releases.tf",
+    )
+
+
+# ---- how a cluster is made, and what a tenant's own nodes separate ----------------------------------
+
+CLUSTER_STEPS = [("Say what the cluster needs", "A node pool a dedicated tenant, read before the cluster exists"),
+                 ("Make the cluster", "EKS or AKS, each a Terraform of its own (cluster/aws, cluster/azure); or yours"),
+                 ("Storage and one ingress", "Retain classes from its CSI driver; one Traefik, one load balancer"),
+                 ("Each tenant, with Helm", "its objects (namespaces, policies, Secrets), its stores, LangSmith"),
+                 ("Point each domain at it", "an A record a tenant; Let's Encrypt issues its certificate")]
+
+
+def cluster_steps() -> list[str]:
+    o = [text(0, 20, "make up in cluster/", "cap")]
+    for i, (title, note) in enumerate(CLUSTER_STEPS):
+        y = 44 + i * 96
+        o += [rect(0, y, 700, 78, "key" if i == 1 else "card", 10), badge(34, y + 39, str(i + 1), 16),
+              text(66, y + 33, title, "h"), text(66, y + 58, note, "b")]
+        if i:
+            o.append(line(34, y - 18, 34, y, "w"))
+    return o + [text(0, 560, ["On aws and azure the first make up asks once, makes the cluster (15 to 25", "minutes), then plans and installs every tenant against it."], "b", lh=21)]
+
+
+def tenant_nodes(x0: float) -> list[str]:
+    o = [text(x0, 20, "A tenant on nodes of its own (nodes = dedicated)", "cap"),
+         rect(x0, 44, W - x0, 210, "key", 12), text(x0 + 24, 78, "Separated", "h"),
+         text(x0 + 24, 108, ["Its node: one of its size's machine, the box's, labelled and tainted", "for it alone, every Deployment, Job and store of it pinned there from", "the first install. Its namespaces, Secrets, volumes, domain and", "certificate."], "b", lh=24),
+         rect(x0, 274, W - x0, 180, "card", 12), text(x0 + 24, 308, "Shared", "h"),
+         text(x0 + 24, 338, ["The API server and etcd, every tenant's Secrets encrypted at rest;", "the network, where the network policies are the wall; the ingress;", "the administrators and the upgrades."], "b", lh=24),
+         text(x0, 500, ["AKS allows 100 node pools a cluster and EKS 30 node groups by", "default; past them, another cluster."], "b", lh=24)]
+    return o
+
+
+def cluster_figure() -> str:
+    return page(
+        "A cluster",
+        "Many Lites on one cluster: each tenant installed with Helm, on nodes of its own or shared",
+        "The same Lite a box runs, given the cluster's storage, ingress and nodes. A tenant on its own nodes costs "
+        "about a box of its size; what the cluster buys is running them together.",
+        svg(620, "".join(cluster_steps() + tenant_nodes(780))),
+        "ARCHITECTURE.md, A cluster; cluster/main.tf; cluster/tenant",
     )
 
 
@@ -472,7 +513,7 @@ LAPTOP = [("Ask what the settings lack", "lib/settings.py; NAME=value answers on
           ("Resolve each chart line", "live Helm repos -> an exact version each", "card"),
           ("terraform plan", "size every pod and volume, check the fit, render the bundle", "card"),
           ("Show the plan, and ask once", "make plan stops here", "key"),
-          ("terraform apply", "the credentials; on AWS the instance, its volume, its snapshots", "card")]
+          ("terraform apply", "the credentials; on AWS or Azure the machine first (box/<cloud>)", "card")]
 
 
 def laptop_lane() -> list[str]:
@@ -488,11 +529,11 @@ def laptop_lane() -> list[str]:
         text(612, 506, ["One ssh session,", "sudo asked once:", "the bundle, the", "datastores chart", "and box/"], "b", lh=19),
         rect(0, 600, 600, 116, "card", 10), text(24, 632, "Nothing on the laptop talks to Kubernetes", "h"),
         text(24, 658, ["Terraform has no Kubernetes or Helm provider. The box installs itself", "with k3s's own controllers, and keeps running without the laptop."], "b", lh=21),
-        rect(0, 736, 600, 82, "card", 10), text(24, 768, "cloud = cluster: no machine, no ssh", "h"),
-        text(24, 794, "make export writes the same releases for your Helm or Argo CD", "b")]
+        rect(0, 736, 600, 82, "card", 10), text(24, 768, "A cluster: no machine of its own, no ssh", "h"),
+        text(24, 794, "cluster/ applies the same Lite with Helm, once a tenant", "b")]
 
 
-BOX_STEPS = [("data", "AWS: the data volume, mounted at k3s's storage folder", "aws only"),
+BOX_STEPS = [("data", "AWS or Azure: the data disk, mounted at k3s's storage folder", "aws, azure"),
              ("k3s", "k3s at the pinned version", ""),
              ("node", "the node Ready", ""),
              ("machine", "every pod held to the size's machine", "emulate_machine"),
@@ -521,7 +562,7 @@ def releases_block(tx: float, y: float) -> tuple[list[str], float]:
 
 def box_lane() -> list[str]:
     tx, y = 800, 96
-    o = [text(780, 20, "On the box: box/install.sh, as root", "cap"), circle(tx, 50, 7, "", "fill:var(--connector)"),
+    o = [text(780, 20, "On the box: box/machine/install.sh, as root", "cap"), circle(tx, 50, 7, "", "fill:var(--connector)"),
          text(tx + 24, 55, "checks.sh again: the preflight's checks", "")]
     for label, what, cond in BOX_STEPS:
         o += [line(tx, y - 38, tx, y - 10, "w"),
@@ -545,7 +586,7 @@ def install() -> str:
         "Every step on the box is idempotent: a second make up changes only what differs, and one that stopped "
         "picks up where it did. A dashed step runs only when its setting asks.",
         svg(980, "".join(laptop_lane() + box_lane())),
-        "lib/deploy.sh; box/install.sh; infra/releases.tf",
+        "lib/deploy.sh; box/machine/install.sh; install/releases.tf",
     )
 
 
@@ -653,7 +694,7 @@ NS_BOXES = {
     "ns": (330, 50, 250, 242, "<ns>", ["LangSmith's pods,", "SmithDB,", "Mission Control"]),
     "observe": (330, 372, 250, 110, "<ns>-observe", ["Prometheus, Grafana,", "the exporters"]),
     "data": (660, 50, 220, 242, "<ns>-data", ["Postgres, Redis,", "RustFS"]),
-    "other": (660, 372, 220, 110, "another install", ["on the same cluster"]),
+    "other": (660, 372, 220, 110, "another Lite", ["on the same cluster"]),
 }
 
 
@@ -668,7 +709,7 @@ def network() -> list[str]:
     o += [path("M125,292 V508 Q125,520 137,520 H896 Q908,520 908,508 V184 Q908,172 896,172 H886", "wg", "wg"),
           cross(520, 520), path("M770,372 L770,296", "wg", "wg"), cross(770, 334)]
     return o + [line(0, 580, 40, 580, "wa", "wa"), text(52, 585, "admitted", "b"), line(160, 580, 200, 580, "wg", "wg"),
-                text(212, 585, "refused: the tunnel reaches no store, and no install another's", "b")]
+                text(212, 585, "refused: the tunnel reaches no store, and no Lite another's", "b")]
 
 
 def access(x0: float) -> list[str]:
@@ -677,8 +718,8 @@ def access(x0: float) -> list[str]:
         rect(x0, 50, W - x0, 470, "card", 14), text(x0 + 24, 84, "Your laptop", "h"),
         text(x0 + 24, 110, ["Terraform and its local state, which holds every", "generated credential; the license key, mode 600"], "b", lh=20),
         rect(x0 + 24, 168, W - x0 - 48, 328, "card", 12), text(x0 + 48, 200, "The ssh user on the box", "h"),
-        text(x0 + 48, 226, ["The operator's kubeconfig: read the install, its", "logs, tunnels, exec in its own namespaces. Not",
-                            "cluster-admin; not nodes/proxy."], "b", lh=20),
+        text(x0 + 48, 226, ["The operator's kubeconfig: read the Lite, its logs,", "tunnels, exec in its own namespaces, scale",
+                            "ingest-queue. Not cluster-admin; not nodes/proxy."], "b", lh=20),
         rect(x0 + 48, 314, W - x0 - 96, 158, "key", 10), text(x0 + 72, 346, "root, by sudo, asked once a command", "h"),
         text(x0 + 72, 372, ["k3s and its config, the data disk's mount,", "k3s's manifests folder; make down and",
                             "FRESH=1 remove volumes. Every other verb", "reads through the operator's kubeconfig."], "b", lh=20)]
@@ -691,7 +732,7 @@ def isolation() -> str:
         "Grafana, Prometheus, Mission Control and the stores have no port on the box. A tunnel takes requests from "
         "the internet, so it runs in a namespace no store admits.",
         svg(600, "".join(network() + access(950))),
-        "ARCHITECTURE.md, Security; infra/bundle.tf",
+        "ARCHITECTURE.md, Security; box/bundle.tf",
     )
 
 
@@ -846,7 +887,8 @@ def proving() -> str:
     return page(
         "Proving it works",
         "Four questions, each a command: do traces flow, does it hold its load, what does it hold, what does each size hold",
-        f"Each runs the load test from the laptop through ssh, with an API key it makes and revokes. The experiment "
+        f"Each runs the load test from the laptop with an API key it makes and revokes: on a box over ssh to its frontend, on a cluster "
+        f"through the tenant's own domain (TENANT=). The experiment, a box's, "
         f"starts each size from no data and holds it {experiment['steps'][0]['minutes']} minutes at {join(steps)} times its design rate, in an application's traffic.",
         svg(4 * LANE_H + 3 * gap, "".join(o)),
         "OPERATE.md, Proving it works; lib/prove.sh; experiments/application.yaml; the load test's judge.py",
@@ -856,6 +898,7 @@ def proving() -> str:
 FIGURES: dict[str, Callable[[], str]] = {
     "standard-vs-lite": standard_vs_lite,
     "two-shapes": two_shapes,
+    "cluster": cluster_figure,
     "the-box": the_box,
     "install": install,
     "trace-path": trace_path,

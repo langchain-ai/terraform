@@ -1,0 +1,50 @@
+#------------------------------------------------------------------------------
+# A box's disks and what the box costs: SIZING.md's computation, the disks and the cost. The pods' fit is
+# the Lite's (install/sizing.tf); whether its volumes fit is the box's, which holds them.
+#------------------------------------------------------------------------------
+
+locals {
+  sizes   = yamldecode(file("${path.module}/../install/sizes.yaml"))
+  plan    = module.lite.plan
+  machine = local.plan.machine
+  volumes = local.plan.volumes_total_gi
+
+  # Where the volumes live: on a provider's machine a data disk of their own; on bare metal data_path if
+  # set; else the system's disk.
+  provider_machine   = var.cloud != "baremetal"
+  data_disk_separate = local.provider_machine || var.data_path != ""
+  fill               = local.sizes.disk_fill_max
+  data_disk_gi = (
+    local.provider_machine ? coalesce(var.data_disk_gi, ceil(local.volumes / local.fill / 10) * 10) :
+    var.data_path != "" ? try(local.machine.data_disk_gi, 0) : 0
+  )
+  system_disk_gi = local.provider_machine ? local.sizes.system_disk_gi : local.machine.disk_gi
+
+  disk_problem = local.data_disk_separate ? (
+    local.volumes <= local.data_disk_gi * local.fill ? "" : "the volumes need ${local.volumes} GiB, which may fill the data disk to ${local.fill * 100}%: it needs ${ceil(local.volumes / local.fill)} GiB, and has ${local.data_disk_gi}${var.data_path != "" ? " (machine.data_disk_gi)" : ""}"
+    ) : (
+    local.volumes + local.sizes.system_disk_gi <= local.machine.disk_gi * local.fill ? "" : "the volumes and the system need ${local.volumes + local.sizes.system_disk_gi} GiB, which may fill the disk to ${local.fill * 100}%: it needs ${ceil((local.volumes + local.sizes.system_disk_gi) / local.fill)} GiB, and has ${local.machine.disk_gi} (the object store alone ${local.plan.volumes_gi.object_store} GiB for ${local.plan.data.runs_a_day} runs a day kept ${local.plan.retention.short_days} days)"
+  )
+  fit_problems = compact(concat(local.plan.fit_problems, [local.disk_problem]))
+}
+
+# SIZING.md, The cost: what a provider's machine costs a month at its list prices; none for bare metal.
+locals {
+  hours         = local.sizes.prices.hours_a_month
+  price         = try(local.sizes.prices[var.cloud], null)
+  instance_type = var.instance_type != "" ? var.instance_type : try(local.sizes.sizes[local.plan.size][var.cloud], "")
+  hourly        = coalesce(var.hourly_usd, try(local.price.instance_hourly_usd[local.instance_type], null), 0)
+  # Azure bills a Premium SSD by the smallest tier at least its size. A disk past the largest tier has no
+  # price: the plan fails here rather than read it as free.
+  azure_disk_usd = { for gi in [local.sizes.system_disk_gi, local.data_disk_gi] : tostring(gi) => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
+  cost_usd_a_month = local.price == null ? null : {
+    instance = local.hourly * local.hours
+    disks = var.cloud == "aws" ? (local.sizes.system_disk_gi + local.data_disk_gi) * local.price.gp3_gb_month_usd : (
+      local.azure_disk_usd[tostring(local.sizes.system_disk_gi)] + local.azure_disk_usd[tostring(local.data_disk_gi)]
+    )
+    # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'
+    # planned size is the bound.
+    snapshots = var.backup_snapshot_days > 0 ? local.volumes * local.price.snapshot_gb_month_usd : 0
+    address   = local.price.public_ipv4_hourly_usd * local.hours
+  }
+}

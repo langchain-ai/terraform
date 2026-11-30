@@ -1,13 +1,15 @@
-"""The settings an install cannot run without, asked once and kept in infra/terraform.tfvars.
+"""The settings a box cannot run without, asked once and kept in box/terraform.tfvars.
 
     python3 settings.py TFVARS [--interactive]
 
 For each question in order, the answer is the first of: the value already in the tfvars; the same
-name given on the command line (make up box=m ssh_host=lab1); the person's answer at the prompt
+name given on the command line (make up size=m ssh_host=lab1); the person's answer at the prompt
 (--interactive). A name given on the command line replaces the value in the file, so the file always
-says what the install is. Without a terminal, or with YES=1, nothing is asked: a setting with a
-default keeps it, and one without (ssh_host, a cluster's storage class, a domain) fails, listing the
-names to pass. Every other setting is optional and documented in terraform.tfvars.example.
+says what the box is. Without a terminal, or with YES=1, nothing is asked: a setting with a default
+keeps it, and one without (ssh_host, a domain) fails, listing the names to pass. The box's own settings
+are top-level assignments; the Lite's (its size, retention, access) live in the lite = { ... } block,
+whose every field install/variables.tf documents. Every other setting is optional and documented in
+terraform.tfvars.example.
 """
 
 import os
@@ -39,6 +41,7 @@ class Question:
     # is asked: unwritten, a non-interactive run saved nothing and the plan refused an empty ssh key
     # (Robin's review, PR 591).
     saved_default: bool = False
+    lite: bool = False  # a field of the lite = { ... } block, not a top-level assignment
 
 
 def ssh_key() -> Optional[str]:
@@ -49,40 +52,79 @@ def ssh_key() -> Optional[str]:
     return None
 
 
+PROVIDER = ("aws", "azure")
+
 QUESTIONS = [
-    Question("name", "the install's name", "langsmith-lite", pattern=r"^[a-z][a-z0-9-]{0,40}$"),
-    Question("cloud", "where it runs", "baremetal", ("baremetal", "aws", "cluster"),
-             note="baremetal: a Linux machine you ssh to; aws: an instance this makes; cluster: files for your own Kubernetes"),
+    Question("name", "the Lite's name", "langsmith-lite", pattern=r"^[a-z][a-z0-9-]{0,40}$", lite=True),
+    Question("cloud", "where the box comes from", "baremetal", ("baremetal", "aws", "azure"),
+             note="baremetal: a Linux machine you ssh to; aws: an EC2 instance this makes; azure: a VM this makes"),
     Question("ssh_host", "the machine's address, or an alias in ~/.ssh/config", when=lambda a: a["cloud"] == "baremetal"),
     Question("ssh_user", "the ssh user, with sudo (Enter: your ssh config's, or your own name)", "", when=lambda a: a["cloud"] == "baremetal", optional=True),
-    Question("aws_region", "AWS region", "us-east-1", when=lambda a: a["cloud"] == "aws"),
-    Question("ssh_public_key", "the ssh public key for the instance", ssh_key(), when=lambda a: a["cloud"] == "aws", saved_default=True),
-    Question("admin_cidrs", "addresses allowed to ssh, comma-separated CIDRs", when=lambda a: a["cloud"] == "aws", kind="list"),
-    Question("storage_class", "the cluster's storage class for the stores", when=lambda a: a["cloud"] == "cluster"),
-    Question("scratch_storage_class", "the storage class for caches", when=lambda a: a["cloud"] == "cluster"),
-    Question("box", "the size", "s", ("xs", "s", "m", "l"),
+    Question("region", "the region (Enter: us-east-1 on AWS, eastus on Azure)", "", when=lambda a: a["cloud"] in PROVIDER, optional=True),
+    Question("ssh_public_key", "the ssh public key for the machine", ssh_key(), when=lambda a: a["cloud"] in PROVIDER, saved_default=True),
+    Question("admin_cidrs", "addresses allowed to ssh, comma-separated CIDRs", when=lambda a: a["cloud"] in PROVIDER, kind="list"),
+    Question("size", "the size", "s", ("xs", "s", "m", "l"), lite=True,
              note="xs 2 vCPU 16 GiB 1 run/s; s 4/32 5; m 8/64 25; l 16/64 50 (README.md, Sizes)"),
-    Question("short_ttl_days", "days a trace is kept", "14", kind="number", pattern=r"^[1-9][0-9]*$",
+    Question("short_ttl_days", "days a trace is kept", "14", kind="number", pattern=r"^[1-9][0-9]*$", lite=True,
              note="Retention sizes the disk more than anything else: choose what you must keep."),
-    Question("long_ttl_days", "days an extended trace is kept, 14 or more", "30", kind="number", pattern=r"^[1-9][0-9]*$"),
-    Question("access", "how LangSmith is reached", "localhost", ("localhost", "ip", "dns", "tunnel"),
-             when=lambda a: a["cloud"] != "cluster", note="OPERATE.md, Reaching it"),
-    Question("domain", "LangSmith's domain", when=lambda a: a.get("access") in ("dns", "tunnel")),
+    Question("long_ttl_days", "days an extended trace is kept, 14 or more", "30", kind="number", pattern=r"^[1-9][0-9]*$", lite=True),
+    Question("access", "how LangSmith is reached", "localhost", ("localhost", "ip", "dns", "tunnel"), lite=True,
+             note="OPERATE.md, Reaching it"),
+    Question("domain", "LangSmith's domain", when=lambda a: a.get("access") in ("dns", "tunnel"), lite=True),
     Question("acme_email", "email for Let's Encrypt", when=lambda a: a.get("access") == "dns"),
-    Question("admin_email", "the first admin's login email", "admin@langsmith.lite", pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
+    Question("admin_email", "the first admin's login email", "admin@langsmith.lite", pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", lite=True),
 ]
 
 LINE = re.compile(r"^([a-z_]+)\s*=\s*(.*?)\s*(#.*)?$")
+FIELD = re.compile(r"^\s+([a-z_]+)\s*=\s*(.*?)\s*(#.*)?$")
+BLOCK = "lite = {"
+
+
+def top_level_split(text: str) -> List[str]:
+    """A one-line block's fields: split at the commas outside any braces, brackets or quotes."""
+    parts, depth, quoted, start = [], 0, False, 0
+    for i, c in enumerate(text):
+        if c == '"' and (i == 0 or text[i - 1] != "\\"):
+            quoted = not quoted
+        elif not quoted and c in "{[":
+            depth += 1
+        elif not quoted and c in "}]":
+            depth -= 1
+        elif not quoted and c == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    return parts + [text[start:]]
+
+
+def lite_block(lines: List[str]) -> Tuple[int, int]:
+    """(first, last) line of the lite = { ... } block, a one-line block written out first; (-1, -1) if none."""
+    for i, line in enumerate(lines):
+        if not line.startswith(BLOCK):
+            continue
+        inner = line[len(BLOCK):].rstrip()
+        if inner.endswith("}"):
+            fields = [f.strip() for f in top_level_split(inner[:-1].strip()) if f.strip()]
+            lines[i:i + 1] = [BLOCK] + [f"  {f}" for f in fields] + ["}"]
+            return i, i + len(fields) + 1
+        depth = 1
+        for j in range(i + 1, len(lines)):
+            depth += lines[j].count("{") - lines[j].count("}")
+            if depth == 0:
+                return i, j
+    return -1, -1
 
 
 def read_tfvars(path: str) -> Answers:
-    """Top-level assignments only: a value is kept as written, its quotes taken off."""
+    """The top-level assignments and the lite block's own fields: a value as written, its quotes taken off."""
     found: Answers = {}
-    if os.path.exists(path):
-        for line in Path(path).read_text().splitlines():
-            m = LINE.match(line)
-            if m:
-                found[m.group(1)] = m.group(2).strip('"')
+    if not os.path.exists(path):
+        return found
+    lines = Path(path).read_text().splitlines()
+    first, last = lite_block(lines)
+    for i, line in enumerate(lines):
+        m = FIELD.match(line) if first < i < last else LINE.match(line)
+        if m and i != first and not (first < i < last and line.startswith("    ")):
+            found[m.group(1)] = m.group(2).strip('"')
     return found
 
 
@@ -166,34 +208,48 @@ def settle(path: str, interactive: bool) -> int:
         if new:
             write[q.key] = value
     if missing:
-        print(f"\n  {RED}ERROR{OFF}  infra/terraform.tfvars has no {', '.join(missing)}", file=sys.stderr)
+        print(f"\n  {RED}ERROR{OFF}  box/terraform.tfvars has no {', '.join(missing)}", file=sys.stderr)
         print(f"         pass them once, e.g. make up {' '.join(k + '=...' for k in missing)}, or run make up at a terminal\n", file=sys.stderr)
         return 1
-    save(path, {q.key: hcl(q, write[q.key]) for q in QUESTIONS if q.key in write})
+    save(path, {q.key: (hcl(q, write[q.key]), q.lite) for q in QUESTIONS if q.key in write})
     return 0
 
 
-def save(path: str, values: Dict[str, str]) -> None:
+def place(lines: List[str], key: str, value: str, in_lite: bool) -> None:
+    """One value at its line: replaced where it is, else added at the end of its part of the file (the
+    lite block for the Lite's own, above the block for the box's)."""
+    first, last = lite_block(lines)
+    if in_lite and first < 0:
+        lines += [BLOCK, "}"]
+        first, last = len(lines) - 2, len(lines) - 1
+    span = range(first + 1, last) if in_lite else [i for i in range(len(lines)) if not first <= i <= last]
+    pattern = FIELD if in_lite else LINE
+    at = next((i for i in span if (m := pattern.match(lines[i])) and m.group(1) == key), None)
+    line = f"  {key} = {value}" if in_lite else f"{key} = {value}"
+    if at is not None:
+        lines[at] = line
+    else:
+        lines.insert(last if in_lite else (first if first >= 0 else len(lines)), line)
+
+
+def save(path: str, values: Dict[str, Tuple[str, bool]]) -> None:
+    """Each value at its own line, top-level or in the lite block, replaced where it is or added."""
     if not values:
         return
     lines = Path(path).read_text().splitlines() if os.path.exists(path) else [
-        "# This install's settings, written by make plan and make up from their questions. Edit freely;",
-        "# every other setting, with what it does: terraform.tfvars.example and variables.tf.",
+        "# This box's settings, written by make plan and make up from their questions. Edit freely; every",
+        "# other setting, with what it does: terraform.tfvars.example, box/variables.tf, install/variables.tf.",
         "",
     ]
-    for key, value in values.items():
-        at = next((i for i, line in enumerate(lines) if (m := LINE.match(line)) and m.group(1) == key), None)
-        if at is None:
-            lines.append(f"{key} = {value}")
-        else:
-            lines[at] = f"{key} = {value}"
+    for key, (value, in_lite) in values.items():
+        place(lines, key, value, in_lite)
     old = os.umask(0o077)
     try:
         with open(path, "w") as f:
             f.write("\n".join(lines) + "\n")
     finally:
         os.umask(old)
-    print(f"\n  {DIM}saved {', '.join(values)} in infra/terraform.tfvars{OFF}", file=sys.stderr)
+    print(f"\n  {DIM}saved {', '.join(values)} in {os.path.basename(os.path.dirname(os.path.abspath(path)))}/{os.path.basename(path)}{OFF}", file=sys.stderr)
 
 
 if __name__ == "__main__":

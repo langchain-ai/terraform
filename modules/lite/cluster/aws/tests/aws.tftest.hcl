@@ -1,0 +1,189 @@
+# The AWS cluster from the cluster root's request: the version asked for, network policy enforced, one
+# node group a tenant that asked for one. No AWS credentials: every call is mocked.
+
+mock_provider "aws" {
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["us-east-1a", "us-east-1b", "us-east-1c"] }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/test" }
+  }
+  mock_data "aws_iam_session_context" {
+    defaults = { issuer_arn = "arn:aws:iam::123456789012:user/test" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com", id = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { name = "us-east-1", region = "us-east-1" }
+  }
+  mock_data "aws_iam_policy" {
+    defaults = { arn = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+  mock_data "aws_service_principal" {
+    defaults = { name = "eks.amazonaws.com", dns_name = "eks.amazonaws.com", suffix = "amazonaws.com" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
+  }
+  mock_resource "aws_iam_policy" {
+    defaults = { arn = "arn:aws:iam::123456789012:policy/mock" }
+  }
+  mock_resource "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/MOCK" }
+  }
+  mock_resource "aws_eks_cluster" {
+    defaults = {
+      arn                   = "arn:aws:eks:us-east-1:123456789012:cluster/lite-test"
+      endpoint              = "https://MOCK.gr7.us-east-1.eks.amazonaws.com"
+      certificate_authority = [{ data = "bW9jaw==" }]
+      identity              = [{ oidc = [{ issuer = "https://oidc.eks.us-east-1.amazonaws.com/id/MOCK" }] }]
+      version               = "1.35"
+    }
+  }
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:123456789012:launch-template/lt-0123456789abcdef0" }
+  }
+  mock_data "aws_eks_addon_version" {
+    defaults = { version = "v1.20.0-eksbuild.1" }
+  }
+  mock_resource "aws_vpc" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:123456789012:vpc/vpc-0123456789abcdef0" }
+  }
+}
+
+variables {
+  request = {
+    cloud       = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+    admin_cidrs = ["203.0.113.7/32"]
+    system_pool = { instance_type = "m7i.large", min = 2, max = 3 }
+    shared_pool = { instance_type = "m7i.xlarge", min = 1, max = 4 }
+    tenant_pools = {
+      acme = { instance_type = "r7i.xlarge", labels = { "langsmith-lite/tenant" = "acme" }, taint = { key = "langsmith-lite/tenant", value = "acme", effect = "NoSchedule" } }
+      beta = { instance_type = "r7i.2xlarge", labels = { "langsmith-lite/tenant" = "beta" }, taint = { key = "langsmith-lite/tenant", value = "beta", effect = "NoSchedule" } }
+    }
+  }
+}
+
+run "the_cluster_is_the_version_asked_for" {
+  command = plan
+  assert {
+    condition     = module.eks.cluster_version == "1.35"
+    error_message = "the cluster should be the Kubernetes version asked for."
+  }
+}
+
+run "the_cni_enforces_network_policy" {
+  command = plan
+  assert {
+    condition     = jsondecode(module.eks.cluster_addons["vpc-cni"].configuration_values).enableNetworkPolicy == "true"
+    error_message = "vpc-cni must enable network policy: without it every NetworkPolicy is ignored."
+  }
+}
+
+run "a_tenant_gets_a_node_group_of_its_own_tainted_and_one_node" {
+  command = plan
+  assert {
+    condition = (
+      output.cluster.tenant_pools == { acme = "tenant-acme", beta = "tenant-beta" }
+      && output.node_groups["tenant-acme"].labels["langsmith-lite/tenant"] == "acme"
+      && output.node_groups["tenant-acme"].taints.tenant.effect == "NO_SCHEDULE"
+      && output.node_groups["tenant-acme"].taints.tenant.key == "langsmith-lite/tenant"
+      && output.node_groups["tenant-acme"].min_size == 1 && output.node_groups["tenant-acme"].max_size == 1 && output.node_groups["tenant-acme"].desired_size == 1
+      && output.node_groups["tenant-beta"].instance_types == ["r7i.2xlarge"]
+    )
+    error_message = "each tenant should get its own node group, labelled, tainted NO_SCHEDULE and sized 1."
+  }
+  # The eks module exposes the node group's labels and taints, not its scaling, so size is read from
+  # output.node_groups above.
+  assert {
+    condition     = module.eks.eks_managed_node_groups["tenant-acme"].node_group_labels["langsmith-lite/tenant"] == "acme" && one(module.eks.eks_managed_node_groups["tenant-acme"].node_group_taints).effect == "NO_SCHEDULE"
+    error_message = "the label and the NO_SCHEDULE taint should reach the node group resource."
+  }
+}
+
+run "no_shared_group_when_the_shared_pool_is_zero" {
+  command = plan
+  variables {
+    request = {
+      cloud        = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+      admin_cidrs  = ["203.0.113.7/32"]
+      system_pool  = { instance_type = "m7i.large", min = 2, max = 3 }
+      shared_pool  = { instance_type = "m7i.xlarge", min = 0, max = 0 }
+      tenant_pools = {}
+    }
+  }
+  assert {
+    condition     = toset(keys(output.node_groups)) == toset(["system"])
+    error_message = "shared_pool.max = 0 should leave the system group alone."
+  }
+}
+
+run "the_system_group_is_not_tainted" {
+  command = plan
+  assert {
+    condition     = !can(output.node_groups["system"].taints) && toset(keys(output.node_groups)) == toset(["system", "shared", "tenant-acme", "tenant-beta"])
+    error_message = "the system group runs the shared ingress and observability, so it takes no taint."
+  }
+}
+
+# apply, against the mock: the certificate authority is unknown until then.
+run "the_kubeconfig_signs_in_with_get_token" {
+  command = apply
+  assert {
+    condition     = yamldecode(output.kubeconfig).users[0].user.exec.args == ["eks", "get-token", "--cluster-name", "lite-test", "--region", "us-east-1"]
+    error_message = "the kubeconfig should sign in with aws eks get-token for this cluster and region."
+  }
+  assert {
+    condition     = yamldecode(output.kubeconfig).clusters[0].cluster.server == output.cluster.endpoint
+    error_message = "the kubeconfig should point at the cluster's endpoint."
+  }
+}
+
+run "tenants_over_the_node_group_quota_are_refused" {
+  command = plan
+  variables {
+    request = {
+      cloud       = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+      admin_cidrs = ["203.0.113.7/32"]
+      system_pool = { instance_type = "m7i.large", min = 2, max = 3 }
+      shared_pool = { instance_type = "m7i.xlarge", min = 1, max = 4 }
+      tenant_pools = { for i in range(29) : "t${i}" => {
+        instance_type = "r7i.xlarge", labels = { "langsmith-lite/tenant" = "t${i}" }
+        taint         = { key = "langsmith-lite/tenant", value = "t${i}", effect = "NoSchedule" }
+      } }
+    }
+  }
+  expect_failures = [terraform_data.quota]
+}
+
+run "an_azure_request_is_refused_here" {
+  command = plan
+  variables {
+    request = {
+      cloud        = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
+      admin_cidrs  = ["203.0.113.7/32"]
+      system_pool  = { instance_type = "Standard_D2s_v5", min = 2, max = 3 }
+      shared_pool  = { instance_type = "Standard_D4s_v5", min = 0, max = 0 }
+      tenant_pools = {}
+    }
+  }
+  expect_failures = [var.request]
+}
+
+run "an_api_open_to_the_world_is_refused" {
+  command = plan
+  variables {
+    request = {
+      cloud        = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+      admin_cidrs  = ["203.0.113.7/32", "0.0.0.0/0"]
+      system_pool  = { instance_type = "m7i.large", min = 2, max = 3 }
+      shared_pool  = { instance_type = "m7i.xlarge", min = 0, max = 0 }
+      tenant_pools = {}
+    }
+  }
+  expect_failures = [var.request]
+}

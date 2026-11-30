@@ -12,7 +12,7 @@ import summary
 
 def plan(cloud: str = "baremetal", set_by_person: bool = True, cost: bool = False) -> dict:
     p = {
-        "box": "m", "machine": {"cpu": 8, "memory_gi": 64, "disk_gi": 640}, "runs_per_second": 25, "readers": 5,
+        "size": "m", "machine": {"cpu": 8, "memory_gi": 64, "disk_gi": 640}, "runs_per_second": 25, "readers": 5,
         "requested": {"cpu_m": 5367, "mem_mi": 25700}, "allowed": {"cpu_m": 6162, "mem_mi": 53964},
         "disks": {"volumes_gi": 468, "data_separate": cloud != "baremetal", "data_gi": 590, "data_mount": "/data", "used_pct": 79, "snapshot_days": 7 if cloud != "baremetal" else 0},
         "data": {"runs_a_day": 720000, "redis_maxmemory_mi": 5433, "redis_expiry_hours": 6, "redis_stall_hours": 1, "kb_a_run": {"redis": 8.115}, "postgres_max_connections": 200},
@@ -34,6 +34,21 @@ def printed(doc: dict) -> tuple[int, str]:
     with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), redirect_stdout(out):
         code = summary.main()
     return code, out.getvalue()
+
+
+class Cluster(unittest.TestCase):
+    def test_each_tenant_is_a_line_with_where_it_runs_and_answers(self) -> None:
+        doc = {"planned_values": {"outputs": {"tenants": {"value": {"acme": {
+            "size": "xs", "nodes": "dedicated", "url": "https://acme.example.com",
+            "requested": {"cpu_m": 1295, "mem_mi": 9320}, "volumes_gi": 60}}}}}}
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), redirect_stdout(out):
+            self.assertEqual(summary.cluster(), 0)
+        self.assertIn("size xs, dedicated nodes: 1.3 vCPU, 9.1 GiB requested, 60 GiB of volumes; https://acme.example.com", out.getvalue())
+
+    def test_a_plan_without_tenants_fails(self) -> None:
+        with mock.patch.object(sys, "stdin", io.StringIO("{}")), redirect_stdout(io.StringIO()):
+            self.assertEqual(summary.cluster(), 1)
 
 
 class Summary(unittest.TestCase):

@@ -1,0 +1,42 @@
+#------------------------------------------------------------------------------
+# The cluster's one ingress: Traefik, in a namespace of its own, behind one load balancer, routing each
+# tenant's domain to that tenant's frontend with a Let's Encrypt certificate (HTTP-01: each domain's A
+# record points at the load balancer's address, which make up prints). Every tenant's network policy admits
+# this namespace and no other.
+#------------------------------------------------------------------------------
+
+locals {
+  ingress_namespace = "lite-ingress"
+  ingress_class     = "lite"
+  tenant_ingress_annotations = {
+    "traefik.ingress.kubernetes.io/router.entrypoints"      = "websecure"
+    "traefik.ingress.kubernetes.io/router.tls"              = "true"
+    "traefik.ingress.kubernetes.io/router.tls.certresolver" = "le"
+  }
+}
+
+resource "helm_release" "ingress" {
+  name             = "lite-ingress"
+  namespace        = local.ingress_namespace
+  create_namespace = true
+  repository       = local.pins.charts.traefik.repo
+  chart            = local.pins.charts.traefik.chart
+  version          = try(var.resolved.charts.traefik, local.pins.charts.traefik.version)
+  timeout          = 600
+
+  values = [yamlencode({
+    # Its own class, so it routes Lite's tenants and nothing else on a cluster of your own.
+    ingressClass = { enabled = true, isDefaultClass = false, name = local.ingress_class }
+    providers    = { kubernetesIngress = { ingressClass = local.ingress_class }, kubernetesCRD = { enabled = false } }
+    ports        = { web = { http = { redirections = { entryPoint = { to = "websecure", scheme = "https", permanent = true } } } } }
+    # One replica: Let's Encrypt's account and certificates live on its one volume, which a second replica
+    # could not share.
+    deployment            = { replicas = 1 }
+    certificatesResolvers = { le = { acme = { email = var.acme_email, storage = "/data/acme.json", httpChallenge = { entryPoint = "web" } } } }
+    persistence           = { enabled = true, size = "128Mi", storageClass = local.storage_class }
+    service               = { type = "LoadBalancer" }
+    resources             = { requests = { cpu = "100m", memory = "128Mi" }, limits = { memory = "512Mi" } }
+  })]
+
+  depends_on = [kubernetes_storage_class_v1.retain]
+}

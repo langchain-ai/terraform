@@ -157,7 +157,7 @@ cmd_experiment() {
     since="$(date -u +%Y%m%dT%H%M%SZ)"
     printf 'NAMES=%s\nSINCE=%s\n' "$names" "$since" >"$queue"
   fi
-  install="$(tf_eval var.name)"
+  install="$(tf_eval local.name)"
   heading "experiment" "$names"
   # Each size of each experiment starts from no data, so they differ in what the definition says alone.
   confirm_delete "$install" "for each size of each experiment, every trace in $install and its Postgres, Redis and object store volumes; it reinstalls from no data" \
@@ -301,14 +301,16 @@ experiment_size() {
   local -x LITE_INNER=1
   # From no data on the same k3s: the box keeps k3s and every image it pulled, and each size costs one
   # root step, not a down and an up (two touches, k3s installed again and every image pulled again).
-  # The size and the cap ride on this up alone, never saved: the size as a -var, which settings.py does not
-  # write to the tfvars (as box=<size> it was, and the next plain make up reinstalled the box as the
-  # experiment's last size; Robin's review, PR 591), so the next plain make up is the person's own box.
+  # The size and the cap ride on this up alone, never saved: the size as -var lite=, the box's own lite
+  # settings with the size replaced (Terraform reads them, so nothing else of the person's is lost), which
+  # settings.py does not write to the tfvars (as box=<size> it was, and the next plain make up reinstalled
+  # the box as the experiment's last size; Robin's review, PR 591), so the next plain make up is the
+  # person's own box.
   # Every size runs the versions the first one resolved, so the sizes differ in their size alone.
   local versions="${dir%/*}/versions.json" from=()
   [[ -e "$versions" ]] && from=(VERSIONS_FROM="$versions")
-  env ${from[@]+"${from[@]}"} TF_VAR_emulate_machine=true FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up -var "box=$size" || { echo install >"$dir/stopped"; return 1; }
-  [[ -e "$versions" ]] || cp "$INFRA/resolved.auto.tfvars.json" "$versions"
+  env ${from[@]+"${from[@]}"} TF_VAR_emulate_machine=true FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up -var "lite=$(tf_eval "jsonencode(merge(var.lite, { size = \"$size\" }))")" || { echo install >"$dir/stopped"; return 1; }
+  [[ -e "$versions" ]] || cp "$ROOT/resolved.auto.tfvars.json" "$versions"
   # verify sends the simple traffic whatever the experiment's: it checks that traces flow, not a load.
   OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }
   # The plan the size ran with, beside its steps: make compare sets what each workload used against what

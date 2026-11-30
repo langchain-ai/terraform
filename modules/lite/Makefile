@@ -1,15 +1,14 @@
-# LangSmith Lite: one box, everything on it. Each target is one verb of bin/lite; `make` lists them.
-# Settings given as NAME=value (make up box=m) reach bin/lite's environment and are saved in the tfvars;
-# ARGS passes Terraform flags; YES=1 and VERBOSE=1 pass through too.
+# LangSmith Lite: a tenant's LangSmith, tracing only, as a box (box/) or a cluster of them (cluster/).
+# Here, the module's own verbs; `make` lists them. A box's are `make -C box`, a cluster's `make -C cluster`.
 
 LITE := bin/lite
-VERBS := up plan preflight access status verify soak experiment report compare down secrets values pins render check tf
+VERBS := check render pins report compare
 
 .DEFAULT_GOAL := help
 .PHONY: help $(VERBS)
 
 help:
-	@$(LITE) help
+	@LITE_SHAPE=module $(LITE) help
 
 $(VERBS):
-	@$(LITE) $@ $(ARGS)
+	@LITE_SHAPE=module $(LITE) $@ $(ARGS)

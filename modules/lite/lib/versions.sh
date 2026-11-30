@@ -4,7 +4,7 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# Versions: each chart line in infra/pins.yaml resolved against its live Helm repo, and the bare-metal
+# Versions: each chart line in install/pins.yaml resolved against its live Helm repo, and the bare-metal
 # module's datastores chart packaged. Sourced by bin/lite.
 #
 # Other modules resolve LangSmith's line at deploy; Lite resolves before the plan, so the plan, the box
@@ -16,14 +16,14 @@
 chart_field() { awk -v f="^$1:" '$0 ~ f { gsub(/["\047]/, "", $2); print $2; exit }'; }
 
 # pins.yaml as JSON, through Terraform's YAML reader, so no YAML library is needed.
-pins_json() { tf_eval 'yamldecode(file("pins.yaml"))' || fail "could not read infra/pins.yaml" "check infra/pins.yaml is valid YAML."; }
+pins_json() { tf_eval 'yamldecode(file("../install/pins.yaml"))' || fail "could not read install/pins.yaml" "check install/pins.yaml is valid YAML."; }
 
 pinned_charts() {
   python3 -c 'import json,sys
 for n, c in json.loads(sys.argv[1])["charts"].items(): print(n, c["repo"], c["chart"], c["version"])' "$1"
 }
 
-# Writes infra/resolved.auto.tfvars.json and build/charts/datastores-*.tgz. VERSIONS_FROM, an earlier
+# Writes <shape>/resolved.auto.tfvars.json and build/charts/datastores-*.tgz. VERSIONS_FROM, an earlier
 # resolved file, holds each chart to the exact version it names: an experiment's sizes otherwise each
 # resolve the line again, and its l ran a LangSmith release a day newer than its s and m (magus, 2026-11-27).
 resolve_versions() {
@@ -32,7 +32,7 @@ resolve_versions() {
   while read -r name repo chart line; do
     [[ -n "${VERSIONS_FROM:-}" ]] && line="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["resolved"]["charts"][sys.argv[2]])' "$VERSIONS_FROM" "$name")"
     meta="$(helm show chart --repo "$repo" "$chart" --version "$line" 2>/dev/null)" \
-      || fail "$chart: no release of line $line in $repo" "check the line in infra/pins.yaml, or the network."
+      || fail "$chart: no release of line $line in $repo" "check the line in install/pins.yaml, or the network."
     version="$(chart_field version <<<"$meta")"
     lines+="$name $version $(chart_field appVersion <<<"$meta")"$'\n'
   done < <(pinned_charts "$pins")
@@ -58,7 +58,7 @@ for row in sys.stdin.read().splitlines():
 scrape = open(sys.argv[2]).read()
 json.dump({"resolved": {"charts": charts, "app_versions": apps, "scrape_values": scrape}},
           open(sys.argv[1], "w"), indent=2, sort_keys=True)
-' "$INFRA/resolved.auto.tfvars.json" "$tmp/scrape.yaml"
+' "$ROOT/resolved.auto.tfvars.json" "$tmp/scrape.yaml"
   rm -rf "$tmp"
 }
 
@@ -79,7 +79,7 @@ package_datastores() {
 cmd_pins() {
   local pins name repo chart line version newest stable
   need terraform helm python3 curl
-  heading "pins" "each pinned line against its live repo (infra/pins.yaml)"
+  heading "pins" "each pinned line against its live repo (install/pins.yaml)"
   pins="$(pins_json)"
   printf '  %s%-18s %-10s %-10s %s%s\n' "$DIM" "chart" "line" "resolves" "newest" "$OFF"
   while read -r name repo chart line; do
@@ -91,5 +91,5 @@ cmd_pins() {
   stable="$(curl -fsS --max-time 15 -o /dev/null -w '%{redirect_url}' https://update.k3s.io/v1-release/channels/stable 2>/dev/null \
     | sed 's|.*/tag/||; s|%2B|+|')"
   printf '\n  %-18s %-21s %s\n' k3s "$(json_get k3s <<<"$pins")" "stable channel ${stable:-unknown}"
-  printf '\n  %sA newer patch inside a line arrives with the next make plan; a new line is an edit to infra/pins.yaml.%s\n\n' "$DIM" "$OFF"
+  printf '\n  %sA newer patch inside a line arrives with the next make plan; a new line is an edit to install/pins.yaml.%s\n\n' "$DIM" "$OFF"
 }
