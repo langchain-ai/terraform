@@ -1,17 +1,12 @@
-"""What make plan prints from a plan, and what make export writes from the outputs."""
+"""What make plan prints from a plan."""
 
 import io
 import json
-import os
-import stat
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
 from unittest import mock
 
-import export
 import summary
 
 
@@ -19,7 +14,7 @@ def plan(cloud: str = "baremetal", set_by_person: bool = True, cost: bool = Fals
     p = {
         "box": "m", "machine": {"cpu": 8, "memory_gi": 64, "disk_gi": 640}, "runs_per_second": 25, "readers": 5,
         "requested": {"cpu_m": 5367, "mem_mi": 25700}, "allowed": {"cpu_m": 6162, "mem_mi": 53964},
-        "disks": {"volumes_gi": 468, "data_separate": cloud == "aws", "data_gi": 590, "data_mount": "/data", "used_pct": 79, "snapshot_days": 7 if cloud == "aws" else 0},
+        "disks": {"volumes_gi": 468, "data_separate": cloud != "baremetal", "data_gi": 590, "data_mount": "/data", "used_pct": 79, "snapshot_days": 7 if cloud != "baremetal" else 0},
         "data": {"runs_a_day": 720000, "redis_maxmemory_mi": 5433, "redis_expiry_hours": 6, "redis_stall_hours": 1, "kb_a_run": {"redis": 8.115}, "postgres_max_connections": 200},
         "volumes_gi": {"object_store": 354, "smithdb_cache": 68, "postgres": 20, "redis": 6, "prometheus": 20},
         "retention": {"short_days": 14, "long_days": 30, "extended_pct": 5, "metrics_days": 15, "set_by_person": set_by_person},
@@ -59,10 +54,9 @@ class Summary(unittest.TestCase):
         self.assertIn("daily snapshots kept 7 days", text)
         self.assertIn("about $464 a month", text)
 
-    def test_a_cluster_shows_requests_and_no_box(self) -> None:
-        _, text = printed(plan(cloud="cluster"))
-        self.assertIn("on a cluster of one's own", text)
-        self.assertNotIn("langsmith at", text)
+    def test_azure_names_its_own_list_prices(self) -> None:
+        _, text = printed(plan(cloud="azure", cost=True))
+        self.assertIn("azure's on-demand list prices", text)
 
     def test_a_plan_without_the_sizing_output_fails(self) -> None:
         code, _ = printed({"planned_values": {"outputs": {}}})
@@ -78,29 +72,6 @@ class Summary(unittest.TestCase):
     def test_share_colours_by_how_full(self) -> None:
         self.assertIn("(50%)", summary.share(1, 2, "vCPU"))
         self.assertIn("(0%)", summary.share(0, 0, "vCPU"))
-
-
-class Export(unittest.TestCase):
-    def test_writes_each_release_in_order_and_the_secrets_private(self) -> None:
-        # The map in the wrong order: the declared order, not the map's, decides what installs first.
-        releases = {
-            "langsmith": {"chart": {"chart": "langsmith", "repo": "https://example.com", "version": "0.18.2"}, "namespace": "a", "values": {}, "layer": "smithdb: {}\n"},
-            "datastores": {"chart": {"chart": "/x/datastores-0.6.0.tgz"}, "namespace": "a-data", "values": {"k": 1}, "layer": ""},
-        }
-        out_doc = {"order": ["datastores", "langsmith"], "cluster_yaml": "kind: Namespace\n", "secrets_yaml": "kind: Secret\n", "datastores_tgz": "datastores-0.6.0.tgz"}
-        with tempfile.TemporaryDirectory() as d:
-            Path(d, "v.json").write_text(json.dumps(releases))
-            Path(d, "e.json").write_text(json.dumps(out_doc))
-            out = os.path.join(d, "out")
-            stdout = io.StringIO()
-            with mock.patch.object(sys, "argv", ["export.py", out, f"{d}/v.json", f"{d}/e.json"]), redirect_stdout(stdout):
-                self.assertEqual(export.main(), 0)
-            self.assertEqual(stdout.getvalue().strip(), "datastores-0.6.0.tgz")
-            script = Path(out, "install.sh").read_text().splitlines()
-            self.assertIn("helm upgrade --install datastores charts/datastores-0.6.0.tgz -n a-data -f values/00-datastores.yaml", script[-2])
-            self.assertIn("-f values/01-langsmith.yaml -f values/01-langsmith.layer.yaml", script[-1])
-            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(out, "secrets.yaml")).st_mode), 0o600)
-            self.assertTrue(Path(out, "values", "01-langsmith.layer.yaml").exists())
 
 
 if __name__ == "__main__":

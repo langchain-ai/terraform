@@ -14,27 +14,20 @@ ssh_host = "lite.example.internal"
 # The machine as it is, when it is not the preset's size. make preflight and the install refuse less.
 # machine = { cpu = 8, memory_gi = 32, disk_gi = 256 }
 
-# Or an EC2 instance this module makes (reached as ubuntu).
-# cloud          = "aws"
-# aws_region     = "us-east-1"
+# Or an EC2 instance (reached as ubuntu) or an Azure VM (reached as azureuser), each made by its own
+# Terraform in hosts/<cloud>, which make up applies first.
+# cloud          = "aws"                # or "azure"
+# region         = "us-east-1"          # unset: us-east-1 on AWS, eastus on Azure
 # ssh_public_key = "ssh-ed25519 AAAA... you@laptop"
-# admin_cidrs    = ["203.0.113.7/32"] # your address
-# aws_subnet_id  = "subnet-..."       # unset: the region's default VPC
-# aws_instance_type = "r7i.4xlarge"   # a machine of another shape: set it with machine
-# data_disk_gi         = 200 # the data volume; unset, the plan's volumes plus a fifth
-# backup_snapshot_days = 7   # daily snapshots of the data volume kept; 0 for none
+# admin_cidrs    = ["203.0.113.7/32"]   # your address
+# subnet_id      = "subnet-..."         # unset: AWS's default VPC; on Azure a network of the install's own
+# instance_type  = "r7i.4xlarge"        # a machine of another shape: set it with machine
+# data_disk_gi         = 200 # the data disk; unset, the plan's volumes plus a fifth
+# backup_snapshot_days = 7   # daily snapshots of the data disk kept; 0 for none
 
 # Or a data disk of its own on a machine you ssh to: its mount point and its size.
 # data_path = "/srv/langsmith"
 # machine   = { cpu = 8, memory_gi = 32, disk_gi = 40, data_disk_gi = 600 }
-
-# Or no machine: the releases, values and Secrets for a Kubernetes cluster you run, one install a
-# namespace, on the cluster's own storage classes (make up writes them; make export again).
-# cloud                 = "cluster"
-# namespace             = "acme-langsmith"         # unset: the install's name
-# ingress_namespaces    = ["ingress-nginx"]        # who may reach LangSmith: the cluster's ingress controller
-# storage_class         = "gp3"
-# scratch_storage_class = "gp3"
 
 # How LangSmith is reached: localhost (default), ip, dns or tunnel (OPERATE.md, Reaching it).
 access = "localhost"

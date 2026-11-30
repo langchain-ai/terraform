@@ -19,12 +19,12 @@ locals {
 
   features = {
     code_evaluators = var.code_evaluators
-    # On a cluster of one's own both are off unless asked for: several installs sharing a cluster would
-    # collide on their cluster-wide roles, and a fleet watches its installs from one stack.
-    observability   = coalesce(var.observability, var.cloud == "cluster" ? false : local.preset.features.observability)
-    mission_control = coalesce(var.mission_control, var.cloud == "cluster" ? false : local.preset.features.mission_control)
-    tunnel          = var.cloud != "cluster" && var.access == "tunnel"
-    k3s             = var.cloud != "cluster"
+    # A tenant has neither: tenants sharing a cluster would collide on their cluster-wide roles, and the
+    # Lite cluster watches every tenant from one stack.
+    observability   = coalesce(var.observability, local.tenant ? false : local.preset.features.observability)
+    mission_control = coalesce(var.mission_control, local.tenant ? false : local.preset.features.mission_control)
+    tunnel          = !local.tenant && var.access == "tunnel"
+    k3s             = !local.tenant
   }
 }
 
@@ -120,20 +120,21 @@ locals {
     mem_mi = sum([for p in values(local.pods) : p.mem_mi])
   }
 
-  # Where the volumes live: on AWS a data volume of their own; on bare metal data_path if set; else the
-  # system's disk.
-  data_disk_separate = var.cloud == "aws" || var.data_path != ""
+  # Where the volumes live: on a provider's machine a data disk of their own; on bare metal data_path if
+  # set; else the system's disk.
+  provider_machine   = !local.tenant && var.cloud != "baremetal"
+  data_disk_separate = local.provider_machine || var.data_path != ""
   fill               = local.sizes.disk_fill_max
   data_disk_gi = (
-    var.cloud == "aws" ? coalesce(var.data_disk_gi, ceil(local.volumes_gi / local.fill / 10) * 10) :
+    local.provider_machine ? coalesce(var.data_disk_gi, ceil(local.volumes_gi / local.fill / 10) * 10) :
     var.data_path != "" ? try(local.machine.data_disk_gi, 0) : 0
   )
-  system_disk_gi = var.cloud == "aws" ? local.sizes.system_disk_gi : local.machine.disk_gi
+  system_disk_gi = local.provider_machine ? local.sizes.system_disk_gi : local.machine.disk_gi
 
   max_peak = local.sizes.single_machine_max_runs_per_second
-  # On a cluster of one's own there is no machine to fit: the cluster's scheduler places the pods. The
+  # A tenant on shared nodes has no machine to fit: the cluster's scheduler places its pods. The
   # one-replica shape still holds only to the single-machine range.
-  machine_fit = var.cloud != "cluster"
+  machine_fit = !local.tenant
   fit_problems = compact([
     !local.machine_fit || local.requested.cpu_m <= local.allowed.cpu_m ? "" : "the pods request ${local.requested.cpu_m}m CPU; the machine allows ${local.allowed.cpu_m}m ((${local.machine.cpu} vCPU - ${local.preset.reserved.cpu_m}m reserved) x ${var.max_request_ratio})",
     !local.machine_fit || local.requested.mem_mi <= local.allowed.mem_mi ? "" : "the pods request ${local.requested.mem_mi}Mi memory; the machine allows ${local.allowed.mem_mi}Mi ((${local.machine.memory_gi} GiB - ${local.preset.reserved.mem_mi}Mi reserved) x ${var.max_request_ratio})",
@@ -153,17 +154,24 @@ locals {
   }
 }
 
-# SIZING.md, The cost: what the box costs a month on AWS's list prices.
+# SIZING.md, The cost: what a provider's machine costs a month at its list prices; none for bare metal.
 locals {
-  prices       = local.sizes.aws_prices
-  aws_instance = var.aws_instance_type != "" ? var.aws_instance_type : local.preset.aws
-  aws_hourly   = coalesce(var.aws_hourly_usd, lookup(local.prices.instance_hourly_usd, local.aws_instance, null), 0)
-  cost_usd_a_month = {
-    instance = local.aws_hourly * local.prices.hours_a_month
-    disks    = (local.sizes.system_disk_gi + local.data_disk_gi) * local.prices.gp3_gb_month_usd
+  hours = local.sizes.prices.hours_a_month
+  # A tenant's node is priced by the Lite cluster, which knows its pool.
+  price         = local.tenant ? null : try(local.sizes.prices[var.cloud], null)
+  instance_type = var.instance_type != "" ? var.instance_type : try(local.preset[var.cloud], "")
+  hourly        = coalesce(var.hourly_usd, try(local.price.instance_hourly_usd[local.instance_type], null), 0)
+  # Azure bills a Premium SSD by the smallest tier at least its size.
+  # A disk past the largest tier has no price: the plan fails here rather than read it as free.
+  azure_disk_usd = { for gi in [local.sizes.system_disk_gi, local.data_disk_gi] : tostring(gi) => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
+  cost_usd_a_month = local.price == null ? null : {
+    instance = local.hourly * local.hours
+    disks = var.cloud == "aws" ? (local.sizes.system_disk_gi + local.data_disk_gi) * local.price.gp3_gb_month_usd : (
+      local.azure_disk_usd[tostring(local.sizes.system_disk_gi)] + local.azure_disk_usd[tostring(local.data_disk_gi)]
+    )
     # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'
     # planned size is the bound.
-    snapshots = var.backup_snapshot_days > 0 ? local.volumes_gi * local.prices.snapshot_gb_month_usd : 0
-    address   = local.prices.public_ipv4_hourly_usd * local.prices.hours_a_month
+    snapshots = var.backup_snapshot_days > 0 ? local.volumes_gi * local.price.snapshot_gb_month_usd : 0
+    address   = local.price.public_ipv4_hourly_usd * local.hours
   }
 }

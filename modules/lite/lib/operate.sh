@@ -14,9 +14,9 @@ cmd_preflight() {
   need ssh
   local cloud machine port colour=0
   cloud="$(tf_eval var.cloud)" || fail "could not read the configuration" "check infra/terraform.tfvars."
-  if [[ "$cloud" == aws ]]; then
-    tf output -json ssh >/dev/null 2>&1 ||
-      fail "the instance does not exist yet" "make up makes it, then runs these checks on it before installing."
+  if [[ "$cloud" != baremetal ]]; then
+    [[ -n "$(tf_eval 'try(var.host.address, "")')" ]] ||
+      fail "the machine does not exist yet" "make up makes it, then runs these checks on it before installing."
     ssh_from_outputs
   else
     port="$(tf_eval 'var.ssh_port == null ? "" : tostring(var.ssh_port)')"
@@ -29,7 +29,7 @@ cmd_preflight() {
   [[ -n "$GREEN" ]] && colour=1
   # shellcheck disable=SC2029  # the machine's size is read here and passed to the box
   cat "$LITE/lib/ui.sh" "$LITE/box/checks.sh" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_VOLUME_ID=$(tf output -raw data_volume_id 2>/dev/null) ACCESS=$(tf_eval var.access) bash -s" ||
+    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval var.access) bash -s" ||
     exit 1  # checks.sh named what failed
   next "make up"
 }

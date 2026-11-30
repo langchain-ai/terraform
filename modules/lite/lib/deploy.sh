@@ -4,7 +4,7 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# Setting up, installing and removing an install: secrets, plan, up, export, down. Sourced by bin/lite.
+# Setting up, installing and removing an install: secrets, plan, up, down. Sourced by bin/lite.
 
 # The settings plan, up and preflight cannot run without (lib/settings.py asks for the missing ones at a
 # terminal). YES=1, or no terminal, asks nothing: what is missing fails, naming what to pass.
@@ -74,6 +74,53 @@ plan_and_summarise() {
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" <<<"$json"
   PLAN_CHANGES="$(python3 "$LITE/lib/summary.py" --count <<<"$json")"
+  CLOUD="$(tf_eval var.cloud)"
+  HOST_CHANGES=0
+  [[ "$CLOUD" == baremetal ]] || plan_host "$json"
+}
+
+#--- A provider's machine ---------------------------------------------------------------------------------
+# On AWS and Azure the machine is hosts/<cloud>'s own Terraform (infra/hosts.tf says why). The install's
+# plan says what machine it needs (host_request, known before any machine exists); that Terraform plans
+# and makes it; what it made (its address, ssh user, host key, data disk's paths) goes back into the
+# install as var.host. Each file is written from an output, never by hand.
+HOST_PLAN_FILE="$BUILD/host.plan.out"
+
+host_tf() {
+  local dir="$LITE/hosts/$CLOUD"
+  if [[ ! -d "$dir/.terraform" ]]; then
+    mkdir -p "$BUILD"
+    terraform -chdir="$dir" init -input=false >"$BUILD/host-init.log" 2>&1 ||
+      fail "terraform init failed for hosts/$CLOUD" "its output: build/host-init.log"
+  fi
+  terraform -chdir="$dir" "$@"
+}
+
+plan_host() {
+  local json
+  python3 -c 'import json,sys
+r = json.load(sys.stdin)["planned_values"]["outputs"]["host_request"]["value"]
+json.dump({"request": r}, open(sys.argv[1], "w"), indent=2)' "$LITE/hosts/$CLOUD/request.auto.tfvars.json" <<<"$1" ||
+    fail "the plan has no host_request" "make plan VERBOSE=1 shows the plan."
+  run host "plan the $CLOUD machine" host_tf plan -input=false -out="$HOST_PLAN_FILE"
+  HOST_CHANGES="$(host_tf show -json "$HOST_PLAN_FILE" | python3 "$LITE/lib/summary.py" --count)"
+  field "machine" "hosts/$CLOUD: $( ((HOST_CHANGES)) && echo "$HOST_CHANGES to make or change" || echo "as it is")"
+}
+
+# The machine first, then what it made into the install's var.host. A host that changed (a new machine, a
+# new address) is planned into the install again before it applies: that plan differs from the one asked
+# about only by the machine's own facts.
+apply_host() {
+  local facts="$INFRA/host.auto.tfvars.json" before=""
+  [[ -f "$facts" ]] && before="$(cat "$facts")"
+  ((HOST_CHANGES == 0)) || run host-apply "make the $CLOUD machine" host_tf apply -input=false "$HOST_PLAN_FILE"
+  rm -f "$HOST_PLAN_FILE"
+  host_tf output -json host | python3 -c 'import json,sys; json.dump({"host": json.load(sys.stdin)}, open(sys.argv[1], "w"), indent=2)' "$facts" ||
+    fail "hosts/$CLOUD has no host output" "make up again: it picks up where it stopped."
+  if [[ "$(cat "$facts")" != "$before" ]]; then
+    run replan "plan again with the machine's address and host key" tf plan -input=false -out="$PLAN_FILE"
+    PLAN_CHANGES=1
+  fi
 }
 
 # up applies the plan when there is anything to apply, then installs. The install is safe to run again,
@@ -90,69 +137,33 @@ cmd_plan() {
 cmd_up() {
   heading "up" "plan, apply, then install${FRESH:+, from no data}"
   plan_and_summarise "$@"
-  local cloud question="Apply this plan and install it?"
-  cloud="$(tf_eval var.cloud)"
-  [[ "${FRESH:-}" != 1 ]] || confirm_fresh "$cloud"
-  ((PLAN_CHANGES)) || question="Nothing to apply. Install it again?"
-  [[ "$cloud" == cluster ]] && question="${question/install it/write its files}"
+  local question="Apply this plan and install it?"
+  [[ "${FRESH:-}" != 1 ]] || confirm_fresh
+  ((PLAN_CHANGES + HOST_CHANGES)) || question="Nothing to apply. Install it again?"
   if [[ "${YES:-}" != 1 ]]; then
     local answer
     [[ -t 0 ]] || { rm -f "$PLAN_FILE"; fail "no terminal to ask: nothing changed" "YES=1 make up applies without asking."; }
     printf '\n'
     read -r -p "  $question [y/N] " answer
     # The plan file holds the license key and every generated password: not left behind on a no.
-    [[ "$answer" == [yY]* ]] || { rm -f "$PLAN_FILE"; fail "nothing changed." "make plan VERBOSE=1 shows every change."; }
+    [[ "$answer" == [yY]* ]] || { rm -f "$PLAN_FILE" "$HOST_PLAN_FILE"; fail "nothing changed." "make plan VERBOSE=1 shows every change."; }
   fi
   printf '\n'
+  [[ "$CLOUD" == baremetal ]] || apply_host
   ((PLAN_CHANGES == 0)) || run apply "terraform apply" tf apply -input=false "$PLAN_FILE"
   rm -f "$PLAN_FILE"
-  if [[ "$cloud" == cluster ]]; then export_files; else install_bundle; fi
-}
-
-# The releases a box installs, without its own k3s, storage class or Traefik, written to OUT (default
-# build/export/<name>) for a cluster of one's own (cloud = cluster) or as a copy of a box's.
-cmd_export() {
-  heading "export" "the releases, values and Secrets for a cluster of one's own"
-  start_log "$BUILD/logs"
-  export_files
-}
-
-export_files() {
-  need terraform python3
-  local name out
-  name="$(tf_eval var.name)"
-  out="${OUT:-$BUILD/export/$name}"
-  umask 077
-  mkdir -p "$out"
-  run write "the releases into $out" write_export "$out"
-  printf '\n'
-  # Server-side: a client-side apply writes every Secret's value into its last-applied annotation.
-  field "apply" "kubectl apply --server-side -f $out/cluster.yaml -f $out/secrets.yaml"
-  field "then" "each line of $out/install.sh, in order"
-  field "secrets" "$out/secrets.yaml holds every credential: mode 600, delete it once applied"
-  next "bash $out/install.sh   (or the same releases through your own Helm or Argo CD)"
-}
-
-write_export() {
-  local out="$1" tgz
-  tf_output values >"$out/.values.json" && tf_output export >"$out/.export.json" || return 1
-  tgz="$(python3 "$LITE/lib/export.py" "$out" "$out/.values.json" "$out/.export.json")" || return 1
-  rm -f "$out/.values.json" "$out/.export.json"
-  [[ -f "$BUILD/charts/$tgz" ]] || { echo "build/charts/$tgz is missing: run make up, which packages it"; return 1; }
-  mkdir -p "$out/charts"
-  cp "$BUILD/charts/$tgz" "$out/charts/"
+  install_bundle
 }
 
 # FRESH=1 deletes every trace on the box before installing, so it asks for the install's name as make down
 # does: YES=1 is not enough to delete data.
 confirm_fresh() {
   local name
-  [[ "$1" != cluster ]] || fail "FRESH=1 is for a box" "on a cluster of one's own, remove the releases with its own tools."
   name="$(tf_eval var.name)"
   printf '\n'
   confirm_delete "$name" "every trace in $name, and its Postgres, Redis and object store volumes, before it installs again" \
     "k3s, the images it pulled, the credentials, and the box" ||
-    { rm -f "$PLAN_FILE"; fail "nothing changed" "the name did not match."; }
+    { rm -f "$PLAN_FILE" "$HOST_PLAN_FILE"; fail "nothing changed" "the name did not match."; }
 }
 
 # Send the bundle, the datastores chart and the box's scripts over ssh and run box/install.sh there. The
@@ -203,6 +214,7 @@ cmd_down() {
   local name cloud data_path status
   name="$(tf_eval var.name)" || fail "could not read the install's name" "is anything installed? make up installs."
   cloud="$(tf_eval var.cloud)"
+  CLOUD="$cloud"
   heading "down" "delete $name and every trace in it"
   field "install" "$name"
   field "cloud" "$cloud"
@@ -210,9 +222,9 @@ cmd_down() {
     confirm_delete "$name" "the instance, its data volume with every trace, and the generated credentials" \
       "the snapshots already taken, as the last copy of the data (make down prints how to delete them)" ||
       fail "nothing deleted" "the name did not match."
-  elif [[ "$cloud" == cluster ]]; then
-    confirm_delete "$name" "the generated credentials Lite holds for $name" \
-      "everything on the cluster: remove its releases and namespaces with the cluster's own tools" ||
+  elif [[ "$cloud" == azure ]]; then
+    confirm_delete "$name" "the VM, its data disk with every trace, its backups, its resource group, and the generated credentials" \
+      "nothing on Azure: the resource group goes whole" ||
       fail "nothing deleted" "the name did not match."
   else
     confirm_delete "$name" "k3s, every trace and volume of $name on the box, and the generated credentials" \
@@ -240,8 +252,13 @@ cmd_down() {
     printf '  %-18s %sk3s and every volume removed from %s%s %sok%s\n' uninstall "$DIM" "$SSH_TARGET" "$OFF" "$GREEN" "$OFF"
   fi
   local volume=""
-  [[ "$cloud" == aws ]] && volume="$(tf output -raw data_volume_id 2>/dev/null || true)"
+  [[ "$cloud" == aws ]] && volume="$(host_tf output -raw data_volume_id 2>/dev/null || true)"
   run destroy "terraform destroy" tf destroy -input=false -auto-approve
+  # The machine after the install: its state holds the host key the install's ssh trusted.
+  if [[ "$cloud" != baremetal ]]; then
+    run host-destroy "destroy the $cloud machine" host_tf destroy -input=false -auto-approve
+    rm -f "$LITE/hosts/$cloud/request.auto.tfvars.json" "$INFRA/host.auto.tfvars.json"
+  fi
   rm -f "$PLAN_FILE" "$INFRA/resolved.auto.tfvars.json"
   # The daily snapshots outlive their policy and are billed until deleted; the docs said nothing was kept
   # (docs review, 2026-11-24).

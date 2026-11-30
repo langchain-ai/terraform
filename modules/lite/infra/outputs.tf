@@ -16,7 +16,7 @@ output "instance" {
 }
 
 output "ssh" {
-  value       = { host = local.host, user = var.ssh_user != "" ? var.ssh_user : (var.cloud == "aws" ? "ubuntu" : null), port = var.ssh_port, host_key = try(module.aws[0].host_public_key, null) }
+  value       = { host = local.host, user = var.ssh_user != "" ? var.ssh_user : try(var.host.user, null), port = var.ssh_port, host_key = try(var.host.host_key, null) }
   description = "Where the commands reach the box."
 }
 
@@ -50,7 +50,7 @@ output "plan" {
       data_mount    = local.data_mount
       volumes_gi    = local.volumes_gi
       used_pct      = local.data_disk_separate ? floor(100 * local.volumes_gi / max(local.data_disk_gi, 1)) : floor(100 * (local.volumes_gi + local.sizes.system_disk_gi) / local.machine.disk_gi)
-      snapshot_days = var.cloud == "aws" ? var.backup_snapshot_days : 0
+      snapshot_days = local.provider_machine ? var.backup_snapshot_days : 0
     }
     volumes_gi = local.volumes
     # The merge timing: make compare lists it beside the requests when an experiment changes it.
@@ -74,13 +74,13 @@ output "plan" {
     features = local.features
     pods     = local.pods
     releases = local.release_order
-    cost_usd_a_month = var.cloud == "aws" ? merge(local.cost_usd_a_month, {
+    cost_usd_a_month = local.cost_usd_a_month == null ? null : merge(local.cost_usd_a_month, {
       total         = ceil(sum(values(local.cost_usd_a_month)))
-      instance_type = local.aws_instance
-    }) : null
+      instance_type = local.instance_type
+    })
     versions = merge(local.chart_version, { k3s = local.pins.k3s, mission_control_images = local.mission_control_tag })
   }
-  description = "The sizing: every pod, the totals against what the machine allows, the disks and volumes, the data a box keeps, the retention, the features, the cost on AWS and the versions."
+  description = "The sizing: every pod, the totals against what the machine allows, the disks and volumes, the data a box keeps, the retention, the features, the cost on AWS or Azure and the versions."
 }
 
 output "values" {
@@ -117,9 +117,9 @@ output "logins" {
   description = "Every login on the box. make access prints them and opens the tunnels to the UIs that run."
 }
 
-output "data_volume_id" {
-  value       = try(module.aws[0].data_volume_id, "")
-  description = "cloud = aws: the data volume, which make preflight checks is attached."
+output "host_request" {
+  value       = local.host_request
+  description = "cloud = aws or azure: the machine this install needs, which make up hands to hosts/<cloud>: its type, its disks, who may reach it. Known at plan time, before any machine exists."
 }
 
 output "box" {

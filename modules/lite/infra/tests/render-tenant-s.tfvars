@@ -1,5 +1,5 @@
-# make render: box s's sizes on a cluster of one's own (make export), in its own namespace.
-cloud                 = "cluster"
+# make render: box s's sizes as a tenant of a Lite cluster (modules/lite-cluster), in its own namespace.
+target                = "tenant"
 box                   = "s"
 namespace             = "acme-langsmith"
 storage_class         = "gp3"

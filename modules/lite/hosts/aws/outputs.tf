@@ -1,6 +1,14 @@
+# What make up writes into the install's var.host (infra/variables.tf).
 output "host" {
-  value       = aws_eip.this.public_ip
-  description = "The instance's fixed public address."
+  value = {
+    address  = aws_eip.this.public_ip
+    user     = "ubuntu"
+    host_key = trimspace(tls_private_key.host.public_key_openssh)
+    # Nitro names NVMe devices in attach order, not by the name asked for: the volume's id is in the
+    # device's by-id link.
+    data_devices = ["/dev/disk/by-id/*${replace(aws_ebs_volume.data.id, "-", "")}*"]
+  }
+  description = "The instance as the install reaches it: its fixed address, ssh user and host key, and where its data volume appears."
 }
 
 output "instance_id" {
@@ -26,9 +34,4 @@ output "web_rules" {
 output "data_volume_id" {
   value       = aws_ebs_volume.data.id
   description = "The data volume: the install finds its device by this id and mounts it."
-}
-
-output "host_public_key" {
-  value       = trimspace(tls_private_key.host.public_key_openssh)
-  description = "The instance's ssh host key: the commands trust this key for the instance's address and no other."
 }

@@ -10,9 +10,8 @@
 #
 #   a box      ssh forwards the box's Kubernetes API to a free port here; the ssh user's kubeconfig,
 #              pointed at it, lives in the run's folder (mode 600) and goes with it
-#   a cluster  the kubectl context in use (cloud = cluster)
-#   both       kubectl port-forwards LangSmith's frontend to a free port here, so traces take the same
-#              path whatever the access mode, with no certificate to trust
+#   the load   ssh forwards a free port here to the frontend's Service address on the box, so traces
+#              take the same path in every access mode, with no certificate to trust
 
 cmd_verify() {
   heading "verify" "traces go in, and come back out: every hop, about two minutes"
@@ -51,7 +50,7 @@ traffic_field() {
 }
 
 prove() {
-  need terraform python3 ssh kubectl uv
+  need terraform python3 ssh kubectl uv lsof
   local mode="$1" ns work kport wport logins STALL_PID=""
   shift
   ns="$(tf_output namespaces)"
@@ -66,21 +65,19 @@ prove() {
   TUNNELS=()
   # shellcheck disable=SC2064
   trap "kill \"\${TUNNELS[@]}\" 2>/dev/null; rm -f '$work/kubeconfig'" EXIT
-  if [[ "$(tf_eval var.cloud)" != cluster ]]; then
-    ssh_from_outputs
-    kport="$(free_port)"
-    run kubeconfig "the ssh user's kubeconfig, pointed here" box_kubeconfig "$work/kubeconfig" "$kport"
-    export KUBECONFIG="$work/kubeconfig"
-    ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "$kport:127.0.0.1:6443" "$SSH_TARGET" &
-    TUNNELS+=("$!") && disown
-    run kube "reach the box's Kubernetes API over ssh" wait_for kubectl get --raw /readyz
-  fi
-  # Port 0: kubectl binds a free port itself. One picked here and bound later could be taken first by
-  # another local user, who would receive the admin's login (security review, 2026-11-24).
-  kubectl -n "$(json_get langsmith <<<"$ns")" port-forward svc/langsmith-frontend "0:$(frontend_port "$ns")" >"$work/port-forward.log" 2>&1 &
-  TUNNELS+=("$!") && disown
-  run forward "a tunnel to LangSmith's frontend" wait_for grep -q '^Forwarding from 127.0.0.1:' "$work/port-forward.log"
-  wport="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$work/port-forward.log" | head -1)"
+  ssh_from_outputs
+  kport="$(free_port)"
+  run kubeconfig "the ssh user's kubeconfig, pointed here" box_kubeconfig "$work/kubeconfig" "$kport"
+  export KUBECONFIG="$work/kubeconfig"
+  run kube "reach the box's Kubernetes API over ssh" open_tunnel "$kport" "127.0.0.1:6443"
+  run kube-ready "the API answers through it" wait_for kubectl get --raw /readyz
+  # The load goes over ssh to the frontend's Service address on the box, which the box itself reaches
+  # through the network policies (checked on magus, 2026-11-30). kubectl port-forward carried it before:
+  # one connection's broken pipe ended the whole forward, "lost connection to pod", and with it the step,
+  # three times at box l (results 20261130T014714Z, T053233Z, T095922Z). ssh carries each connection on a
+  # channel of its own, and the path is the same in every access mode and on every provider.
+  wport="$(free_port)"
+  run forward "a tunnel to LangSmith's frontend" open_tunnel "$wport" "$(frontend_address "$ns")"
   run frontend "LangSmith answers through it" wait_for curl -sf -o /dev/null "http://127.0.0.1:$wport/api/v1/info"
   if [[ -n "${STALL_SECONDS:-}" ]]; then
     field "stall" "ingest-queue stopped for $(minutes "$STALL_SECONDS") from $(minutes $((${RAMP:-120} + 120))) in"
@@ -386,8 +383,25 @@ box_kubeconfig() {
   grep -q "127.0.0.1:$2" "$1" || { echo "the box's kubeconfig has no server at https://127.0.0.1:<port> to point here"; return 1; }
 }
 
-frontend_port() {
-  kubectl -n "$(json_get langsmith <<<"$1")" get svc langsmith-frontend -o jsonpath='{.spec.ports[0].port}'
+frontend_address() {
+  kubectl -n "$(json_get langsmith <<<"$1")" get svc langsmith-frontend -o jsonpath='{.spec.clusterIP}:{.spec.ports[0].port}'
+}
+
+# open_tunnel PORT TARGET: ssh forwards 127.0.0.1:PORT here to TARGET as the box sees it. ssh cannot pick
+# its own local port, so PORT is picked first; ExitOnForwardFailure ends ssh if another local user took
+# the port in between, and the listener must then be this ssh's, or the load test's login would go to
+# whoever holds it (security review, 2026-11-24).
+open_tunnel() {
+  local pid deadline=$((SECONDS + 30))
+  ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$1:$2" "$SSH_TARGET" &
+  pid=$!
+  disown
+  TUNNELS+=("$pid")
+  until lsof -nP -a -p "$pid" -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; do
+    kill -0 "$pid" 2>/dev/null || { echo "ssh could not forward port $1 to $2"; return 1; }
+    ((SECONDS < deadline)) || { echo "ssh is not listening on port $1 after 30 s"; return 1; }
+    sleep 1
+  done
 }
 
 # A forward takes a moment to listen; the first call through it failed before it did.

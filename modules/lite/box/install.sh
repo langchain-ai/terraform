@@ -38,7 +38,7 @@ while IFS= read -r line; do
 done <"$SRC/lite.env"
 : "${NAME:?} ${K3S_VERSION:?} ${MACHINE_CPU:?} ${MACHINE_MEM_GI:?} ${MACHINE_DISK_GI:?} ${ACCESS:?} ${DATASTORES_TGZ:?}"
 : "${DATA_MOUNT:?} ${NS:?} ${NS_DATA:?} ${RELEASES:?} ${POD_CPU_M:?} ${POD_MEM_MI:?}"
-export MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI DATA_DISK_GI DATA_MOUNT DATA_VOLUME_ID ACCESS
+export MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI DATA_DISK_GI DATA_MOUNT DATA_DEVICES ACCESS
 
 heading "$NAME" "k3s $K3S_VERSION on $(hostname)"
 
@@ -57,15 +57,22 @@ install -d -m 700 "$LITE_HOME" "$LITE_HOME/logs"
 start_log "$LITE_HOME/logs"
 
 #--- 2. The data volume -------------------------------------------------------------------------------
-# On AWS the data volume is mounted at k3s's storage folder before k3s starts. It is formatted only if it
-# has no filesystem: a reattached volume keeps its data. Found by the volume's id, as Nitro instances
-# name NVMe devices in attach order, not by the name Terraform asked for.
+# On AWS and Azure the data disk is mounted at k3s's storage folder before k3s starts. It is formatted only
+# if it has no filesystem: a reattached disk keeps its data. Found at the paths the machine's own
+# Terraform names (DATA_DEVICES: AWS's by the volume's id, as Nitro names NVMe devices in attach order;
+# Azure's by its LUN), never by a device name, which neither provider keeps.
+data_device() {
+  local pattern found
+  for pattern in $DATA_DEVICES; do
+    # shellcheck disable=SC2206  # the pattern is a glob, expanded here on purpose
+    found=($pattern)
+    [[ -e "${found[0]}" ]] && { readlink -f "${found[0]}"; return 0; }
+  done
+  return 1
+}
 mount_data_volume() {
-  local dev uuid found
-  found=(/dev/disk/by-id/*"${DATA_VOLUME_ID//-/}"*)
-  dev="${found[0]}"
-  [[ -e "$dev" ]] || { echo "the data volume $DATA_VOLUME_ID is not attached"; return 1; }
-  dev="$(readlink -f "$dev")"
+  local dev uuid
+  dev="$(data_device)" || { echo "the data disk is not attached: none of $DATA_DEVICES exists"; return 1; }
   blkid "$dev" >/dev/null 2>&1 || mkfs.ext4 -q -L langsmith-data "$dev"
   uuid="$(blkid -s UUID -o value "$dev")"
   install -d -m 755 "$DATA_MOUNT"
@@ -74,11 +81,11 @@ mount_data_volume() {
   # A grown volume: the filesystem follows it.
   resize2fs "$dev" >/dev/null
 }
-if [[ -n "${DATA_VOLUME_ID:-}" ]]; then
-  run data "the data volume at $DATA_MOUNT" mount_data_volume
+if [[ -n "${DATA_DEVICES:-}" ]]; then
+  run data "the data disk at $DATA_MOUNT" mount_data_volume
 fi
 
-# k3s starts only with its own data disk (the AWS volume or a data_path) mounted: a disk missing at boot
+# k3s starts only with its own data disk (a provider's data disk or a data_path) mounted: a disk missing at boot
 # (fstab's nofail keeps the box bootable) once left k3s on the root disk's empty folder, where Postgres
 # initialised a new, empty database.
 require_data_mount() {

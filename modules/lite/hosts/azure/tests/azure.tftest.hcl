@@ -1,0 +1,129 @@
+# The Azure host from the install's host_request: the VM size it asks for, a data disk of its own at LUN 0
+# backed up daily, ssh from the operator only, the web ports only for the access modes that serve
+# LangSmith on the address, and a network of its own outside k3s's ranges. No Azure credentials: every
+# call is mocked.
+
+mock_provider "azurerm" {
+  mock_resource "azurerm_subnet" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Network/virtualNetworks/lite-test/subnets/lite" }
+  }
+  mock_resource "azurerm_network_interface" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Network/networkInterfaces/lite-test" }
+  }
+  mock_resource "azurerm_network_security_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Network/networkSecurityGroups/lite-test" }
+  }
+  mock_resource "azurerm_managed_disk" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Compute/disks/lite-test-data" }
+  }
+  mock_resource "azurerm_linux_virtual_machine" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Compute/virtualMachines/lite-test" }
+  }
+  mock_resource "azurerm_resource_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test" }
+  }
+  mock_resource "azurerm_data_protection_backup_vault" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.DataProtection/backupVaults/lite-test"
+    }
+  }
+  mock_resource "azurerm_data_protection_backup_policy_disk" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.DataProtection/backupVaults/lite-test/backupPolicies/daily" }
+  }
+  mock_resource "azurerm_public_ip" {
+    defaults = { ip_address = "198.51.100.4", id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Network/publicIPAddresses/lite-test" }
+  }
+  mock_resource "azurerm_virtual_network" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.Network/virtualNetworks/lite-test" }
+  }
+}
+
+variables {
+  request = {
+    cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+    system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+    ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+    web_ports      = [], access_cidrs = ["0.0.0.0/0"]
+  }
+}
+
+run "the_vm_is_the_size_asked_for_reached_as_azureuser" {
+  command = apply
+  assert {
+    condition     = output.vm_size == "Standard_E4s_v5" && output.host.user == "azureuser" && output.host.address == "198.51.100.4" && startswith(output.host.host_key, "ssh-ed25519 ")
+    error_message = "the VM should be the size asked for, at its fixed address, reached as azureuser with its generated host key."
+  }
+  assert {
+    condition     = output.host.data_devices == ["/dev/disk/azure/scsi1/lun0", "/dev/disk/azure/data/by-lun/0"]
+    error_message = "the data disk should be looked for at LUN 0, on SCSI and on NVMe sizes."
+  }
+}
+
+run "the_data_disk_is_its_own_premium_ssd_at_lun_0_backed_up_daily" {
+  command = plan
+  assert {
+    condition     = azurerm_managed_disk.data.disk_size_gb == 130 && azurerm_managed_disk.data.storage_account_type == "Premium_LRS" && azurerm_virtual_machine_data_disk_attachment.data.lun == 0
+    error_message = "the data disk should be a 130 GiB Premium SSD at LUN 0."
+  }
+  assert {
+    condition     = azurerm_data_protection_backup_policy_disk.daily[0].default_retention_duration == "P7D" && length(azurerm_role_assignment.backup_reads_disk) == 1
+    error_message = "the data disk should be backed up daily, kept seven days, by a vault allowed to read it."
+  }
+}
+
+run "backups_can_be_turned_off" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 0, subnet_id = ""
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
+  assert {
+    condition     = length(azurerm_data_protection_backup_vault.this) == 0 && length(azurerm_role_assignment.backup_writes_snapshots) == 0
+    error_message = "backup_snapshot_days = 0 should make no vault and assign no role."
+  }
+}
+
+run "localhost_opens_only_ssh_and_the_network_is_outside_k3s" {
+  command = plan
+  assert {
+    condition     = length(output.web_rules) == 0 && output.ssh_rules == ["203.0.113.7/32"]
+    error_message = "localhost should open ssh from admin_cidrs and nothing else."
+  }
+  assert {
+    condition     = azurerm_virtual_network.this[0].address_space == toset(["10.200.0.0/24"])
+    error_message = "the install's own network should sit outside k3s's 10.42 and 10.43 ranges."
+  }
+}
+
+run "dns_opens_80_and_443_to_access_cidrs" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
+  assert {
+    condition     = toset(output.web_rules) == toset(["80-0.0.0.0/0", "443-0.0.0.0/0"])
+    error_message = "dns should open 80 (redirect and Let's Encrypt) and 443."
+  }
+}
+
+run "an_aws_request_is_refused_here" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = []
+    }
+  }
+  expect_failures = [var.request]
+}

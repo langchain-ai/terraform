@@ -1,21 +1,10 @@
 #------------------------------------------------------------------------------
 # One EC2 instance for Lite: Ubuntu 24.04 LTS, one encrypted gp3 volume, a fixed public address, and a
 # security group that admits ssh from the operator and HTTPS only when LangSmith is served on the address.
-# k3s and everything on it are installed over ssh, so this module makes a machine and nothing more.
+# k3s and everything on it are installed over ssh, so this root makes a machine and nothing more. Its own
+# Terraform, applied by make up before the install's (infra/hosts.tf says why), from the install's
+# host_request.
 #------------------------------------------------------------------------------
-
-terraform {
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.33.0, < 7.0.0"
-    }
-    tls = {
-      source  = "hashicorp/tls"
-      version = "~> 4.0"
-    }
-  }
-}
 
 # Canonical's account; the newest Ubuntu 24.04 image at the first apply. ignore_changes below keeps a
 # newer image from replacing the instance, and its data, on a later apply.
@@ -25,17 +14,17 @@ data "aws_ami" "ubuntu" {
 
   filter {
     name   = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${var.arch}-server-*"]
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${var.request.arch}-server-*"]
   }
 }
 
 data "aws_vpc" "default" {
-  count   = var.subnet_id == "" ? 1 : 0
+  count   = var.request.subnet_id == "" ? 1 : 0
   default = true
 }
 
 data "aws_subnets" "default" {
-  count = var.subnet_id == "" ? 1 : 0
+  count = var.request.subnet_id == "" ? 1 : 0
 
   filter {
     name   = "vpc-id"
@@ -48,23 +37,23 @@ data "aws_subnets" "default" {
 }
 
 data "aws_subnet" "chosen" {
-  id = var.subnet_id != "" ? var.subnet_id : sort(data.aws_subnets.default[0].ids)[0]
+  id = var.request.subnet_id != "" ? var.request.subnet_id : sort(data.aws_subnets.default[0].ids)[0]
 }
 
 resource "aws_key_pair" "this" {
-  key_name   = var.name
-  public_key = var.ssh_public_key
+  key_name   = var.request.name
+  public_key = var.request.ssh_public_key
 }
 
 resource "aws_security_group" "this" {
-  name        = var.name
+  name        = var.request.name
   description = "LangSmith Lite: ssh from the operator; HTTPS on the address when LangSmith is served on it"
   vpc_id      = data.aws_subnet.chosen.vpc_id
-  tags        = { Name = var.name }
+  tags        = { Name = var.request.name }
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ssh" {
-  for_each          = toset(var.admin_cidrs)
+  for_each          = toset(var.request.admin_cidrs)
   security_group_id = aws_security_group.this.id
   description       = "ssh"
   cidr_ipv4         = each.value
@@ -74,7 +63,7 @@ resource "aws_vpc_security_group_ingress_rule" "ssh" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "web" {
-  for_each = { for pair in setproduct(var.web_ports, var.access_cidrs) : "${pair[0]}-${pair[1]}" => pair }
+  for_each = { for pair in setproduct(var.request.web_ports, var.request.access_cidrs) : "${pair[0]}-${pair[1]}" => pair }
 
   security_group_id = aws_security_group.this.id
   description       = "LangSmith over ${each.value[0] == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and Let's Encrypt's challenge)"}"
@@ -101,17 +90,17 @@ resource "tls_private_key" "host" {
 
 resource "aws_instance" "this" {
   ami                    = data.aws_ami.ubuntu.id
-  instance_type          = var.instance_type
+  instance_type          = var.request.instance_type
   subnet_id              = data.aws_subnet.chosen.id
   key_name               = aws_key_pair.this.key_name
   vpc_security_group_ids = [aws_security_group.this.id]
 
   root_block_device {
     volume_type           = "gp3"
-    volume_size           = var.root_disk_gi
+    volume_size           = var.request.system_disk_gi
     encrypted             = true
     delete_on_termination = true
-    tags                  = { Name = "${var.name}-system" }
+    tags                  = { Name = "${var.request.name}-system" }
   }
 
   user_data = "#cloud-config\n${yamlencode({
@@ -126,7 +115,7 @@ resource "aws_instance" "this" {
     http_put_response_hop_limit = 1
   }
 
-  tags = { Name = var.name }
+  tags = { Name = var.request.name }
 
   lifecycle {
     ignore_changes = [ami]
@@ -137,7 +126,7 @@ resource "aws_instance" "this" {
 resource "aws_eip" "this" {
   instance = aws_instance.this.id
   domain   = "vpc"
-  tags     = { Name = var.name }
+  tags     = { Name = var.request.name }
 }
 
 # Every store's volume, apart from the system. It outlives the instance (a new image, a replaced or
@@ -145,9 +134,9 @@ resource "aws_eip" "this" {
 resource "aws_ebs_volume" "data" {
   availability_zone = data.aws_subnet.chosen.availability_zone
   type              = "gp3"
-  size              = var.data_disk_gi
+  size              = var.request.data_disk_gi
   encrypted         = true
-  tags              = { Name = "${var.name}-data", "langsmith-lite/data" = var.name }
+  tags              = { Name = "${var.request.name}-data", "langsmith-lite/data" = var.request.name }
 }
 
 resource "aws_volume_attachment" "data" {
@@ -160,8 +149,8 @@ resource "aws_volume_attachment" "data" {
 
 # Daily snapshots of the data volume: crash-consistent copies Postgres and RustFS recover from.
 resource "aws_iam_role" "snapshots" {
-  count = var.backup_snapshot_days > 0 ? 1 : 0
-  name  = "${var.name}-snapshots"
+  count = var.request.backup_snapshot_days > 0 ? 1 : 0
+  name  = "${var.request.name}-snapshots"
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "dlm.amazonaws.com" } }]
@@ -169,21 +158,21 @@ resource "aws_iam_role" "snapshots" {
 }
 
 resource "aws_iam_role_policy_attachment" "snapshots" {
-  count      = var.backup_snapshot_days > 0 ? 1 : 0
+  count      = var.request.backup_snapshot_days > 0 ? 1 : 0
   role       = aws_iam_role.snapshots[0].name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
 }
 
 resource "aws_dlm_lifecycle_policy" "snapshots" {
-  count = var.backup_snapshot_days > 0 ? 1 : 0
+  count = var.request.backup_snapshot_days > 0 ? 1 : 0
   # DLM allows letters, digits, spaces, hyphens and underscores only.
-  description        = "${var.name} LangSmith Lite data volume daily snapshots"
+  description        = "${var.request.name} LangSmith Lite data volume daily snapshots"
   execution_role_arn = aws_iam_role.snapshots[0].arn
   state              = "ENABLED"
 
   policy_details {
     resource_types = ["VOLUME"]
-    target_tags    = { "langsmith-lite/data" = var.name }
+    target_tags    = { "langsmith-lite/data" = var.request.name }
 
     schedule {
       name      = "daily"
@@ -194,7 +183,7 @@ resource "aws_dlm_lifecycle_policy" "snapshots" {
         times         = ["03:00"]
       }
       retain_rule {
-        count = var.backup_snapshot_days
+        count = var.request.backup_snapshot_days
       }
     }
   }

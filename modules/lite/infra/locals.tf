@@ -36,10 +36,11 @@ locals {
   instance_label = { "langsmith-lite/instance" = var.name }
   # Cluster-scoped, so named for the install: one install's make down must not remove another's.
   stores_priority_class = "langsmith-lite-stores-${var.name}"
+  tenant                = var.target == "tenant"
 
   # Where every store's volume lives on the box: an AWS data volume is mounted at k3s's own storage folder;
   # a bare-metal data_path is given to k3s as that folder; otherwise the root filesystem holds them.
-  data_mount = var.cloud == "aws" ? "/var/lib/rancher/k3s/storage" : var.data_path != "" ? var.data_path : "/"
+  data_mount = var.cloud != "baremetal" ? "/var/lib/rancher/k3s/storage" : var.data_path != "" ? var.data_path : "/"
 
   # Each store at the address the datastores chart gives it (its README, "Two runtimes, one interface").
   postgres = {

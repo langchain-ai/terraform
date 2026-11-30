@@ -14,13 +14,23 @@ cloud, a VM on a laptop. Nothing is copied to it by hand: `make up` sends what i
 | `cloud` | The machine | Its data |
 |:--|:--|:--|
 | `baremetal` | `ssh_host` (an address, or an alias in `~/.ssh/config`) and `ssh_user` (one with sudo) | on the system disk, or `data_path`: a mounted disk of its own, with `machine.data_disk_gi` its size |
-| `aws` | an EC2 instance of the size's type (`infra/hosts/aws`), reached as `ubuntu` | a gp3 volume of its own, mounted at k3s's storage folder, kept when the instance is replaced, snapshotted daily |
-| `cluster` | none: the releases for a Kubernetes cluster you run (Handing it to a cluster) | the cluster's storage classes |
+| `aws` | an EC2 instance of the size's type (`hosts/aws`), reached as `ubuntu` | a gp3 volume of its own, mounted at k3s's storage folder, kept when the instance is replaced, snapshotted daily |
+| `azure` | a VM of the size's type (`hosts/azure`), reached as `azureuser`, in a resource group named for the install | a Premium SSD of its own at LUN 0, mounted at k3s's storage folder, kept when the VM is replaced, backed up daily by Azure Backup |
+
+On `aws` and `azure` the machine is a Terraform of its own, `hosts/<cloud>`, which `make up` plans and
+applies before the install's: Azure's provider signs in as soon as it is configured, so a machine in the
+install's own Terraform would have made every plan, bare metal's too, need a cloud login. The install says
+what it needs (its `host_request` output: the type, the disks, who may reach it); the machine's Terraform
+makes it and hands back its address, ssh user, host key and the paths its data disk appears at. Both
+states are kept beside each other (`infra/terraform.tfstate`, `hosts/<cloud>/terraform.tfstate`), and both
+hold secrets. The settings are the same for both: `region`, `subnet_id`, `instance_type`, `data_disk_gi`,
+`backup_snapshot_days`, `hourly_usd`, `ssh_public_key` and `admin_cidrs`. Everything after the machine is
+the same on all three. Many installs on one Kubernetes cluster are `modules/lite-cluster`'s.
 
 ### AWS permissions
 
 With `cloud = "aws"`, the credentials `make up` and `make down` run with need what
-[`infra/hosts/aws/iam-policy.json`](infra/hosts/aws/iam-policy.json) grants, and no more:
+[`hosts/aws/iam-policy.json`](hosts/aws/iam-policy.json) grants, and no more:
 
 | For | Allowed |
 |:--|:--|
@@ -31,18 +41,28 @@ With `cloud = "aws"`, the credentials `make up` and `make down` run with need wh
 Attach it to the user or role that runs Lite:
 
 ```bash
-aws iam create-policy --policy-name langsmith-lite --policy-document file://infra/hosts/aws/iam-policy.json
+aws iam create-policy --policy-name langsmith-lite --policy-document file://hosts/aws/iam-policy.json
 aws iam attach-user-policy --user-name <user> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite
 ```
 
 Or in your own Terraform: `resource "aws_iam_policy" "langsmith_lite" { policy =
 file("<path>/iam-policy.json") }`. To hold it to one region, add `"Condition": { "StringEquals": {
 "aws:RequestedRegion": "us-east-1" } }` to each EC2 and DLM statement. The instance goes in the region's
-default VPC, or the subnet `aws_subnet_id` names, which must give it a public address. `make check` fails
+default VPC, or the subnet `subnet_id` names, which must give it a public address. `make check` fails
 when the AWS host makes a resource the policy has no statement for; the policy itself is first exercised
 by the first AWS install.
 
-On GCP or Azure, make a VM of the size's shape and use `baremetal` until their hosts land. k3s needs
+### Azure permissions
+
+With `cloud = "azure"`, `make up` and `make down` run as `az login`'s account (or `ARM_SUBSCRIPTION_ID`
+and a service principal's environment), on the subscription it selects. It needs Contributor on that
+subscription, or on a resource group the install's is not, to make the resource group, network, VM and
+disks; and, with `backup_snapshot_days` above 0, the right to assign two roles to the backup vault
+(Owner or User Access Administrator): Disk Backup Reader on the data disk and Disk Snapshot Contributor on
+the resource group. Without that right, set `backup_snapshot_days = 0`. The VM goes in a network of its own
+(10.200.0.0/24, outside k3s's ranges), or the subnet `subnet_id` names, which needs a route out.
+
+On GCP, make a VM of the size's shape and use `baremetal` until its host lands. k3s needs
 Linux, so on a Mac or Windows machine the box is a Linux VM (Lima, OrbStack, UTM, Hyper-V), for example
 `limactl start --cpus 8 --memory 64 --disk 640 template://ubuntu-lts`.
 
@@ -248,7 +268,7 @@ install is the test.
 
 | What | Where | Copy |
 |:--|:--|:--|
-| Traces, payloads, SmithDB's segments; users, projects, the metastore | the data disk: on AWS its own volume, else `data_path` or the system disk, under k3s's storage folder | on AWS, the daily snapshots (`backup_snapshot_days`, 7 by default); elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
+| Traces, payloads, SmithDB's segments; users, projects, the metastore | the data disk: on AWS and Azure its own disk, else `data_path` or the system disk, under k3s's storage folder | on AWS and Azure, the daily snapshots (`backup_snapshot_days`, 7 by default); elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
 | Every credential | `infra/terraform.tfstate` on the laptop | beside the box's backups: without it the stores' passwords are lost |
 | The license key | `infra/.secrets.env` on the laptop | where licenses live |
 
@@ -260,31 +280,17 @@ Limit: no restore or reattach command yet; one box is one failure domain, and th
 cloud module with managed stores.
 
 `make down` asks for the install's name, then on AWS destroys the instance, its volume and its
-snapshot policy, and on any other box runs k3s's uninstaller (k3s, every volume, the bundle, the
+snapshot policy, on Azure the install's resource group whole (the VM, its disks, its backups), and on a
+bare-metal box runs k3s's uninstaller (k3s, every volume, the bundle, the
 kubeconfig, and the volumes under `data_path`), only if that k3s is Lite's, and forgets the credentials.
 On AWS the snapshots already taken are kept, as the last copy of the data, and billed until deleted:
 `make down` prints the commands that list and delete them. A script confirms with
 `CONFIRM=<name> make down`.
 
-## Handing it to a cluster
+## Many installs on one cluster
 
-With `cloud = "cluster"` there is no box: `make up` (or `make export`, again at any time) writes the same
-releases, values and Secrets to `build/export/<name>/` for a Kubernetes cluster you run, one install a
-namespace on the cluster's own storage classes (`storage_class`, `scratch_storage_class`):
-
-```bash
-kubectl apply --server-side -f build/export/<name>/cluster.yaml -f build/export/<name>/secrets.yaml
-bash build/export/<name>/install.sh       # helm upgrade --install, each release in order
-rm build/export/<name>/secrets.yaml       # every credential; mode 600 until then
-```
-
-Lite makes no Ingress there: route your ingress controller to the Service `langsmith-frontend`, port 80, in
-the install's namespace, and set `ingress_namespaces` to the controller's namespace.
-
-Or hand `values/` to Helm or Argo CD as they are. Installs on one cluster are independent
-([ARCHITECTURE.md, Many installs](ARCHITECTURE.md#many-installs)): the cluster's CNI must enforce
-NetworkPolicies, and `ingress_namespaces` names its ingress controller's namespace. Observability and
-Mission Control are off by default there, since a cluster runs one stack for all of them.
+A Kubernetes cluster that hosts many Lites, each a tenant with its own data and its own access, is
+`modules/lite-cluster`, with its own guide. One Lite is always a box.
 
 ## When an install stops
 

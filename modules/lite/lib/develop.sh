@@ -34,8 +34,8 @@ for name, r in json.load(sys.stdin)["planned_values"]["outputs"]["values"]["valu
     while read -r name ns repo chart version; do
       run "$name" "helm template, ${label#render-}" render_one "$work" "$name" "$ns" "$repo" "$chart" "$version"
     done <"$work/releases"
-    # A box's Traefik; a cluster of one's own brings its own ingress.
-    if ! grep -q '^cloud *= *"cluster"' "$vars"; then
+    # A box's Traefik; a tenant's ingress is the Lite cluster's.
+    if ! grep -q '^target *= *"tenant"' "$vars"; then
       run traefik "k3s's Traefik with Lite's settings, ${label#render-}" render_traefik "$work" "$work/$label.plan"
     fi
   done
@@ -68,10 +68,26 @@ render_one() {
 # is gitignored, and failed check on a hand-typed box = "l" (magus, 2026-11-25).
 check_fmt() {
   local files
-  files="$(cd "$INFRA" && git ls-files '*.tf' '*.tfvars' '*.tftest.hcl')"
-  [[ -n "$files" ]] || { echo "git lists no Terraform files under infra"; return 1; }
+  # Files as they are on disk: the index still lists a file moved or deleted until the change is committed.
+  files="$(cd "$LITE" && git ls-files --cached --others --exclude-standard -- 'infra/*.tf' 'infra/*.tfvars' 'infra/*.tftest.hcl' 'hosts/*.tf' 'hosts/*.tftest.hcl' | while read -r f; do [[ -f "$f" ]] && echo "$f"; done)"
+  [[ -n "$files" ]] || { echo "git lists no Terraform files under infra or hosts"; return 1; }
   # shellcheck disable=SC2086  # one file a word; none has a space
-  (cd "$INFRA" && terraform fmt -check $files)
+  (cd "$LITE" && terraform fmt -check $files)
+}
+
+# Each provider's machine is a Terraform of its own (infra/hosts.tf), so scripts/plan-tests.sh, which plans
+# infra/, never sees it: its tests run here, in a copy, for the same reasons (no person's tfvars, no init
+# under whoever ran it).
+host_tests() {
+  local host work status=0
+  for host in "$LITE"/hosts/*/; do
+    work="$(mktemp -d)"
+    cp -R "$host"/*.tf "$host/tests" "$work/" 2>/dev/null || { echo "could not copy $host"; rm -rf "$work"; return 1; }
+    echo "== $(basename "$host")"
+    (cd "$work" && terraform init -backend=false -input=false -no-color >/dev/null && terraform test -no-color) || status=1
+    rm -rf "$work"
+  done
+  return "$status"
 }
 
 cmd_check() {
@@ -81,6 +97,7 @@ cmd_check() {
   run fmt "terraform fmt" check_fmt
   run validate "validate and tflint (scripts/check.sh)" bash "$LITE/../../scripts/check.sh" modules/lite
   run tests "the plan tests (scripts/plan-tests.sh)" bash "$LITE/../../scripts/plan-tests.sh" modules/lite
+  run hosts "each provider's machine, its own plan tests" host_tests
   run shell "shellcheck" shellcheck -S style -x "$LITE/bin/lite" "$LITE"/lib/*.sh "$LITE"/box/*.sh
   run iam "the AWS policy covers every resource the AWS host makes" check_iam_policy
   run quality "Python: tests, cc < 15, crap < 30, no dead code" check_python
@@ -91,11 +108,11 @@ cmd_check() {
 }
 
 
-# infra/hosts/aws/iam-policy.json has one statement a resource type, its Sid the type in CamelCase
+# hosts/aws/iam-policy.json has one statement a resource type, its Sid the type in CamelCase
 # (aws_ebs_volume -> AwsEbsVolume): a resource added to the host without its permissions would fail
 # only at an apply, with someone else's credentials.
 check_iam_policy() {
-  python3 - "$LITE/infra/hosts/aws" <<'PY'
+  python3 - "$LITE/hosts/aws" <<'PY'
 import json, re, sys
 d = sys.argv[1]
 sids = {s["Sid"] for s in json.load(open(f"{d}/iam-policy.json"))["Statement"]}

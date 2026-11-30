@@ -75,10 +75,11 @@ for a burst, not a second size.
 
 ## The cost
 
-On AWS, at us-east-1 on-demand list prices (`infra/sizes.yaml`, read 2026-11), a month of 730 hours:
+On AWS and Azure, at on-demand list prices (`infra/sizes.yaml`: AWS us-east-1 read 2026-11; Azure eastus
+from its Retail Prices API, 2026-11-30), a month of 730 hours. On AWS:
 
 ```
-instance  = the size's type, hourly x 730               # or aws_hourly_usd, a negotiated price
+instance  = the size's type, hourly x 730               # or hourly_usd, a negotiated price
 disks     = (40 GiB system + data disk) x $0.08 gp3     # data disk = the volumes / 0.8, rounded up to 10 GiB
 snapshots = the volumes x $0.05                         # incremental; the volumes bound them
 address   = $0.005 x 730                                # the instance's fixed public address
@@ -91,10 +92,23 @@ address   = $0.005 x 730                                # the instance's fixed p
 | `m` | r7i.2xlarge | $386.32 | $50.40 | $23.25 | $3.65 | about $464 |
 | `l` | m7i.4xlarge | $588.67 | $97.60 | $46.95 | $3.65 | about $737 |
 
-`make plan` prints the same for the box it plans, rounded up to the dollar. A machine of your own, or one
-in another cloud, costs what you pay for it: the shape is what matters (Azure's E2s, E4s and E8s v5 and
-D16s v5, and Google Cloud's n2-highmem-2, -4 and -8 and n2-standard-16, have the vCPUs and memory of
-`xs` to `l`).
+On Azure, the VM with the same vCPUs and memory, and each disk a Premium SSD billed by the smallest tier
+that holds it (P6 64 GiB for the system; the data disk's P6 to P40):
+
+| `box` | VM size | VM | Disks | Snapshots | Address | Total |
+|:--|:--|--:|--:|--:|--:|--:|
+| `xs` | Standard_E2s_v5 | $91.98 | $20.41 (P6, P6) | $1.80 | $3.65 | about $118 |
+| `s` | Standard_E4s_v5 | $183.96 | $48.22 (P6, P15) | $5.30 | $3.65 | about $242 |
+| `m` | Standard_E8s_v5 | $367.92 | $145.38 (P6, P30) | $23.25 | $3.65 | about $541 |
+| `l` | Standard_D16s_v5 | $560.64 | $269.25 (P6, P40) | $46.95 | $3.65 | about $881 |
+
+Azure's snapshots are priced at AWS's $0.05 a GB: the price list has several snapshot meters and a
+vaulted backup's $10 a disk, and which apply to Azure Backup's operational tier is not settled. Read your
+own quote before relying on that column.
+
+`make plan` prints the same for the box it plans, rounded up to the dollar. A machine of your own costs
+what you pay for it: the shape is what matters (Google Cloud's n2-highmem-2, -4 and -8 and n2-standard-16
+have the vCPUs and memory of `xs` to `l`).
 
 ## What runs on box `s`
 

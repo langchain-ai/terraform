@@ -116,8 +116,8 @@ locals {
       operator           = { enabled = false }
       fleetToolServer    = { enabled = false }
       fleetTriggerServer = { enabled = false }
-      # On a box, k3s's Traefik; on a cluster of one's own, its ingress or gateway, set by its operator.
-      ingress = { enabled = var.cloud != "cluster", ingressClassName = "traefik", annotations = local.ingress_annotations }
+      # On a box, k3s's Traefik; a tenant's is the Lite cluster's, which sets its own.
+      ingress = { enabled = !local.tenant, ingressClassName = "traefik", annotations = local.ingress_annotations }
       smithdb = {
         enabled              = true
         topology             = "unified"

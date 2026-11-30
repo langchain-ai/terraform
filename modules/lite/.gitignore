@@ -11,6 +11,9 @@ infra/terraform.tfvars
 !infra/tests/render-*.tfvars
 infra/*.auto.tfvars
 infra/*.auto.tfvars.json
+# What make up hands a provider's machine (its request) and what that machine hands back (its address and
+# host key): written from the two Terraforms' outputs, never by hand.
+hosts/*/*.auto.tfvars.json
 
 # The license key and tunnel token, mode 600, where every module keeps its secrets.
 infra/.secrets.env

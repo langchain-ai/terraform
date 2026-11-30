@@ -306,19 +306,19 @@ run "a_data_disk_gets_its_own_alert" {
   }
 }
 
-# A cluster of one's own: one install a namespace, its storage classes, its ingress, no box to fit.
-run "a_cluster_of_ones_own_needs_its_storage_classes" {
+# A tenant of a Lite cluster: one install a namespace, the cluster's storage classes and ingress, no box.
+run "a_tenant_needs_the_clusters_storage_classes" {
   command = plan
   variables {
-    cloud = "cluster"
+    target = "tenant"
   }
   expect_failures = [terraform_data.fit]
 }
 
-run "a_cluster_of_ones_own" {
+run "a_tenant" {
   command = plan
   variables {
-    cloud                 = "cluster"
+    target                = "tenant"
     namespace             = "acme-langsmith"
     storage_class         = "gp3"
     scratch_storage_class = "gp3"
@@ -330,8 +330,9 @@ run "a_cluster_of_ones_own" {
       output.values.datastores.values.storageClass == "gp3" &&
       !output.values.langsmith.values.ingress.enabled &&
       output.plan.releases == ["datastores", "langsmith"] &&
-      output.plan.cost_usd_a_month == null
+      output.plan.cost_usd_a_month == null &&
+      output.host_request == null
     )
-    error_message = "on a cluster: the instance's namespaces, the cluster's storage class, no ingress, no observability or Mission Control, no box cost."
+    error_message = "a tenant: its own namespaces, the cluster's storage class, the cluster's ingress, no observability or Mission Control, no machine and no machine cost."
   }
 }

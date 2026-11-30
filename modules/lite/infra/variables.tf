@@ -7,7 +7,7 @@
 variable "name" {
   type        = string
   default     = "langsmith-lite"
-  description = "Names the install: the AWS resources' Name tag and the box's Kubernetes node."
+  description = "Names the install: its cloud resources and the box's Kubernetes node."
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{0,40}$", var.name))
@@ -26,16 +26,27 @@ variable "namespace" {
   }
 }
 
+variable "target" {
+  type        = string
+  default     = "box"
+  description = "box: one Lite on a machine of its own, what make up installs. tenant: one Lite among many on a Lite cluster, set only by modules/lite-cluster, which deploys this module's releases itself: no k3s, no machine of its own, the cluster's storage classes and ingress, and observability shared by the cluster."
+
+  validation {
+    condition     = contains(["box", "tenant"], var.target)
+    error_message = "target must be box or tenant; tenant is set by modules/lite-cluster."
+  }
+}
+
 #--- The box ------------------------------------------------------------------
 
 variable "cloud" {
   type        = string
   default     = "baremetal"
-  description = "Where it runs. baremetal: a machine you have, reached over ssh. aws: an EC2 instance this module makes. cluster: a Kubernetes cluster you already run, one install a namespace: make up writes the releases, values and Secrets for it (make export) instead of installing a box. gcp and azure hosts are to come; until then a VM there with baremetal."
+  description = "Where the box comes from. baremetal: a machine you have, reached over ssh. aws: an EC2 instance, azure: a VM, each made by its own Terraform in hosts/<cloud>, which make up applies first. Everything after the machine is the same on all three. Many installs on one Kubernetes cluster are modules/lite-cluster's; gcp is to come, until then a VM there with baremetal."
 
   validation {
-    condition     = contains(["baremetal", "aws", "cluster"], var.cloud)
-    error_message = "cloud must be baremetal, aws or cluster."
+    condition     = contains(["baremetal", "aws", "azure"], var.cloud)
+    error_message = "cloud must be baremetal, aws or azure."
   }
 }
 
@@ -230,19 +241,19 @@ variable "volumes" {
 variable "ingress_namespaces" {
   type        = list(string)
   default     = ["kube-system"]
-  description = "Namespaces allowed to reach LangSmith's pods beside the install's own: the ingress controller's. k3s's Traefik is in kube-system; on a cluster of one's own (cloud = cluster), name its ingress controller's, for example ingress-nginx."
+  description = "Namespaces allowed to reach LangSmith's pods beside the install's own: the ingress controller's. k3s's Traefik is in kube-system; on a Lite cluster, modules/lite-cluster sets its ingress controller's."
 }
 
 variable "storage_class" {
   type        = string
   default     = "local-path-retain"
-  description = "The storage class of the stores' volumes. On a box, k3s's local-path with Retain, which Lite makes. For make export, the cluster's own class (gp3, for example): one that keeps a volume when its claim is deleted."
+  description = "The storage class of the stores' volumes. On a box, k3s's local-path with Retain, which Lite makes. On a Lite cluster, the cluster's own class, set by modules/lite-cluster: one that keeps a volume when its claim is deleted."
 }
 
 variable "scratch_storage_class" {
   type        = string
   default     = "local-path"
-  description = "The storage class of SmithDB's query cache and Prometheus's volume, both rebuilt if lost. For make export, the cluster's own."
+  description = "The storage class of SmithDB's query cache and Prometheus's volume, both rebuilt if lost. On a Lite cluster, the cluster's own."
 }
 
 variable "postgres_max_connections" {
@@ -380,13 +391,13 @@ variable "admin_email" {
 variable "ssh_host" {
   type        = string
   default     = ""
-  description = "cloud = baremetal: the box's address or ssh alias. Ignored for aws, which uses the instance's address."
+  description = "cloud = baremetal: the box's address or ssh alias. Ignored for aws and azure, which use the address their machine was given."
 }
 
 variable "ssh_user" {
   type        = string
   default     = ""
-  description = "The ssh user. Empty: ~/.ssh/config's User for ssh_host on bare metal, ubuntu on AWS. It needs sudo to install and remove k3s (make up, make down), asked once per command; make status and make access run without it."
+  description = "The ssh user. Empty: ~/.ssh/config's User for ssh_host on bare metal, the machine's own user on AWS and Azure. It needs sudo to install and remove k3s (make up, make down), asked once per command; make status and make access run without it."
 }
 
 variable "ssh_port" {
@@ -413,40 +424,40 @@ variable "emulate_machine" {
 
   validation {
     condition     = !var.emulate_machine || var.cloud == "baremetal"
-    error_message = "emulate_machine is for cloud = baremetal: an AWS instance is already the size's machine."
+    error_message = "emulate_machine is for cloud = baremetal: an AWS instance or Azure VM is already the size's machine."
   }
 }
 
-#--- AWS ----------------------------------------------------------------------
+#--- AWS and Azure ------------------------------------------------------------
 
-variable "aws_region" {
+variable "region" {
   type        = string
-  default     = "us-east-1"
-  description = "cloud = aws: the region. The plan's cost is at us-east-1's list prices; elsewhere set aws_hourly_usd."
+  default     = null
+  description = "cloud = aws or azure: the region. Unset: us-east-1 on AWS, eastus on Azure, whose list prices the plan's cost uses; elsewhere set hourly_usd."
 }
 
-variable "aws_subnet_id" {
+variable "subnet_id" {
   type        = string
   default     = ""
-  description = "cloud = aws: a public subnet for the instance. Empty: the default VPC's first subnet."
+  description = "cloud = aws or azure: a subnet with a route to the internet for the machine. Empty: AWS's default VPC's first subnet; on Azure a virtual network of the install's own."
 }
 
-variable "aws_instance_type" {
+variable "instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws: the instance type. Empty: the box preset's (hosts/aws). One with the preset's vCPUs and memory or more."
+  description = "cloud = aws or azure: the EC2 instance type or Azure VM size. Empty: the box preset's (sizes.yaml). One with the preset's vCPUs and memory or more."
 }
 
 variable "data_disk_gi" {
   type        = number
   default     = null
-  description = "cloud = aws: GiB of the data volume, which holds every store's volume apart from the root volume and outlives the instance. Unset: the plan's volumes plus a fifth."
+  description = "cloud = aws or azure: GiB of the data disk, which holds every store's volume apart from the system disk and outlives the machine. Unset: the plan's volumes plus a fifth."
 }
 
 variable "backup_snapshot_days" {
   type        = number
   default     = 7
-  description = "cloud = aws: days of daily snapshots of the data volume kept by Data Lifecycle Manager. 0 turns them off."
+  description = "cloud = aws or azure: days of daily snapshots of the data disk kept (AWS Data Lifecycle Manager; Azure Backup's disk backup). 0 turns them off."
 
   validation {
     condition     = var.backup_snapshot_days >= 0 && floor(var.backup_snapshot_days) == var.backup_snapshot_days
@@ -454,27 +465,38 @@ variable "backup_snapshot_days" {
   }
 }
 
-variable "aws_hourly_usd" {
+variable "hourly_usd" {
   type        = number
   default     = null
-  description = "cloud = aws: the instance's price an hour, for the plan's cost estimate, when it is not the us-east-1 on-demand list price (another region, a reservation, a discount)."
+  description = "cloud = aws or azure: the machine's price an hour, for the plan's cost estimate, when it is not the list price sizes.yaml holds (another region, a reservation, a discount)."
 }
 
 variable "ssh_public_key" {
   type        = string
   default     = ""
-  description = "cloud = aws: the public key the instance admits for ssh_user."
+  description = "cloud = aws or azure: the public key the machine admits for its user."
 }
 
 variable "admin_cidrs" {
   type        = list(string)
   default     = []
-  description = "cloud = aws: who may reach ssh (port 22). Your address, as a /32."
+  description = "cloud = aws or azure: who may reach ssh (port 22). Your address, as a /32."
 
   validation {
     condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
     error_message = "admin_cidrs must be CIDR blocks, such as 203.0.113.7/32, and never the whole internet: ssh to the box is root through sudo."
   }
+}
+
+variable "host" {
+  type = object({
+    address      = string
+    user         = string
+    host_key     = string
+    data_devices = list(string)
+  })
+  default     = null
+  description = "cloud = aws or azure: the machine hosts/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, and the device paths its data disk may appear at."
 }
 
 #--- Versions -----------------------------------------------------------------

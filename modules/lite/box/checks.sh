@@ -8,7 +8,7 @@
 # before anything is installed) and by box/install.sh first, so a box passes or fails the same way.
 #
 #   MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI   the machine the plan is for; the disk is the system's
-#   DATA_MOUNT DATA_DISK_GI DATA_VOLUME_ID       where the volumes go, when they have a disk of their own
+#   DATA_MOUNT DATA_DISK_GI DATA_DEVICES         where the volumes go, when they have a disk of their own
 #   ACCESS                                       localhost, ip, dns or tunnel
 #
 # One row a check: ok, warn (it may work; the detail says what to watch) or FAIL (it will not). When any
@@ -92,14 +92,20 @@ check_disk() {
   fi
 }
 
-# An AWS data volume is attached but not yet mounted on a first install; a data_path is mounted apart from /.
+# A provider's data disk is attached but not yet mounted on a first install; a data_path is mounted apart
+# from /.
 check_data() {
-  if [[ -n "${DATA_VOLUME_ID:-}" ]]; then
-    if ls /dev/disk/by-id/*"${DATA_VOLUME_ID//-/}"* >/dev/null 2>&1; then
-      check ok data "volume ${DATA_VOLUME_ID} attached; mounted at ${DATA_MOUNT} by the install"
-    else
-      check FAIL data "volume ${DATA_VOLUME_ID} is not attached to this instance"
-    fi
+  if [[ -n "${DATA_DEVICES:-}" ]]; then
+    local pattern found
+    for pattern in $DATA_DEVICES; do
+      # shellcheck disable=SC2206  # the pattern is a glob, expanded here on purpose
+      found=($pattern)
+      if [[ -e "${found[0]}" ]]; then
+        check ok data "data disk attached at ${found[0]}; mounted at ${DATA_MOUNT} by the install"
+        return
+      fi
+    done
+    check FAIL data "the data disk is not attached: none of ${DATA_DEVICES} exists"
     return
   fi
   [[ "${DATA_MOUNT:-/}" != / ]] || return 0

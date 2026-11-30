@@ -41,9 +41,10 @@ You need:
 - on your laptop (macOS or Linux): `terraform` 1.11+, `helm` 3.12+, `python3` 3.9+, `ssh` and `curl`;
   for `verify` and `soak` also `kubectl` 1.28+ and `uv` 0.13.4+ (each verb checks what it needs);
 - a Linux machine your laptop reaches by ssh key, as a user with sudo ([OPERATE.md, The
-  machine](OPERATE.md#the-machine)), or AWS credentials for Lite to make one, allowed what
-  [`infra/hosts/aws/iam-policy.json`](infra/hosts/aws/iam-policy.json) grants ([OPERATE.md, AWS
-  permissions](OPERATE.md#aws-permissions));
+  machine](OPERATE.md#the-machine)), or AWS or Azure credentials for Lite to make one: on AWS allowed
+  what [`hosts/aws/iam-policy.json`](hosts/aws/iam-policy.json) grants ([OPERATE.md, AWS
+  permissions](OPERATE.md#aws-permissions)), on Azure Contributor ([OPERATE.md, Azure
+  permissions](OPERATE.md#azure-permissions));
 - a LangSmith license key, from your LangChain account team.
 
 ```bash
@@ -77,7 +78,6 @@ own traces: [OPERATE.md, Sending traces](OPERATE.md#sending-traces).
 | `experiment` | `EXPERIMENT=<name>`, a definition in `experiments/`: each size from no data, held to its machine, verify, then each of its steps |
 | `report` | the runs as figures, their numbers and the runs' own files |
 | `compare` | experiments side by side, every size on one scale, each against the plan it ran with |
-| `export` | the releases, values and Secrets for a cluster of one's own |
 | `access`, `status`, `down` | use it, read it, delete it |
 | `secrets`, `values`, `pins`, `render`, `check`, `tf` | change the license key; what is installed; the chart lines; the module's own gates; any Terraform command |
 
@@ -115,14 +115,15 @@ Questions people ask first, and where each is answered:
 |:--|:--|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | how it installs, how a trace moves, why each piece, security, many installs, and Lite beside the other modules |
 | [SIZING.md](SIZING.md) | every number: the computation, each size, each store, the retention's effect, the cost, the settings |
-| [OPERATE.md](OPERATE.md) | the machine and AWS permissions, access, a real endpoint (DNS, certificates, SSO), proving it works, watching it, changing it, its data, a cluster of one's own, and when an install stops |
+| [OPERATE.md](OPERATE.md) | the machine and AWS permissions, access, a real endpoint (DNS, certificates, SSO), proving it works, watching it, changing it, its data, and when an install stops |
 
 | Path | Holds |
 |:--|:--|
 | `Makefile`, `bin/lite` | the front door, and the one command behind it |
-| `lib/` | what the verbs do (`deploy.sh`, `operate.sh`, `prove.sh`, `develop.sh`, `versions.sh`), shared plumbing (`common.sh`, `ui.sh`), and their Python (`settings.py`: the questions; `summary.py`: the plan; `export.py`; `prove.py`: the key for verify and soak), its tests (`tests/`) and its gate (`quality.py`: complexity under 15, CRAP under 30) |
+| `lib/` | what the verbs do (`deploy.sh`, `operate.sh`, `prove.sh`, `develop.sh`, `versions.sh`), shared plumbing (`common.sh`, `ui.sh`), and their Python (`settings.py`: the questions; `summary.py`: the plan; `prove.py`: the key for verify and soak), its tests (`tests/`) and its gate (`quality.py`: complexity under 15, CRAP under 30) |
 | `box/` | what runs on the box: `checks.sh` (also `make preflight`) and `install.sh` |
-| `infra/` | Terraform: `sizing.tf` with `sizes.yaml`, `releases.tf` and `values.tf`, `health.yaml` (the alerts and the health dashboard), `secrets.tf`, `bundle.tf`, `pins.yaml`, `hosts/aws/`, `tests/` |
+| `infra/` | Terraform: `sizing.tf` with `sizes.yaml`, `releases.tf` and `values.tf`, `health.yaml` (the alerts and the health dashboard), `secrets.tf`, `bundle.tf`, `hosts.tf` (what machine it needs), `pins.yaml`, `tests/` |
+| `hosts/` | each provider's machine as a Terraform of its own, `aws/` and `azure/`, which `make up` applies before `infra/`; its `tests/` |
 | `diagrams/` | the docs' figures and `draw.py`, which draws them from the numbers the docs and the code hold; `make check` fails when one no longer matches |
 | [`../baremetal/charts/datastores`](../baremetal/charts/datastores) | the Postgres, Redis and RustFS chart, shared with the bare-metal module |
 | [`../../utils/langsmith-load-test`](../../utils/langsmith-load-test) | the load test behind `verify` and `soak` |

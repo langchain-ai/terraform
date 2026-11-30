@@ -182,8 +182,9 @@ locals {
     MACHINE_DISK_GI = tostring(local.system_disk_gi)
     DATA_DISK_GI    = tostring(local.data_disk_gi)
     DATA_MOUNT      = local.data_mount
-    # The AWS data volume's id: the install finds its device by it and mounts it at DATA_MOUNT.
-    DATA_VOLUME_ID = try(module.aws[0].data_volume_id, "")
+    # Where a provider's data disk may appear, as the machine's own Terraform says: the install mounts the
+    # first that exists at DATA_MOUNT.
+    DATA_DEVICES   = join(" ", try(var.host.data_devices, []))
     ACCESS         = var.access
     NS             = local.ns.langsmith
     NS_DATA        = local.ns.data
@@ -242,10 +243,10 @@ resource "terraform_data" "fit" {
       condition     = var.resolved != null
       error_message = "The chart versions are not resolved: plan with make plan, not terraform directly."
     }
-    # A cluster of one's own has its own storage classes; k3s's local-path is not there.
+    # A tenant's cluster has its own storage classes; k3s's local-path is only a box's.
     precondition {
-      condition     = var.cloud != "cluster" || !startswith(var.storage_class, "local-path") && !startswith(var.scratch_storage_class, "local-path")
-      error_message = "cloud = cluster needs storage_class and scratch_storage_class set to the cluster's own (gp3, for example): local-path is k3s's."
+      condition     = !local.tenant || !startswith(var.storage_class, "local-path") && !startswith(var.scratch_storage_class, "local-path")
+      error_message = "a tenant needs storage_class and scratch_storage_class set to the cluster's own (managed-csi, gp3): local-path is k3s's."
     }
     precondition {
       condition     = var.data_path == "" || try(local.machine.data_disk_gi, null) != null

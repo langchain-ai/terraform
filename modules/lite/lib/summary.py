@@ -28,29 +28,22 @@ def share(used: float, allowed: float, unit: str) -> str:
 def machine(p: dict, outputs: dict, cloud: str) -> None:
     """Where it runs, the load it is sized for, and its requests against what the machine allows."""
     m, req, allowed = p["machine"], p["requested"], p["allowed"]
-    if cloud == "cluster":
-        field("install", f"{p['box']} sizes on a cluster of one's own: its scheduler places the pods")
-    else:
-        host = outputs.get("ssh", {}).get("value", {}).get("host") or "(the instance, once made)"
-        field("box", f"{p['box']}: {m['cpu']} vCPU, {m['memory_gi']} GiB, on {host}")
+    host = outputs.get("ssh", {}).get("value", {}).get("host") or f"(the {cloud} machine, once made)"
+    field("box", f"{p['box']}: {m['cpu']} vCPU, {m['memory_gi']} GiB, on {host}")
     field("sized for", f"{p['runs_per_second']} runs/s at peak, {p['readers']} reader{'s' if p['readers'] != 1 else ''}; {p['data']['runs_a_day']:,} runs a day")
-    if cloud == "cluster":
-        field("requests", f"{req['cpu_m'] / 1000:.1f} vCPU, {req['mem_mi'] / 1024:.1f} GiB")
-        return
     field("cpu", share(req["cpu_m"] / 1000, allowed["cpu_m"] / 1000, "vCPU requested"))
     field("memory", share(req["mem_mi"] / 1024, allowed["mem_mi"] / 1024, "GiB requested"))
 
 
-def stores(p: dict, cloud: str) -> None:
+def stores(p: dict) -> None:
     """The volumes, the disk they fill, and the bounds on Redis and Postgres."""
     disks, data, vols = p["disks"], p["data"], p["volumes_gi"]
     prometheus = f", Prometheus {vols['prometheus']}" if vols["prometheus"] else ""
     field("volumes", f"{disks['volumes_gi']} GiB: object store {vols['object_store']}, SmithDB cache {vols['smithdb_cache']}, "
           f"Postgres {vols['postgres']}, Redis {vols['redis']}{prometheus}")
-    if cloud != "cluster":
-        where = f"a data disk of {disks['data_gi']} GiB at {disks['data_mount']}" if disks["data_separate"] else f"the system's {p['machine']['disk_gi']} GiB disk"
-        snap = f"; daily snapshots kept {disks['snapshot_days']} days" if disks["snapshot_days"] else ""
-        field("disk", f"on {where}, {disks['used_pct']}% used{snap}")
+    where = f"a data disk of {disks['data_gi']} GiB at {disks['data_mount']}" if disks["data_separate"] else f"the system's {p['machine']['disk_gi']} GiB disk"
+    snap = f"; daily snapshots kept {disks['snapshot_days']} days" if disks["snapshot_days"] else ""
+    field("disk", f"on {where}, {disks['used_pct']}% used{snap}")
     field("redis", f"{data['redis_maxmemory_mi'] / 1024:.1f} GiB maxmemory: a record a run for {data['redis_expiry_hours']} h, "
           f"and {data['redis_stall_hours']} h of {data['kb_a_run']['redis']} KB payloads at the peak if ingest stalls")
     field("postgres", f"max_connections {data['postgres_max_connections']}")
@@ -67,11 +60,11 @@ def retention(ret: dict) -> None:
 
 
 def the_rest(p: dict, outputs: dict, cloud: str) -> None:
-    """The cost on AWS, what is not running, the versions, and where LangSmith answers."""
+    """The cost on AWS or Azure, what is not running, the versions, and where LangSmith answers."""
     cost = p.get("cost_usd_a_month")
     if cost:
         field("cost", f"about ${cost['total']:,} a month: {cost['instance_type']} ${cost['instance']:.0f}, disks ${cost['disks']:.0f}, "
-              f"snapshots ${cost['snapshots']:.0f}, address ${cost['address']:.0f}  {DIM}(us-east-1 on-demand list prices){OFF}")
+              f"snapshots ${cost['snapshots']:.0f}, address ${cost['address']:.0f}  {DIM}({cloud}'s on-demand list prices, sizes.yaml){OFF}")
     off = [name.replace("_", " ") for name, on in p["features"].items() if not on and name not in ("tunnel", "k3s")]
     if off:
         field("not running", ", ".join(off))
@@ -79,8 +72,7 @@ def the_rest(p: dict, outputs: dict, cloud: str) -> None:
     mission_control = f", mission-control {v['mission-control']}" if "mission-control" in p["releases"] else ""
     field("versions", f"langsmith {v['langsmith']}, k3s {v['k3s']}{mission_control}")
     url = outputs.get("url", {}).get("value", "")
-    if cloud != "cluster":
-        field("langsmith at", url + (f"  {DIM}(while make access runs){OFF}" if url.startswith("http://localhost") else ""))
+    field("langsmith at", url + (f"  {DIM}(while make access runs){OFF}" if url.startswith("http://localhost") else ""))
 
 
 def changes(plan: dict) -> dict:
@@ -106,7 +98,7 @@ def main() -> int:
     cloud = outputs.get("instance", {}).get("value", {}).get("cloud", "")
     print()
     machine(p, outputs, cloud)
-    stores(p, cloud)
+    stores(p)
     retention(p["retention"])
     the_rest(p, outputs, cloud)
     counts = changes(plan)

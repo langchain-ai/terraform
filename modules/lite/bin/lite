@@ -39,7 +39,6 @@ usage() {
 Install|up|ask what is missing, plan, apply, install; again to change or repair it
 |plan|the same plan, shown and not applied: nothing is changed
 |preflight|check the machine can be the box: read-only, no root
-|export|the releases, values and Secrets for a cluster of one's own (OUT=dir)
 Use|access|every login; tunnels to LangSmith, Grafana and Mission Control
 |status|each release, every pod, what the box uses (read-only)
 |verify|traces go in and come back out, checked hop by hop: about two minutes
@@ -62,7 +61,7 @@ EOF
 verb="${1:-help}"
 shift || true
 case "$verb" in
-  secrets | preflight | plan | up | export | access | status | verify | soak | experiment | report | compare | down | values | pins | render | check)
+  secrets | preflight | plan | up | access | status | verify | soak | experiment | report | compare | down | values | pins | render | check)
     "cmd_$verb" "$@" ;;
   tf) need terraform && tf "$@" ;;
   help | -h | --help) usage ;;

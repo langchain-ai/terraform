@@ -11,9 +11,9 @@ one it is, and how it differs from the other modules.
 
 During an install nothing on the laptop talks to the box's Kubernetes API (later, `status`, `access`,
 `verify` and `soak` reach it through ssh). Terraform has no Kubernetes or Helm
-provider: it sizes the box, renders the bundle, generates the credentials and, with `cloud = aws`,
-makes the instance. `infra/releases.tf` says what each release is (chart, namespace, values, order);
-`infra/bundle.tf` how they reach a k3s box; `make export` writes the same releases for a cluster. The
+provider: it sizes the box, renders the bundle and generates the credentials. With `cloud = aws` or
+`azure`, `hosts/<cloud>`, a Terraform of its own applied first, makes the machine (OPERATE.md, The machine). `infra/releases.tf` says what each release is (chart, namespace, values, order);
+`infra/bundle.tf` how they reach a k3s box; `modules/lite-cluster` deploys the same releases once a tenant. The
 box installs itself with k3s's own controllers: k3s applies whatever is in
 `/var/lib/rancher/k3s/server/manifests`, and its helm-controller installs each `HelmChart` there. The
 plan therefore runs before any machine exists, a second `make up` changes only what differs, and the
