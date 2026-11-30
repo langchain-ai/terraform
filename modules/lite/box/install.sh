@@ -160,8 +160,9 @@ fi
 # FRESH=1, Grafana, the exporters and Mission Control, whose manifests are the same at every size, had
 # no HelmChart).
 # A delete that fails keeps its manifest in PENDING, outside the folder k3s watches, and the next install
-# retries it: deleted with the rest, a failed delete lost the one file that said what to remove (Robin's
-# review, PR 591).
+# retries it before it places anything: deleted with the rest, a failed delete lost the one file that
+# said what to remove; retried after placing, it uninstalled a release the bundle had just installed
+# again (both Robin's review, PR 591).
 PENDING=/var/lib/langsmith-lite/pending-delete
 unplace() {
   local file="$1"
@@ -175,6 +176,15 @@ retry_pending() {
     kubectl -n kube-system delete addon "${name%.yaml}" --ignore-not-found &&
     rm -f "$PENDING/$name"
 }
+finish_pending() {
+  local pending
+  for pending in "$PENDING"/lite-*.yaml; do
+    [[ -e "$pending" ]] || continue
+    echo "finishing the delete of $(basename "$pending")"
+    retry_pending "$(basename "$pending")" || return 1
+  done
+}
+run pending "finish what an earlier install failed to delete, before anything is placed" finish_pending
 
 #--- 4. A fresh start ---------------------------------------------------------------------------------
 # Each release's manifest is unplaced; deleting its HelmChart has helm-controller uninstall the release. The namespaces go with everything in them. The stores'
@@ -331,10 +341,7 @@ run available "every LangSmith deployment available" \
 # A manifest this bundle lacks is removed, but its objects only when no file here carries the same
 # release: deleting by file alone would uninstall a merely renamed release, stores included.
 retire() {
-  local old release kept=" $RELEASES base " ns pending
-  for pending in "$PENDING"/lite-*.yaml; do
-    [[ -e "$pending" ]] && { retry_pending "$(basename "$pending")" || return 1; }
-  done
+  local old release kept=" $RELEASES base " ns
   # The tunnel is kept only while this bundle has it: kept whatever it had, turning access = tunnel off
   # left cloudflared running and LangSmith published on its hostname (Robin's review, PR 591).
   [[ -f "$SRC/lite-90-tunnel.yaml" ]] && kept+="tunnel "

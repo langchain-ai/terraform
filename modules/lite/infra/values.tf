@@ -44,12 +44,28 @@ locals {
   # conditional's two branches must be objects of the same shape.
   services = ["platformBackend", "ingestQueue", "queue", "playground", "aceBackend"]
 
+  # Every LangSmith and SmithDB pod starts once Postgres accepts it. A new pod is refused until k3s's
+  # network policy admits its IP, and what connects at once gives up on the first refusal: SmithDB's
+  # metastore migration failed all five attempts on magus (2026-11-24), and platform-backend panics on
+  # its first failed connect (smith-go database/postgres.go, 0.18), so it restarted once on a fresh box
+  # m (results 20261129T221406Z). Postgres is the datastores release's, so nothing here waits on itself.
+  wait_for_postgres = [{
+    name    = "wait-for-postgres"
+    image   = local.pins.images.postgres
+    command = ["sh", "-c", "until pg_isready -q -h ${local.postgres.host} -p ${local.postgres.port}; do sleep 1; done"]
+    resources = {
+      requests = { cpu = "10m", memory = "16Mi" }
+      limits   = { cpu = "100m", memory = "64Mi" }
+    }
+  }]
+
   langsmith_values = merge(
     # One replica each, said here: the chart's defaults rendered three times the pods the plan sized
     # (3 platform-backends, 3 ingest-queues, 2 backends; found rendering 0.18.2, 2026-11-24).
     { for c in local.services : c => { deployment = jsondecode(contains(keys(local.k8s), c) ? jsonencode({ replicas = 1, resources = local.k8s[c] }) : jsonencode({ replicas = 0 })) } },
     {
-      commonLabels = local.instance_label
+      commonLabels         = local.instance_label
+      commonInitContainers = local.wait_for_postgres
       # A hash of LangSmith's Secrets on every pod, so a changed Secret rolls them: the pods read the
       # license key and credentials at start, and a new key reached only the pods crash-looping on the
       # expired one (magus, 2026-11-25). A hash of random secrets, never the secrets.
@@ -97,21 +113,10 @@ locals {
       # On a box, k3s's Traefik; on a cluster of one's own, its ingress or gateway, set by its operator.
       ingress = { enabled = var.cloud != "cluster", ingressClassName = "traefik", annotations = local.ingress_annotations }
       smithdb = {
-        enabled   = true
-        topology  = "unified"
-        langsmith = { ingestion = { enabled = true }, query = { enabled = true } }
-        # The migration connects within milliseconds of starting and gives up on the first refusal. A new
-        # pod is refused until k3s's network policy admits its IP, so all five attempts failed on magus
-        # while older pods reached Postgres (2026-11-24). It starts once Postgres accepts this pod.
-        metastoreMigration = { job = { initContainers = [{
-          name    = "wait-for-postgres"
-          image   = local.pins.images.postgres
-          command = ["sh", "-c", "until pg_isready -q -h ${local.postgres.host} -p ${local.postgres.port}; do sleep 1; done"]
-          resources = {
-            requests = { cpu = "10m", memory = "16Mi" }
-            limits   = { cpu = "100m", memory = "64Mi" }
-          }
-        }] } }
+        enabled              = true
+        topology             = "unified"
+        langsmith            = { ingestion = { enabled = true }, query = { enabled = true } }
+        commonInitContainers = local.wait_for_postgres
         config = {
           existingSecretName = "smithdb-config"
           metastore = {

@@ -74,15 +74,15 @@ run "every_langsmith_service_runs_the_one_replica_the_plan_sized" {
   }
 }
 
-run "the_metastore_migration_waits_for_postgres" {
+run "every_langsmith_and_smithdb_pod_waits_for_postgres" {
   command = plan
   assert {
-    condition = (
-      output.values.langsmith.values.smithdb.metastoreMigration.job.initContainers[0].image == output.values.datastores.values.postgres.image
-      && strcontains(output.values.langsmith.values.smithdb.metastoreMigration.job.initContainers[0].command[2], "pg_isready -q -h postgres-langsmith.")
-      && !can(output.values.langsmith.values.smithdb.metastoreMigration.job.backoffLimit)
-    )
-    error_message = "the metastore migration should start only once Postgres accepts its pod, with the image Postgres runs, and keep the chart's one attempt."
+    condition = alltrue([for w in [output.values.langsmith.values.commonInitContainers, output.values.langsmith.values.smithdb.commonInitContainers] :
+      length(w) == 1
+      && w[0].image == output.values.datastores.values.postgres.image
+      && strcontains(w[0].command[2], "pg_isready -q -h postgres-langsmith.")
+    ]) && !can(output.values.langsmith.values.smithdb.metastoreMigration.job.backoffLimit)
+    error_message = "LangSmith's and SmithDB's pods should start only once Postgres accepts them (platform-backend panics on its first refusal), with the image Postgres runs, and the migration keep the chart's one attempt."
   }
 }
 
@@ -115,7 +115,7 @@ run "smithdb_merge_timing_reaches_the_unified_pod" {
       SMITHDB_INGESTION__PROCESSOR__MAX_FLUSH_TIME_MS                                = "1000"
       SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT                = "3m"
       SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT_CHECK_INTERVAL = "30s"
-      SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__MAX_L1_FLUSH_JITTER_MS                 = "30000"
+      SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__MAX_L1_FLUSH_JITTER_MS                 = "10000"
     }
     error_message = "smithdb_merge should reach the unified pod's env, its defaults where unset."
   }

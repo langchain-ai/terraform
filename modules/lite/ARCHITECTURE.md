@@ -34,7 +34,7 @@ app pod, which restarts with no loss, is evicted before a store.
 Two things on this path set how an install behaves under load. From chart 0.18, ingest deletes a run's
 payload from Redis once SmithDB has it, so Redis holds payloads only while ingest is behind, and a
 small record of each run for the run expiry. And SmithDB writes small segments and merges them on a
-timer, so a read's cost follows how many wait for their merge: Lite merges every 4 minutes, not
+timer, so a read's cost follows how many wait for their merge: Lite merges every minute, not
 SmithDB's 10 ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)).
 
 ## What runs, and why each piece

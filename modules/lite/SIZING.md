@@ -128,7 +128,7 @@ At chart 0.18, the chart's defaults against what Lite renders (`make render`; th
 |:--|:--|:--|
 | platform-backend x3, ingest-queue x3, backend x2, frontend, queue | one each, sized from the rate or the readers | the tracing path; one box has no second node to spread onto |
 | ClickHouse | off | SmithDB is the trace store at 0.18 |
-| SmithDB as separate services (ingestion, query, compaction and its workers, a cluster manager, and stats-query, mutations and run rules where enabled) at the `small` tier | one unified pod, below that tier, merging every 4 minutes | one process for one machine's load ([SmithDB's merges](#smithdbs-merges)) |
+| SmithDB as separate services (ingestion, query, compaction and its workers, a cluster manager, and stats-query, mutations and run rules where enabled) at the `small` tier | one unified pod, below that tier, merging every minute | one process for one machine's load ([SmithDB's merges](#smithdbs-merges)) |
 | Insights and Polly, each with its own Postgres and Redis | off | products beyond tracing |
 | playground | 0 replicas, always | prompts against model providers, not tracing |
 | ace-backend | 0 replicas; `code_evaluators = true` runs it | runs custom code evaluators only; nothing on the tracing path calls it |
@@ -215,6 +215,17 @@ timer by how long segments wait and the flush by how many there are, so these ru
 The cost, more L1 segments for SmithDB's compaction to combine later, did not show: compaction ran 28
 jobs at `s` instead of 20, and its queue held at most one. LangChain's SmithDB team set the same 4-minute
 timer for a larger LangSmith whose segments piled up, in 2026-11.
+
+Those runs wrote one project. The pile is per partition, so it grows with the projects written at once
+as well as with the rate: application traffic over 20 projects piled up 430 segments at `s`, 3x, and
+1,005 and 1,510 at `m`, 1x and 2x, on the same 4-minute timer (results `20261129T221406Z`). Every run was
+stored and every trace read passed, but sent to readable rose to 20.7 s at p99 against the 30 s target,
+and the one read that asked across all 20 projects at once was refused 108 to 127 times a step: SmithDB
+counts one scan partition for each segment a feedback query reads (smithdb-query
+`table_provider/feedbacks.rs`, v18), and refuses a query over 10,000. Lite now merges every minute with
+up to 10 seconds of jitter, checked every 30 seconds: a segment waits about 1.5 minutes, not 4.75, so the
+pile is expected near a third. Its cost, more L1 segments, falls on compaction, which held no queue and
+SmithDB used 1.3 of its 4 cores at `m`, 2x.
 
 ## The retention
 
@@ -309,7 +320,7 @@ below the chart's smallest tier, with the metastore a second database in the one
 | `extended_retention_pct` | 5 | the share of traces kept for the long TTL |
 | `payload_mix_pct`, `storage_factor`, `attachment_kib_per_run` | 70/25/5, 1, 0 | what a run costs |
 | `query_hot_days` | 7 | SmithDB's query cache |
-| `smithdb_merge` | 1,000 ms, 4 minutes, 30 s | how often SmithDB writes a small segment, and merges a partition's ([SmithDB's merges](#smithdbs-merges)) |
+| `smithdb_merge` | 1,000 ms, 1 minute, 10 s | how often SmithDB writes a small segment, and merges a partition's ([SmithDB's merges](#smithdbs-merges)) |
 | `redis_runs_expiry_hours` | 6 | how long a run waits for ingest before it is dropped, and its record kept; Redis's memory |
 | `postgres_max_connections` | derived (200) | Postgres's connection limit |
 | `max_payload_mb`, `blob_min_kb` | 25, 20 | the largest request; the size a payload goes to RustFS at |

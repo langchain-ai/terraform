@@ -271,12 +271,12 @@ variable "blob_min_kb" {
 variable "smithdb_merge" {
   type = object({
     l0_flush_ms        = optional(number, 1000)
-    l1_timeout_minutes = optional(number, 4)
-    l1_jitter_seconds  = optional(number, 30)
+    l1_timeout_minutes = optional(number, 1)
+    l1_jitter_seconds  = optional(number, 10)
   })
   default     = {}
   description = <<-EOT
-    How SmithDB batches what it ingests (SIZING.md, SmithDB's merges). It writes a small segment for a partition at most every l0_flush_ms, and merges a partition's segments into one L1 segment every l1_timeout_minutes (plus up to l1_jitter_seconds, and the 30-second check) or at 25,000 rows. Every read scans the segments still waiting, so the timeout bounds how slow a read gets. SmithDB's own defaults (500 ms, 10 minutes, 3 minutes) let up to 1,200 segments pile up and slowed reads past 5 s at 420 or more on one box.
+    How SmithDB batches what it ingests (SIZING.md, SmithDB's merges). It writes a small segment for a partition at most every l0_flush_ms, and merges a partition's segments into one L1 segment every l1_timeout_minutes (plus up to l1_jitter_seconds, and the 30-second check) or at 25,000 rows. Every read scans the segments still waiting, and a query over more than 10,000 scan partitions is refused, so the timeout bounds how slow a read gets and how many fail. The pile grows with the rate and with the projects written at once: SmithDB's own defaults (500 ms, 10 minutes, 3 minutes) let up to 1,200 segments pile up on one project, and Lite's earlier 4 minutes let 1,510 pile up over 20 projects at box m (results 20261129T221406Z). One minute keeps it near a third of that; the cost, more L1 segments for compaction, is work a box's idle cores do.
   EOT
 
   validation {
