@@ -61,15 +61,18 @@ locals {
     if dp.engine_foundry_resource_id != null
   }
 
+  this_module_creates = merge(
+    local.base_grants,
+    local.host_backend_grants,
+    local.dedicated_deployments_grants,
+    local.deployment_builds_grants,
+    { for id, grant in local.byo_vnet_grants : id => grant if var.data_planes[grant.data_plane].byo_iam },
+    local.engine_grants,
+  )
+
+  # Every line with the same fields.
   module_grants = {
-    for id, grant in merge(
-      local.base_grants,
-      local.host_backend_grants,
-      local.dedicated_deployments_grants,
-      local.deployment_builds_grants,
-      { for id, grant in local.byo_vnet_grants : id => grant if var.data_planes[grant.data_plane].byo_iam },
-      local.engine_grants,
-      ) : id => {
+    for id, grant in local.this_module_creates : id => {
       data_plane = split("/", id)[0]
       identity   = grant.identity
       scope      = lookup(grant, "scope", azurerm_resource_group.data_plane[split("/", id)[0]].id)
