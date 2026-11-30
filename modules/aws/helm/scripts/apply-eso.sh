@@ -71,6 +71,7 @@ _use_cluster_kubeconfig "$_cluster_name" "$_region" >/dev/null
 
 # ── Apply ClusterSecretStore ─────────────────────────────────────────────────
 echo "Configuring External Secrets Operator..."
+_wait_for_eso_webhook || exit 1
 
 kubectl apply -f - <<EOF
 apiVersion: external-secrets.io/v1

@@ -137,6 +137,31 @@ _use_cluster_kubeconfig() {
   aws eks update-kubeconfig --name "$cluster" --region "$region" --alias "$cluster" --kubeconfig "$KUBECONFIG"
 }
 
+# terraform apply returns once the external-secrets release is installed, but its
+# webhook can still have no ready endpoint, and the API server then rejects every
+# ClusterSecretStore and ExternalSecret ("failed calling webhook ... no endpoints
+# available"). The first dev-homebase stack on cutover/0.18 stopped there a minute
+# after the apply. Returns 1, with what kubectl last said, when no endpoint is ready
+# within ESO_WEBHOOK_WAIT_SECONDS.
+_wait_for_eso_webhook() {
+  local timeout="${ESO_WEBHOOK_WAIT_SECONDS:-180}" interval="${ESO_WEBHOOK_POLL_SECONDS:-5}"
+  local deadline=$((SECONDS + timeout)) ready
+  while :; do
+    if ready=$(kubectl get endpointslices -n external-secrets \
+        -l kubernetes.io/service-name=external-secrets-webhook \
+        -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[*]}' 2>&1); then
+      [[ -n "$ready" ]] && return 0
+      ready="no ready endpoint"
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "ERROR: the External Secrets webhook was not ready after ${timeout}s, so its resources cannot be created: $ready" >&2
+      echo "       Check: kubectl get pods -n external-secrets" >&2
+      return 1
+    fi
+    sleep "$interval"
+  done
+}
+
 # ── AWS credential helpers ───────────────────────────────────────────────────
 # Problem: AWS_CREDENTIAL_EXPIRATION (set by `eval $(aws configure export-credentials)`)
 # poisons all subprocesses — even fresh inline credentials get rejected because the
