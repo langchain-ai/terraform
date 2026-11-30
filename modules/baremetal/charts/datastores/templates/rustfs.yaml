@@ -84,6 +84,7 @@ spec:
       affinity:
         podAntiAffinity:
           {{- include "datastores.antiAffinityTerms" $ | nindent 10 }}
+      {{- include "datastores.placement" $ | nindent 6 }}
       containers:
         - name: rustfs
           image: {{ .image }}
@@ -178,6 +179,7 @@ spec:
         app.kubernetes.io/name: rustfs-bucket-init
     spec:
       restartPolicy: OnFailure
+      {{- include "datastores.placement" $ | nindent 6 }}
       securityContext:
         runAsUser: 10001
         runAsGroup: 10001

@@ -31,6 +31,13 @@ existingSecrets: false
 # so under node pressure the kubelet evicts app pods before a store. Empty: the cluster's default.
 priorityClassName: ""
 
+# Hold every store's pod (and each install's hook Jobs) to a tenant's dedicated nodes: a nodeSelector
+# on their labels and tolerations for their taints. With local-path a volume binds to the node its pod
+# first lands on and never moves, so a store that starts anywhere else has its data on a node the tenant
+# does not own; set both before the first install. Empty: the scheduler places freely.
+nodeSelector: {}
+tolerations: []
+
 # Namespaces whose pods may connect to every store (NetworkPolicy): LangSmith's.
 allowedNamespaces:
   - langsmith

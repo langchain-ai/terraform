@@ -86,6 +86,7 @@ spec:
       affinity:
         podAntiAffinity:
           {{- include "datastores.antiAffinityTerms" $ | nindent 10 }}
+      {{- include "datastores.placement" $ | nindent 6 }}
       containers:
         - name: postgres
           image: {{ $.Values.postgres.image }}
@@ -151,6 +152,7 @@ spec:
         app.kubernetes.io/name: postgres-create-databases
     spec:
       restartPolicy: OnFailure
+      {{- include "datastores.placement" $ | nindent 6 }}
       securityContext:
         runAsUser: 999
         runAsGroup: 999
@@ -256,6 +258,14 @@ spec:
     topologyKey: kubernetes.io/hostname
     additionalPodAntiAffinity:
       {{- include "datastores.antiAffinityTerms" $ | nindent 6 }}
+    {{- with $.Values.nodeSelector }}
+    nodeSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $.Values.tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
 {{- range sortAlpha $pg.databases }}
 ---
 # One database per standalone product, declared: CloudNativePG creates it if missing and never drops it.

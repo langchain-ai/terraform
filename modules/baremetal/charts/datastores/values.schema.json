@@ -13,6 +13,8 @@
     "allowedNamespaces": { "type": "array", "items": { "$ref": "#/definitions/name" } },
     "datastoreLabel": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } },
     "priorityClassName": { "type": "string" },
+    "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
     "operatorNamespaces": {
       "type": "object",
       "additionalProperties": false,
