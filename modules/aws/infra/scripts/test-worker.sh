@@ -116,10 +116,15 @@ clickhouse_source = "in-cluster"
 #── Namespace ─────────────────────────────────────────────────────────────────
 langsmith_namespace = "langsmith"
 
-#── Features (all off for test clusters) ─────────────────────────────────────
+#── Features: add-ons off; SmithDB stays on, the 0.18 default ─────────────────
 enable_deployments   = false
 enable_insights      = false
 enable_polly         = false
+
+# Teardown must delete the SmithDB metastore and bucket, as for the RDS above.
+smithdb_metastore_deletion_protection = false
+smithdb_metastore_skip_final_snapshot = true
+smithdb_s3_force_destroy              = true
 
 #── Gateway / TLS — set per permutation by test-permutations.sh override ─────
 enable_envoy_gateway     = false

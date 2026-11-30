@@ -95,11 +95,17 @@ if [[ "$DRY_RUN" != "true" && "$SKIP_DESTROY" != "true" ]]; then
     exit 1
   fi
 
+  # SmithDB is on unless turned off, and its defaults keep the metastore and the
+  # bucket, so teardown would stop partway.
   _smithdb_enabled=$(_parse_tfvar "enable_smithdb") || _smithdb_enabled="true"
-  _smithdb_skip_snapshot=$(_parse_tfvar "smithdb_metastore_skip_final_snapshot") || _smithdb_skip_snapshot="false"
-  if [[ "$_smithdb_enabled" == "true" && "$_smithdb_skip_snapshot" != "true" ]]; then
-    echo "ERROR: destructive permutation tests require smithdb_metastore_skip_final_snapshot = true." >&2
-    exit 1
+  if [[ "$_smithdb_enabled" == "true" ]]; then
+    for _setting in smithdb_metastore_skip_final_snapshot=true smithdb_metastore_deletion_protection=false smithdb_s3_force_destroy=true; do
+      _value=$(_parse_tfvar "${_setting%%=*}") || _value=""
+      if [[ "$_value" != "${_setting#*=}" ]]; then
+        echo "ERROR: destructive permutation tests require ${_setting%%=*} = ${_setting#*=}." >&2
+        exit 1
+      fi
+    done
   fi
 fi
 
