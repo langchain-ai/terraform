@@ -66,8 +66,7 @@ module "langsmith_byoc_access" {
   langsmith_app_client_id = "5b0a74cb-9f37-4797-b557-c15d7be80d3b"
   external_id             = var.external_id # from Settings > Data Planes
 
-  # Reads the service principal. Run `az ad sp create --id <client-id>` first,
-  # or set true to create it (needs Entra ID permission). See Prerequisites.
+  # Run `az ad sp create --id <client-id>` first, or set this to true.
   create_service_principal = false
 
   data_planes = {
