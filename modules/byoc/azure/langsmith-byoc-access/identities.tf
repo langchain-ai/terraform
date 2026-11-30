@@ -1,6 +1,6 @@
 # One set per data plane with byo_iam = true. LangSmith creates only the
 # federated identity credentials, because the AKS OIDC issuer exists only
-# after the cluster.
+# after the cluster. The grants of these identities are in grants.tf.
 
 locals {
   byo_iam_data_planes = { for key, dp in var.data_planes : key => dp if dp.byo_iam }
@@ -51,36 +51,6 @@ resource "azurerm_role_definition" "blob_objects" {
   }
 }
 
-# The VNet does not exist yet, so the scope is the resource group.
-resource "azurerm_role_assignment" "aks_network" {
-  for_each = local.byo_iam_data_planes
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "Network Contributor"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/aks"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# cert-manager writes the DNS records for certificate challenges.
-resource "azurerm_role_assignment" "cert_manager_dns" {
-  for_each = local.byo_iam_data_planes
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "DNS Zone Contributor"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/cert-manager"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# external-secrets reads the control plane secret.
-resource "azurerm_role_assignment" "external_secrets_key_vault" {
-  for_each = local.byo_iam_data_planes
-
-  scope                = azurerm_key_vault.data_plane[each.key].id
-  role_definition_name = "Key Vault Secrets User"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/external-secrets"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
 # Blob access per identity and container. The storage accounts do not exist
 # yet, so the scope is the resource group and a condition sets the containers.
 locals {
@@ -111,57 +81,6 @@ locals {
   }
 }
 
-resource "azurerm_role_assignment" "blob_objects" {
-  for_each = merge([
-    for key, dp in local.byo_iam_data_planes : {
-      for short in keys(local.byo_iam_blob_access) : "${key}/${short}" => { data_plane = key, short = short }
-    }
-  ]...)
-
-  scope              = azurerm_resource_group.data_plane[each.value.data_plane].id
-  role_definition_id = azurerm_role_definition.blob_objects[each.value.data_plane].role_definition_resource_id
-  principal_id       = azurerm_user_assigned_identity.data_plane[each.key].principal_id
-  principal_type     = "ServicePrincipal"
-  condition          = local.byo_iam_blob_conditions[each.value.short]
-  condition_version  = "2.0"
-}
-
-# The workload identity reads the data store metrics.
-resource "azurerm_role_assignment" "workload_monitoring" {
-  for_each = local.byo_iam_data_planes
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "Monitoring Reader"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/workload"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# Deployment observability. host-backend reads the deployment logs and metrics
-# as the workload identity, and the metrics collector writes metrics as its own
-# identity. The workspaces and the data collection rule do not exist yet, so the
-# scope is the resource group. LangSmith uses them only when observability is on.
-resource "azurerm_role_assignment" "workload_observability" {
-  for_each = merge([
-    for key, dp in local.byo_iam_data_planes : {
-      for role in ["Log Analytics Reader", "Monitoring Data Reader"] : "${key}/${role}" => { data_plane = key, role = role }
-    }
-  ]...)
-
-  scope                = azurerm_resource_group.data_plane[each.value.data_plane].id
-  role_definition_name = each.value.role
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.value.data_plane}/workload"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-resource "azurerm_role_assignment" "metrics_collector_publisher" {
-  for_each = local.byo_iam_data_planes
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "Monitoring Metrics Publisher"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/deployment-metrics-collector"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
 resource "azurerm_role_definition" "dedicated_deployments" {
   for_each = { for key, dp in local.byo_iam_data_planes : key => dp if dp.dedicated_deployments }
 
@@ -185,28 +104,6 @@ resource "azurerm_role_definition" "dedicated_deployments" {
       "Microsoft.Network/privateDnsZones/join/action",
     ]
   }
-}
-
-resource "azurerm_role_assignment" "host_backend_dedicated_deployments" {
-  for_each = azurerm_role_definition.dedicated_deployments
-
-  scope              = azurerm_resource_group.data_plane[each.key].id
-  role_definition_id = each.value.role_definition_resource_id
-  principal_id       = azurerm_user_assigned_identity.data_plane["${each.key}/host-backend"].principal_id
-  principal_type     = "ServicePrincipal"
-}
-
-resource "azurerm_role_assignment" "host_backend_observability" {
-  for_each = merge([
-    for key in keys(local.host_backend_data_planes) : {
-      for role in ["Log Analytics Reader", "Monitoring Data Reader"] : "${key}/${role}" => { data_plane = key, role = role }
-    }
-  ]...)
-
-  scope                = azurerm_resource_group.data_plane[each.value.data_plane].id
-  role_definition_name = each.value.role
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.value.data_plane}/host-backend"].principal_id
-  principal_type       = "ServicePrincipal"
 }
 
 # LangSmith runs the cluster workloads. The cluster does not exist yet, so the

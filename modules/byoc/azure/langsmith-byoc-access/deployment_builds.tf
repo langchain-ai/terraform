@@ -2,8 +2,8 @@
 # with byo_iam = true. LangSmith creates the registry, the CLI build source
 # storage account, and the federated identity credentials; the build
 # identity's credential trusts only the langsmith/lsd-build service account.
-# The module creates the identities, the roles, and the grants, which
-# LangSmith cannot.
+# The module creates the identities and the roles, which LangSmith cannot.
+# The grants are in grants.tf.
 
 locals {
   deployment_builds_data_planes = { for key, dp in local.byo_iam_data_planes : key => dp if dp.deployment_builds }
@@ -35,27 +35,6 @@ data "azurerm_user_assigned_identity" "deployment_builds_kubelet" {
   resource_group_name = "${each.value.resources[0].name}-nodes"
 }
 
-# LangSmith creates the registry and the source storage account when builds
-# turn on, so the grants are on the resource group. The deployment builds
-# registry is the only registry in it.
-resource "azurerm_role_assignment" "deployment_builds_push" {
-  for_each = local.deployment_builds_data_planes
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "AcrPush"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/deployment-builds"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-resource "azurerm_role_assignment" "deployment_builds_kubelet_pull" {
-  for_each = data.azurerm_user_assigned_identity.deployment_builds_kubelet
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "AcrPull"
-  principal_id         = each.value.principal_id
-  principal_type       = "ServicePrincipal"
-}
-
 # host-backend mints each CLI deployment's repository-scoped push token in the
 # registry, and deletes its images with the deployment.
 resource "azurerm_role_definition" "cli_builds_registry" {
@@ -80,24 +59,6 @@ resource "azurerm_role_definition" "cli_builds_registry" {
   }
 }
 
-resource "azurerm_role_assignment" "cli_builds_registry" {
-  for_each = azurerm_role_definition.cli_builds_registry
-
-  scope              = azurerm_resource_group.data_plane[each.key].id
-  role_definition_id = each.value.role_definition_resource_id
-  principal_id       = azurerm_user_assigned_identity.data_plane["${each.key}/host-backend"].principal_id
-  principal_type     = "ServicePrincipal"
-}
-
-resource "azurerm_role_assignment" "cli_builds_image_delete" {
-  for_each = local.deployment_builds_data_planes
-
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "AcrDelete"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/host-backend"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
 # host-backend signs user delegation URLs for the CLI's source uploads and the
 # build Job's downloads. A signed URL never grants more than its signer.
 resource "azurerm_role_definition" "cli_builds_sources" {
@@ -119,15 +80,9 @@ resource "azurerm_role_definition" "cli_builds_sources" {
 }
 
 # The condition keeps the blob actions to the source container, away from the
-# trace, SmithDB, and sandbox containers in the resource group.
-resource "azurerm_role_assignment" "cli_builds_sources" {
-  for_each = azurerm_role_definition.cli_builds_sources
-
-  scope              = azurerm_resource_group.data_plane[each.key].id
-  role_definition_id = each.value.role_definition_resource_id
-  principal_id       = azurerm_user_assigned_identity.data_plane["${each.key}/host-backend"].principal_id
-  principal_type     = "ServicePrincipal"
-  condition          = <<-EOT
+# trace, SmithDB, and sandbox containers in the resource group. See grants.tf.
+locals {
+  cli_builds_sources_condition = <<-EOT
     (
       (
         !(ActionMatches{'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'})
@@ -140,5 +95,4 @@ resource "azurerm_role_assignment" "cli_builds_sources" {
       @Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'source'
     )
   EOT
-  condition_version  = "2.0"
 }
