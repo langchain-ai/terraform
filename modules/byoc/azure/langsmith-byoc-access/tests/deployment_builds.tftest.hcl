@@ -65,7 +65,7 @@ run "byo_iam_without_builds" {
   }
 
   assert {
-    condition     = length(azurerm_role_assignment.deployment_builds_push) + length(azurerm_role_assignment.deployment_builds_kubelet_pull) + length(data.azurerm_resources.deployment_builds_cluster) + length(azurerm_role_definition.cli_builds_registry) + length(azurerm_role_definition.cli_builds_sources) + length(azurerm_role_assignment.cli_builds_image_delete) + length(azurerm_role_assignment.host_backend_observability) == 0
+    condition     = length([for id in keys(azurerm_role_assignment.identity) : id if strcontains(id, "builds") || strcontains(id, "kubelet") || strcontains(id, "host-backend")]) + length(data.azurerm_resources.deployment_builds_cluster) + length(azurerm_role_definition.cli_builds_registry) + length(azurerm_role_definition.cli_builds_sources) == 0
     error_message = "Without deployment_builds, the module reads no cluster and creates no build roles or grants."
   }
 }
@@ -81,7 +81,7 @@ run "byo_iam_with_builds" {
   }
 
   assert {
-    condition = [for grant in [azurerm_role_assignment.deployment_builds_push["prod"], azurerm_role_assignment.deployment_builds_kubelet_pull["prod"]] : [grant.role_definition_name, grant.principal_id, grant.scope]] == [
+    condition = [for grant in [azurerm_role_assignment.identity["prod/deployment-builds-push"], azurerm_role_assignment.identity["prod/kubelet-pull"]] : [grant.role_definition_name, grant.principal_id, grant.scope]] == [
       ["AcrPush", "66666666-6666-6666-6666-666666666666", "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod"],
       ["AcrPull", "55555555-5555-5555-5555-555555555555", "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod"],
     ]
@@ -96,19 +96,19 @@ run "byo_iam_with_builds" {
   }
 
   assert {
-    condition = [for grant in [azurerm_role_assignment.cli_builds_registry["prod"], azurerm_role_assignment.cli_builds_image_delete["prod"], azurerm_role_assignment.cli_builds_sources["prod"]] : [grant.principal_id, grant.scope]] == [
+    condition = [for grant in [azurerm_role_assignment.identity["prod/host-backend-cli-builds-registry"], azurerm_role_assignment.identity["prod/host-backend-image-delete"], azurerm_role_assignment.identity["prod/host-backend-cli-builds-sources"]] : [grant.principal_id, grant.scope]] == [
       for _ in range(3) : ["66666666-6666-6666-6666-666666666666", "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod"]
     ]
     error_message = "The host-backend identity gets the CLI build grants on the data plane resource group only."
   }
 
   assert {
-    condition     = azurerm_role_assignment.cli_builds_image_delete["prod"].role_definition_name == "AcrDelete"
+    condition     = azurerm_role_assignment.identity["prod/host-backend-image-delete"].role_definition_name == "AcrDelete"
     error_message = "The host-backend identity may delete images."
   }
 
   assert {
-    condition     = strcontains(azurerm_role_assignment.cli_builds_sources["prod"].condition, "containers:name] StringEquals 'source'")
+    condition     = strcontains(azurerm_role_assignment.identity["prod/host-backend-cli-builds-sources"].condition, "containers:name] StringEquals 'source'")
     error_message = "The source role reaches only the source container."
   }
 
@@ -120,7 +120,7 @@ run "byo_iam_with_builds" {
   }
 
   assert {
-    condition     = length(azurerm_role_assignment.host_backend_observability) == 2 && length(azurerm_role_assignment.host_backend_dedicated_deployments) == 0
+    condition     = length([for id in keys(azurerm_role_assignment.identity) : id if contains(["prod/host-backend-log-analytics", "prod/host-backend-monitoring-data"], id)]) == 2 && length([for id in keys(azurerm_role_assignment.identity) : id if id == "prod/host-backend-dedicated-deployments"]) == 0
     error_message = "The host-backend identity reads deployment observability, without the dedicated deployments role."
   }
 }
@@ -136,12 +136,12 @@ run "byo_iam_with_dedicated_deployments_only" {
   }
 
   assert {
-    condition     = length(azurerm_role_assignment.host_backend_dedicated_deployments) == 1 && length(azurerm_role_assignment.host_backend_observability) == 2
+    condition     = length([for id in keys(azurerm_role_assignment.identity) : id if id == "prod/host-backend-dedicated-deployments"]) == 1 && length([for id in keys(azurerm_role_assignment.identity) : id if contains(["prod/host-backend-log-analytics", "prod/host-backend-monitoring-data"], id)]) == 2
     error_message = "Dedicated deployments grant the host-backend identity its dedicated role and observability readers."
   }
 
   assert {
-    condition     = length(azurerm_role_definition.cli_builds_registry) + length(azurerm_role_definition.cli_builds_sources) + length(azurerm_role_assignment.cli_builds_image_delete) + length(azurerm_role_assignment.deployment_builds_push) == 0
+    condition     = length(azurerm_role_definition.cli_builds_registry) + length(azurerm_role_definition.cli_builds_sources) + length([for id in keys(azurerm_role_assignment.identity) : id if strcontains(id, "builds") || id == "prod/host-backend-image-delete"]) == 0
     error_message = "Without deployment_builds, the host-backend identity gets no build roles."
   }
 }
@@ -152,12 +152,12 @@ run "byo_iam_with_dedicated_deployments_and_builds" {
   }
 
   assert {
-    condition     = alltrue([for grant in [azurerm_role_assignment.host_backend_dedicated_deployments["prod"], azurerm_role_assignment.cli_builds_registry["prod"]] : grant.principal_id == azurerm_user_assigned_identity.data_plane["prod/host-backend"].principal_id])
+    condition     = alltrue([for grant in [azurerm_role_assignment.identity["prod/host-backend-dedicated-deployments"], azurerm_role_assignment.identity["prod/host-backend-cli-builds-registry"]] : grant.principal_id == azurerm_user_assigned_identity.data_plane["prod/host-backend"].principal_id])
     error_message = "Dedicated deployments and builds share one host-backend identity."
   }
 
   assert {
-    condition     = length(azurerm_role_assignment.host_backend_dedicated_deployments) + length(azurerm_role_assignment.cli_builds_registry) + length(azurerm_role_assignment.cli_builds_image_delete) + length(azurerm_role_assignment.cli_builds_sources) == 4 && length(azurerm_role_assignment.host_backend_observability) == 2
+    condition     = length([for id in keys(azurerm_role_assignment.identity) : id if startswith(id, "prod/host-backend-") && !contains(["prod/host-backend-log-analytics", "prod/host-backend-monitoring-data"], id)]) == 4 && length([for id in keys(azurerm_role_assignment.identity) : id if contains(["prod/host-backend-log-analytics", "prod/host-backend-monitoring-data"], id)]) == 2
     error_message = "The shared host-backend identity gets the dedicated and build roles, and one set of observability readers."
   }
 }
@@ -168,7 +168,7 @@ run "builds_without_byo_iam" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.data_plane) + length(azurerm_role_assignment.deployment_builds_push) + length(azurerm_role_assignment.deployment_builds_kubelet_pull) == 0
+    condition     = length(azurerm_user_assigned_identity.data_plane) + length(azurerm_role_assignment.identity) == 0
     error_message = "Without byo_iam, LangSmith creates the build identity and grants, so the module creates none."
   }
 }

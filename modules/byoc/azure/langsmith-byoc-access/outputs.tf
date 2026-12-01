@@ -21,3 +21,15 @@ output "data_planes" {
     }
   }
 }
+
+output "grants" {
+  description = "Role assignments for the data plane identities that this module creates or delegates, per data plane key and grant name. created_by: module, or langsmith (with a delegation on the scope). Without byo_iam, LangSmith also creates the grants in the data plane resource group, which are not listed."
+  value = {
+    for id, grant in merge(local.module_grants, local.delegated_grants) : id => {
+      identity   = grant.identity
+      role       = coalesce(lookup(grant, "role", null), "custom")
+      scope      = grant.scope
+      created_by = contains(keys(local.module_grants), id) ? "module" : "langsmith"
+    }
+  }
+}

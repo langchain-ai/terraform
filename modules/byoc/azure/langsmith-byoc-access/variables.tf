@@ -54,7 +54,10 @@ variable "data_planes" {
     # active. Without byo_iam, LangSmith creates them itself and this setting
     # changes nothing.
     deployment_builds = optional(bool, false)
-    # Use your VNet. Needs byo_iam. Do not change after creation. See network.tf.
+    # Use your VNet. Do not change after creation. See network.tf. Without
+    # byo_iam, LangSmith gets Role Based Access Control Administrator on the
+    # AKS subnet: only Network Contributor, only for service principals other
+    # than LangSmith. See grants.tf.
     byo_vnet = optional(object({
       vnet_id = string
       subnets = object({
@@ -90,15 +93,22 @@ variable "data_planes" {
   # flow_logs and dedicated_deployments need a VNet that LangSmith creates.
   validation {
     condition = alltrue([
+      for data_plane in values(var.data_planes) : data_plane.flow_logs == null && !data_plane.dedicated_deployments
+      if data_plane.byo_vnet != null
+    ])
+    error_message = "byo_vnet does not work with flow_logs or dedicated_deployments."
+  }
+
+  validation {
+    condition = alltrue([
       for data_plane in values(var.data_planes) : (
-        data_plane.byo_iam && data_plane.flow_logs == null && !data_plane.dedicated_deployments &&
         can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+$", data_plane.byo_vnet.vnet_id)) &&
         startswith(data_plane.byo_vnet.subnets.aks, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
         startswith(data_plane.byo_vnet.subnets.private_endpoints, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
         contains(["NAT_GATEWAY", "USER_DEFINED_ROUTING"], data_plane.byo_vnet.outbound_type)
       ) if data_plane.byo_vnet != null
     ])
-    error_message = "byo_vnet needs byo_iam, and no flow_logs or dedicated_deployments. Both subnets must be in vnet_id. outbound_type is NAT_GATEWAY or USER_DEFINED_ROUTING."
+    error_message = "byo_vnet: vnet_id must be a VNet ID, both subnets must be in it, and outbound_type is NAT_GATEWAY or USER_DEFINED_ROUTING."
   }
 }
 
