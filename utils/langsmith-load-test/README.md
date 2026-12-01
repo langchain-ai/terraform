@@ -76,9 +76,20 @@ and `make soak` run these).
 | `make soak NAMESPACE=langsmith TPS=5` (`load-test` then `load-test-judge`) | Does it hold this load? The rate with reads for `DURATION`, then every target, whether ingestion kept up, and each watch item against its alarm level. | it did not hold |
 | `make step NAMESPACE=langsmith TPS=5` (`load-test-step`) | What does it hold? The rate x 0.5, 1, 1.5, 2, 3 and 4 in turn, until one does not hold, and what crossed its alarm level there. | never; it reports |
 
-A run holds its load when every target passed, nothing was lost, and the ingestion backlog was not still
-climbing at the window's end. A watch item past its level is observed, not failed: an autoscaler scales on
-a backlog over its target, so crossing says where to look. The levels are a sizing's (`--plan`), or
+A run holds its load when all of these are true; `load-test-judge` prints each one that is not:
+
+| Check | Why |
+|:--|:--|
+| every run sent is stored | nothing lost is the first promise |
+| sent to readable within the target (30 s) at p99, over at least 200 traces followed | a trace shows soon after it ran; with fewer followed, p99 was one slow trace |
+| a trace opened within the target (5 s) at p99 | the UI stays usable under the load |
+| the ingestion backlog not still climbing at the window's end (20 tasks or more) | a queue that only grows is a loss deferred |
+| no container restarted (each restart's reason and exit code are recorded) | a restart loses work in flight and hides a limit |
+| Redis under 80% of its maxmemory | full, it refuses runs; SmithDB's alerts warn at 80% |
+| the test sent at least 95% of the traces asked (two traces of slack), each within a second | otherwise it measured itself, not the install |
+
+Any other watch item past its level is observed, not failed: an autoscaler scales on a backlog over its
+target, so crossing says where to look. The levels are a sizing's (`--plan`), or
 without one those `params.yaml` sets itself; a level read from a chart or a plan is unknown without them,
 and that item is observed. A hop or a level not read is shown as not read, never as passing.
 `--data-namespace` (Redis and Postgres in a namespace of their own) and `--kube-context` pass through.
@@ -97,7 +108,11 @@ the measurements it was calibrated to:
 | `coding` | about 1,270 | 13 | 20 | 23 | a coding agent, as LangChain's own sends in production |
 
 `load-test-traffic` prints those runs a trace and KB a run from 2,000 planned traces of each: they turn a
-rate in runs a second (what a box does) into the traces a second this tool starts. `--traffic FILE` sends
+rate in runs a second (what a box does) into the traces a second this tool starts. KB a run is the inputs
+and outputs planned. Sent, with the metadata keys and the SDK's encoding, application traffic measured 23
+to 41 KiB a run a step and coding 6 to 21: sizes are drawn from a long tail, so a step of few traces can
+land well under or over the mean (LangSmith Lite's results 20261130T184911Z and
+20261201T004609Z). LangChain's coding agent averaged 1,300 runs a trace; the coding traffic plans 1,270. `--traffic FILE` sends
 anyone's own, a YAML file of the same keys (`tree`, `projects`, `project_skew`, `metadata_keys`,
 `batch_runs`); a key it does not know is refused. Every result records the traffic it sent
 (`write.traffic`) and its rates three ways: traces, runs and payload MiB a second.
@@ -245,22 +260,6 @@ kubectl auth can-i get nodes/proxy                       # yes: CPU and throttli
 kubectl -n langsmith auth can-i create pods/exec        # yes: in-cluster Redis and Postgres are read
 ```
 
-### Experiments compared
-
-`load-test-report` draws one set of runs. `load-test-experiments OUT EXPERIMENT...` takes experiment
-folders (a folder a size, a folder a step, each with its `soak.json` and `soak.metrics.jsonl`, as Lite's
-`make experiment` writes them) and puts every size and every experiment on one scale: a scorecard of
-every step, whether it held and what failed it; the newest experiment against the one before it with the same traces, each step's pile of segments, trace reads and lag before and after, with how often SmithDB merged and the requests that changed most; lag and trace reads against the rate; every pod's cores, stacked by workload, with the spread and the busiest minute
-of every pod together; SmithDB's memory through each size's run; what a run keeps in each bucket and
-writes to disk; SmithDB's L1 segments waiting to merge against reads; and each service's cores a run a
-second, fitted. Spreads and peaks are of minutes, not of 15 s samples: Prometheus's counters move when
-it scrapes, and over one sample's interval a reading alternated between nothing and twice the rate.
-`OUT/steps.csv` holds a row a step. An experiment's `settings` file names it (`LABEL`), and a size's
-`plan.json` (Lite's `terraform output plan`, written as the size installs) is the plan it ran with: from
-those the figures set each workload's request against what it used, and each machine's reserve, requests
-and every pod's use, the newest experiment drawn solid and the ones before dashed and dotted, so a change
-to the sizing is read against the runs on both sides of it.
-
 ## Rate mode and users mode
 
 - **Rate mode** (`--traces-per-second X`, or `--profile`, whose rate is its average) starts traces on a
@@ -298,7 +297,8 @@ no old enough trace yet), p50, p95 and p99.
 
 ## Lag and loss
 
-`--lag-sample` (default 5%) marks that share of traces. Each is polled every `--lag-poll-seconds`
+`--lag-sample` (default 5%) marks that share of traces, and in rate mode never fewer than 200 (or every
+trace, when fewer are sent): with 30, a step's p99 was its slowest trace. Each is polled every `--lag-poll-seconds`
 (`client.runs.query` by id) until it is readable or `--lag-deadline-seconds` passes. The lag runs from the
 moment the test starts sending the trace, so SDK batching counts, and it is an upper bound within one poll
 interval. The report gives p50, p95, p99 and max, and the count never readable by the deadline.
@@ -374,7 +374,6 @@ Every module under `src/loadtest/` is listed here; `tests/test_readme.py` fails 
 - `cluster.py`: reads the install through kubectl while the load runs, and turns the samples into watch readings and cores used.
 - `plot.py`: draws a run's samples as one HTML page (`load-test-plot`).
 - `report.py`: a set of runs as branded figures, their numbers as JSON and CSV, and the runs' own files (`load-test-report`).
-- `experiments.py`: experiment folders compared, every size and every traffic on one scale, a row a step in steps.csv (`load-test-experiments`).
 - `fields.py`: the unit and meaning of every results field; [docs/results-fields.md](docs/results-fields.md) is generated from it (`make reference` in `../langsmith-sizing`).
 - `payloads/`: the simple traffic's runs from the mix (`generator.py`), the application and coding traffic's trace trees (`agent.py`) and the English-like text.
 

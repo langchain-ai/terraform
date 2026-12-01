@@ -73,6 +73,10 @@ class SummaryTest(unittest.TestCase):
         climbing = [s | {"queues": {"ingestion_queue.pending": float(i * 10)}} for i, s in enumerate(samples())]
         _, section = cluster.summarize(climbing, WINDOW, 1000.0)
         self.assertFalse(section["kept_up"]["ingestion_queue"])
+        # Two tasks at the end, more than any in the first half, is noise: it kept up.
+        noise = [s | {"queues": {"ingestion_queue.pending": 2.0 if i == len(samples()) - 1 else 1.0}} for i, s in enumerate(samples())]
+        _, section = cluster.summarize(noise, WINDOW, 1000.0)
+        self.assertTrue(section["kept_up"]["ingestion_queue"])
 
     def test_every_watch_item_is_keyed_as_the_plan_names_it(self) -> None:
         m = self.metrics
@@ -83,6 +87,8 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(m["autoscaler-at-ceiling:ingest-queue"]["max"], 4)
         self.assertGreater(m["autoscaler-at-ceiling:ingest-queue"]["at_ceiling_share"], 0)
         self.assertEqual(m["oom-killed"]["during_run"], 1)
+        self.assertEqual([(r["restarts"], r["reason"]) for r in m["oom-killed"]["restarted"]], [(1, "OOMKilled")])
+        self.assertTrue(m["oom-killed"]["restarted"][0]["container"].startswith("langsmith-redis-0/"))
         self.assertAlmostEqual(m["object-store-latency"]["mean"], 0.02)
         self.assertAlmostEqual(m["go-cpu-throttling"]["share"], 0.1)
         self.assertEqual(m["compaction-oldest-pending"]["peak"], 30)

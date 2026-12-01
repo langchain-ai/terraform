@@ -50,11 +50,10 @@ lite = {
   # query_hot_days         = 7 # days of SmithDB data the query cache holds
 
   # The load it is sized for; unset, the size's design load.
-  # runs_per_second = 5
-  # readers         = 2
-  # payload_mix_pct = { small = 70, medium = 25, large = 5 }
-  # storage_factor  = 1 # 2 to 5 for real text, which compresses worse than the measured payloads
-  # max_payload_mb  = 25
+  # runs_per_second     = 5
+  # readers             = 2
+  # payload_kib_per_run = 40 # your runs' average inputs and outputs; the stores keep about 1.2 times it
+  # max_payload_mb      = 25
 
   # Beyond tracing, each off by default.
   # code_evaluators = true # custom code evaluators (ace-backend)

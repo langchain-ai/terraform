@@ -12,9 +12,11 @@
         the load at X x 0.5, 1, 1.5, 2, 3 and 4 in turn, each judged, until one does not hold: the
         rate the install holds, and what crossed first at the rate it did not.
 
-A run holds its load when every target passed, nothing was lost and the ingestion backlog was not
-still climbing at the window's end. A watch item past its level is observed, never failed (an
-autoscaler scales on a backlog over its target): it says where to look.
+A run holds its load when every target passed, nothing was lost, the ingestion backlog was not still
+climbing at the window's end, no container restarted, Redis stayed under 80% of its maxmemory, and the
+test itself sent the load it was asked to (else the step measured the sender, not the install). Any
+other watch item past its level is observed, never failed (an autoscaler scales on a backlog over its
+target): it says where to look.
 """
 
 from __future__ import annotations
@@ -89,8 +91,53 @@ def _drained(pending: float | None, readable: bool | None) -> tuple[bool | None,
     return False, f"{pending:g} pending"
 
 
+# Redis past this share of its maxmemory fails a run: SmithDB's alerts warn at 80% (Steffen Hausmann's
+# alert levels), and LangChain's 200k runs/s load test stopped a step at 70 to 80%.
+REDIS_MAX_PCT = 80.0
+# The share of the asked traces the test must send, and how late a start may be, for a run to judge the
+# install: one that falls behind measured the sender (one process, one tunnel) as the install's ceiling.
+# Short by fewer than SENT_SLACK_TRACES is a count's rounding: a coding agent's step is due 5.1 traces and
+# sends 4 or 5 (results 20261201T004609Z).
+SENT_MIN_SHARE = 0.95
+SENT_SLACK_TRACES = 2
+SCHEDULE_LAG_MAX_SECONDS = 1.0
+
+
+def failures(results: dict[str, Any]) -> list[str]:
+    """Why a run did not hold its load, each reason a sentence; none when it held."""
+    out = [] if results["passed"] else ["a target failed or runs were lost (the targets above)"]
+    if results.get("cluster", {}).get("kept_up", {}).get("ingestion_queue") is False:
+        out.append("the ingestion backlog was still climbing at the window's end")
+    metrics = results.get("metrics", {})
+    restarted = (metrics.get("oom-killed") or {}).get("restarted") or []
+    if (metrics.get("oom-killed") or {}).get("restarts_during_run"):
+        why = ", ".join(f"{r['container']} ({r.get('reason') or 'reason not read'}, exit {r.get('exit_code')})" for r in restarted)
+        out.append(f"a container restarted during the run: {why or 'which one was not read'}")
+    redis = (metrics.get("redis-memory") or {}).get("peak")
+    if redis is not None and redis >= REDIS_MAX_PCT:
+        out.append(f"Redis reached {redis:.0f}% of its maxmemory (at most {REDIS_MAX_PCT:g}%)")
+    out += sender_behind(results)
+    return out
+
+
+def sender_behind(results: dict[str, Any]) -> list[str]:
+    """The test's own shortfall: fewer traces sent than asked, starts dropped, or starts late."""
+    out, write = [], results.get("write") or {}
+    target, steady = write.get("target_traces_per_second"), write.get("steady_traces_per_second")
+    seconds = (results.get("settings") or {}).get("duration_seconds") or 0
+    short = (target - steady) * seconds if target and steady is not None else 0
+    if target and steady is not None and steady < SENT_MIN_SHARE * target and short >= SENT_SLACK_TRACES:
+        out.append(f"the test sent {steady:.3g} of the {target:.3g} traces/s asked: the sender, not the install, was the limit")
+    if write.get("dropped_starts"):
+        out.append(f"the test dropped {write['dropped_starts']} trace starts at its in-flight limit")
+    late = (write.get("schedule_lag_seconds") or {}).get("p99")
+    if late is not None and late > SCHEDULE_LAG_MAX_SECONDS:
+        out.append(f"the test started traces up to {late:.1f} s late (p99): the sender was the limit")
+    return out
+
+
 def held(results: dict[str, Any]) -> bool:
-    return bool(results["passed"]) and results.get("cluster", {}).get("kept_up", {}).get("ingestion_queue") is not False
+    return not failures(results)
 
 
 def _topology(series: Sequence[dict[str, Any]]) -> str:
@@ -230,8 +277,11 @@ def judge_main(argv: Sequence[str] | None = None) -> int:
         ui.note("not read in this run: " + ", ".join(unread))
     if over:
         ui.warn("past its alarm level, where to look first: " + ", ".join(sorted(over)))
-    (ui.ok if held(results) else ui.error)("held its load" if held(results) else "did not hold its load")
-    return 0 if held(results) else 1
+    why = failures(results)
+    for reason in why:
+        ui.warn(reason)
+    (ui.error if why else ui.ok)("did not hold its load" if why else "held its load")
+    return 1 if why else 0
 
 
 def _number(value: float) -> str:
@@ -294,6 +344,8 @@ def step_main(argv: Sequence[str] | None = None) -> int:
         if not held(last):
             verdicts = signals(last, None, samples(path))
             ui.verdicts([v for v in verdicts if v["verdict"] == compare.FAIL] + crossed(verdicts))
+            for reason in failures(last):
+                ui.warn(reason)
             break
         holds = rate
     ui.heading("What it holds")

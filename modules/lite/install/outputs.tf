@@ -32,12 +32,14 @@ output "plan" {
     unknown_overrides = local.unknown_overrides
     volumes_gi        = local.volumes
     volumes_total_gi  = local.volumes_gi
-    # The merge timing and the ingest workers: make compare lists them beside the requests when an
-    # experiment changes them.
+    # The merge timing and the ingest workers, so a run's plan.json says what it ran with.
     smithdb_merge          = local.s.smithdb_merge
     ingest_workers_per_cpu = local.s.ingest_workers_per_cpu
+    # The most application traffic this size was measured to hold, and the run that measured it.
+    held = local.held
     data = {
       runs_a_day               = floor(local.runs_a_day)
+      payload_kib_per_run      = local.s.payload_kib_per_run
       kb_a_run                 = local.kb
       redis_maxmemory_mi       = local.redis_maxmemory_mi
       redis_expiry_hours       = local.s.redis_runs_expiry_hours

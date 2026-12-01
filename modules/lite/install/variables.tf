@@ -10,10 +10,9 @@ variable "settings" {
     namespace = optional(string)
     size      = optional(string, "s")
 
-    runs_per_second = optional(number)
-    readers         = optional(number)
-    payload_mix_pct = optional(object({ small = number, medium = number, large = number }))
-    storage_factor  = optional(number, 1)
+    runs_per_second     = optional(number)
+    readers             = optional(number)
+    payload_kib_per_run = optional(number, 40)
 
     code_evaluators = optional(bool, false)
     observability   = optional(bool)
@@ -51,12 +50,13 @@ variable "settings" {
 
     name                      Names the Lite: its namespaces, its objects' label, its cloud resources.
     namespace                 LangSmith's namespace; the stores go in <namespace>-data. Unset: name.
-    size                      xs (2 vCPU, 16 GiB, 1 run/s), s (4, 32, 5), m (8, 64, 25) or l (16, 64, 50): the machine
+    size                      xs (2 vCPU, 16 GiB, 2 runs/s), s (4, 32, 10), m (8, 64, 50) or l (16, 64, 100): the machine
                               (on a cluster, the node), the design load and every per-size number (sizes.yaml).
-    runs_per_second           Peak runs a second it is sized for; sizes the services by the measured model. Unset: the size's.
+    runs_per_second           Peak runs a second it is sized for; sizes the services by the measured model, and may not
+                              pass what the size was measured to hold (sizes.yaml, held). Unset: the size's design rate.
     readers                   People reading traces at once; sizes the frontend and backend. Unset: the size's.
-    payload_mix_pct           Share of runs that are small, medium and large (sizes.yaml, storage). Unset: 70, 25, 5.
-    storage_factor            How many times the measured storage your runs take (0.5 to 10); scales the object store.
+    payload_kib_per_run       Average KiB a run sends, its inputs and outputs; the stores keep about 1.2 times it
+                              (sizes.yaml, storage). Unset: 40, the application traffic Lite is measured with.
     code_evaluators           Run ace-backend, which executes custom code evaluators. Off: Lite is tracing.
     observability             Prometheus, Grafana and the exporters of its own. Unset: the size's on a box (off at xs);
                               off on a cluster, which watches every tenant from one stack.
@@ -78,7 +78,7 @@ variable "settings" {
                               CPU, sets how fast ingest drains. Unset, smith-go runs 8 a CPU capped at the machine's CPUs:
                               16 on the lab's slices, 8 on a real 8-CPU box. Those 16 fell behind from 78 runs/s of
                               application traffic at 0.32 of 2 cores (results 20261130T014714Z). 32, 64 workers on any
-                              machine, is set for size l's 3x (150 runs/s) with room.
+                              machine, held size l at 153 runs/s (results 20261130T184911Z).
     smithdb_merge             How SmithDB batches what it ingests (SIZING.md, SmithDB's merges): a small segment a
                               partition at most every l0_flush_ms; a partition's merged into one L1 segment every
                               l1_timeout_minutes (plus up to l1_jitter_seconds and the 30-second check) or at 25,000 rows.
@@ -107,12 +107,8 @@ variable "settings" {
     error_message = "runs_per_second must be above 0 and readers at least 1."
   }
   validation {
-    condition     = var.settings.payload_mix_pct == null || try(var.settings.payload_mix_pct.small + var.settings.payload_mix_pct.medium + var.settings.payload_mix_pct.large > 0 && min(var.settings.payload_mix_pct.small, var.settings.payload_mix_pct.medium, var.settings.payload_mix_pct.large) >= 0, false)
-    error_message = "payload_mix_pct needs shares of at least 0 that sum to more than 0."
-  }
-  validation {
-    condition     = var.settings.storage_factor >= 0.5 && var.settings.storage_factor <= 10
-    error_message = "storage_factor must be from 0.5 to 10."
+    condition     = var.settings.payload_kib_per_run >= 0.1 && var.settings.payload_kib_per_run <= 25600
+    error_message = "payload_kib_per_run must be from 0.1 to 25600 KiB (25 MB, the largest field the ingest API accepts)."
   }
   validation {
     condition     = alltrue([for r in values(var.settings.resources) : r.cpu_m > 0 && r.mem_mi > 0 && r.lim_mem_mi >= r.mem_mi && (r.lim_cpu_m == 0 || r.lim_cpu_m >= r.cpu_m)])

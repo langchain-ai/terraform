@@ -193,8 +193,9 @@ resource "terraform_data" "tenants" {
       condition     = var.resolved != null
       error_message = "The chart versions are not resolved: plan with make plan, not terraform directly."
     }
-    # The cluster watches every tenant from one stack; a tenant's own would collide with the others' on
-    # their cluster-wide roles.
+    # A tenant runs no Prometheus, Grafana or Mission Control of its own: they would collide with the other
+    # tenants' on their cluster-wide roles. Lite provides no shared stack; the cluster's own monitoring
+    # scrapes each tenant's pods (OPERATE.md, A cluster).
     precondition {
       condition     = alltrue([for t in module.tenant : t.plan.releases == ["datastores", "langsmith"]])
       error_message = "observability and mission_control are the cluster's, not a tenant's: leave them unset in every tenant."

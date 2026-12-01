@@ -15,7 +15,8 @@ def plan(cloud: str = "baremetal", set_by_person: bool = True, cost: bool = Fals
         "size": "m", "machine": {"cpu": 8, "memory_gi": 64, "disk_gi": 640}, "runs_per_second": 25, "readers": 5,
         "requested": {"cpu_m": 5367, "mem_mi": 25700}, "allowed": {"cpu_m": 6162, "mem_mi": 53964},
         "disks": {"volumes_gi": 468, "data_separate": cloud != "baremetal", "data_gi": 590, "data_mount": "/data", "used_pct": 79, "snapshot_days": 7 if cloud != "baremetal" else 0},
-        "data": {"runs_a_day": 720000, "redis_maxmemory_mi": 5433, "redis_expiry_hours": 6, "redis_stall_hours": 1, "kb_a_run": {"redis": 8.115}, "postgres_max_connections": 200},
+        "held": {"runs_per_second": 77.9, "run": "20261130T184911Z"},
+        "data": {"runs_a_day": 720000, "payload_kib_per_run": 40, "redis_maxmemory_mi": 2360, "redis_expiry_hours": 6, "redis_stall_hours": 1, "kb_a_run": {"redis": 6.144}, "postgres_max_connections": 200},
         "volumes_gi": {"object_store": 354, "smithdb_cache": 68, "postgres": 20, "redis": 6, "prometheus": 20},
         "retention": {"short_days": 14, "long_days": 30, "extended_pct": 5, "metrics_days": 15, "set_by_person": set_by_person},
         "features": {"observability": True, "mission_control": True, "code_evaluators": False, "tunnel": False, "k3s": True},
@@ -55,7 +56,8 @@ class Summary(unittest.TestCase):
     def test_a_box_shows_its_fit_its_disk_and_its_changes(self) -> None:
         code, text = printed(plan())
         self.assertEqual(code, 0)
-        for line in ("m: 8 vCPU, 64 GiB, on magus", "system's 640 GiB disk, 79% used", "not running", "code evaluators", "2 to add, 0 to change, 1 to destroy; 1 outputs change", "while make access runs"):
+        for line in ("m: 8 vCPU, 64 GiB, on magus", "system's 640 GiB disk, 79% used", "not running", "code evaluators", "2 to add, 0 to change, 1 to destroy; 1 outputs change", "while make access runs",
+                     "runs a day of 40 KiB", "up to 77.9 runs/s of application traffic, measured"):
             self.assertIn(line, text)
 
     def test_retention_left_at_the_defaults_is_said_loudly(self) -> None:

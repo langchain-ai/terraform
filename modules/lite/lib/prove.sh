@@ -117,9 +117,11 @@ stall_ingest() {
   local ns="$1" after="$2" seconds="$3" log="$4" deploy="deploy/langsmith-ingest-queue" replicas
   sleep "$after"
   replicas="$(kubectl -n "$ns" get "$deploy" -o jsonpath='{.spec.replicas}')" || { echo "$(date -u +%s) failed: could not read $deploy" >>"$log"; return 1; }
-  # shellcheck disable=SC2064  # $replicas expanded now
-  trap "kubectl -n '$ns' scale '$deploy' --replicas='$replicas' >>'$log' 2>&1 && echo \"\$(date -u +%s) started\" >>'$log'" EXIT
-  trap 'exit 1' INT TERM
+  # Started again by a call, not an EXIT trap: macOS's bash 3.2 never runs the EXIT trap of a function sent
+  # to the background, so ingest-queue stayed stopped for the rest of the run and the 2-hour hold stored
+  # nothing (results 20261201T052410Z). The trap is kept for a stall stopped part way.
+  # shellcheck disable=SC2064  # every value expanded now
+  trap "kubectl -n '$ns' scale '$deploy' --replicas='$replicas' >>'$log' 2>&1 && echo \"\$(date -u +%s) started\" >>'$log'; exit 1" INT TERM
   # Logged as stopped only once the scale is accepted, its refusal kept in the log: the operator could not
   # scale, the refusal went to /dev/null, and a stall that never stopped ingest was logged and read as one
   # (results 20261130T095922Z).
@@ -129,6 +131,9 @@ stall_ingest() {
   # stall stopped part way kept ingest-queue stopped until its whole sleep was out (a fake kubectl, 2026-11-28).
   sleep "$seconds" &
   wait "$!"
+  trap - INT TERM
+  kubectl -n "$ns" scale "$deploy" --replicas="$replicas" >>"$log" 2>&1 || { echo "$(date -u +%s) failed: ingest-queue was not started again" >>"$log"; return 1; }
+  echo "$(date -u +%s) started" >>"$log"
 }
 
 minutes() { python3 -c "s = $1; print(f'{s / 60:g} minutes' if s % 60 == 0 else f'{s:g} s')"; }
@@ -136,58 +141,30 @@ minutes() { python3 -c "s = $1; print(f'{s / 60:g} minutes' if s % 60 == 0 else 
 # Every size measured the same way, for sizing from runs rather than from a model: for each size, a clean
 # install held to that size's machine (emulate_machine), verify, then the load at each multiple of its
 # design rate in turn, every run kept in one folder with its report. Each step is a verb of its own in a
-# process of its own, so a size that fails is recorded and the next one still runs.
-# One experiment, or several in turn: EXPERIMENT="application coding durability". Every name is checked
-# before anything is deleted, the install's name is asked once for all of them, and a list stopped part
-# way continues where it was: the experiments it already finished are kept (results/queue says which
-# list is under way and since when).
+# process of its own, so a size that fails is recorded and the next one still runs. Each definition in
+# experiments/ is a make target of its own name (box/Makefile): make ceiling.
 cmd_experiment() {
   need terraform python3 ssh kubectl uv
-  local names="${EXPERIMENT:-}" name install queue="$RESULTS/queue" since
-  names="${names//,/ }"
-  [[ -n "${names// /}" ]] || fail "name the experiment" "make experiment EXPERIMENT=<name>, or several in turn (EXPERIMENT=\"application coding durability\"); one of: $(experiment_names)."
-  for name in $names; do
-    [[ -e "$LITE/experiments/$name.yaml" ]] || fail "no experiment $name" "one of: $(experiment_names), each a file in experiments/."
-    experiment_settings "$name" "$LITE/experiments/$name.yaml" >/dev/null || exit 1
-  done
+  local name="${EXPERIMENT:-}" install
+  [[ -e "$LITE/experiments/$name.yaml" ]] || fail "no experiment ${name:-named}" "make <name>, one of: $(experiment_names), each a file in experiments/."
+  experiment_settings "$name" "$LITE/experiments/$name.yaml" >/dev/null || exit 1
   mkdir -p "$RESULTS"
-  if [[ -e "$queue" && "$(sed -n 's/^NAMES=//p' "$queue")" == "$names" && "${NEW:-}" != 1 ]]; then
-    since="$(sed -n 's/^SINCE=//p' "$queue")"
-  else
-    since="$(date -u +%Y%m%dT%H%M%SZ)"
-    printf 'NAMES=%s\nSINCE=%s\n' "$names" "$since" >"$queue"
-  fi
   install="$(tf_eval local.name)"
-  heading "experiment" "$names"
-  # Each size of each experiment starts from no data, so they differ in what the definition says alone.
-  confirm_delete "$install" "for each size of each experiment, every trace in $install and its Postgres, Redis and object store volumes; it reinstalls from no data" \
+  heading "experiment" "$name"
+  # Each size starts from no data, so the sizes differ in what the definition says alone.
+  confirm_delete "$install" "for each size, every trace in $install and its Postgres, Redis and object store volumes; it reinstalls from no data" \
     "k3s, the images it pulled, the credentials, and the earlier experiments' results" ||
     fail "nothing changed" "the name did not match."
-  for name in $names; do
-    if [[ -n "$(finished_since "$name" "$since")" ]]; then
-      field "$name" "finished earlier in this list: kept ($(finished_since "$name" "$since"))"
-      continue
-    fi
-    EXPERIMENT="$name" CONFIRM="$install" run_experiment "$install" || exit 1
-  done
-  rm -f "$queue"
+  CONFIRM="$install" run_experiment "$install" || exit 1
   next "make up   (the last size stays held to its machine until a plain make up lifts the cap)"
 }
 
-# The newest finished run of an experiment started at or after the given UTC time, if any.
-finished_since() {
-  local run
-  for run in $(find "$RESULTS" -mindepth 1 -maxdepth 1 -type d -name '2*' 2>/dev/null | sort -r); do
-    [[ "$(basename "$run")" < "$2" ]] && break
-    [[ -e "$run/report" && "$(experiment_setting "$run" EXPERIMENT)" == "$1" ]] && { basename "$run"; return 0; }
-  done
-}
-
 run_experiment() {
-  local name="$1" out size sizes steps traffic
+  local name="$1" out size sizes steps traffic until hold
   out="$(experiment_folder)" || exit 1
   sizes="$(experiment_setting "$out" SIZES)" steps="$(experiment_setting "$out" STEPS)" traffic="$(experiment_setting "$out" TRAFFIC)"
-  heading "experiment" "$(experiment_setting "$out" LABEL): each size from no data, held to its machine, verify, then $(steps_said "$steps")"
+  until="$(experiment_setting "$out" UNTIL)" hold="$(experiment_setting "$out" HOLD)"
+  heading "experiment" "$(experiment_setting "$out" LABEL): each size from no data, held to its machine, verify, then $(steps_said "$steps")${until:+, until a step does not hold}${hold:+; then the highest that held, for $hold minutes}"
   field "sizes" "$sizes"
   traffic_field "$traffic"
   for size in $sizes; do [[ -e "$out/$size/finished" ]] && field "$size" "finished earlier: kept"; done
@@ -200,13 +177,26 @@ run_experiment() {
     rm -rf "${out:?}/$size"
     # A size stops only when its down, up or verify fails, and each size after it would fail the same
     # way: magus, 2026-11-25, ran down and up for s, m and l against one timed-out sudo touch.
-    experiment_size "$size" "$out/$size" "$name" "$steps" "$traffic" ||
-      fail "size $size stopped: its $(cat "$out/$size/stopped" 2>/dev/null || echo run) did not pass" "make experiment continues from $size; the sizes that finished are kept."
+    experiment_size "$size" "$out/$size" "$name" "$steps" "$traffic" "$until" "$hold" ||
+      fail "size $size stopped: its $(cat "$out/$size/stopped" 2>/dev/null || echo run) did not pass" "make $(experiment_setting "$out" EXPERIMENT) again continues from $size; the sizes that finished are kept."
   done
   # Every size's steps, not its verify: a verify is a minute of one user, not a rate.
-  heading "experiment" "every size"
-  report "$out/report" "$out"/*/*x/
-  cmd_compare "$out"
+  heading "experiment" "the report"
+  experiment_report "$out"
+}
+
+# The experiment's one page, results/<run>/report/report.html: stamped with what ran (the definition, the
+# commit, the chart versions every size installed), each size against the rate its plan was designed for.
+# Made from the saved runs alone, so it can be drawn again: lib/prove.sh's experiment_report <run folder>.
+experiment_report() {
+  local out="$1" args=() size
+  args+=(--title "$(experiment_setting "$out" EXPERIMENT): $(experiment_setting "$out" LABEL)")
+  args+=(--stamp "commit $(experiment_setting "$out" COMMIT); each size from no data on one machine, held to the size's (emulate_machine)")
+  [[ -e "$out/versions.json" ]] && args+=(--stamp "charts $(python3 -c 'import json, sys; c = json.load(open(sys.argv[1]))["resolved"]["charts"]; print(", ".join(f"{k} {v}" for k, v in sorted(c.items())))' "$out/versions.json")")
+  for size in $(experiment_setting "$out" SIZES); do
+    [[ -e "$out/$size/plan.json" ]] && args+=(--design "$size=$(json_get runs_per_second <"$out/$size/plan.json")")
+  done
+  report "$out/report" "$out"/*/*x/ "${args[@]}"
 }
 
 # The experiment to run. An experiment is a definition, experiments/<name>.yaml, and its runs, each a
@@ -218,11 +208,8 @@ experiment_folder() {
   last="$(find "$RESULTS" -mindepth 1 -maxdepth 1 -type d -name '2*' 2>/dev/null | sort | tail -n 1)"
   if [[ -n "$last" && -e "$last/settings" && ! -e "$last/report" && "${NEW:-}" != 1 ]]; then
     have="$(experiment_setting "$last" EXPERIMENT)"
-    # A run started before experiments were definitions (2026-11-29) keeps settings this code cannot read.
-    [[ -n "$(experiment_setting "$last" TRAFFIC)" && "$(experiment_setting "$last" STEPS)" == "["* ]] ||
-      fail "the unfinished run ${last#"$LITE"/} predates experiment definitions" "NEW=1 starts afresh and keeps it as it is."
     [[ -z "$want" || -z "$have" || "$want" == "$have" ]] ||
-      fail "the unfinished run ${last#"$LITE"/} is experiment $have, not $want" "make experiment EXPERIMENT=$have finishes it; NEW=1 starts $want and leaves it unfinished."
+      fail "the unfinished run ${last#"$LITE"/} is experiment $have, not $want" "make $have finishes it; NEW=1 make $want starts afresh and leaves it unfinished."
     echo "$last"
     return 0
   fi
@@ -239,20 +226,35 @@ experiment_folder() {
   echo "$out"
 }
 
+# The help's rows for the experiments, one a file: its name and its about line.
+experiment_rows() {
+  local f section="Experiments (a box on bare metal; each deletes its data and reinstalls each size)"
+  for f in "$LITE"/experiments/*.yaml; do
+    printf '%s|%s|%s\n' "$section" "$(basename "$f" .yaml)" "$(sed -n 's/^about: //p' "$f")"
+    section=""
+  done
+}
+
 experiment_names() { find "$LITE/experiments" -name '*.yaml' -exec basename {} .yaml \; | sort | paste -sd, - | sed 's/,/, /g'; }
 
-# The definition as the settings file the run keeps (KEY=value a line, as make compare reads it; STEPS
-# as JSON), checked first: a key it does not know, a size, traffic or step it cannot run, or a stall that
-# would outlast its step, is refused before any size is deleted. LABEL names the run in make compare's
-# figures; COMMIT is the tree it ran.
+# The definition as the settings file the run keeps (KEY=value a line; STEPS as JSON), checked first: a
+# key it does not know, a size, traffic or step it cannot run, or a stall that would outlast its step, is
+# refused before any size is deleted. LABEL names the run in its report; COMMIT is the tree it ran. Two optional keys make a ladder: until: first-fail stops a size at
+# its first step that does not hold (UNTIL), and hold: <minutes> then runs the highest step that held
+# for that long (HOLD), the rate a size is then said to hold.
 experiment_settings() {
   local definition
   definition="$(tf_eval "yamldecode(file(\"$2\"))")" || fail "could not read $2" "check it is valid YAML."
   python3 -c 'import json, sys
 d, name, commit = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
 where = f"experiments/{name}.yaml"
-if set(d) != {"label", "traffic", "sizes", "steps"}:
-    sys.exit(f"  ERROR  {where}: its keys are label, traffic, sizes and steps, each once")
+if not {"about", "label", "traffic", "sizes", "steps"} <= set(d) <= {"about", "label", "traffic", "sizes", "steps", "until", "hold"}:
+    sys.exit(f"  ERROR  {where}: its keys are about, label, traffic, sizes and steps, and may add until and hold")
+if d.get("until", "first-fail") != "first-fail":
+    sys.exit(f"  ERROR  {where}: until is first-fail, the one way a ladder stops")
+hold = d.get("hold", 0)
+if not isinstance(hold, int) or isinstance(hold, bool) or hold < 0 or (hold and "until" not in d):
+    sys.exit(f"  ERROR  {where}: hold is whole minutes, and needs until: first-fail to say which step held")
 if not d["sizes"] or set(d["sizes"]) - {"xs", "s", "m", "l"} or d["traffic"] not in ("simple", "application", "coding"):
     sys.exit(f"  ERROR  {where}: sizes are xs, s, m and l; traffic simple, application or coding")
 if not isinstance(d["steps"], list) or not d["steps"]:
@@ -270,7 +272,7 @@ for n, step in enumerate(d["steps"], 1):
         sys.exit(f"  ERROR  {where}: step {n}: its stall must end before the step does")
 steps = [{"rate": s["rate"], "minutes": s["minutes"], "stall_minutes": s.get("stall_minutes", 0)} for s in d["steps"]]
 for key, value in (("EXPERIMENT", name), ("TRAFFIC", d["traffic"]), ("SIZES", " ".join(d["sizes"])), ("STEPS", json.dumps(steps)),
-                   ("LABEL", d["label"]), ("COMMIT", commit)):
+                   ("UNTIL", d.get("until", "")), ("HOLD", hold or ""), ("LABEL", d["label"]), ("COMMIT", commit)):
     print(f"{key}={value}")' "$definition" "$1" "$(git -C "$LITE" describe --always --dirty 2>/dev/null)"
 }
 
@@ -293,7 +295,7 @@ print(" ".join(":".join(f"{step[key]:g}" for key in ("rate", "minutes", "stall_m
 experiment_setting() { awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$1/settings"; }
 
 experiment_size() {
-  local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" design i=0
+  local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" until="$6" hold="$7" design i=0 highest=""
   heading "experiment" "size $size"
   mkdir -p "$dir"
   # For this size's verbs only: exported from here it outlived the experiment and hid its own last next
@@ -313,8 +315,7 @@ experiment_size() {
   [[ -e "$versions" ]] || cp "$ROOT/resolved.auto.tfvars.json" "$versions"
   # verify sends the simple traffic whatever the experiment's: it checks that traces flow, not a load.
   OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }
-  # The plan the size ran with, beside its steps: make compare sets what each workload used against what
-  # it asked, and an experiment run after the sizing changed must be read against its own plan.
+  # The plan the size ran with, beside its steps: a run is read against the plan it ran with, not today's.
   tf_output plan >"$dir/plan.json"
   design="$(json_get runs_per_second <"$dir/plan.json")"
   # Each step's folder is numbered in order, as a rate can repeat; its step.json is the step as it ran.
@@ -324,16 +325,35 @@ experiment_size() {
     IFS=: read -r rate minutes stall <<<"$step"
     mkdir -p "$dir/$i-${rate}x"
     printf '{"rate": %s, "minutes": %s, "stall_minutes": %s}\n' "$rate" "$minutes" "$stall" >"$dir/$i-${rate}x/step.json"
-    # A step that does not hold still runs the next: where each one fails is what this measures. A stall
-    # step does not hold by design; what it measures is Redis's growth and how long the backlog took.
-    RATE="$(python3 -c "print(f'{$design * $rate:g}')")" DURATION="$((minutes * 60))" TRAFFIC="$traffic" \
-      STALL_SECONDS="$([[ "$stall" == 0 ]] || echo $((stall * 60)))" OUT="$dir/$i-${rate}x" "$LITE/bin/lite" soak ||
+    # Without until, a step that does not hold still runs the next: where each one fails is what this
+    # measures. A stall step does not hold by design; what it measures is Redis's growth and how long the
+    # backlog took. With until, the first that does not hold ends the ladder: the one before is the highest.
+    if experiment_step "$dir/$i-${rate}x" "$design" "$rate" "$minutes" "$stall" "$traffic"; then
+      highest="$rate"
+    elif [[ -n "$until" ]]; then
+      warn "$size at ${rate}x (step $i) did not hold: the ladder stops, ${highest:-no step}${highest:+x} the highest that held"
+      break
+    else
       warn "$size at ${rate}x (step $i) did not hold; the next step still runs"
+    fi
   done
-  heading "experiment" "size $size: what it held, and what it took"
-  report "$dir/report" "$dir"/*x/ --design "$design"
-  # Written last: a size without it was stopped, and the next make experiment measures it again.
+  if [[ -n "$hold" && -n "$highest" ]]; then
+    i=$((i + 1))
+    mkdir -p "$dir/$i-${highest}x"
+    printf '{"rate": %s, "minutes": %s, "stall_minutes": 0, "hold": true}\n' "$highest" "$hold" >"$dir/$i-${highest}x/step.json"
+    experiment_step "$dir/$i-${highest}x" "$design" "$highest" "$hold" 0 "$traffic" ||
+      warn "$size did not hold ${highest}x for $hold minutes: a rate a short step holds is not one it sustains"
+  fi
+  # Written last: a size without it was stopped, and running the experiment again measures it again.
   touch "$dir/finished"
+}
+
+# One step: the soak at rate x the design rate for the minutes given, with ingest stopped part way when
+# stall is above 0, its results in the folder given. Fails when the step did not hold.
+experiment_step() {
+  local out="$1" design="$2" rate="$3" minutes="$4" stall="$5" traffic="$6"
+  RATE="$(python3 -c "print(f'{$design * $rate:g}')")" DURATION="$((minutes * 60))" TRAFFIC="$traffic" \
+    STALL_SECONDS="$([[ "$stall" == 0 ]] || echo $((stall * 60)))" OUT="$out" "$LITE/bin/lite" soak
 }
 
 # The load test's report of the runs in the folders given: figures in the LangChain brand (the faces and
@@ -343,33 +363,22 @@ experiment_size() {
 cmd_report() {
   need uv
   local folders=("$@")
+  # An experiment's folder draws its own page again, in place: after the report changed, or without the faces.
+  if ((${#folders[@]} == 1)) && [[ -e "${folders[0]}/settings" ]]; then
+    heading "report" "experiment $(experiment_setting "${folders[0]}" EXPERIMENT), drawn again"
+    experiment_report "${folders[0]%/}"
+    return
+  fi
   ((${#folders[@]})) || folders=("$BUILD"/soak/*/)
   heading "report" "${#folders[@]} folders of runs"
   report "$BUILD/report/$(date -u +%Y%m%dT%H%M%SZ)" "${folders[@]}"
 }
 
-# Experiments side by side: every size and every experiment on one scale, a row a step in steps.csv and
-# the figures in the brand's dark theme (the load test's load-test-experiments). Each run's own report
-# shows one size; this one shows what changed between them.
-cmd_compare() {
-  need uv
-  local folders=("$@") out brand=()
-  if ((${#folders[@]} == 0)); then
-    for f in "$RESULTS"/2*/; do [[ -e "$f/settings" && -e "$f/report" ]] && folders+=("$f"); done
-  fi
-  ((${#folders[@]})) || fail "no finished experiment to compare" "make experiment runs one; or name the folders."
-  out="$BUILD/compare/$(date -u +%Y%m%dT%H%M%SZ)"
-  heading "compare" "${#folders[@]} experiments on one scale"
-  if [[ -n "${FONTS:-}" ]]; then brand=(--fonts "$FONTS" ${LOGOS:+--logos "$LOGOS"}); else brand=(--draft); fi
-  uv run --quiet --project "$LITE/../../utils/langsmith-load-test" load-test-experiments "$out" "${folders[@]}" "${brand[@]}" || exit 1
-  field "figures" "${out#"$LITE"/}/figures"
-}
-
 report() {
   local out="$1" brand=()
   shift
-  if [[ -n "${FONTS:-}" ]]; then brand=(--fonts "$FONTS" ${LOGOS:+--logos "$LOGOS"}); else brand=(--draft); fi
-  uv run --quiet --project "$LITE/../../utils/langsmith-load-test" load-test-report "$out" "$@" "${brand[@]}" ||
+  [[ -n "${FONTS:-}" ]] && brand=(--fonts "$FONTS" ${LOGOS:+--logos "$LOGOS"})
+  uv run --quiet --project "$LITE/../../utils/langsmith-load-test" load-test-report "$out" "$@" ${brand[@]+"${brand[@]}"} ||
     warn "no report for ${out#"$LITE"/}: the folders held no finished run"
 }
 

@@ -6,7 +6,7 @@ from typing import Any
 from loadtest import judge
 
 
-def results(missing: int = 0, refused: int = 0, kept: bool | None = True, passed: bool = True) -> dict[str, Any]:
+def results(missing: int = 0, refused: int = 0, kept: bool | None = True, passed: bool = True, redis: float = 95.0) -> dict[str, Any]:
     return {
         "write": {"runs_sent": 100, "run_errors": refused, "first_error": None},
         "errors": {"upload": 0},
@@ -18,7 +18,7 @@ def results(missing: int = 0, refused: int = 0, kept: bool | None = True, passed
             "trace_load_seconds_p99": {"observed": "read_trace_p99", "observed_seconds": None, "target_seconds": 5, "passed": None},
             "no_missing_runs": {"missing": missing, "passed": missing == 0},
         },
-        "metrics": {"redis-memory": {"peak": 95.0, "end": 60.0, "unit": "% of maxmemory", "samples": 5}},
+        "metrics": {"redis-memory": {"peak": redis, "end": 60.0, "unit": "% of maxmemory", "samples": 5}},
         "passed": passed,
     }
 
@@ -84,9 +84,35 @@ class HopsTest(unittest.TestCase):
 
 class HeldTest(unittest.TestCase):
     def test_a_climbing_backlog_did_not_hold_even_with_every_target_met(self) -> None:
-        self.assertFalse(judge.held(results(kept=False)))
-        self.assertTrue(judge.held(results(kept=None)))
-        self.assertFalse(judge.held(results(passed=False)))
+        self.assertFalse(judge.held(results(kept=False, redis=50)))
+        self.assertTrue(judge.held(results(kept=None, redis=50)))
+        self.assertFalse(judge.held(results(passed=False, redis=50)))
+
+    def test_redis_past_80_percent_did_not_hold(self) -> None:
+        self.assertEqual(judge.failures(results(redis=79.9)), [])
+        self.assertIn("Redis reached 80%", judge.failures(results(redis=80.0))[0])
+
+    def test_a_restart_did_not_hold_and_says_why(self) -> None:
+        r = results(redis=50)
+        r["metrics"]["oom-killed"] = {"during_run": 0, "restarts_during_run": 1,
+                                      "restarted": [{"container": "ingest-queue-0/ingest-queue", "restarts": 1, "reason": "Error", "exit_code": 2}]}
+        self.assertEqual(judge.failures(r), ["a container restarted during the run: ingest-queue-0/ingest-queue (Error, exit 2)"])
+
+    def test_a_sender_that_fell_behind_measured_itself_not_the_install(self) -> None:
+        r = results(redis=50)
+        r["settings"] = {"duration_seconds": 600}
+        r["write"] |= {"target_traces_per_second": 50.0, "steady_traces_per_second": 47.6, "dropped_starts": 0, "schedule_lag_seconds": {"p99": 0.2}}
+        self.assertTrue(judge.held(r))
+        r["write"] |= {"steady_traces_per_second": 40.0, "dropped_starts": 3, "schedule_lag_seconds": {"p99": 4.0}}
+        self.assertEqual(len(judge.sender_behind(r)), 3)
+        self.assertFalse(judge.held(r))
+
+    def test_a_trace_short_of_a_handful_is_rounding_not_the_sender(self) -> None:
+        # A coding agent's step: 5.1 traces due in 1,320 s, 4.4 a second's worth sent.
+        r = results(redis=50)
+        r["settings"] = {"duration_seconds": 1320}
+        r["write"] |= {"target_traces_per_second": 0.0039, "steady_traces_per_second": 0.0033}
+        self.assertEqual(judge.sender_behind(r), [])
 
     def test_without_a_plan_params_levels_judge_and_a_crossing_is_observed_not_failed(self) -> None:
         verdicts = judge.signals(results(), None, [sample(0, 1)])

@@ -30,7 +30,9 @@ def machine(p: dict, outputs: dict, cloud: str) -> None:
     m, req, allowed = p["machine"], p["requested"], p["allowed"]
     host = outputs.get("ssh", {}).get("value", {}).get("host") or f"(the {cloud} machine, once made)"
     field("box", f"size {p['size']}: {m['cpu']} vCPU, {m['memory_gi']} GiB, on {host}")
-    field("sized for", f"{p['runs_per_second']} runs/s at peak, {p['readers']} reader{'s' if p['readers'] != 1 else ''}; {p['data']['runs_a_day']:,} runs a day")
+    field("sized for", f"{p['runs_per_second']} runs/s at peak, {p['readers']} reader{'s' if p['readers'] != 1 else ''}; {p['data']['runs_a_day']:,} runs a day "
+          f"of {p['data']['payload_kib_per_run']:g} KiB")
+    field("held", f"up to {p['held']['runs_per_second']:g} runs/s of application traffic, measured  {DIM}(results {p['held']['run']}){OFF}")
     field("cpu", share(req["cpu_m"] / 1000, allowed["cpu_m"] / 1000, "vCPU requested"))
     field("memory", share(req["mem_mi"] / 1024, allowed["mem_mi"] / 1024, "GiB requested"))
 

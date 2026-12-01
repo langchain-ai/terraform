@@ -123,6 +123,7 @@ cmd_check() {
   # A figure draws its numbers from SIZING.md and its steps from box/machine/install.sh: one whose source moved
   # is stale, and the docs would show the old number.
   run figures "the docs' figures match their sources" uv run --quiet --project "$LITE/../../utils/langsmith-sizing" python "$LITE/diagrams/draw.py" --check
+  run experiments "EVIDENCE.md lists every experiment in experiments/" check_experiments_listed
   printf '\n'
 }
 
@@ -140,6 +141,18 @@ missing = sorted(t for t in types if "".join(w.capitalize() for w in t.split("_"
 print("every resource type has its statement" if not missing else "no statement for: " + ", ".join(missing))
 sys.exit(1 if missing else 0)
 PY
+}
+
+# Every definition in experiments/ is a make target (box/Makefile); one EVIDENCE.md does not list could be
+# run with nobody told what it answers.
+check_experiments_listed() {
+  local f name missing=()
+  for f in "$LITE"/experiments/*.yaml; do
+    name="$(basename "$f" .yaml)"
+    grep -q "^| \`make $name\` |" "$LITE/EVIDENCE.md" || missing+=("$name")
+  done
+  ((${#missing[@]} == 0)) || { echo "EVIDENCE.md, The experiments, lacks: ${missing[*]}"; return 1; }
+  echo "every experiment is listed"
 }
 
 # radon, coverage and vulture come from uv's cache, never installed into the system.

@@ -1,14 +1,19 @@
 """What a set of runs showed, as figures for a deck and the numbers behind them.
 
-`load-test-report OUT RUN_DIR...` reads every finished run in the folders (a results file and the
-install's samples beside it), and writes OUT/report.html, OUT/figures/<figure>-light.png and -dark.png,
-OUT/stats.json and OUT/stats.csv (every number a figure shows, per run) and OUT/runs/ (each run's own
-files and logs, copied as they were). A figure's title is computed from the runs, never typed: rerun the
-same runs and the same figures come back.
+`load-test-report OUT RUN_DIR... [--title T] [--stamp LINE]... [--design [GROUP=]RUNS_PER_S]...` reads every
+finished run in the folders (a results file and the install's samples beside it), and writes
+OUT/report.html, OUT/figures/<figure>-light.png and -dark.png, OUT/stats.json and OUT/stats.csv (every
+number a figure shows, per run) and OUT/runs/ (each run's own files and logs, copied as they were).
+
+The page is one experiment's record: its title and stamp (what ran, when, on which versions), then for
+each group of runs (a run's parent folder: an experiment's size) the rate it is designed for, the highest
+step that held, the long hold if there was one, and the first step that did not hold with why
+(load-test-judge's reasons); then every step; then the figures. A title is computed from the runs, never
+typed: rerun the same runs and the same page comes back.
 
 The figures are the sizing package's pages: the LangChain brand's tokens in light and dark, its faces and
-logo read from --fonts and --logos at render time (never copied here), drawn by headless Chrome. Without
-the faces the figures are drawn as labelled drafts.
+logo read from --fonts and --logos, or the checkouts the sizing package finds, at render time (never copied
+here), drawn by headless Chrome. Without the faces the page and its figures say they are drafts.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from langsmith_sizing import params as sizing_params
 from langsmith_sizing import ui
 from langsmith_sizing.summary import Table
 
+from loadtest import judge
 from loadtest.cluster import smithdb_counter, smithdb_read
 
 Sample = dict[str, Any]
@@ -61,6 +67,20 @@ class Run:
 
     def minutes(self, s: Sample) -> float:
         return float(s["t"] - self.samples[0]["t"]) / 60
+
+    @property
+    def group(self) -> str:
+        """An experiment's size: the folder the run's folder sits in."""
+        return self.folder.parent.name
+
+    @property
+    def step(self) -> str:
+        return self.folder.name
+
+    @property
+    def traces_per_second(self) -> float:
+        w = self.results["write"]
+        return float(w.get("steady_traces_per_second") or w.get("achieved_traces_per_second") or 0)
 
 
 def load(folders: Sequence[Path]) -> list[Run]:
@@ -161,7 +181,7 @@ def stats(run: Run) -> dict[str, Any]:
         "fanout_refusals_at_min": [round(m, 1) for m in rises(fanout)],
         "refusal_to_compaction_min": lead(rises(fanout), drops(l1)),
         "kept_up": ((r.get("cluster") or {}).get("kept_up") or {}).get("ingestion_queue"),
-        "passed": r.get("passed"),
+        "passed": judge.held(r),
         "memory_peak_mib": {k: v.get("memory_peak_mib") for k, v in ((r.get("cluster") or {}).get("coefficients") or {}).items()},
         "redis_memory_peak_pct": ((r.get("metrics") or {}).get("redis-memory") or {}).get("peak"),
         "postgres_connections_peak": ((r.get("metrics") or {}).get("postgres-connections") or {}).get("peak"),
@@ -286,15 +306,10 @@ def stored_of(stats: dict[str, Any]) -> str:
     return f"{'not read' if stored is None else format(stored, ',')} of {stats['runs_sent']:,}"
 
 
-def run_ticks(runs: Sequence[Run], stored: bool = False) -> list[tuple[float, list[str]]]:
-    """Each run under its group: its rate, what kind of run it was, and optionally what it stored."""
-    out = []
-    for i, r in enumerate(runs):
-        lines = [f"{r.rate:g} runs/s", r.label.rsplit("/", 1)[-1]]
-        if stored:
-            lines.append(stored_of(r.stats))
-        out.append((i + 0.5, lines))
-    return out
+def run_ticks(runs: Sequence[Run]) -> list[tuple[float, list[str]]]:
+    """Each run under its bar: its group and step, then its rate, short enough not to collide: a rate of
+    0.904545 runs/s and a stored count under each of 16 runs overlapped into one line (results 20261130T184911Z)."""
+    return [(i + 0.5, [f"{r.group} {r.step.split('-', 1)[-1]}", f"{r.rate:.3g}"]) for i, r in enumerate(runs)]
 
 
 def target(runs: Sequence[Run], promise: str) -> float | None:
@@ -319,14 +334,14 @@ def held(runs: Sequence[Run], design: float | None) -> Made:
              else f"Runs went missing at {', '.join(f'{r.rate:g}' for r in lost)} runs/s")
     goal = target(runs, "stored_within_seconds_p99")
     frame = Frame(1472, 470, len(runs), max([r.stats["lag_p99_s"] or 0 for r in runs] + [(goal or 0) * 1.1]), bottom=100, x_scale=False)
-    inner = [frame.grid("seconds from send to readable"), frame.x_ticks(run_ticks(runs, stored=True))]
+    inner = [frame.grid("seconds from send to readable"), frame.x_ticks(run_ticks(runs))]
     for i, r in enumerate(runs):
         for j, key in enumerate(("lag_p50_s", "lag_p95_s", "lag_p99_s")):
             inner.append(bar(frame, i + 0.2 + j * 0.2, i + 0.37 + j * 0.2, r.stats[key] or 0, RAMP[j]))
     if goal:
         inner.append(frame.limit(goal))
-    sub = (f"{len(runs)} runs on one install, in the order they were made. Each bar is how long a run took from being sent "
-           "to being returned by the query API; under each rate, the runs stored of the runs sent.")
+    sub = (f"{len(runs)} runs, in the order they were made, each under its step and its runs a second. Each bar is how long a "
+           "run took from being sent to being returned by the query API; what each stored is in the table of steps.")
     items = [("p50", RAMP[0]), ("p95", RAMP[1]), ("p99", RAMP[2])] + ([(f"target: p99 under {goal:g} s", LIMIT)] if goal else [])
     return title, sub, legend(items) + svg(frame, inner)
 
@@ -491,11 +506,11 @@ def copy_runs(runs: Sequence[Run], out: Path) -> None:
         shutil.copytree(folder, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("kubeconfig", "*.env"))
 
 
-def render(built: dict[str, str], out: Path, fonts_dir: Path | None, logos_dir: Path | None, draft: bool) -> None:
+def render(built: dict[str, str], out: Path, fonts_dir: Path | None, logos_dir: Path | None) -> str:
+    """Every figure in light and dark; the draft note when the brand's faces are not found, else ''."""
     fonts, missing = fig.faces(fonts_dir)
-    if missing and not draft:
-        raise SystemExit(f"the brand faces are missing ({', '.join(missing)}): check out ps-ops-center and content-studio beside this repository (or set PS_OPS_CENTER and CONTENT_STUDIO), give --fonts DIR, or --draft for a labelled draft")
-    note = f"Drawn without the brand faces ({', '.join(missing)} missing); not for publishing." if missing else ""
+    note = (f"Drawn without the brand faces ({', '.join(missing)} missing; set PS_OPS_CENTER and CONTENT_STUDIO, or --fonts): "
+            "a draft, not for publishing.") if missing else ""
     binary = fig.chrome()
     (out / "figures").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -504,29 +519,94 @@ def render(built: dict[str, str], out: Path, fonts_dir: Path | None, logos_dir: 
                 page = Path(tmp) / f"{name}-{theme}.html"
                 page.write_text(fig.document(markup, theme, fonts, fig.logo(logos_dir, theme), note))
                 fig.shoot(binary, page, out / "figures" / f"{name}-{theme}.png")
+    return note
 
 
-def index(runs: Sequence[Run], built: dict[str, str], out: Path) -> None:
-    rows = "".join(
-        f"<tr><td>{fig.name(r.label)}</td><td>{r.stats['runs_per_second']:g}</td><td>{r.stats['minutes']:g}</td>"
-        f"<td>{stored_of(r.stats)}</td><td>{'not read' if r.stats['lag_p99_s'] is None else format(r.stats['lag_p99_s'], '.1f')}</td>"
-        f"<td>{(r.stats['redis_kib_per_run'] or 0):.2f}</td><td>{r.stats['fanout_refusals'] or 0:g}</td><td>{'yes' if r.stats['passed'] else 'no'}</td></tr>"
-        for r in runs
-    )
+def designs(values: Sequence[str]) -> dict[str, float]:
+    """--design 50 (every group) or --design l=100 (one group), as {group or "": runs/s}."""
+    out = {}
+    for v in values:
+        group, _, rate = v.rpartition("=")
+        out[group] = float(rate)
+    return out
+
+
+def design_of(group: str, rates: dict[str, float]) -> float | None:
+    return rates.get(group, rates.get(""))
+
+
+def summary(runs: Sequence[Run], rates: dict[str, float]) -> list[tuple[str, ...]]:
+    """A row a group: what it is designed for, the highest step that held, the hold, and the first step that
+    did not hold with why. A step lasting more than one and a half times the group's first is its hold."""
+    rows: list[tuple[str, ...]] = []
+    for group in dict.fromkeys(r.group for r in runs):
+        steps = [r for r in runs if r.group == group]
+        first = steps[0].stats["minutes"]
+        ladder, hold = [r for r in steps if r.stats["minutes"] <= 1.5 * first], [r for r in steps if r.stats["minutes"] > 1.5 * first]
+        held = [r for r in ladder if not judge.failures(r.results)]
+        failed = next((r for r in ladder if judge.failures(r.results)), None)
+        top, design = max(held, key=lambda r: r.rate) if held else None, design_of(group, rates)
+        rows.append((
+            group,
+            f"{design:g} runs/s" if design else "",
+            f"{top.rate:.3g} runs/s, {top.traces_per_second:.3g} traces/s{times(top.rate, design)}" if top else "none",
+            "; ".join(f"{r.rate:.3g} runs/s for {r.stats['minutes']:g} min: "
+                      + ("held" if not judge.failures(r.results) else judge.failures(r.results)[0]) for r in hold) or "none run",
+            f"{failed.rate:.3g} runs/s: {'; '.join(judge.failures(failed.results))}" if failed else "none: every step held",
+        ))
+    return rows
+
+
+def step_rows(runs: Sequence[Run]) -> list[tuple[str, ...]]:
+    """A row a step: its load, what it stored, how fast, what it took, and whether it held."""
+    rows: list[tuple[str, ...]] = []
+    for r in runs:
+        st, w, m = r.stats, r.results["write"], r.stats.get("machine") or {}
+        reads = [v for v in st["read_p99_s"].values() if v is not None]
+        why = judge.failures(r.results)
+        rows.append((r.group, r.step, f"{st['minutes']:g}", f"{r.rate:.3g}", f"{r.traces_per_second:.3g}",
+                     _cell(w.get("payload_mib_per_second"), ".2f"), stored_of(st), _cell(st["lag_p99_s"], ".1f"),
+                     _cell(max(reads) if reads else None, ".2f"), _cell(m.get("pods_cores"), ".2f"),
+                     "yes" if not why else "no: " + "; ".join(why)))
+    return rows
+
+
+def table(head: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+    return ("<table><tr>" + "".join(f"<th>{fig.e(h)}</th>" for h in head) + "</tr>"
+            + "".join("<tr>" + "".join(f"<td>{fig.e(c)}</td>" for c in row) + "</tr>" for row in rows) + "</table>")
+
+
+def stamp(runs: Sequence[Run], given: Sequence[str]) -> list[str]:
+    """What ran and when: the lines given (the experiment's commit, chart versions, machine), then the
+    window the runs cover and the LangSmith builds they reported."""
+    start = runs[0].stats["started_at"][:16].replace("T", " ")
+    builds = ", ".join(sorted({str(r.stats["app_version"]) for r in runs if r.stats["app_version"]})) or "not read"
+    return [*given, f"Runs from {start} UTC, {len(runs)} of them; LangSmith {builds}"]
+
+
+def index(runs: Sequence[Run], built: dict[str, str], out: Path, title: str, lines: Sequence[str], rates: dict[str, float], draft: str) -> None:
     pictures = "".join(
         f'<picture><source srcset="figures/{n}-dark.png" media="(prefers-color-scheme: dark)"><img src="figures/{n}-light.png" alt="{fig.e(n)}"></picture>'
         for n in built
     )
     css = (f":root{{{fig.THEME_CSS['light']}}}@media (prefers-color-scheme: dark){{:root{{{fig.THEME_CSS['dark']}}}}}"
            "body{background:var(--bg);color:var(--text);font:250 17px/1.45 'TWK Lausanne',Inter,sans-serif;margin:0 auto;max-width:1200px;padding:40px 16px}"
-           "h1{font-weight:250;font-size:40px;margin:0 0 8px}table{border-collapse:collapse;width:100%;margin:24px 0;font:400 14px 'Aeonik Mono',ui-monospace,monospace}"
-           "th,td{border-bottom:1px solid var(--line);padding:8px;text-align:right}th:first-child,td:first-child{text-align:left}"
+           "h1{font-weight:250;font-size:40px;margin:0 0 8px}h2{font-weight:250;font-size:26px;margin:40px 0 0}"
+           ".stamp{font:400 14px 'Aeonik Mono',ui-monospace,monospace;color:var(--muted)}.draft{color:var(--warn-ink)}"
+           "table{border-collapse:collapse;width:100%;margin:16px 0;font:400 13px 'Aeonik Mono',ui-monospace,monospace}"
+           "th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}"
            "img{width:100%;height:auto;border:1px solid var(--line);border-radius:12px;margin:18px 0}a{color:var(--accent-ink)}")
+    head = "".join(f'<p class="stamp">{fig.e(line)}</p>' for line in stamp(runs, lines))
     page = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f"<title>Load test report</title><style>{css}</style></head><body><h1>Load test report</h1>"
-            f"<p>{len(runs)} runs. Every number is in <a href=\"stats.json\">stats.json</a> and <a href=\"stats.csv\">stats.csv</a>; each run's own files and logs are under <a href=\"runs/\">runs/</a>.</p>"
-            f"<table><tr><th>run</th><th>runs/s</th><th>minutes</th><th>stored</th><th>lag p99 s</th><th>Redis KiB a run</th><th>queries refused</th><th>passed</th></tr>{rows}</table>"
-            f"{pictures}</body></html>")
+            f"<title>{fig.e(title)}</title><style>{css}</style></head><body><h1>{fig.e(title)}</h1>{head}"
+            + (f'<p class="draft">{fig.e(draft)}</p>' if draft else "")
+            + "<h2>What each held</h2>"
+            + table(("", "designed for", "highest step that held", "the long hold", "first step that did not hold, and why"), summary(runs, rates))
+            + "<h2>Every step</h2>"
+            + table(("", "step", "min", "runs/s", "traces/s", "MiB/s", "stored", "lag p99 s", "read p99 s", "cores", "held"), step_rows(runs))
+            + f"<h2>Figures</h2>{pictures}"
+            + '<p>Every number is in <a href="stats.json">stats.json</a> and <a href="stats.csv">stats.csv</a>; each run\'s own files and logs are under <a href="runs/">runs/</a>.</p>'
+            + "</body></html>")
     (out / "report.html").write_text(page)
 
 
@@ -534,53 +614,31 @@ def _cell(value: float | None, fmt: str, unit: str = "") -> str:
     return "" if value is None else f"{value:{fmt}}{unit}"
 
 
-def held_rows(runs: Sequence[Run]) -> list[tuple[str, ...]]:
-    """A row a run: the rate, whether it held, what was lost and how fast traces and reads came back."""
-    rows: list[tuple[str, ...]] = []
-    for r in runs:
-        st = r.stats
-        reads = {k: v for k, v in st["read_p99_s"].items() if v is not None}
-        slowest = max(reads, key=lambda k: reads[k]) if reads else None
-        lost = (st["runs_sent"] - st["runs_stored"]) if st["runs_stored"] is not None else None
-        rows.append((r.label, _cell(st["runs_per_second"], ".0f"), "yes" if st["passed"] else "NO", _cell(lost, ",.0f"),
-                     _cell(st["lag_p99_s"], ".1f", " s"), f"{reads[slowest]:.1f} s ({slowest})" if slowest else ""))
-    return rows
-
-
-def took_rows(runs: Sequence[Run]) -> list[tuple[str, ...]]:
-    """A row a run: what the hardware gave to hold it, every pod together and the workloads that matter."""
-    rows: list[tuple[str, ...]] = []
-    for r in runs:
-        st, m = r.stats, r.stats.get("machine") or {}
-        disk = sum((d.get("written_mib_per_second") or 0) for d in m["disks"].values()) if m.get("disks") else None
-        rows.append((r.label, _cell(m.get("pods_cores"), ".2f"), _cell(m.get("pods_throttled_share"), ".0%"),
-                     _cell(st["cores"].get("smithdb"), ".2f"), _cell(st["cores"].get("postgres"), ".2f"),
-                     _cell(st["redis_memory_peak_pct"], ".1f", "%"), _cell(disk, ".1f")))
-    return rows
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     a = argparse.ArgumentParser(prog="load-test-report", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("out", type=Path, help="the folder to write the report to")
     a.add_argument("runs", type=Path, nargs="+", help="folders holding finished runs (a results file and its .metrics.jsonl)")
-    a.add_argument("--design", type=float, help="the install's design rate in runs/s, to say a rate as a multiple of it")
+    a.add_argument("--title", default="Load test report", help="the page's title: the experiment's name and label")
+    a.add_argument("--stamp", action="append", default=[], help="a line under the title: the commit, the chart versions, the machine")
+    a.add_argument("--design", action="append", default=[], help="the design rate in runs/s, for every group (50) or one (l=100); repeat")
     a.add_argument("--fonts", type=Path, help="the folder holding the brand's four font files")
     a.add_argument("--logos", type=Path, help="the folder holding langchain-on-light.svg and langchain-on-dark.svg")
-    a.add_argument("--draft", action="store_true", help="draw without the faces, each figure labelled as a draft")
     x = a.parse_args(argv)
     runs = load(x.runs)
     if not runs:
         a.error(f"no finished run in {', '.join(map(str, x.runs))}: a results file with its .metrics.jsonl beside it")
     x.out.mkdir(parents=True, exist_ok=True)
-    built = pages(runs, x.design)
+    rates = designs(x.design)
+    one = {r.group for r in runs}
+    built = pages(runs, design_of(next(iter(one)), rates) if len(one) == 1 else None)
     write_stats(runs, x.out)
     copy_runs(runs, x.out)
-    render(built, x.out, x.fonts, x.logos, x.draft)
-    index(runs, built, x.out)
-    ui.table(Table("What each run held", ("run", "runs/s", "held", "runs lost", "readable p99", "slowest read p99"), held_rows(runs)))
-    ui.table(Table("What it took", ("run", "all pods, cores", "throttled", "SmithDB", "Postgres", "Redis peak", "disk MiB/s"), took_rows(runs),
-                   "Cores are averages after the ramp; throttled is the share of the pods' CPU periods held back by the size's cap; "
-                   "disk is written across every disk."))
+    draft = render(built, x.out, x.fonts, x.logos)
+    index(runs, built, x.out, x.title, x.stamp, rates, draft)
+    ui.table(Table("What each held", ("", "designed for", "highest step that held", "the long hold", "first step that did not hold, and why"),
+                   summary(runs, rates)))
+    if draft:
+        ui.warn(draft)
     ui.note(f"Figures, every number and each run's files: {x.out / 'report.html'}")
     ui.console.print()
     return 0

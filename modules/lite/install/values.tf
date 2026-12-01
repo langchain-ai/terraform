@@ -36,9 +36,13 @@ locals {
   }]
 
   # ingest-queue's workers, a number of the module's, not of the machine's CPUs (variables.tf,
-  # ingest_workers_per_cpu): each waits on SmithDB's flush, so their count is ingest's ceiling.
+  # ingest_workers_per_cpu): each waits on SmithDB's flush, so their count is ingest's ceiling. Each Go
+  # service collects before its limit (sizes.yaml, go_memory_limit_share).
   service_env = {
-    ingestQueue = [{ name = "GO_INGESTION_CONCURRENCY_PER_CPU", value = tostring(local.s.ingest_workers_per_cpu) }]
+    for name, p in local.pods : name => concat(
+      name == "ingestQueue" ? [{ name = "GO_INGESTION_CONCURRENCY_PER_CPU", value = tostring(local.s.ingest_workers_per_cpu) }] : [],
+      contains(local.go_services, name) ? [{ name = "GOMEMLIMIT", value = "${floor(p.lim_mem_mi * local.model.go_memory_limit_share)}MiB" }] : [],
+    )
   }
 
   langsmith_values = merge(

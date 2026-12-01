@@ -74,25 +74,25 @@ run "snapshots_can_be_turned_off" {
   }
 }
 
-# r7i.xlarge at $0.2646 x 730 h, 40 + 130 GiB of gp3 at $0.08, snapshots of 107 GiB at $0.05, an address.
+# r7i.xlarge at $0.2646 x 730 h, 40 + 500 GiB of gp3 at $0.08, snapshots of 395 GiB at $0.05, an address.
 run "the_aws_cost_is_the_instance_the_disks_the_snapshots_and_the_address" {
   command = plan
   assert {
-    condition     = output.plan.cost_usd_a_month.total >= 205 && output.plan.cost_usd_a_month.total <= 225
-    error_message = "box s on AWS should cost about $216 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
+    condition     = output.plan.cost_usd_a_month.total >= 252 && output.plan.cost_usd_a_month.total <= 268
+    error_message = "box s on AWS should cost about $260 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
   }
 }
 
-# Standard_E4s_v5 at $0.252 x 730 h, a P6 system disk ($10.21) and a P15 data disk ($38.01, the tier for
-# 130 GiB), snapshots of 107 GiB at $0.05, an address: about $242.
+# Standard_E4s_v5 at $0.252 x 730 h, a P6 system disk ($10.21) and a P20 data disk ($73.22, the tier for
+# 500 GiB), snapshots of 395 GiB at $0.05, an address: about $291.
 run "the_azure_cost_prices_each_disk_by_its_tier" {
   command = plan
   variables {
     cloud = "azure"
   }
   assert {
-    condition     = output.plan.cost_usd_a_month.total >= 235 && output.plan.cost_usd_a_month.total <= 250 && output.plan.cost_usd_a_month.disks > 48 && output.plan.cost_usd_a_month.disks < 49
-    error_message = "box s on Azure should cost about $242 a month, $48.22 of it the two disks' tiers; got ${output.plan.cost_usd_a_month.total}."
+    condition     = output.plan.cost_usd_a_month.total >= 283 && output.plan.cost_usd_a_month.total <= 298 && output.plan.cost_usd_a_month.disks > 83.4 && output.plan.cost_usd_a_month.disks < 83.5
+    error_message = "box s on Azure should cost about $291 a month, $83.43 of it the two disks' tiers; got ${output.plan.cost_usd_a_month.total}."
   }
 }
 
@@ -163,7 +163,7 @@ run "a_data_disk_the_systems_size_still_plans" {
   variables {
     cloud        = "azure"
     data_disk_gi = 40
-    lite         = { size = "xs", short_ttl_days = 3, long_ttl_days = 14 }
+    lite         = { size = "xs", runs_per_second = 1, short_ttl_days = 1, long_ttl_days = 14 }
   }
   assert {
     condition     = output.plan.cost_usd_a_month.disks > 20.4 && output.plan.cost_usd_a_month.disks < 20.5

@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** current · **Last verified:** 2026-11-27
+> **Status:** current · **Last verified:** 2026-12-01
 
 How Lite goes from `make up` to a running box, how a trace moves through it, why each piece is the
 one it is, and how it differs from the other modules.
@@ -12,7 +12,7 @@ one it is, and how it differs from the other modules.
 During an install nothing on the laptop talks to the box's Kubernetes API (later, `status`, `access`,
 `verify` and `soak` reach it through ssh). Terraform has no Kubernetes or Helm
 provider: it sizes the box, renders the bundle and generates the credentials. With `cloud = aws` or
-`azure`, `box/<cloud>`, a Terraform of its own applied first, makes the machine (OPERATE.md, The machine). `install/releases.tf` says what each release is (chart, namespace, values, order);
+`azure`, `box/<cloud>`, a Terraform of its own applied first, makes the machine ([OPERATE.md, A box on AWS](OPERATE.md#a-box-on-aws)). `install/releases.tf` says what each release is (chart, namespace, values, order);
 `box/bundle.tf` how they reach a k3s box; a cluster (`cluster/tenant`) applies the same releases with Helm, once a tenant. The
 box installs itself with k3s's own controllers: k3s applies whatever is in
 `/var/lib/rancher/k3s/server/manifests`, and its helm-controller installs each `HelmChart` there. The
@@ -21,7 +21,7 @@ box keeps running if the laptop goes away.
 
 ## How a trace moves
 
-<img alt="A run written, in order: 1 and 2, an SDK sends it through Traefik to frontend, the nginx in front of every request; 3, on /runs, platform-backend accepts it and answers 202; 4, it keeps the run and a task in Redis, and a payload of 20 KiB or more in RustFS's blob bucket; 5 and 6, ingest-queue takes the task, writes the run to SmithDB, one pod, and deletes its payload from Redis, keeping a small record for late feedback; 7 and 8, SmithDB writes small segments, merges them into one every few minutes, records each in its metastore in Postgres, and stores its file in RustFS. A read: a reader reaches backend through Traefik and frontend on /api, which asks SmithDB for runs, recent segments from its query cache on local disk, and Postgres for orgs, projects and keys. queue, LangSmith's background worker, reads Redis and Postgres beside the path." src="diagrams/trace-path.png">
+<img alt="A run written, in order: 1 and 2, an SDK sends it through Traefik to frontend, the nginx in front of every request; 3, on /runs, platform-backend accepts it and answers 202; 4, it keeps the run and a task in Redis, and a payload of 20 KiB or more in RustFS's blob bucket; 5 and 6, ingest-queue takes the task, writes the run to SmithDB, one pod, and deletes its payload from Redis, keeping a small record for late feedback; 7 and 8, SmithDB writes small segments, merges them into one every minute, records each in its metastore in Postgres, and stores its file in RustFS. A read: a reader reaches backend through Traefik and frontend on /api, which asks SmithDB for runs, recent segments from its query cache on local disk, and Postgres for orgs, projects and keys. queue, LangSmith's background worker, reads Redis and Postgres beside the path." src="diagrams/trace-path.png">
 
 `queue`, LangSmith's background worker, reads Redis and Postgres beside this path. Each store holds one
 kind of data with one bound on it: [SIZING.md, Each store](SIZING.md#each-store) has the numbers. Redis,
@@ -35,7 +35,11 @@ Two things on this path set how an install behaves under load. From chart 0.18, 
 payload from Redis once SmithDB has it, so Redis holds payloads only while ingest is behind, and a
 small record of each run for the run expiry. And SmithDB writes small segments and merges them on a
 timer, so a read's cost follows how many wait for their merge: Lite merges every minute, not
-SmithDB's 10 ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)).
+SmithDB's 10 ([EVIDENCE.md, SmithDB's merges](EVIDENCE.md#smithdbs-merges)).
+
+Each piece on this path is bounded by its own unit: ingest-queue's workers and Redis by runs a second, the
+CPU, SmithDB and the disk by bytes a second, ingest-queue's memory by the largest payloads in flight
+([EVIDENCE.md, What each resource follows](EVIDENCE.md#what-each-resource-follows)).
 
 ## What runs, and why each piece
 
@@ -60,7 +64,7 @@ SmithDB's 10 ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)).
 On a box the stores' volumes use `local-path-retain`, so a deleted claim never deletes data;
 SmithDB's cache and Prometheus use k3s's `local-path`, since both rebuild.
 Every volume is a folder on one data disk, with no cloud disk per volume and no CSI driver ([OPERATE.md,
-The machine](OPERATE.md#the-machine), says which disk). The plan keeps every disk at most 80% full once
+A box on bare metal](OPERATE.md#a-box-on-bare-metal), says which disk). The plan keeps every disk at most 80% full once
 the stores hold their retention: on a one-disk box that disk also holds the images, and k3s's kubelet
 evicts pods under 15% free.
 
@@ -106,21 +110,12 @@ Known limits, each a deliberate corner cut:
   The upgrade path is TLS between pods and read-only exporter roles.
 - With `access = ip`, browsers meet a self-signed certificate; with `tunnel`, put Cloudflare Access in
   front of the hostname, since LangSmith's login is then on the internet.
-- Not built yet, and where each would plug in without a change of shape ([OPERATE.md, A real
-  endpoint](OPERATE.md#a-real-endpoint-dns-certificates-sso)): SSO is one setting that adds the chart's
-  OIDC values (`install/values.tf`, beside `authType: mixed` and the hostname Lite already sets), its
-  client secret in the Secret Lite already makes (`install/secrets.tf`), and basic auth off; your own
-  certificate is a TLS Secret and Traefik's default certificate (`traefik_values`); an internal CA for
-  outbound calls is the chart's `config.customCa`.
-- Not built yet: Postgres and the object store outside the box, for a managed database's backups and
-  zone redundancy. Lite's stores are single instances on one volume each, which LangChain's own docs
-  call fit for proof and test, not production: the chart's bundled RustFS "runs as a single pod with one
-  persistent volume, so it has no replication", and production should use S3, GCS or Azure Blob
-  ([Configure blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)). On a cluster on
-  AWS or Azure this is the first production step: a bucket and a managed Postgres a tenant. LangSmith already reaches both as external services (`postgres.external`, and
-  `blobStorage` and SmithDB's object store as S3 at an endpoint), so the plug-in is one setting that
-  points those at a managed Postgres and bucket, puts their credentials in the Secrets Lite makes, and
-  leaves the datastores chart's instance off; the plan then drops their pods and volumes from the fit.
+- Not built: SSO (the chart's OIDC values beside the `authType: mixed` and hostname Lite already sets), your
+  own certificate, an internal CA, and Postgres and the object store outside the box. LangChain's docs call
+  a single RustFS on one volume fit for proof and test, not production ([Configure blob
+  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)); LangSmith already reaches an
+  external Postgres and S3 endpoint, so on a cluster a managed database and bucket a tenant is the first
+  production step.
 
 ## A cluster
 
@@ -139,7 +134,7 @@ ingress, the machine its pods are fitted to, the nodes they are held to), and in
 | Ingress | k3s's Traefik on the box | one Traefik for every tenant, behind one load balancer, a domain and a Let's Encrypt certificate a tenant (`cluster/ingress.tf`) |
 | Storage | k3s's local-path, with Retain for the stores | a Retain class Lite makes from the cluster's CSI driver (`lite-retain`), or yours on `existing` |
 | Isolation | a machine of its own | namespaces, network policies and credentials; and with `nodes = "dedicated"` nodes of its own |
-| Observability | Prometheus, Grafana and the health dashboard on the box | not yet: one shared stack is the plan (below) |
+| Observability | Prometheus, Grafana and the health dashboard on the box | none: the cluster's own monitoring (below) |
 
 <img alt="A cluster. Left, make up in cluster/, five steps: 1 say what the cluster needs, a node pool a dedicated tenant, read before the cluster exists; 2 make the cluster, EKS or AKS, each a Terraform of its own (cluster/aws, cluster/azure), or yours; 3 storage and one ingress, Retain classes from its CSI driver, one Traefik, one load balancer; 4 each tenant with Helm, its objects (namespaces, policies, Secrets), its stores, LangSmith; 5 point each domain at it, an A record a tenant, Let's Encrypt issues its certificate. On aws and azure the first make up asks once, makes the cluster in 15 to 25 minutes, then plans and installs every tenant. Right, a tenant on nodes of its own: separated, its node of its size's machine, labelled and tainted for it alone, every Deployment, Job and store pinned there from the first install, its namespaces, Secrets, volumes, domain and certificate; shared, the API server and etcd, the network where the network policies are the wall, the ingress, the administrators and the upgrades. AKS allows 100 node pools a cluster and EKS 30 node groups by default; past them, another cluster." src="diagrams/cluster.png">
 
@@ -162,17 +157,14 @@ several, all from the same pins. A dedicated tenant costs about what a box of it
 same machine), so what a cluster buys over boxes is operating them together, not a lower price.
 
 **What a system driving many needs, Lite gives.** Every object carries its Lite's name
-(`langsmith-lite/instance=<name>`), Prometheus labels every series with it, and every output is data keyed
+(`langsmith-lite/instance=<name>`), for any Prometheus to label its series by, and every output is data keyed
 the same for every tenant (`tenants`, `plans`, `values`); a box or a cluster is one folder whose state is a
 local file beside its settings (`box/backend.tf`, `cluster/versions.tf`), and nothing is asked with
 `YES=1 make up`. Every Lite pins the same chart lines (`install/pins.yaml`), so many move one line at a
 time, one first ([OPERATE.md, Changing and upgrading it](OPERATE.md#changing-and-upgrading-it)).
 
-**Not built yet.** A cluster's shared observability: one Prometheus and Grafana for every tenant, the
-health dashboard with its tenant picker and an alert set a tenant, which the dashboard and the alerts are
-already written for (they group by namespace). Until then a tenant is watched with the cluster's own
-monitoring. The plug-in is install/values.tf's observability block applied once a cluster, with each
-tenant's exporters in its own namespace.
+**Not built.** Observability on a cluster: no Prometheus or Grafana, per tenant or shared; the cluster's
+own monitoring scrapes the tenants' pods ([OPERATE.md, Watching it](OPERATE.md#watching-it)).
 
 ## Beside the other modules
 

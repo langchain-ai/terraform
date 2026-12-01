@@ -96,8 +96,9 @@ def cluster_options(arguments: dict[str, Any]) -> dict[str, Any]:
     return {name: arguments.pop(name) for name in CLUSTER_OPTIONS}
 
 
-# The fewest traces a rate-mode run follows until readable, whatever --lag-sample says.
-LAG_TRACES = 30
+# The fewest traces a rate-mode run follows until readable, whatever --lag-sample says. At 30 a step's p99
+# was its slowest trace, and one slow trace during a restart failed size m (results 20261201T004609Z).
+LAG_TRACES = 200
 
 
 def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile, dict[str, Any]]:

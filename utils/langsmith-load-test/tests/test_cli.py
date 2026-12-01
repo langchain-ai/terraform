@@ -45,7 +45,7 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual(LoadSettings(**values).reads_per_second, 20.0)
 
     def test_a_few_traces_are_each_followed_for_their_lag(self) -> None:
-        # A coding agent's step starts 15 traces: 5% of them is none, so the share rises to follow 30.
+        # A coding agent's step starts 15 traces: 5% of them is none, so the share rises to follow every one.
         _, few = resolve(arguments("--traces-per-second", "0.04", "--duration-seconds", "300", "--ramp-up-seconds", "120"), None)
         self.assertEqual(few["lag_sample"], 1.0)
         _, many = resolve(arguments("--traces-per-second", "50", "--duration-seconds", "600"), None)

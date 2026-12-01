@@ -1,0 +1,18 @@
+# An experiment: make ceiling in box/ (a box on bare metal). What it answers and its last run:
+# EVIDENCE.md, The experiments. Steps are multiples of each size's design rate, in minutes.
+about: where each size stops, and how long it holds its peak (2 to 4 hours a size)
+label: ceiling, application traffic
+traffic: application
+sizes: [xs, s, m, l]
+until: first-fail
+hold: 120
+steps:
+  - {rate: 1, minutes: 10}
+  - {rate: 2, minutes: 10}
+  - {rate: 3, minutes: 10}
+  - {rate: 4, minutes: 10}
+  - {rate: 6, minutes: 10}
+  - {rate: 8, minutes: 10}
+  - {rate: 12, minutes: 10}
+  - {rate: 16, minutes: 10}
+  - {rate: 24, minutes: 10}

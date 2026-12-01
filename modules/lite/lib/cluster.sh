@@ -155,8 +155,10 @@ cmd_cluster_down() {
     confirm_delete "$CLUSTER_NAME" "every tenant's releases, namespaces and credentials, and Lite's ingress" \
       "the cluster, its nodes and the tenants' volumes (Retain)" || fail "nothing deleted" "the name did not match."
   else
-    confirm_delete "$CLUSTER_NAME" "every tenant, and the $CLOUD cluster with its node pools and every volume" \
-      "nothing in the cluster" || fail "nothing deleted" "the name did not match."
+    # The tenants' volumes are Retain, made by the cluster's CSI driver and never in Terraform's state: they
+    # may outlive the cluster, in the account, until deleted by hand.
+    confirm_delete "$CLUSTER_NAME" "every tenant, and the $CLOUD cluster with its node pools" \
+      "the tenants' volumes (Retain), which may remain in the account: OPERATE.md, A cluster, says how to find them" || fail "nothing deleted" "the name did not match."
   fi
   printf '\n'
   run destroy "remove every tenant and the ingress" tf destroy -input=false -auto-approve
@@ -193,13 +195,12 @@ cmd_cluster_status() {
   local name
   for name in $(tf_output instance | json_get tenants | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
     echo "## $name"
-    kube get pods -n "$name" -n "$name-data" -o wide 2>/dev/null || kube get pods -A -l "langsmith-lite/instance=$name" -o wide
+    # Each namespace in turn: kubectl keeps only the last -n, and two showed the stores alone.
+    kube get pods -n "$name" -o wide && kube get pods -n "$name-data" -o wide
   done
 }
 
-cmd_cluster_values() { tf output -json values; }
 
-cmd_cluster_secrets() { cmd_secrets "$@"; }
 
 # verify and soak, for one tenant: through its own domain, as its users reach it, so the path measured is the
 # cluster's ingress, its load balancer and the tenant's certificate, not a tunnel of ours.

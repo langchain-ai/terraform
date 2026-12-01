@@ -42,19 +42,17 @@ locals {
       lim_mem_mi = max(ceil(w.mem_mi * local.model.mem_headroom) * local.model.mem_limit_factor, ceil(w.mem_mi * local.model.mem_headroom) + local.model.mem_limit_floor_mi)
     } if try(local.features[w.feature], true)
   }
-  fixed_pods = { for name, p in local.sizes.fixed : name => p if local.features[p.feature] }
+  go_services = [for name, w in local.model.workloads : name if try(w.go, false)]
+  fixed_pods  = { for name, p in local.sizes.fixed : name => p if local.features[p.feature] }
 }
 
-# SIZING.md's computation, what a run costs: decimal KB in each store, weighted by the payload mix. Attachments go to
-# the blob bucket.
+# SIZING.md's computation, what a run costs: decimal KB in each store, in proportion to the KB a run sends.
+# Attachments go to the blob bucket.
 locals {
-  st        = local.sizes.storage
-  mix       = local.s.payload_mix_pct != null ? local.s.payload_mix_pct : local.st.mix_pct
-  mix_total = local.mix.small + local.mix.medium + local.mix.large
+  st      = local.sizes.storage
+  kb_sent = local.s.payload_kib_per_run * 1.024
   kb = {
-    for store in ["smithdb", "blob", "redis"] : store => sum([
-      for size in ["small", "medium", "large"] : local.mix[size] * local.st["${store}_kb"][size]
-    ]) / local.mix_total + (store == "blob" ? local.s.attachment_kib_per_run * 1.024 : 0)
+    for store, share in local.st.per_kb_sent : store => local.kb_sent * share + (store == "blob" ? local.s.attachment_kib_per_run * 1.024 : 0)
   }
 }
 
@@ -66,7 +64,7 @@ locals {
   blob_days    = (1 - local.extended) * local.short_ttl + local.extended * local.long_ttl
   gib          = pow(1024, 3)
 
-  object_store_gi  = ceil(local.runs_a_day * 1000 * (local.kb.smithdb * local.smithdb_days + local.kb.blob * local.blob_days) * local.s.storage_factor * local.st.headroom / local.gib)
+  object_store_gi  = ceil(local.runs_a_day * 1000 * (local.kb.smithdb * local.smithdb_days + local.kb.blob * local.blob_days) * local.st.headroom / local.gib)
   smithdb_cache_gi = max(local.st.cache_min_gi, ceil(local.runs_a_day * 1000 * local.kb.smithdb * local.s.query_hot_days * local.st.headroom / local.gib))
 
   # sizes.yaml, redis: a record a run for the expiry, and a stalled ingest's payloads for stall_hours.
@@ -104,7 +102,7 @@ locals {
 }
 
 # SIZING.md's computation, the fit. Requests within the share of the machine pods may ask; the volumes on the data disk
-# (or with the system on one disk); a single machine only up to the measured single-machine range.
+# (or with the system on one disk); a peak no higher than the size was measured to hold.
 locals {
   allocatable = {
     cpu_m  = local.machine.cpu * 1000 - local.preset.reserved.cpu_m
@@ -119,11 +117,14 @@ locals {
     mem_mi = sum([for p in values(local.pods) : p.mem_mi])
   }
 
-  max_peak = local.sizes.single_machine_max_runs_per_second
+  held      = local.preset.held
+  held_most = max([for size in values(local.sizes.sizes) : size.held.runs_per_second]...)
   fit_problems = compact([
     !var.platform.fit || local.requested.cpu_m <= local.allowed.cpu_m ? "" : "the pods request ${local.requested.cpu_m}m CPU; the machine allows ${local.allowed.cpu_m}m ((${local.machine.cpu} vCPU - ${local.preset.reserved.cpu_m}m reserved) x ${var.platform.max_request_ratio})",
     !var.platform.fit || local.requested.mem_mi <= local.allowed.mem_mi ? "" : "the pods request ${local.requested.mem_mi}Mi memory; the machine allows ${local.allowed.mem_mi}Mi ((${local.machine.memory_gi} GiB - ${local.preset.reserved.mem_mi}Mi reserved) x ${var.platform.max_request_ratio})",
-    local.peak <= local.max_peak ? "" : "${local.peak} runs/s is past what one machine was measured to hold (${local.max_peak} runs/s at peak): that is a full deployment, a cloud module (../aws, ../gcp, ../azure)",
+    local.peak <= local.held.runs_per_second ? "" : local.peak <= local.held_most
+    ? "${local.peak} runs/s is past what size ${local.s.size} was measured to hold (${local.held.runs_per_second} runs/s of application traffic, results ${local.held.run}): a larger size holds it"
+    : "${local.peak} runs/s is past what any size was measured to hold (${local.held_most} runs/s): that is a full deployment, a cloud module (../aws, ../gcp, ../azure)",
   ])
   unknown_overrides = [for name in keys(local.s.resources) : name if !contains(keys(local.pods_sized), name)]
 

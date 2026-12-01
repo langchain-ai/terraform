@@ -310,6 +310,7 @@ class Collector:
     def _pods(self, sample: Sample) -> list[dict[str, Any]]:
         pods: list[dict[str, Any]] = []
         oom = restarts = 0
+        terminated: dict[str, dict[str, Any]] = {}
         for ns in dict.fromkeys((self.ns, self.data_ns)):
             doc = self._json("get", "pods", "-n", ns, "-o", "json")
             if doc is None:
@@ -323,13 +324,18 @@ class Collector:
                 statuses = item.get("status", {}).get("containerStatuses", [])
                 restarts += sum(c.get("restartCount", 0) for c in statuses)
                 oom += sum(c.get("lastState", {}).get("terminated", {}).get("reason") == "OOMKilled" for c in statuses)
+                for c in statuses:
+                    if c.get("restartCount"):
+                        last = c.get("lastState", {}).get("terminated", {})
+                        terminated[f"{item['metadata']['name']}/{c.get('name')}"] = {
+                            "restarts": c["restartCount"], "reason": last.get("reason"), "exit_code": last.get("exitCode")}
                 ports = {p.get("name"): p["containerPort"] for c in item["spec"].get("containers", []) for p in c.get("ports", [])}
                 running = item.get("status", {}).get("phase") == "Running"
                 workload = self.workload(component)
                 pods.append({"name": item["metadata"]["name"], "namespace": ns, "workload": workload, "node": item["spec"].get("nodeName"),
                              "http": ports.get("http"), "running": running, "mounts": _claim_mounts(item["spec"])})
                 sample["replicas"][workload] = sample["replicas"].get(workload, 0) + running
-        sample["oom_killed"], sample["restarts"] = oom, restarts
+        sample["oom_killed"], sample["restarts"], sample["terminated"] = oom, restarts, terminated
         return pods
 
     def _disk(self, sample: Sample, pods: list[dict[str, Any]]) -> None:
@@ -572,14 +578,20 @@ def _mean_seconds(window: Sequence[Sample], family: str) -> dict[str, Any] | Non
     return {"mean": total / count, "unit": "seconds", "operations": count}
 
 
+# A backlog this small is noise, not a queue falling behind: 2 tasks pending at the end, the oldest under a
+# second old, read as "fell behind" at size s (results 20261130T184911Z); the falls it exists for ended at
+# 554 to 3,928 (results 20261130T014714Z).
+KEPT_UP_MIN_PENDING = 20
+
+
 def kept_up(window: Sequence[Sample], get: Callable[[Sample], float | None]) -> bool | None:
-    """The backlog at the window's end is no larger than the largest in its first half: a queue still
-    climbing at the end did not keep up, whatever it peaked at."""
+    """The backlog at the window's end is no larger than the largest in its first half, or too small to
+    matter: a queue still climbing at the end did not keep up, whatever it peaked at."""
     points = _values(window, get)
     if len(points) < 2:
         return None
     first_half = [v for t, v in points if t <= (points[0][0] + points[-1][0]) / 2]
-    return points[-1][1] <= max(first_half)
+    return points[-1][1] <= max(first_half) or points[-1][1] < KEPT_UP_MIN_PENDING
 
 
 def cores(window: Sequence[Sample]) -> dict[str, float]:
@@ -653,11 +665,6 @@ def memory_peaks(samples: Sequence[Sample]) -> dict[str, float]:
         for w, mib in now.items():
             peaks[w] = max(peaks.get(w, 0.0), mib)
     return peaks
-
-
-def disk_kib(sample: Sample) -> float | None:
-    """KiB every store volume held at this sample; None where the sample did not read the disks."""
-    return float(sum(sample["disk"].values())) if sample.get("disk") else None
 
 
 def parse_du(text: str, workload: str) -> dict[str, int]:
@@ -783,7 +790,20 @@ def _postgres_connections(samples: Sequence[Sample], window: Sequence[Sample], w
 def _oom(samples: Sequence[Sample], window: Sequence[Sample], workload: str) -> dict[str, Any] | None:
     oom = _delta(_values(samples, lambda s: s.get("oom_killed")))
     restarts = _delta(_values(samples, lambda s: s.get("restarts")))
-    return None if oom is None else {"during_run": oom, "restarts_during_run": restarts, "unit": "containers last killed for memory"}
+    return None if oom is None else {"during_run": oom, "restarts_during_run": restarts, "restarted": _restarted(samples),
+                                     "unit": "containers last killed for memory"}
+
+
+def _restarted(samples: Sequence[Sample]) -> list[dict[str, Any]]:
+    """Each container that restarted during the run, with why it last stopped. A count alone left a restart
+    at size m unexplained: ingest-queue at 1,500 of its 1,536 MiB restarted, not as OOMKilled, and the pod
+    was gone before anyone read it (results 20261201T004609Z)."""
+    read = [s["terminated"] for s in samples if "terminated" in s]
+    if len(read) < 2:
+        return []
+    first, last = read[0], read[-1]
+    return [{"container": name, **now, "restarts": now["restarts"] - first.get(name, {}).get("restarts", 0)}
+            for name, now in sorted(last.items()) if now["restarts"] > first.get(name, {}).get("restarts", 0)]
 
 
 def _throttling(samples: Sequence[Sample], window: Sequence[Sample], workload: str) -> dict[str, Any] | None:

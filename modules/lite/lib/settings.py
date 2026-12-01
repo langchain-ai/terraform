@@ -64,7 +64,7 @@ QUESTIONS = [
     Question("ssh_public_key", "the ssh public key for the machine", ssh_key(), when=lambda a: a["cloud"] in PROVIDER, saved_default=True),
     Question("admin_cidrs", "addresses allowed to ssh, comma-separated CIDRs", when=lambda a: a["cloud"] in PROVIDER, kind="list"),
     Question("size", "the size", "s", ("xs", "s", "m", "l"), lite=True,
-             note="xs 2 vCPU 16 GiB 1 run/s; s 4/32 5; m 8/64 25; l 16/64 50 (README.md, Sizes)"),
+             note="xs 2 vCPU 16 GiB 0.2 traces/s (2 runs/s); s 4/32 1 (10); m 8/64 5 (50); l 16/64 10 (100) (README.md, Sizes)"),
     Question("short_ttl_days", "days a trace is kept", "14", kind="number", pattern=r"^[1-9][0-9]*$", lite=True,
              note="Retention sizes the disk more than anything else: choose what you must keep."),
     Question("long_ttl_days", "days an extended trace is kept, 14 or more", "30", kind="number", pattern=r"^[1-9][0-9]*$", lite=True),

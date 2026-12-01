@@ -9,7 +9,7 @@
 #   sudo bash install.sh <bundle folder> [fresh]
 #
 # fresh removes this install's releases, namespaces and volumes first, so it starts from no data on the
-# same k3s: no k3s reinstall and no image pulled again (make up FRESH=1, and make experiment each size).
+# same k3s: no k3s reinstall and no image pulled again (make up FRESH=1, and an experiment's each size).
 #
 # Checks the machine, installs k3s, hands each release to k3s's helm-controller in order, and removes
 # what an earlier bundle had and this one lacks. A second run changes only what differs. Each step's
@@ -136,7 +136,7 @@ node_ready() {
 run node "wait for the node to be Ready" node_ready
 
 # emulate_machine: every pod together held to the size's machine less its reservation, through the slice
-# systemd runs them in, so a small size measured on a large box (make experiment) meets its own limits.
+# systemd runs them in, so a small size measured on a large box (an experiment) meets its own limits.
 # set-property applies at once and persists; empty values lift a cap an earlier install set. ponytail:
 # CPU and memory only, not the disk's size or speed, nor k3s's own server, which runs outside the slice.
 # The cap is read back and checked: inside run's if, a failed set-property passed as the echo after it

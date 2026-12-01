@@ -117,16 +117,19 @@ run "smithdb_merge_timing_reaches_the_unified_pod" {
   }
 }
 
-# The ingest workers are set, so smith-go never falls back to its CPU-count cap, and only on ingest-queue.
-run "ingest_workers_reach_ingest_queue_and_nothing_else" {
+# The ingest workers are set, so smith-go never falls back to its CPU-count cap, and only on ingest-queue;
+# each Go service collects at 90% of its memory limit: ingest-queue's 3,072 MiB, platform-backend's 616.
+run "ingest_workers_and_go_memory_reach_the_go_services" {
   command = plan
   assert {
     condition = (
-      output.values.langsmith.values.ingestQueue.deployment.extraEnv == [{ name = "GO_INGESTION_CONCURRENCY_PER_CPU", value = "32" }]
-      && output.values.langsmith.values.platformBackend.deployment.extraEnv == []
+      output.values.langsmith.values.ingestQueue.deployment.extraEnv == [
+      { name = "GO_INGESTION_CONCURRENCY_PER_CPU", value = "32" }, { name = "GOMEMLIMIT", value = "2764MiB" }]
+      && output.values.langsmith.values.platformBackend.deployment.extraEnv == [{ name = "GOMEMLIMIT", value = "554MiB" }]
+      && output.values.langsmith.values.queue.deployment.extraEnv == []
       && output.plan.ingest_workers_per_cpu == 32
     )
-    error_message = "ingest-queue alone should run 32 ingest workers a CPU, and the plan should say so."
+    error_message = "ingest-queue alone should run 32 ingest workers a CPU, and each Go service should get GOMEMLIMIT."
   }
 }
 
@@ -289,7 +292,7 @@ run "a_data_disk_gets_its_own_alert" {
   command = plan
   variables {
     data_path = "/srv/data"
-    machine   = { cpu = 8, memory_gi = 64, disk_gi = 40, data_disk_gi = 600 }
+    machine   = { cpu = 8, memory_gi = 64, disk_gi = 40, data_disk_gi = 2560 }
   }
   assert {
     condition     = contains([for r in output.values.grafana.values.alerting["rules.yaml"].groups[0].rules : r.uid], "lite-data-disk")

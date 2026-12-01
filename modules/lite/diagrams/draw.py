@@ -220,10 +220,21 @@ def sizes() -> list[dict[str, float | str]]:
         (cpu_req, cpu_allowed), (mem_req, mem_allowed) = re.findall(r"([\d.]+) of ([\d.]+)", row[4])
         out.append({
             "box": row[0].strip("`"), "machine": row[1], "cpu": cpu, "mem": mem, "disk": disk, "rate": number(row[2]),
+            "traces": float(re.search(r"\(([\d.]+) traces?/s\)", row[2])[1]),  # type: ignore[index]
             "cpu_req": float(cpu_req), "cpu_allowed": float(cpu_allowed), "mem_req": float(mem_req),
             "mem_allowed": float(mem_allowed), "volumes": number(row[5]), "object_store": number(row[6]),
         })
     return out
+
+
+def largest_runs() -> float:
+    """The runs a second the largest size is sized for (SIZING.md, The sizes)."""
+    return max(float(r["rate"]) for r in sizes())
+
+
+def largest_traces() -> float:
+    """The traces a second the largest size is sized for (SIZING.md, The sizes)."""
+    return max(float(r["traces"]) for r in sizes())
 
 
 def system_gi() -> float:
@@ -248,8 +259,8 @@ def step_multiples() -> list[float]:
 
 
 def sizes_experiment() -> dict[str, Any]:
-    """experiments/application.yaml, the experiment the figure draws: its sizes and its steps."""
-    return dict(yaml.safe_load(doc("experiments/application.yaml")))
+    """experiments/ceiling.yaml, the experiment the figure draws: its sizes, its steps and its hold."""
+    return dict(yaml.safe_load(doc("experiments/ceiling.yaml")))
 
 
 def shell_default(name: str) -> str:
@@ -311,7 +322,7 @@ def lite_silos(x0: float) -> list[str]:
         o += [rect(sx + 12, 540, 131, 28, "", 6, f"fill:{c};fill-opacity:0.45"),
               text(sx + 77, 559, "Its own disk", "", "middle"), text(sx + 77, 604, "Its own keys", "b", "middle")]
     return o + [text(x0 + 24, 668, "Separation is physical: its own processes, databases, disk and credentials.", "b"),
-                text(x0 + 24, 694, "Up to 50 runs/s a Lite, tracing only; a box is one failure domain.", "b")]
+                text(x0 + 24, 694, f"Sized for up to {largest_traces():g} traces/s ({largest_runs():g} runs/s) a Lite, tracing only; a box is one failure domain.", "b")]
 
 
 def standard_vs_lite() -> str:
@@ -459,7 +470,8 @@ def budget_bar(y: float, title: str, total: float, allowed: float, allowed_label
     each bend at its own depth, so two leaders never run along each other."""
     k = W / total
     o = [text(0, y, title, "h"), text(W, y, note, "mm", "end"), rect(0, y + 14, W, 52, "track", 6)]
-    x, edge, narrow = 0.0, -1e9, 0
+    # edge from 0, not below it: the first name was centred on its part and ran off the left edge.
+    x, edge, narrow = 0.0, 0.0, 0
     for name, v, ns in parts:
         w = v * k
         o.append(rect(x, y + 14, max(w, 1.5), 52, "", 0, f"fill:{NS_FILL[ns]};fill-opacity:0.55;stroke:var(--bg)"))
@@ -612,7 +624,7 @@ KEY = [("1, 2", "An SDK sends a run through Traefik to frontend, the nginx in fr
        ("3", "On /runs, platform-backend accepts it and answers 202 at once."),
        ("4", "It keeps the run and a task in Redis, and a payload of 20 KiB or more in RustFS's blob bucket."),
        ("5, 6", "ingest-queue takes the task, writes the run to SmithDB, and deletes its payload from Redis, keeping a small record for late feedback."),
-       ("7, 8", "SmithDB writes small segments, merges them into one every few minutes, records each in its metastore in Postgres, and stores its file in RustFS.")]
+       ("7, 8", "SmithDB writes small segments, merges them into one every minute, records each in its metastore in Postgres, and stores its file in RustFS.")]
 
 
 def edge(a: str, b: str, bend: float = 0) -> tuple[str, float, float]:
@@ -764,7 +776,7 @@ def size_rows() -> str:
     o, y = [], 0.0
     for r in rows:
         rate = float(r["rate"])
-        o += [text(0, y + 40, str(r["box"]), "hl"), text(60, y + 36, f"{rate:g} run{'' if rate == 1 else 's'}/s", "m"),
+        o += [text(0, y + 40, str(r["box"]), "hl", code=True), text(60, y + 36, f"{rate:g} run{'' if rate == 1 else 's'}/s", "m"),
               text(0, y + 68, str(r["machine"]), "mm"), *size_bars(r, y, label_w, bar_w)]
         y += 140
         o.append(line(0, y - 20, W, y - 20, "rule"))
@@ -772,13 +784,17 @@ def size_rows() -> str:
           text(label_w + 52, y + 18, f"requested (disk: the volumes and the system's {system_gi():g} GiB)", "b"),
           line(label_w + 560, y, label_w + 560, y + 26, "mark"),
           text(label_w + 576, y + 18, "the most the plan allows: 85% of allocatable; 80% of the disk", "b")]
-    cpu_first = [str(r["box"]) for r in rows
-                 if float(r["cpu_req"]) / float(r["cpu_allowed"]) > float(r["mem_req"]) / float(r["mem_allowed"])]
-    mem_first = [str(r["box"]) for r in rows if str(r["box"]) not in cpu_first]
-    title = f"Each size against its machine: CPU comes nearest its allowance at {join(cpu_first)}"
+    def nearest(r: dict[str, float | str]) -> str:
+        used = {"CPU": float(r["cpu_req"]) / float(r["cpu_allowed"]), "memory": float(r["mem_req"]) / float(r["mem_allowed"]),
+                "the disk": (float(r["volumes"]) + system_gi()) / (float(r["disk"]) * 0.8)}
+        return max(used, key=lambda k: used[k])
+    by: dict[str, list[str]] = {}
+    for r in rows:
+        by.setdefault(nearest(r), []).append(str(r["box"]))
+    parts = [f"{what} at {join(boxes) if len(boxes) < len(rows) else 'every size'}" for what, boxes in by.items()]
     return page(
         "The sizes",
-        title + (f", memory at {join(mem_first)}" if mem_first else ""),
+        "Each size against its machine: nearest its allowance is " + "; ".join(parts),
         "At each size's design rate and the default retention. Requests may reach 85% of what k3s leaves; the "
         "volumes and the system may fill 80% of the disk, the rest kept for images and so k3s never evicts.",
         svg(y + 40, "".join(o)),
@@ -812,6 +828,52 @@ def retention() -> str:
         "m is five times each, l ten. make up asks for the TTLs because nothing else moves the disk as much.",
         svg(plot_h + 110, "".join(o)),
         "SIZING.md, The retention",
+    )
+
+
+# ---- what each size holds -------------------------------------------------------------------------
+
+HELD_HEAD = "| `size` | Machine | Sized for, the busiest minute | Held for 10 minutes, measured"
+
+
+def runs_in(cell: str) -> float:
+    """The runs a second in a cell that says '0.3 traces/s (3.1 runs/s)'."""
+    m = re.search(r"\(([\d.,]+) runs?/s\)", cell)
+    if not m:
+        raise SystemExit(f"no runs/s in {cell!r}")
+    return float(m[1].replace(",", ""))
+
+
+def held() -> str:
+    """SIZING.md, What each size holds: each size's highest rate held against the rate it is sized for."""
+    rows = [(r[0].strip("`"), runs_in(r[2]), runs_in(r[3]), r[2].split(" (")[0], r[3].split(" (")[0])
+            for r in md_table("SIZING.md", HELD_HEAD)]
+    # One axis for every size, in times its sized-for rate: on each its own scale every bar was the same length.
+    label_w, bar_w, o, y = 120, W - 120 - 380, [], 0.0
+    span = math.ceil(max(top / design for _, design, top, _, _ in rows) * 2) / 2 + 0.5
+    k = bar_w / span
+    for size, design, top, design_t, top_t in rows:
+        o += [text(0, y + 34, size, "hl", code=True),
+              rect(label_w, y + 10, bar_w, 34, "track", 6),
+              rect(label_w, y + 10, top / design * k, 34, "", 6, "fill:var(--accent);fill-opacity:0.6"),
+              line(label_w + k, y + 2, label_w + k, y + 52, "mark"),
+              text(label_w + bar_w + 20, y + 26, f"held {top_t} ({top:g} runs/s), {top / design:.2f}x", "m"),
+              text(label_w + bar_w + 20, y + 48, f"sized for {design_t} ({design:g} runs/s)", "mm")]
+        y += 84
+    for tick in [i / 2 for i in range(int(span * 2) + 1)]:
+        o += [line(label_w + tick * k, y - 4, label_w + tick * k, y + 4, "rule"), text(label_w + tick * k, y + 24, f"{tick:g}x", "mm", "middle")]
+    y += 40
+    o += [rect(label_w, y + 4, 40, 18, "", 4, "fill:var(--accent);fill-opacity:0.6"),
+          text(label_w + 52, y + 18, "held for ten minutes, nothing lost", "b"),
+          line(label_w + 420, y, label_w + 420, y + 26, "mark"), text(label_w + 436, y + 18, "the rate the plan sizes for", "b")]
+    lo, hi = min(top / design for _, design, top, _, _ in rows), max(top / design for _, design, top, _, _ in rows)
+    return page(
+        "What each size holds",
+        f"Every size held {lo:.2f} to {hi:.2f} times the rate it is sized for, in one ten-minute step of an application's traffic",
+        "Each size's highest step, on an emulated machine of its shape from a fresh install, every run stored and readable in "
+        "time. The highest step tried, not where any size stops or how long it lasts.",
+        svg(y + 40, "".join(o)),
+        "SIZING.md, What each size holds; results 20261130T184911Z",
     )
 
 
@@ -862,7 +924,8 @@ def experiment_lane(x0: float, xw: float, y: float) -> list[str]:
         d = f"M{bx + 124},{rate_y(y, 0, top)}"
         for k, s in enumerate(steps):
             d += f" L{bx + 124 + k * sw},{rate_y(y, s, top)} L{bx + 124 + (k + 1) * sw},{rate_y(y, s, top)}"
-            o.append(text(bx + 124 + k * sw + sw / 2, rate_y(y, s, top) - 8, f"{s:g}x", "mm", "middle"))
+            if k in (0, len(steps) - 1):  # nine labels in one lane overlap: the ends say the range
+                o.append(text(bx + 124 + k * sw + sw / 2, rate_y(y, s, top) - 8, f"{s:g}x", "mm", "middle"))
         o += [rect(bx, y + 18, 82, 30, "gap", 15), text(bx + 41, y + 38, "FRESH=1", "mm", "middle"),
               circle(bx + 104, y + 33, 8, "", "fill:var(--accent)"), text(bx + 104, y + 64, "verify", "mm", "middle"),
               path(d, "wa"), text(bx + per / 2, y + LANE_H - 6, f"box {box}", "h", "middle")]
@@ -875,7 +938,7 @@ def proving() -> str:
              ("make soak", "Does it hold its design load?",
               f"About {(int(shell_default('DURATION')) + int(shell_default('RAMP'))) // 60} minutes, the ramp included"),
              ("STEP=1 make soak", "What does it hold?", "until a step does not hold"),
-             ("make experiment", "What does each size hold?", "EXPERIMENT=application, about an hour and ten minutes a size")]
+             ("make ceiling", "What does each size hold?", "an experiment: two to four hours a size")]
     o = []
     for i, (verb, q, takes) in enumerate(lanes):
         y = i * (LANE_H + gap)
@@ -889,9 +952,10 @@ def proving() -> str:
         "Four questions, each a command: do traces flow, does it hold its load, what does it hold, what does each size hold",
         f"Each runs the load test from the laptop with an API key it makes and revokes: on a box over ssh to its frontend, on a cluster "
         f"through the tenant's own domain (TENANT=). The experiment, a box's, "
-        f"starts each size from no data and holds it {experiment['steps'][0]['minutes']} minutes at {join(steps)} times its design rate, in an application's traffic.",
+        f"starts each size from no data and climbs {experiment['steps'][0]['minutes']}-minute steps of {join(steps)} times its design rate, in an application's traffic, "
+        f"until one does not hold; then it holds the highest for {experiment['hold'] // 60} hours.",
         svg(4 * LANE_H + 3 * gap, "".join(o)),
-        "OPERATE.md, Proving it works; lib/prove.sh; experiments/application.yaml; the load test's judge.py",
+        "OPERATE.md, Proving it works; lib/prove.sh; experiments/ceiling.yaml; the load test's judge.py",
     )
 
 
@@ -905,6 +969,7 @@ FIGURES: dict[str, Callable[[], str]] = {
     "isolation": isolation,
     "sizes": size_rows,
     "retention": retention,
+    "held": held,
     "proving": proving,
 }
 
