@@ -79,37 +79,20 @@ install then plans against what it made.
 |:--|:--|
 | the instance, its data volume, address, security group and key pair | creating each only with the `langsmith-lite` tag, and changing or deleting only what carries it; every `ec2:Describe*` |
 | the daily snapshots | Data Lifecycle Manager's policy actions, and `ec2:DeleteSnapshot` on snapshots carrying the tag |
-| the snapshot policy's role | reading an administrator-provisioned `*-snapshots` role, passed to `dlm.amazonaws.com` only; no role creation, trust changes, or policy attachments |
+| the snapshot policy's role | reading AWS's default DLM role and passing it to `dlm.amazonaws.com` only; no role is made, trusted or given a policy |
 
 ```bash
 aws iam create-policy --policy-name langsmith-lite --policy-document file://box/aws/iam-policy.json
 aws iam attach-user-policy --user-name <user> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite
+aws dlm create-default-role --resource-type snapshot   # once an account, as an administrator: the role the daily snapshots run as
 ```
 
-When `backup_snapshot_days` is above 0 (the default), an **administrator**, not the Lite operator,
-must provision `<install-name>-snapshots` before the first plan. Its trust must allow only DLM, never
-the operator or an account principal that includes the operator. For example, as the administrator:
-
-```bash
-name=my-lite
-aws iam create-role --role-name "${name}-snapshots" \
-  --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"Service":"dlm.amazonaws.com"}}]}'
-aws iam attach-role-policy --role-name "${name}-snapshots" \
-  --policy-arn arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole
-```
-
-An existing Lite's role and attachment are retained, but Terraform stops managing them without
-recreating or deleting either. The administrator must audit their trust and update the operator's
-existing policy to this version; old policy versions or other grants must not let the operator change
-roles or attach policies. `make down` leaves the administrator-owned role and attachment in place.
-With `backup_snapshot_days = 0`, no snapshot role is needed.
-
-`make check` fails when the AWS box makes a resource the policy has no statement for. EC2 mutations
-are tag-scoped, but DLM policy management remains account-wide and its execution role has broad
-snapshot permissions. This policy is not an isolation boundary between workloads: use a dedicated
-account or have an administrator narrow both policies to the intended workload. Also:
-`admin_cidrs`, the addresses ssh is allowed from (never `0.0.0.0/0`); `ssh_public_key` (read from
-`~/.ssh` by default); a subnet with a public route (`subnet_id`, or the region's default VPC); and, for
+The operator makes no IAM role: one it could make, it could make trust itself (David Cisneros,
+terraform#609). `backup_snapshot_days = 0` needs no role. `make check` fails when the AWS box makes a
+resource the policy has no statement for. EC2 changes are limited to what carries the tag, but DLM's
+policies and its role reach every volume in the account, so give each Lite an account of its own, or
+narrow both to its tag. Also: `admin_cidrs`, the addresses ssh is allowed from (never `0.0.0.0/0`);
+`ssh_public_key` (read from `~/.ssh` by default); a subnet with a public route (`subnet_id`, or the region's default VPC); and, for
 `access = ip` or `dns`, `access_cidrs`, the addresses allowed 443 (and 80 for `dns`, which Let's Encrypt
 needs open to the internet).
 
@@ -171,15 +154,15 @@ make status                # the node pools, and each tenant's pods
 **Makes.** `cluster/aws`, applied first: a VPC across three zones with one NAT gateway and flow logs (30
 days), and EKS with its API limited to `admin_cidrs`, audit logs (30 days), the VPC CNI enforcing network
 policy, and the EBS CSI driver. A system node group of two `m7i.xlarge`; a node group of one node a
-dedicated tenant, of its size's type, labelled and tainted for it; and one `r7i.4xlarge` node group of one
-node for every four shared tenants. Then, from `cluster/`: storage classes `lite-retain` (gp3, Retain,
+dedicated tenant, of its size's type, labelled and tainted for it; and fixed one-node `r7i.4xlarge` node
+groups, as many as the shared tenants' requests fill ([SIZING.md, A cluster's sizes](SIZING.md#a-clusters-sizes)). Then, from `cluster/`: storage classes `lite-retain` (gp3, Retain,
 encrypted) and `lite-scratch`, one Traefik with Let's Encrypt behind a load balancer, and each tenant
 (its namespaces and their policies, its credentials, its stores, LangSmith). Point each tenant's domain at
 the load balancer's name (a CNAME) that `make access` prints. The kubeconfig is written to
 `build/<name>.kubeconfig` (mode 600).
 
 **Costs** each node at the size's price in [SIZING.md, The cost](SIZING.md#the-cost) (a dedicated `s`
-about $193 a month), one `r7i.4xlarge` for every four shared tenants (about $773), the two system nodes,
+about $193 a month), each shared node (an `r7i.4xlarge`, about $773), the two system nodes,
 EKS's control plane, the NAT gateway, the load balancer and each tenant's volumes; `make plan` prints no
 total for a cluster. **Down:** `make down TENANT=acme` removes one tenant (then take it out of `tenants`
 and `make up` to drop its node group); `make down` removes every tenant and the ingress, then the cluster.
@@ -193,7 +176,7 @@ As on EKS, with `cloud = "azure"`: `az login` with Contributor on the subscripti
 **Makes.** `cluster/azure`, applied first: one resource group, AKS with its API limited to `admin_cidrs`,
 Azure CNI overlay with Cilium enforcing network policy, a system pool of two to three `Standard_D4s_v5`, a
 pool of one node a dedicated tenant of its size's VM, labelled and tainted for it, and a shared pool of
-`Standard_E16s_v5` that autoscales from one node to one for every four shared tenants plus one. AKS allows
+`Standard_E16s_v5` that autoscales from as many nodes as the shared tenants' requests fill to one more. AKS allows
 100 node pools a cluster, which the plan checks. Then storage classes on Premium SSD, Traefik and the
 tenants as on EKS; point each domain at the load balancer's address (an A record).
 

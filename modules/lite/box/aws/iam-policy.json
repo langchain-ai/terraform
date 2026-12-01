@@ -270,10 +270,10 @@
       "Resource": "arn:aws:ec2:*:*:security-group-rule/*"
     },
     {
-      "Sid": "AwsIamRole",
+      "Sid": "ReadTheDlmDefaultRole",
       "Effect": "Allow",
       "Action": "iam:GetRole",
-      "Resource": "arn:aws:iam::*:role/*-snapshots"
+      "Resource": "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole"
     },
     {
       "Sid": "AwsDlmLifecyclePolicy",
@@ -294,7 +294,7 @@
       "Sid": "PassTheSnapshotRoleToDlmOnly",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::*:role/*-snapshots",
+      "Resource": "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole",
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "dlm.amazonaws.com"

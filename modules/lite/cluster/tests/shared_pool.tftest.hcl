@@ -17,17 +17,21 @@ variables {
   tenants = { for i in range(4) : "tenant-${i}" => { size = "l", domain = "tenant-${i}.example.com" } }
 }
 
+# A size-l node (r7i.4xlarge) allows (16,000m - 1,000m) x 0.85 = 12,750m and (131,072 - 3,072) x 0.85 = 108,800 MiB.
 run "four_large_tenants_have_enough_fixed_aws_nodes" {
   command = plan
   assert {
     condition = (
-      output.cluster_request.shared_pool.nodes == 4 &&
-      output.cluster_request.shared_pool.min == 4 &&
-      output.cluster_request.shared_pool.max == 5 &&
-      output.cluster_request.shared_pool.nodes * 53094 >= sum([for t in output.tenants : t.requested.mem_mi]) &&
-      output.cluster_request.shared_pool.nodes * 12750 >= sum([for t in output.tenants : t.requested.cpu_m])
+      output.cluster_request.shared_pool.instance_type == "r7i.4xlarge" &&
+      output.cluster_request.shared_pool.nodes > 1 &&
+      output.cluster_request.shared_pool.min == output.cluster_request.shared_pool.nodes &&
+      output.cluster_request.shared_pool.max == output.cluster_request.shared_pool.nodes + 1 &&
+      output.cluster_request.shared_pool.nodes == max(
+        ceil(sum([for t in output.tenants : t.requested.mem_mi]) / 108800),
+        ceil(sum([for t in output.tenants : t.requested.cpu_m]) / 12750),
+      )
     )
-    error_message = "Four size-l tenants need four nodes after per-node reservation and 15% headroom, not one node per four tenants."
+    error_message = "Four size-l tenants need the nodes their requests fill after reservation and headroom, not one node per four tenants."
   }
 }
 
@@ -50,10 +54,10 @@ run "four_large_tenants_have_enough_azure_minimum_capacity" {
   }
   assert {
     condition = (
-      output.cluster_request.shared_pool.instance_type == "Standard_D16s_v5" &&
-      output.cluster_request.shared_pool.nodes == 4 &&
-      output.cluster_request.shared_pool.min == 4 &&
-      output.cluster_request.shared_pool.max == 5
+      output.cluster_request.shared_pool.instance_type == "Standard_E16s_v5" &&
+      output.cluster_request.shared_pool.nodes == run.four_large_tenants_have_enough_fixed_aws_nodes.cluster_request.shared_pool.nodes &&
+      output.cluster_request.shared_pool.min == output.cluster_request.shared_pool.nodes &&
+      output.cluster_request.shared_pool.max == output.cluster_request.shared_pool.nodes + 1
     )
     error_message = "AKS's minimum must cover the tenants' requests without waiting for autoscaling; max keeps one extra node."
   }
@@ -72,9 +76,8 @@ run "mixed_sizes_use_their_requests_and_exclude_dedicated_tenants" {
   }
   assert {
     condition = (
-      output.cluster_request.shared_pool.nodes == 2 &&
       output.cluster_request.shared_pool.nodes == max(
-        ceil(sum([for n, t in output.tenants : t.requested.mem_mi if n != "dedicated"]) / 53094),
+        ceil(sum([for n, t in output.tenants : t.requested.mem_mi if n != "dedicated"]) / 108800),
         ceil(sum([for n, t in output.tenants : t.requested.cpu_m if n != "dedicated"]) / 12750),
       ) &&
       length(output.cluster_request.tenant_pools) == 1
@@ -97,7 +100,7 @@ run "cpu_overrides_can_determine_the_node_count" {
   assert {
     condition = (
       output.cluster_request.shared_pool.nodes == ceil(sum([for t in output.tenants : t.requested.cpu_m]) / 12750) &&
-      output.cluster_request.shared_pool.nodes > ceil(sum([for t in output.tenants : t.requested.mem_mi]) / 53094)
+      output.cluster_request.shared_pool.nodes > ceil(sum([for t in output.tenants : t.requested.mem_mi]) / 108800)
     )
     error_message = "CPU requests, including resource overrides, must bind even when memory fits on one node."
   }
@@ -154,7 +157,7 @@ run "a_pod_that_cannot_fit_one_custom_node_is_rejected" {
   variables {
     shared_instance_type = "r7i.large"
   }
-  expect_failures = [var.shared_instance_type]
+  expect_failures = [terraform_data.tenants]
 }
 
 run "an_oversized_cpu_override_is_rejected_even_on_the_default_type" {
@@ -169,7 +172,7 @@ run "an_oversized_cpu_override_is_rejected_even_on_the_default_type" {
       }
     }
   }
-  expect_failures = [var.shared_instance_type]
+  expect_failures = [terraform_data.tenants]
 }
 
 run "memory_overrides_must_fit_after_reservation_and_headroom" {
@@ -185,7 +188,7 @@ run "memory_overrides_must_fit_after_reservation_and_headroom" {
       }
     }
   }
-  expect_failures = [var.shared_instance_type]
+  expect_failures = [terraform_data.tenants]
 }
 
 run "an_existing_cluster_does_not_use_the_managed_capacity_catalog" {

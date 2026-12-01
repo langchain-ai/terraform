@@ -184,8 +184,6 @@ variable "platform" {
       disk_gi      = number
       data_disk_gi = optional(number)
     }))
-    # The share of the machine's allocatable CPU and memory its pods may request.
-    max_request_ratio = optional(number, 0.85)
     # Its pods held to a tenant's own nodes; null on a box or shared nodes.
     placement = optional(object({
       node_selector = map(string)
@@ -202,10 +200,6 @@ variable "platform" {
   })
   description = "What the shape gives this Lite: set by box/ for a box, by cluster/ for each tenant. Never set by hand."
 
-  validation {
-    condition     = var.platform.max_request_ratio > 0 && var.platform.max_request_ratio <= 1
-    error_message = "platform.max_request_ratio must be above 0 and at most 1."
-  }
 }
 
 variable "resolved" {

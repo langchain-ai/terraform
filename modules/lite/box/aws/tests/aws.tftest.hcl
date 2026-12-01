@@ -16,7 +16,7 @@ mock_provider "aws" {
     defaults = { id = "vpc-0123456789abcdef0" }
   }
   mock_data "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::123456789012:role/lite-test-snapshots" }
+    defaults = { arn = "arn:aws:iam::123456789012:role/AWSDataLifecycleManagerDefaultRole" }
   }
   mock_resource "aws_ebs_volume" {
     defaults = { id = "vol-0123456789abcdef0" }
@@ -44,11 +44,13 @@ run "the_instance_is_the_one_asked_for_and_reached_as_ubuntu" {
   }
 }
 
-run "snapshots_use_the_administrator_owned_role" {
+# The operator makes no role: snapshots run as the account's default DLM role, which an administrator makes
+# once (terraform#609, David Cisneros).
+run "snapshots_run_as_the_account_s_default_dlm_role" {
   command = plan
   assert {
-    condition     = data.aws_iam_role.snapshots[0].name == "lite-test-snapshots" && aws_dlm_lifecycle_policy.snapshots[0].execution_role_arn == "arn:aws:iam::123456789012:role/lite-test-snapshots"
-    error_message = "DLM must use the existing snapshot role, not an operator-created role."
+    condition     = data.aws_iam_role.dlm[0].name == "AWSDataLifecycleManagerDefaultRole" && aws_dlm_lifecycle_policy.snapshots[0].execution_role_arn == "arn:aws:iam::123456789012:role/AWSDataLifecycleManagerDefaultRole"
+    error_message = "DLM must run as the account's default role, not a role the operator made."
   }
   assert {
     condition = alltrue(flatten([for s in jsondecode(file("${path.module}/iam-policy.json")).Statement : [
@@ -58,10 +60,10 @@ run "snapshots_use_the_administrator_owned_role" {
   }
   assert {
     condition = alltrue([for s in jsondecode(file("${path.module}/iam-policy.json")).Statement :
-      s.Resource == "arn:aws:iam::*:role/*-snapshots" && try(s.Condition.StringEquals["iam:PassedToService"], "") == "dlm.amazonaws.com"
+      s.Resource == "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole" && try(s.Condition.StringEquals["iam:PassedToService"], "") == "dlm.amazonaws.com"
       if contains(flatten([s.Action]), "iam:PassRole")
     ])
-    error_message = "Snapshot roles may only be passed to DLM."
+    error_message = "Only the default DLM role may be passed, and only to DLM."
   }
 }
 
@@ -76,7 +78,7 @@ run "snapshots_disabled_need_no_role" {
     }
   }
   assert {
-    condition     = length(data.aws_iam_role.snapshots) == 0 && length(aws_dlm_lifecycle_policy.snapshots) == 0
+    condition     = length(data.aws_iam_role.dlm) == 0 && length(aws_dlm_lifecycle_policy.snapshots) == 0
     error_message = "Disabling snapshots must not look up a role or create a DLM policy."
   }
 }

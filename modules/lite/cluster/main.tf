@@ -52,7 +52,7 @@ locals {
       max           = 3
     }
     shared_pool = {
-      instance_type = local.shared_instance_type
+      instance_type = coalesce(var.shared_instance_type, local.sizes.sizes.l[var.cloud])
       nodes         = local.shared_nodes
       min           = local.shared_nodes
       max           = length(local.shared) > 0 ? local.shared_nodes + 1 : 0
@@ -145,7 +145,6 @@ module "tenant" {
     # A dedicated node is the size's machine: its pods are fitted to it. On shared nodes the scheduler
     # places them.
     fit                   = each.value.nodes == "dedicated"
-    max_request_ratio     = local.max_request_ratio
     placement             = try(local.placement[each.key], null)
     observability_default = false
   }
@@ -200,6 +199,10 @@ resource "terraform_data" "tenants" {
     precondition {
       condition     = alltrue([for t in module.tenant : t.plan.releases == ["datastores", "langsmith"]])
       error_message = "observability and mission_control are the cluster's, not a tenant's: leave them unset in every tenant."
+    }
+    precondition {
+      condition     = length(local.shared_too_big) == 0
+      error_message = "A shared tenant's pod is larger than one shared node: ${join("; ", local.shared_too_big)}. Choose a larger shared_instance_type, or a smaller request."
     }
     precondition {
       condition     = length(flatten([for t in module.tenant : t.plan.fit_problems])) == 0

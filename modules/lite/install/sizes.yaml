@@ -207,6 +207,11 @@ fixed:
 # Disk beyond the volumes: the operating system, images and logs. On AWS and Azure, the system disk's size.
 system_disk_gi: 40
 
+# The share of a machine's allocatable CPU and memory (less what k3s or the kubelet reserves) its pods may
+# request, on a box, a dedicated tenant's node and a shared pool's nodes alike: the rest is headroom for a
+# limit's burst and what no request counts.
+max_request_ratio: 0.85
+
 # How full a disk may be planned to get once every store holds its retention. The kubelet evicts pods
 # under 15% free on the images' disk and cleans images from 80% used, and the health dashboard turns
 # orange at 80%: the volumes plus the system filled the presets' one disk to 92 to 96% (2026-11-24).

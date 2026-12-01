@@ -196,19 +196,12 @@ same computation. Where it runs decides the rest:
   type or VM size a box gets, and its pods are fitted to it with the same reservation and request ratio,
   so a size that fits a box fits its node. AKS reserves more of a node than k3s does; a tenant that fits
   with little room on a box should be planned against the provider's allocatable before it is relied on.
-- **On shared nodes** the pool is sized from the sum of the shared tenants' computed CPU and memory
-  requests, including resource overrides, not from their count or size names. Each node allows 85% of
-  its machine's capacity after its size's CPU and memory reservation (`install/sizes.yaml`). The pool
-  needs the larger of `ceil(total CPU / allowed CPU)` and `ceil(total memory / allowed memory)`, at
-  least one node when there are shared tenants, zero otherwise. Four default size-`l` tenants therefore
-  need four size-`l` nodes, not one. EKS makes that many fixed one-node groups, since Lite runs no
-  autoscaler there; AKS uses that count as its minimum and allows one more node at its maximum.
-  `shared_instance_type` defaults to size `l`'s machine; a custom type must be one of that cloud's
-  types in `install/sizes.yaml`, so its capacity and reservation are known. Each shared pod must fit
-  that type's allowed CPU and memory on a single node; adding nodes cannot fix a pod that is too big.
-  The scheduler still places the pods: aggregate capacity does not guarantee a packing, and volume
-  zones, provider-specific reservations and node loss can require more capacity. This is not a
-  high-availability guarantee; check actual allocatable and scheduling before relying on the pool.
+- **On shared nodes** the pool is as many of its machine (size `l`'s, or `shared_instance_type`, another
+  size's) as the shared tenants' requests fill, CPU or memory, at the same reservation and 85% as a box:
+  four `l` tenants take their own nodes' worth, not one. EKS makes them fixed one-node groups, since
+  Lite runs no autoscaler there; on AKS it is the pool's minimum, one more its maximum. A pod larger
+  than one node is refused at plan time. The sum is not a packing: the scheduler places the pods, and a
+  pool sized this way can still leave one unplaced.
 - **The cluster's own pieces** (its system pool, two to three 4-vCPU, 16-GiB machines for the add-ons and
   the one Traefik) are not part of any tenant's size.
 

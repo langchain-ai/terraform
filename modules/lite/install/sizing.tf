@@ -112,8 +112,8 @@ locals {
     mem_mi = local.machine.memory_gi * 1024 - local.preset.reserved.mem_mi
   }
   allowed = {
-    cpu_m  = floor(local.allocatable.cpu_m * var.platform.max_request_ratio)
-    mem_mi = floor(local.allocatable.mem_mi * var.platform.max_request_ratio)
+    cpu_m  = floor(local.allocatable.cpu_m * local.sizes.max_request_ratio)
+    mem_mi = floor(local.allocatable.mem_mi * local.sizes.max_request_ratio)
   }
   requested = {
     cpu_m  = sum([for p in values(local.pods) : p.cpu_m])
@@ -122,8 +122,8 @@ locals {
 
   rated_most = max([for size in values(local.sizes.sizes) : size.rated.runs_per_second]...)
   fit_problems = compact([
-    !var.platform.fit || local.requested.cpu_m <= local.allowed.cpu_m ? "" : "the pods request ${local.requested.cpu_m}m CPU; the machine allows ${local.allowed.cpu_m}m ((${local.machine.cpu} vCPU - ${local.preset.reserved.cpu_m}m reserved) x ${var.platform.max_request_ratio})",
-    !var.platform.fit || local.requested.mem_mi <= local.allowed.mem_mi ? "" : "the pods request ${local.requested.mem_mi}Mi memory; the machine allows ${local.allowed.mem_mi}Mi ((${local.machine.memory_gi} GiB - ${local.preset.reserved.mem_mi}Mi reserved) x ${var.platform.max_request_ratio})",
+    !var.platform.fit || local.requested.cpu_m <= local.allowed.cpu_m ? "" : "the pods request ${local.requested.cpu_m}m CPU; the machine allows ${local.allowed.cpu_m}m ((${local.machine.cpu} vCPU - ${local.preset.reserved.cpu_m}m reserved) x ${local.sizes.max_request_ratio})",
+    !var.platform.fit || local.requested.mem_mi <= local.allowed.mem_mi ? "" : "the pods request ${local.requested.mem_mi}Mi memory; the machine allows ${local.allowed.mem_mi}Mi ((${local.machine.memory_gi} GiB - ${local.preset.reserved.mem_mi}Mi reserved) x ${local.sizes.max_request_ratio})",
     local.peak <= local.rated.runs_per_second ? "" : local.peak <= local.rated_most
     ? "${local.peak} runs/s is past size ${local.s.size}'s rated ${local.rated.runs_per_second} runs/s of application traffic: a larger size carries it"
     : "${local.peak} runs/s is past every size's rating (xl's ${local.rated_most} runs/s): that is a full deployment, a cloud module (../aws, ../gcp, ../azure)",

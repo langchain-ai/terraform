@@ -66,16 +66,11 @@ variable "system_instance_type" {
 variable "shared_instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws or azure: the shared pool's machine, for tenants on shared nodes. Unset: size l's machine. Must be one of install/sizes.yaml's types for that cloud, with room for every shared pod after reservation and headroom."
+  description = "cloud = aws or azure: the shared pool's machine, for tenants on shared nodes: one of a size's machines for that cloud (install/sizes.yaml), so its CPU, memory and reservation are known. Unset: size l's."
 
   validation {
-    condition     = !local.provider_made || var.shared_instance_type == null || var.shared_instance_type == "" || contains(keys(local.shared_machines), var.shared_instance_type)
-    error_message = "shared_instance_type must be one of install/sizes.yaml's types for this cloud, so its CPU, memory and reservation are known."
-  }
-
-  validation {
-    condition     = !local.provider_made || length(lookup(local.shared_fit_problems, coalesce(var.shared_instance_type, local.default_shared_instance_type), [])) == 0
-    error_message = "A shared tenant's pod does not fit: ${join("; ", lookup(local.shared_fit_problems, coalesce(var.shared_instance_type, local.default_shared_instance_type), []))}. Choose a larger shared_instance_type or reduce the pod's request."
+    condition     = var.cloud == "existing" || var.shared_instance_type == null || var.shared_instance_type == "" || contains([for s in values(local.sizes.sizes) : s[var.cloud]], var.shared_instance_type)
+    error_message = "shared_instance_type must be one of a size's machines for this cloud (install/sizes.yaml)."
   }
 }
 
