@@ -56,15 +56,15 @@ variable "data_planes" {
     deployment_builds = optional(bool, false)
     # Use your VNet. Do not change after creation. See network.tf. Without
     # byo_iam, LangSmith gets Role Based Access Control Administrator on the
-    # AKS subnet and the route table, limited to the AKS identity grants. See grants.tf.
+    # AKS subnet, limited to the AKS identity grant. See grants.tf.
     byo_vnet = optional(object({
-      vnet_id                     = string
-      aks_subnet_id               = string
-      private_endpoints_subnet_id = string
+      vnet_id = string
+      subnets = object({
+        aks               = string
+        private_endpoints = string
+      })
       # NAT_GATEWAY, or USER_DEFINED_ROUTING for a route table with 0.0.0.0/0.
       outbound_type = optional(string, "NAT_GATEWAY")
-      # The route table of the AKS subnet. Only with USER_DEFINED_ROUTING.
-      route_table_id = optional(string)
     }))
     # VNet flow logs in your storage account. Set it after the data plane is
     # active. Remove it before you delete the data plane. See flow_logs.tf.
@@ -102,22 +102,12 @@ variable "data_planes" {
     condition = alltrue([
       for data_plane in values(var.data_planes) : (
         can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+$", data_plane.byo_vnet.vnet_id)) &&
-        startswith(data_plane.byo_vnet.aks_subnet_id, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
-        startswith(data_plane.byo_vnet.private_endpoints_subnet_id, "${data_plane.byo_vnet.vnet_id}/subnets/")
+        startswith(data_plane.byo_vnet.subnets.aks, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
+        startswith(data_plane.byo_vnet.subnets.private_endpoints, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
+        contains(["NAT_GATEWAY", "USER_DEFINED_ROUTING"], data_plane.byo_vnet.outbound_type)
       ) if data_plane.byo_vnet != null
     ])
-    error_message = "byo_vnet: vnet_id must be a VNet ID, and both subnets must be in it."
-  }
-
-  validation {
-    condition = alltrue([
-      for data_plane in values(var.data_planes) : (
-        contains(["NAT_GATEWAY", "USER_DEFINED_ROUTING"], data_plane.byo_vnet.outbound_type) &&
-        (data_plane.byo_vnet.outbound_type == "USER_DEFINED_ROUTING") == (data_plane.byo_vnet.route_table_id != null) &&
-        (data_plane.byo_vnet.route_table_id == null || can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/routeTables/[^/]+$", data_plane.byo_vnet.route_table_id)))
-      ) if data_plane.byo_vnet != null
-    ])
-    error_message = "byo_vnet: outbound_type is NAT_GATEWAY or USER_DEFINED_ROUTING. route_table_id is a route table ID, required with USER_DEFINED_ROUTING only."
+    error_message = "byo_vnet: vnet_id must be a VNet ID, both subnets must be in it, and outbound_type is NAT_GATEWAY or USER_DEFINED_ROUTING."
   }
 }
 

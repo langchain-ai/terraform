@@ -1,6 +1,6 @@
 # byo_vnet: the data plane uses your VNet. You own the VNet, subnets, NSGs
 # and egress. LangSmith joins the subnets and cannot change the network.
-# The AKS identity grants on the subnet and the route table are in grants.tf.
+# The AKS identity grant on the subnet is in grants.tf.
 
 locals {
   byo_vnets = {

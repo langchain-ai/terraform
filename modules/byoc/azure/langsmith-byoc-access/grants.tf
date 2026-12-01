@@ -46,15 +46,11 @@ locals {
     }
   ]...)
 
-  # AKS puts its nodes and load balancers in the subnet, and reads the route table.
-  byo_vnet_grants = merge([
-    for key, dp in var.data_planes : {
-      for name, grant in {
-        "aks-subnet"      = { scope = dp.byo_vnet.aks_subnet_id, role = "Network Contributor" }
-        "aks-route-table" = { scope = dp.byo_vnet.route_table_id, role = "Reader" }
-      } : "${key}/${name}" => merge(grant, { identity = "aks", data_plane = key }) if grant.scope != null
-    } if dp.byo_vnet != null
-  ]...)
+  # AKS puts its nodes and load balancers in the subnet.
+  byo_vnet_grants = {
+    for key, dp in var.data_planes : "${key}/aks-subnet" => { identity = "aks", data_plane = key, scope = dp.byo_vnet.subnets.aks, role = "Network Contributor" }
+    if dp.byo_vnet != null
+  }
 
   engine_grants = {
     for key, dp in var.data_planes : "${key}/engine-foundry" => { identity = "workload", role = "Cognitive Services User", scope = dp.engine_foundry_resource_id }
@@ -97,7 +93,6 @@ locals {
   # Built-in role IDs are the same in every tenant.
   builtin_role_ids = {
     "Network Contributor" = "4d97b98b-1d4f-4787-a291-c67834d212e7"
-    "Reader"              = "acdd72a7-3385-48ef-bd42-f606fba81ae7"
   }
 }
 

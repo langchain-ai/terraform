@@ -86,7 +86,7 @@ run "byo_iam" {
 
 run "byo_vnet_with_byo_iam" {
   variables {
-    data_planes = { prod = { location = "eastus", byo_iam = true, byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", aks_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } } }
+    data_planes = { prod = { location = "eastus", byo_iam = true, byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", subnets = { aks = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } } } }
   }
 
   assert {
@@ -97,7 +97,7 @@ run "byo_vnet_with_byo_iam" {
 
 run "byo_vnet_without_byo_iam" {
   variables {
-    data_planes = { prod = { location = "eastus", byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", aks_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } } }
+    data_planes = { prod = { location = "eastus", byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", subnets = { aks = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } } } }
   }
 
   assert {
@@ -133,28 +133,21 @@ run "byo_vnet_without_byo_iam" {
 run "byo_vnet_udr_without_byo_iam" {
   variables {
     data_planes = { prod = { location = "eastus", byo_vnet = {
-      vnet_id                     = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet"
-      aks_subnet_id               = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks"
-      private_endpoints_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe"
-      outbound_type               = "USER_DEFINED_ROUTING"
-      route_table_id              = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/routeTables/rt"
+      vnet_id       = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet"
+      subnets       = { aks = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" }
+      outbound_type = "USER_DEFINED_ROUTING"
     } } }
   }
 
   assert {
-    condition     = toset(keys(azurerm_role_assignment.langsmith_delegated)) == toset(["prod/aks-subnet", "prod/aks-route-table"])
-    error_message = "USER_DEFINED_ROUTING adds a delegation on the route table."
-  }
-
-  assert {
-    condition     = strcontains(azurerm_role_assignment.langsmith_delegated["prod/aks-route-table"].condition, "GuidEquals {acdd72a7-3385-48ef-bd42-f606fba81ae7}")
-    error_message = "The route table delegation allows only Reader."
+    condition     = toset(keys(azurerm_role_assignment.langsmith_delegated)) == toset(["prod/aks-subnet"])
+    error_message = "USER_DEFINED_ROUTING adds no delegation on the route table. Azure CNI writes no routes."
   }
 }
 
 run "byo_vnet_without_byo_iam_reduced_access" {
   variables {
-    data_planes = { prod = { location = "eastus", reduced_access = true, byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", aks_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } } }
+    data_planes = { prod = { location = "eastus", reduced_access = true, byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", subnets = { aks = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } } } }
   }
 
   assert {
@@ -183,7 +176,7 @@ run "byo_vnet_with_flow_logs" {
   command = plan
 
   variables {
-    data_planes = { prod = { location = "eastus", byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", aks_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints_subnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" }, flow_logs = { storage_account_id = "sa" } } }
+    data_planes = { prod = { location = "eastus", byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", subnets = { aks = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } }, flow_logs = { storage_account_id = "sa" } } }
   }
 
   expect_failures = [var.data_planes]
