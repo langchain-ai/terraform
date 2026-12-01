@@ -27,6 +27,10 @@ else
       # Lite installs the bare-metal module's datastores chart, so a change there checks Lite too.
       modules/baremetal/charts/*)
         selected+="baremetal lite " ;;
+      # Lite's verify, soak and report run the load test, and its figures are drawn with the sizing package:
+      # a change to either checks Lite too (their own tests are sizing.yml's).
+      utils/langsmith-load-test/* | utils/langsmith-sizing/*)
+        selected+="lite " ;;
       modules/*/*)
         p=${path#modules/}
         selected+="${p%%/*} " ;;

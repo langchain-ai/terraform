@@ -57,6 +57,23 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(section["coefficients"], {})
 
 
+class MachineTest(unittest.TestCase):
+    def test_every_node_s_pods_add_up_and_each_disk_keeps_its_node(self) -> None:
+        text = "\n".join([
+            'container_cpu_usage_seconds_total{id="/kubepods.slice",instance="a"} 10',
+            'container_cpu_usage_seconds_total{id="/kubepods.slice",instance="b"} 30',
+            'node_disk_written_bytes_total{device="nvme0n1",instance="a"} 1',
+            'node_disk_written_bytes_total{device="nvme0n1",instance="b"} 2',
+        ])
+        m = cluster.parse_machine(text)
+        self.assertEqual(m["pods"]["seconds"], 40)
+        self.assertEqual(sorted(m["disks"]), ["a/nvme0n1", "b/nvme0n1"])
+
+    def test_one_node_s_disks_keep_their_own_names(self) -> None:
+        m = cluster.parse_machine('node_disk_written_bytes_total{device="nvme0n1",instance="a"} 1')
+        self.assertEqual(list(m["disks"]), ["nvme0n1"])
+
+
 class SummaryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.metrics, self.section = cluster.summarize(samples(), WINDOW, 1000.0)

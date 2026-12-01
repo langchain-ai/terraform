@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import Any
 
 from langsmith_sizing import figures as fig
-from langsmith_sizing import params as sizing_params
 from langsmith_sizing import ui
 from langsmith_sizing.summary import Table
 
@@ -351,26 +350,20 @@ def cpu(runs: Sequence[Run], design: float | None) -> Made:
     if not measured:
         return None
     run = max(measured, key=lambda r: r.rate)
-    lite = sizing_params.values(sizing_params.load())["lite.measured"]
-    planned = {w: c["base"] + c["per_unit"] * run.rate for w, c in lite["workloads"].items() if c["work"] in ("offered", "processed")}
-    rows = sorted(((w, c or 0) for w, c in run.stats["cores"].items() if (c or 0) >= 0.02 or w in planned), key=lambda x: -max(x[1], planned.get(x[0], 0)))
-    frame = Frame(1472, 120 + 70 * len(rows), len(rows), max([c for _, c in rows] + [planned.get(w, 0) for w, _ in rows]) * 1.1, bottom=70, x_scale=False)
+    # Used only, never against a plan's coefficients: a report reads any install, planned any way, and
+    # the sizing package's measured model set beside a Lite run showed a budget Lite never planned.
+    rows = sorted(((w, c or 0) for w, c in run.stats["cores"].items() if (c or 0) >= 0.02), key=lambda x: -x[1])
+    if not rows:
+        return None
+    frame = Frame(1472, 120 + 70 * len(rows), len(rows), max(c for _, c in rows) * 1.15, bottom=70, x_scale=False)
     inner = [frame.grid("cores"), frame.x_ticks([(i + 0.5, [w]) for i, (w, _) in enumerate(rows)])]
-    for i, (w, used) in enumerate(rows):
-        inner.append(bar(frame, i + 0.18, i + 0.48, used, ACCENT))
-        if w in planned:
-            inner.append(bar(frame, i + 0.52, i + 0.82, planned[w], MUTED))
-            inner.append(f'<text x="{frame.x(i + 0.67):.1f}" y="{frame.y(planned[w]) - 10:.1f}" text-anchor="middle">{planned[w]:.2f}</text>')
-        inner.append(f'<text class="strong" x="{frame.x(i + 0.33):.1f}" y="{frame.y(used) - 10:.1f}" text-anchor="middle">{used:.2f}</text>')
-    used_sum = sum(c for w, c in rows if w in planned)
-    plan_sum = sum(planned[w] for w, _ in rows if w in planned)
+    for i, (_, used) in enumerate(rows):
+        inner.append(bar(frame, i + 0.25, i + 0.75, used, ACCENT))
+        inner.append(f'<text class="strong" x="{frame.x(i + 0.5):.1f}" y="{frame.y(used) - 10:.1f}" text-anchor="middle">{used:.2f}</text>')
     total = sum(c for _, c in rows)
-    title = (f"At {run.rate:g} runs/s{times(run.rate, design)}, the install used {total:.1f} cores; the services the plan sizes "
-             f"by rate used {used_sum:.1f} of the {plan_sum:.1f} it budgets them")
-    sub = (f"Cores each workload used over the window after the ramp, beside the plan's cores for the same rate "
-           f"(base plus cores per run/s, before its {lite['headroom']:g}x headroom). SmithDB has no per-run coefficient: "
-           "the plan sizes it by its tier.")
-    return title, sub, legend([("used", ACCENT), ("planned, before headroom", MUTED)]) + svg(frame, inner)
+    title = f"At {run.rate:g} runs/s{times(run.rate, design)}, the install used {total:.1f} cores, {rows[0][0]} the most"
+    sub = "Cores each workload used over the window after the ramp, at the highest rate measured; workloads under 0.02 cores left out."
+    return title, sub, svg(frame, inner)
 
 
 def redis_cost(runs: Sequence[Run], _design: float | None) -> Made:

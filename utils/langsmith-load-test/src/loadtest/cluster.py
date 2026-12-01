@@ -182,14 +182,18 @@ def prometheus_machine(where: str) -> str:
 
 
 def parse_machine(text: str) -> dict[str, Any]:
-    """{"pods": {seconds, throttled, periods, memory}, "disks": {device: {read, written, busy}}} from federate text."""
+    """{"pods": {seconds, throttled, periods, memory}, "disks": {device: {read, written, busy}}} from federate text.
+    Every node's pods' slice is added up, and a disk is keyed by its node where there is more than one: each
+    node is a series of its own, and taking the last one read a cluster's CPU as one node's."""
     pods: dict[str, float] = {}
-    disks: dict[str, dict[str, float]] = {}
+    by_node: dict[tuple[str, str], dict[str, float]] = {}
     for name, labels, value in parse_prometheus(text, [*CONTAINER_FIELD, *DISK_FIELD]):
         if name in CONTAINER_FIELD and labels.get("id") == PODS_SLICE:
-            pods[CONTAINER_FIELD[name]] = value
+            pods[CONTAINER_FIELD[name]] = pods.get(CONTAINER_FIELD[name], 0.0) + value
         elif name in DISK_FIELD and not labels.get("device", "").startswith(NOT_DISKS):
-            disks.setdefault(labels.get("device", "?"), {})[DISK_FIELD[name]] = value
+            by_node.setdefault((labels.get("instance", ""), labels.get("device", "?")), {})[DISK_FIELD[name]] = value
+    one_node = len({node for node, _ in by_node}) <= 1
+    disks = {device if one_node else f"{node}/{device}": v for (node, device), v in by_node.items()}
     return {"pods": pods, "disks": disks}
 
 

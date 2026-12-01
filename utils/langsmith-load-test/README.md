@@ -221,14 +221,17 @@ Every sample is kept beside the results (`<results>.metrics.jsonl`). `uv run loa
 --plan <sizing>/plan.json` (or `make plot`) writes `<results>.html` beside them, `--out` elsewhere: one chart
 a signal, the window after the ramp shaded, and with `--plan` each watch item's alarm level as a line.
 
-`uv run load-test-report OUT RUN_DIR...` reads every finished run in the folders and writes
-`OUT/report.html`, each figure as `OUT/figures/<figure>-light.png` and `-dark.png` for a deck,
-`OUT/stats.json` and `OUT/stats.csv` with every number a figure shows, and `OUT/runs/` with each run's own
-files. A figure's title is computed from the runs, never typed. The figures are `langsmith-sizing`'s pages
-in the LangChain brand, its faces and logos read from `--fonts` and `--logos`; `--draft` draws without
-them, each figure labelled a draft. `--design` says a rate as a multiple of the install's design rate. It
-prints two tables as well: what each run held (rate, runs lost, readable p99, the slowest read's p99) and
-what it took (every pod's cores, throttling, SmithDB's and Postgres's cores, Redis's peak, disk written).
+`uv run load-test-report OUT RUN_DIR... [--title T] [--stamp LINE]... [--design [GROUP=]RUNS_PER_S]...`
+reads every finished run in the folders and writes one page, `OUT/report.html`: the title and stamp (what
+ran, when, on which versions), then for each group of runs (the folder a run's folder sits in, as an
+experiment's size) the rate it is designed for, the highest step that held, any long hold, and the first
+step that did not hold with why, then every step, then the figures. It writes each figure as
+`OUT/figures/<figure>-light.png` and `-dark.png`, every number in `OUT/stats.json` and `OUT/stats.csv`, and
+each run's own files under `OUT/runs/`, and prints the summary. A title is computed from the runs, never
+typed. The figures are `langsmith-sizing`'s pages in the LangChain brand, its faces and logos read from
+`--fonts` and `--logos` or the checkouts that package finds; without them the page says it is a draft.
+Nothing on it depends on how the install was planned: it reads any install, a cloud module's, bare
+metal's or Lite's.
 
 Read a run only once its backlogs settle: after an upgrade that rebuilds SmithDB's data, compaction runs
 behind for a while by design, and a coefficient read then measures the catch-up, not the load.
