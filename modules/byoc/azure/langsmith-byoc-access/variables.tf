@@ -56,7 +56,8 @@ variable "data_planes" {
     deployment_builds = optional(bool, false)
     # Use your VNet. Do not change after creation. See network.tf. Without
     # byo_iam, LangSmith gets Role Based Access Control Administrator on the
-    # AKS subnet, limited to the AKS identity grant. See grants.tf.
+    # AKS subnet: only Network Contributor, only for service principals other
+    # than LangSmith. See grants.tf.
     byo_vnet = optional(object({
       vnet_id = string
       subnets = object({
