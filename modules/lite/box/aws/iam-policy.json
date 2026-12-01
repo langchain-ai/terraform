@@ -272,33 +272,8 @@
     {
       "Sid": "AwsIamRole",
       "Effect": "Allow",
-      "Action": [
-        "iam:CreateRole",
-        "iam:GetRole",
-        "iam:DeleteRole",
-        "iam:TagRole",
-        "iam:UntagRole",
-        "iam:ListRoleTags",
-        "iam:UpdateAssumeRolePolicy",
-        "iam:ListRolePolicies",
-        "iam:ListAttachedRolePolicies",
-        "iam:ListInstanceProfilesForRole"
-      ],
+      "Action": "iam:GetRole",
       "Resource": "arn:aws:iam::*:role/*-snapshots"
-    },
-    {
-      "Sid": "AwsIamRolePolicyAttachment",
-      "Effect": "Allow",
-      "Action": [
-        "iam:AttachRolePolicy",
-        "iam:DetachRolePolicy"
-      ],
-      "Resource": "arn:aws:iam::*:role/*-snapshots",
-      "Condition": {
-        "ArnEquals": {
-          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
-        }
-      }
     },
     {
       "Sid": "AwsDlmLifecyclePolicy",

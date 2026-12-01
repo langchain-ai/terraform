@@ -148,26 +148,30 @@ resource "aws_volume_attachment" "data" {
 }
 
 # Daily snapshots of the data volume: crash-consistent copies Postgres and RustFS recover from.
-resource "aws_iam_role" "snapshots" {
+data "aws_iam_role" "snapshots" {
   count = var.request.backup_snapshot_days > 0 ? 1 : 0
   name  = "${var.request.name}-snapshots"
-  assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "dlm.amazonaws.com" } }]
-  })
 }
 
-resource "aws_iam_role_policy_attachment" "snapshots" {
-  count      = var.request.backup_snapshot_days > 0 ? 1 : 0
-  role       = aws_iam_role.snapshots[0].name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+removed {
+  from = aws_iam_role.snapshots
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role_policy_attachment.snapshots
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "aws_dlm_lifecycle_policy" "snapshots" {
   count = var.request.backup_snapshot_days > 0 ? 1 : 0
   # DLM allows letters, digits, spaces, hyphens and underscores only.
   description        = "${var.request.name} LangSmith Lite data volume daily snapshots"
-  execution_role_arn = aws_iam_role.snapshots[0].arn
+  execution_role_arn = data.aws_iam_role.snapshots[0].arn
   state              = "ENABLED"
 
   policy_details {
