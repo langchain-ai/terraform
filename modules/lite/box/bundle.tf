@@ -175,11 +175,14 @@ locals {
   )
 
   lite_env = {
-    NAME            = local.name
-    K3S_VERSION     = module.lite.pins.k3s
-    MACHINE_CPU     = tostring(module.lite.plan.machine.cpu)
-    MACHINE_MEM_GI  = tostring(module.lite.plan.machine.memory_gi)
-    MACHINE_DISK_GI = tostring(local.system_disk_gi)
+    NAME           = local.name
+    K3S_VERSION    = module.lite.pins.k3s
+    MACHINE_CPU    = tostring(module.lite.plan.machine.cpu)
+    MACHINE_MEM_GI = tostring(module.lite.plan.machine.memory_gi)
+    # emulate_machine caps CPU and memory, not the disk: an experiment's box need only hold the plan's
+    # volumes and the system, not the size's whole disk. l's 5,120 GiB refused the lab server's 3,725
+    # (2026-12-01), which holds l's volumes at the default TTLs.
+    MACHINE_DISK_GI = tostring(var.emulate_machine ? module.lite.plan.volumes_total_gi + local.sizes.system_disk_gi : local.system_disk_gi)
     DATA_DISK_GI    = tostring(local.data_disk_gi)
     DATA_MOUNT      = local.data_mount
     # Where a provider's data disk may appear, as the machine's own Terraform says: the install mounts the

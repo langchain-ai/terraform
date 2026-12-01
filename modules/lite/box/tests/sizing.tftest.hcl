@@ -314,6 +314,10 @@ run "emulate_machine_caps_the_pods_at_the_machine_less_its_reservation" {
     condition     = local.lite_env.POD_CPU_M == "7250" && local.lite_env.POD_MEM_MI == "63488"
     error_message = "an emulated m box should hold its pods to 8 vCPU less 750m reserved and 64 GiB less 2,048 MiB."
   }
+  assert {
+    condition     = local.lite_env.MACHINE_DISK_GI == tostring(output.plan.volumes_total_gi + 40)
+    error_message = "an emulated box's disk check should ask for the plan's volumes and the system, not the size's whole disk."
+  }
 }
 
 run "without_emulate_machine_the_pods_have_no_cap" {
