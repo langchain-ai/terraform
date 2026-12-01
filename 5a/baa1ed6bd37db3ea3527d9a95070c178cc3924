@@ -1,0 +1,24 @@
+modules/aws/infra/modules/k8s-bootstrap/main.tf
+  s_6d652765eeda07::t_85c11d45781647 133-135,138-145
+  s_6d652765eeda07::t_2bc3b28bf58162 136-137
+modules/aws/infra/tests/external_secrets.tftest.hcl
+  s_6d652765eeda07::t_082461c0aa1497 1-44
+modules/aws/SERVICES.md
+  s_6d652765eeda07::t_d09cdd37442fcd 146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5abaa1ed6bd37db3ea3527d9a95070c178cc3924",
+  "prompts": {},
+  "sessions": {
+    "s_6d652765eeda07": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "5254dfc6-1359-445d-9068-1387f5bbe677",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}
