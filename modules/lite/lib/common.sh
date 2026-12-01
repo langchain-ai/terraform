@@ -217,8 +217,11 @@ wait_for_ssh() {
 # apart from a step that failed (the box says which) and a dropped connection (ssh's 255).
 ssh_root() {
   printf '\n  %-18s %s%s%s\n' root "$DIM" "$1" "$OFF"
+  # sudo -n true first: a cloud image's user may sudo without a password, but sudo -v asks for one unless
+  # every rule for the user is passwordless, and Ubuntu's sudo group rule is not; on EC2 it asked for a
+  # password the ubuntu user does not have (2026-12-02).
   ssh -q -t "${SSH_OPTS[@]}" "$SSH_TARGET" \
-    "sudo -v || exit $ROOT_REFUSED; printf '  %-18s %s %sgranted%s\n\n' root \"on \$(hostname)\" '$GREEN' '$OFF'; $2"
+    "{ sudo -n true 2>/dev/null || sudo -v; } || exit $ROOT_REFUSED; printf '  %-18s %s %sgranted%s\n\n' root \"on \$(hostname)\" '$GREEN' '$OFF'; $2"
 }
 ROOT_REFUSED=3
 

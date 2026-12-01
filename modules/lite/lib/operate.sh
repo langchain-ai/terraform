@@ -57,14 +57,14 @@ cmd_preflight() {
     ssh_to "$(tf_eval var.ssh_user)" "$(tf_eval var.ssh_host)" "$port"
     pin_host_key "$(tf_eval var.ssh_host)" "$(tf_eval 'trimspace(var.ssh_host_key)')"
   fi
-  machine="$(tf_eval '{ cpu = local.machine.cpu, memory_gi = local.machine.memory_gi, system_gi = local.system_disk_gi, data_gi = local.data_disk_gi, data_mount = local.data_mount }')"
+  machine="$(tf_eval '{ cpu = local.machine.cpu, memory_gi = local.machine.memory_gi, system_gi = local.system_disk_gi, free_gi = local.lite_env.DISK_FREE_GI, data_gi = local.data_disk_gi, data_mount = local.data_mount }')"
   start_log "$BUILD/logs"
   run ssh "reach $SSH_TARGET over ssh" ssh "${SSH_OPTS[@]}" "$SSH_TARGET" true
   printf '\n'
   [[ -n "$GREEN" ]] && colour=1
   # shellcheck disable=SC2029  # the machine's size is read here and passed to the box
   cat "$LITE/lib/ui.sh" "$LITE/box/machine/checks.sh" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval local.settings.access) bash -s" ||
+    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DISK_FREE_GI=$(json_get free_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval local.settings.access) bash -s" ||
     exit 1  # checks.sh named what failed
   next "make up"
 }

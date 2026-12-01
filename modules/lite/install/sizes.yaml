@@ -206,6 +206,10 @@ fixed:
 
 # Disk beyond the volumes: the operating system, images and logs. On AWS and Azure, the system disk's size.
 system_disk_gi: 40
+# What a first install must find free on the system disk beyond any volumes it holds: the images k3s pulls
+# and their logs. ponytail: a round figure above the LangSmith 0.18 images a box pulls, not a measurement;
+# the upgrade path is the images' own sizes from the resolved charts.
+images_gi: 20
 
 # The share of a machine's allocatable CPU and memory (less what k3s or the kubelet reserves) its pods may
 # request, on a box, a dedicated tenant's node and a shared pool's nodes alike: the rest is headroom for a

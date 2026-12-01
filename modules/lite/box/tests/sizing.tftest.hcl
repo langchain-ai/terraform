@@ -329,6 +329,10 @@ run "emulate_machine_caps_the_pods_at_the_machine_less_its_reservation" {
     condition     = local.lite_env.MACHINE_DISK_GI == tostring(output.plan.volumes_total_gi + 40)
     error_message = "an emulated box's disk check should ask for the plan's volumes and the system, not the size's whole disk."
   }
+  assert {
+    condition     = local.lite_env.DISK_FREE_GI == tostring(output.plan.volumes_total_gi + 20)
+    error_message = "a box whose volumes share the system disk should need them free, and room for the images."
+  }
 }
 
 run "without_emulate_machine_the_pods_have_no_cap" {

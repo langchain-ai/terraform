@@ -54,6 +54,16 @@ run "tags_may_not_replace_lite_s_own" {
   expect_failures = [var.tags]
 }
 
+# A provider's system disk holds no volume: a first install needs room for the images alone, not the
+# whole 40 GiB free, which a formatted 40 GiB disk with its OS on it never had (EC2, 2026-12-02).
+run "a_provider_s_system_disk_needs_room_for_the_images_alone" {
+  command = plan
+  assert {
+    condition     = local.lite_env.DISK_FREE_GI == "20"
+    error_message = "with a data disk of its own, the system disk should need only the images' room."
+  }
+}
+
 run "bare_metal_asks_for_no_machine" {
   command = plan
   variables {
