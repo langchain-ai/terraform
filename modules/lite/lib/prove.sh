@@ -329,7 +329,7 @@ experiment_size() {
   [[ "$CLOUD" == baremetal ]] && emulate=true
   env ${from[@]+"${from[@]}"} TF_VAR_emulate_machine="$emulate" FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up \
     -var "lite=$(tf_eval "jsonencode(merge(var.lite, { size = \"$size\", short_ttl_days = 1, long_ttl_days = 14, query_hot_days = 1 }))")" || { echo install >"$dir/stopped"; return 1; }
-  [[ -e "$versions" ]] || cp "$ROOT/resolved.auto.tfvars.json" "$versions"
+  [[ -e "$versions" ]] || cp "$RESOLVED_FILE" "$versions"
   # verify sends the simple traffic whatever the experiment's: it checks that traces flow, not a load.
   OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }
   # The plan the size ran with, beside its steps: a run is read against the plan it ran with, not today's.

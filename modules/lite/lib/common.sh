@@ -17,9 +17,29 @@ ROOT="$LITE/$([[ "$SHAPE" == module ]] && echo box || echo "$SHAPE")"
 BUILD="$LITE/build"
 # Experiments' runs: evidence, kept apart from build/, which holds only what can be made again.
 RESULTS="$LITE/results"
-SECRETS_FILE="$ROOT/.secrets.env"
 DATASTORES_CHART="$LITE/../baremetal/charts/datastores"
-PLAN_FILE="$BUILD/$SHAPE.plan.out"
+
+# A box holds any number of installs, each a name. box/installs/<name>/ keeps one install's settings
+# (terraform.tfvars), its secrets and the files make up writes for it; Terraform keeps its state as a
+# workspace of that name, in box/ and in box/<cloud>, and the name is the Lite's. make use NAME=<name>
+# selects the install every verb acts on; NAME=<name> on one command acts on that one alone. With one
+# folder for one install, a second box (magus, then AWS) meant a second checkout of the repository.
+INSTALLS="$LITE/box/installs"
+NAME_PATTERN='^[a-z][a-z0-9-]{0,40}$'
+if [[ "$SHAPE" == box ]]; then
+  INSTALL="${NAME:-$(cat "$INSTALLS/.selected" 2>/dev/null || true)}"
+  INSTALL_DIR="$INSTALLS/$INSTALL"
+  VARS_FILE="$INSTALL_DIR/terraform.tfvars"
+  SECRETS_FILE="$INSTALL_DIR/.secrets.env"
+  RESOLVED_FILE="$INSTALL_DIR/resolved.auto.tfvars.json"
+  PLAN_FILE="$BUILD/$INSTALL.plan.out"
+else
+  INSTALL="" INSTALL_DIR="" VARS_FILE="$ROOT/terraform.tfvars"
+  SECRETS_FILE="$ROOT/.secrets.env"
+  # The module's own verbs (render, pins) resolve versions for themselves, never into an install's.
+  RESOLVED_FILE="$([[ "$SHAPE" == module ]] && echo "$BUILD/resolved.auto.tfvars.json" || echo "$ROOT/resolved.auto.tfvars.json")"
+  PLAN_FILE="$BUILD/$SHAPE.plan.out"
+fi
 
 # Each tool a command needs, the oldest version that works, and how to read it: checked up front, as a
 # missing tool used to surface halfway through as "command not found".
@@ -73,12 +93,43 @@ tf() {
       esac
     done <"$SECRETS_FILE"
   fi
-  if [[ ! -d "$ROOT/.terraform" && "${1:-}" != init ]]; then
+  # Its backend's record, not the folder: terraform test makes .terraform without a backend, and a root it
+  # had run in refused every command until init (box/aws, 2026-12-02).
+  if [[ ! -f "$ROOT/.terraform/terraform.tfstate" && "${1:-}" != init ]]; then
     mkdir -p "$BUILD"
-    terraform -chdir="$ROOT" init -input=false >"$BUILD/init.log" 2>&1 ||
+    TF_WORKSPACE='' terraform -chdir="$ROOT" init -input=false >"$BUILD/init.log" 2>&1 ||
       fail "terraform init failed" "its output: build/init.log"
   fi
-  terraform -chdir="$ROOT" "$@"
+  if [[ -n "$INSTALL" ]]; then
+    install_tf "$ROOT" "$INSTALL_DIR" "$@"
+  else
+    terraform -chdir="$ROOT" "$@"
+  fi
+}
+
+# Terraform in a root (box/ or box/<cloud>) as one install: its workspace, made the first time, and its
+# files as -var-file to the commands that read variables; box/ itself holds no install's settings, so a
+# plan of one never reads another's.
+install_tf() {
+  local dir="$1" files="$2" f vars=()
+  shift 2
+  TF_WORKSPACE='' terraform -chdir="$dir" workspace list 2>/dev/null | tr -d ' *' | grep -qx "$INSTALL" ||
+    TF_WORKSPACE='' terraform -chdir="$dir" workspace new "$INSTALL" >/dev/null ||
+    fail "could not make the Terraform workspace $INSTALL in ${dir#"$LITE"/}" "make tf ARGS=\"workspace list\" shows the ones there."
+  case "${1:-}" in
+    plan | console | destroy | import | refresh)
+      for f in "$files/terraform.tfvars" "$files"/*.auto.tfvars.json; do
+        [[ -f "$f" ]] && vars+=("-var-file=$f")
+      done ;;
+  esac
+  TF_WORKSPACE="$INSTALL" terraform -chdir="$dir" "$1" ${vars[@]+"${vars[@]}"} "${@:2}"
+}
+
+# The box verbs act on an install: one is selected, or named on the command.
+need_install() {
+  [[ "$SHAPE" != box || -n "$INSTALL" ]] || fail "no install selected" "make use NAME=<name> selects one, or makes it: make use lists those here."
+  [[ "$SHAPE" != box ]] || [[ "$INSTALL" =~ $NAME_PATTERN ]] ||
+    fail "NAME=$INSTALL is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
 }
 
 tf_output() {
@@ -141,6 +192,9 @@ ssh_from_outputs() {
   s="$(tf_output ssh)"
   ssh_to "$(json_get user <<<"$s" | sed 's/^None$//')" "$(json_get host <<<"$s")" "$(json_get port <<<"$s")"
   pin_host_key "$(json_get host <<<"$s")" "$(json_get host_key <<<"$s" | sed 's/^None$//')"
+  # A machine Lite made logs in with the key it made (box/aws, box/azure), and no other.
+  [[ -n "$INSTALL" && -f "$INSTALL_DIR/login_key" ]] && SSH_OPTS+=(-i "$INSTALL_DIR/login_key" -o IdentitiesOnly=yes)
+  return 0
 }
 
 # A new instance takes a minute or two to answer on sshd; the install's first ssh failed there.

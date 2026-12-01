@@ -58,7 +58,7 @@ def retention(ret: dict) -> None:
         field("retention", text)
         return
     field("retention", f"{BOLD}{YELLOW}{text}: the defaults{OFF}")
-    field("", f"{YELLOW}set short_ttl_days and long_ttl_days in box/terraform.tfvars's lite block to what you must keep: they size the disk{OFF}")
+    field("", f"{YELLOW}set short_ttl_days and long_ttl_days in the install's terraform.tfvars (lite block) to what you must keep: they size the disk{OFF}")
 
 
 def the_rest(p: dict, outputs: dict, cloud: str) -> None:

@@ -46,14 +46,16 @@ usage() {
   done <<<"$verbs"
   [[ "$SHAPE" == module ]] && { printf '\n'; return; }
   if [[ "$SHAPE" == box ]]; then
-    printf '\n  %sSettings on the command line are saved in box/terraform.tfvars: make up size=m ssh_host=lab1.%s\n' "$DIM" "$OFF"
+    printf '\n  %sThe install: %s. NAME=<name> acts on another for one command.%s\n' "$DIM" "${INSTALL:-none selected (make use NAME=<name>)}" "$OFF"
+    printf '  %sSettings on the command line are saved in its terraform.tfvars: make up size=m ssh_host=lab1.%s\n' "$DIM" "$OFF"
   else
     printf '\n  %sThe cluster and its tenants are cluster/terraform.tfvars, written by hand from terraform.tfvars.example.%s\n' "$DIM" "$OFF"
   fi
   printf '  %sYES=1 asks nothing (what is missing fails). VERBOSE=1 prints the full plan. ARGS passes Terraform flags.%s\n\n' "$DIM" "$OFF"
 }
 
-BOX_VERBS='Install|up|ask what is missing, plan, apply, install; again to change or repair it
+BOX_VERBS='Install|use|NAME=<name>: the install every verb acts on, made the first time; alone, every install here
+|up|ask what is missing, plan, apply, install; again to change or repair it
 |plan|the same plan, shown and not applied: nothing is changed
 |preflight|check the machine can be the box: read-only, no root
 Use|access|every login; tunnels to LangSmith, Grafana and Mission Control
@@ -62,9 +64,9 @@ Use|access|every login; tunnels to LangSmith, Grafana and Mission Control
 |soak|the rated load with reads for DURATION=900 s, in an application'"'"'s traffic (TRAFFIC=coding for a coding agent'"'"'s); STEP=1 raises it until it breaks
 |down|delete the box'"'"'s Lite and every trace in it
 '"$(experiment_rows)"'
-Inspect and change|secrets|change the license key or the tunnel token (box/.secrets.env, mode 600)
+Inspect and change|secrets|change the license key or the tunnel token (the install'"'"'s .secrets.env, mode 600)
 |values|every release'"'"'s chart and values, as the box gets them
-|tf|any terraform command in box/: make tf ARGS="state list"'
+|tf|any terraform command on the install: make tf ARGS="state list"'
 
 CLUSTER_VERBS='Install|up|plan and apply the cluster, its node pools and its shared ingress, then every tenant
 |plan|the same plan, shown and not applied: nothing is changed
@@ -99,10 +101,11 @@ case " $(verbs_of "$known") " in
   *) usage >&2 && fail "no verb $verb for the $SHAPE" "make in modules/lite lists the module's verbs, make -C box a box's, make -C cluster a cluster's." ;;
 esac
 case "$SHAPE:$verb" in
-  *:tf) need terraform && tf "$@" ;;
+  *:tf) need_install && need terraform && tf "$@" ;;
   # A cluster's verb is its own where it differs from a box's (values and secrets are the same).
   # An experiment's name is a box's verb: its rows come from experiments/ (experiment_rows).
-  box:*) if [[ -e "$LITE/experiments/$verb.yaml" ]]; then EXPERIMENT="$verb" cmd_experiment; else "cmd_$verb" "$@"; fi ;;
+  box:use) cmd_use ;;
+  box:*) need_install; if [[ -e "$LITE/experiments/$verb.yaml" ]]; then EXPERIMENT="$verb" cmd_experiment; else "cmd_$verb" "$@"; fi ;;
   cluster:*) if declare -F "cmd_cluster_$verb" >/dev/null; then "cmd_cluster_$verb" "$@"; else "cmd_$verb" "$@"; fi ;;
   *) "cmd_$verb" "$@" ;;
 esac

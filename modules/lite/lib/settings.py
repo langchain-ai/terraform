@@ -37,31 +37,18 @@ class Question:
     pattern: str = ""
     note: str = ""  # printed once before the question is asked
     optional: bool = False  # Enter keeps Terraform's default, saved as empty so it is not asked again
-    # The default is this machine's, not Terraform's (whose is empty), so it is written even when nothing
-    # is asked: unwritten, a non-interactive run saved nothing and the plan refused an empty ssh key
-    # (Robin's review, PR 591).
-    saved_default: bool = False
     lite: bool = False  # a field of the lite = { ... } block, not a top-level assignment
 
-
-def ssh_key() -> Optional[str]:
-    for name in ("id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"):
-        path = os.path.expanduser(f"~/.ssh/{name}")
-        if os.path.exists(path):
-            return Path(path).read_text().strip()
-    return None
 
 
 PROVIDER = ("aws", "azure")
 
 QUESTIONS = [
-    Question("name", "the Lite's name", "langsmith-lite", pattern=r"^[a-z][a-z0-9-]{0,40}$", lite=True),
     Question("cloud", "where the box comes from", "baremetal", ("baremetal", "aws", "azure"),
              note="baremetal: a Linux machine you ssh to; aws: an EC2 instance this makes; azure: a VM this makes"),
     Question("ssh_host", "the machine's address, or an alias in ~/.ssh/config", when=lambda a: a["cloud"] == "baremetal"),
     Question("ssh_user", "the ssh user, with sudo (Enter: your ssh config's, or your own name)", "", when=lambda a: a["cloud"] == "baremetal", optional=True),
     Question("region", "the region (Enter: us-east-1 on AWS, eastus on Azure)", "", when=lambda a: a["cloud"] in PROVIDER, optional=True),
-    Question("ssh_public_key", "the ssh public key for the machine", ssh_key(), when=lambda a: a["cloud"] in PROVIDER, saved_default=True),
     Question("admin_cidrs", "addresses allowed to ssh, comma-separated CIDRs", when=lambda a: a["cloud"] in PROVIDER, kind="list"),
     Question("size", "the size", "s", ("xs", "s", "m", "l", "xl"), lite=True,
              note="rated: xs 2 vCPU 16 GiB 2.5 traces/s (25 runs/s); s 4/32 5 (50); m 8/64 12 (125); l 16/128 25 (250); xl 32/256 50 (500) (SIZING.md, What each size carries)"),
@@ -69,7 +56,9 @@ QUESTIONS = [
              note="Retention sizes the disk more than anything else: choose what you must keep."),
     Question("long_ttl_days", "days an extended trace is kept, 14 or more", "30", kind="number", pattern=r"^[1-9][0-9]*$", lite=True),
     Question("access", "how LangSmith is reached", "localhost", ("localhost", "ip", "dns", "tunnel"), lite=True,
-             note="OPERATE.md, Reaching it"),
+             note="localhost: nothing public, make access tunnels it over ssh; ip: HTTPS on the machine's address, "
+                  "self-signed; dns: HTTPS on your domain, Let's Encrypt; tunnel: your domain through Cloudflare, "
+                  "no port open (OPERATE.md, Reaching it)"),
     Question("domain", "LangSmith's domain", when=lambda a: a.get("access") in ("dns", "tunnel"), lite=True),
     Question("acme_email", "email for Let's Encrypt", when=lambda a: a.get("access") == "dns"),
     Question("admin_email", "the first admin's login email", "admin@langsmith.lite", pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", lite=True),
@@ -184,8 +173,8 @@ def answer(q: Question, in_file: Answers, answers: Answers, interactive: bool) -
         return in_file[q.key], False
     if interactive:
         return ask(q, answers), True
-    # Terraform's own default applies, and nothing is written; unless the default is this machine's own.
-    return q.default, q.saved_default and q.default is not None
+    # Terraform's own default applies, and nothing is written.
+    return q.default, False
 
 
 def settle(path: str, interactive: bool) -> int:
@@ -208,7 +197,7 @@ def settle(path: str, interactive: bool) -> int:
         if new:
             write[q.key] = value
     if missing:
-        print(f"\n  {RED}ERROR{OFF}  box/terraform.tfvars has no {', '.join(missing)}", file=sys.stderr)
+        print(f"\n  {RED}ERROR{OFF}  {shown(path)} has no {', '.join(missing)}", file=sys.stderr)
         print(f"         pass them once, e.g. make up {' '.join(k + '=...' for k in missing)}, or run make up at a terminal\n", file=sys.stderr)
         return 1
     save(path, {q.key: (hcl(q, write[q.key]), q.lite) for q in QUESTIONS if q.key in write})
@@ -237,8 +226,9 @@ def save(path: str, values: Dict[str, Tuple[str, bool]]) -> None:
     if not values:
         return
     lines = Path(path).read_text().splitlines() if os.path.exists(path) else [
-        "# This box's settings, written by make plan and make up from their questions. Edit freely; every",
-        "# other setting, with what it does: terraform.tfvars.example, box/variables.tf, install/variables.tf.",
+        "# This install's settings, written by make plan and make up from their questions; its name is its folder's.",
+        "# Edit freely; every other setting, with what it does: box/terraform.tfvars.example, box/variables.tf,",
+        "# install/variables.tf.",
         "",
     ]
     for key, (value, in_lite) in values.items():
@@ -249,7 +239,13 @@ def save(path: str, values: Dict[str, Tuple[str, bool]]) -> None:
             f.write("\n".join(lines) + "\n")
     finally:
         os.umask(old)
-    print(f"\n  {DIM}saved {', '.join(values)} in {os.path.basename(os.path.dirname(os.path.abspath(path)))}/{os.path.basename(path)}{OFF}", file=sys.stderr)
+    print(f"\n  {DIM}saved {', '.join(values)} in {shown(path)}{OFF}", file=sys.stderr)
+
+
+def shown(path: str) -> str:
+    """The settings file as a person finds it: from box/, installs/<name>/terraform.tfvars."""
+    parts = Path(path).resolve().parts
+    return "/".join(parts[parts.index("installs"):]) if "installs" in parts else os.path.basename(path)
 
 
 if __name__ == "__main__":

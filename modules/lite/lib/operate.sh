@@ -4,7 +4,41 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# Using a box: preflight, access, status, values. Sourced by bin/lite. None needs root on the box.
+# Using a box: use, preflight, access, status, values. Sourced by bin/lite. None needs root on the box.
+
+# NAME=<name> selects the install every later verb acts on, making its folder the first time; alone, lists
+# the installs here: each one's cloud and size from its settings, and whether Terraform holds state for it.
+cmd_use() {
+  local dir name cloud size state mark
+  if [[ -n "${NAME:-}" ]]; then
+    [[ "$NAME" =~ $NAME_PATTERN ]] ||
+      fail "NAME=$NAME is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
+    mkdir -p "$INSTALLS/$NAME"
+    printf '%s\n' "$NAME" >"$INSTALLS/.selected"
+    heading "use" "$NAME: every verb in box/ acts on it until make use names another"
+    if [[ -f "$INSTALLS/$NAME/terraform.tfvars" ]]; then
+      next "make up   (shows the plan from installs/$NAME/terraform.tfvars and asks before it changes anything)"
+    else
+      field "settings" "make up asks for what it needs; or write them first: cp terraform.tfvars.example installs/$NAME/terraform.tfvars"
+      next "make up"
+    fi
+    return
+  fi
+  heading "use" "the installs here; make use NAME=<name> selects one or makes it"
+  for dir in "$INSTALLS"/*/; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    cloud="$(awk -F'"' '/^cloud *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null)"
+    size="$(awk -F'"' '/^ *size *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null)"
+    state="no state"
+    [[ -s "$ROOT/terraform.tfstate.d/$name/terraform.tfstate" ]] && state="installed (Terraform has its state)"
+    mark=""
+    [[ "$name" == "$(cat "$INSTALLS/.selected" 2>/dev/null)" ]] && mark="  $GREEN<- selected$OFF"
+    field "$name" "${cloud:-no settings yet}${size:+, size $size}; $state$mark"
+  done
+  [[ -n "$(find "$INSTALLS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]] || field "none" "make use NAME=<name> makes the first"
+  printf '\n'
+}
 
 # box/machine/checks.sh over ssh as the ssh user, before anything is installed; make up runs the same checks
 # on the box first, so a box passes or fails the same way either way.

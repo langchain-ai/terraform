@@ -52,6 +52,7 @@ A box:
 
 ```bash
 git clone https://github.com/langchain-ai/terraform && cd terraform/modules/lite/box
+make use NAME=my-lite   # the install's name: box/ holds any number, each its own
 make up        # asks what it needs, shows the plan, asks once more, then installs (10 to 20 minutes)
 make access    # every login, and the tunnels to the UIs
 make verify    # traces in and back out, hop by hop
@@ -59,8 +60,9 @@ make verify    # traces in and back out, hop by hop
 
 The first `make up` asks for what the box cannot run without (where the machine comes from, its address
 and ssh user, the size, the two TTLs, how LangSmith is reached, the first admin's email; on AWS and Azure
-also the region, the ssh key and who may ssh in) and keeps the answers in `box/terraform.tfvars`, which any
-setting on the command line adds to (`make up size=m`). With `YES=1` nothing is asked: what is missing
+also the region, the ssh key and who may ssh in) and keeps the answers in the install's
+`box/installs/<name>/terraform.tfvars`, which any setting on the command line adds to (`make up size=m`).
+`box/` holds any number of installs side by side, each its own name: `make use NAME=<name>` selects one. With `YES=1` nothing is asked: what is missing
 fails and names what to pass. Then open http://localhost:8080 and log in with `admin_email` and the
 password `make access` prints.
 
