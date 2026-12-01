@@ -35,8 +35,8 @@ output "plan" {
     # The merge timing and the ingest workers, so a run's plan.json says what it ran with.
     smithdb_merge          = local.s.smithdb_merge
     ingest_workers_per_cpu = local.s.ingest_workers_per_cpu
-    # The most application traffic this size was measured to hold, and the run that measured it.
-    held = local.held
+    # The size's rating: the peak rate of application traffic and the readers it stands behind.
+    rated = local.rated
     data = {
       runs_a_day               = floor(local.runs_a_day)
       payload_kib_per_run      = local.s.payload_kib_per_run

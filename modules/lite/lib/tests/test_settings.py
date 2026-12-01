@@ -46,7 +46,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(text.count("size ="), 1)
 
     def test_an_invalid_command_line_value_is_refused(self) -> None:
-        with mock.patch.dict(os.environ, {"ssh_host": "lab1", "size": "xl"}):
+        with mock.patch.dict(os.environ, {"ssh_host": "lab1", "size": "xxl"}):
             self.assertEqual(self.settle(), 1)
 
     def test_a_default_that_is_this_machines_is_written_without_asking(self) -> None:
@@ -91,7 +91,7 @@ class Values(unittest.TestCase):
         self.assertEqual(settings.hcl(by_key("size"), "m"), '"m"')
 
     def test_choices_and_patterns_are_enforced(self) -> None:
-        self.assertFalse(settings.valid(by_key("size"), "xl"))
+        self.assertFalse(settings.valid(by_key("size"), "xxl"))
         self.assertFalse(settings.valid(by_key("name"), "Bad Name"))
         self.assertTrue(settings.valid(by_key("admin_email"), "a@b.co"))
 

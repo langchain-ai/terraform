@@ -29,7 +29,11 @@ locals {
     ) : (
     local.volumes + local.sizes.system_disk_gi <= local.machine.disk_gi * local.fill ? "" : "the volumes and the system need ${local.volumes + local.sizes.system_disk_gi} GiB, which may fill the disk to ${local.fill * 100}%: it needs ${ceil((local.volumes + local.sizes.system_disk_gi) / local.fill)} GiB, and has ${local.machine.disk_gi} (the object store alone ${local.plan.volumes_gi.object_store} GiB for ${local.plan.data.runs_a_day} runs a day kept ${local.plan.retention.short_days} days)"
   )
-  fit_problems = compact(concat(local.plan.fit_problems, [local.disk_problem]))
+  # The largest single disk each provider makes: EBS 16 TiB; Azure's P80, 32 TiB. Past it the apply would
+  # fail after the machine was made.
+  disk_max_gi      = { aws = 16384, azure = 32767 }
+  disk_max_problem = local.provider_machine && local.data_disk_gi > local.disk_max_gi[var.cloud] ? "the data disk needs ${local.data_disk_gi} GiB, past ${var.cloud}'s largest single disk (${local.disk_max_gi[var.cloud]} GiB): shorten short_ttl_days or query_hot_days, or use a smaller size" : ""
+  fit_problems     = compact(concat(local.plan.fit_problems, [local.disk_problem, local.disk_max_problem]))
 }
 
 # SIZING.md, The cost: what a provider's machine costs a month at its list prices; none for bare metal.

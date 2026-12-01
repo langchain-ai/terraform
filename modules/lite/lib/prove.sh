@@ -139,8 +139,9 @@ stall_ingest() {
 minutes() { python3 -c "s = $1; print(f'{s / 60:g} minutes' if s % 60 == 0 else f'{s:g} s')"; }
 
 # Every size measured the same way, for sizing from runs rather than from a model: for each size, a clean
-# install held to that size's machine (emulate_machine), verify, then the load at each multiple of its
-# design rate in turn, every run kept in one folder with its report. Each step is a verb of its own in a
+# install on that size's machine (on bare metal held to it, emulate_machine; on AWS or Azure the
+# installed size alone, on its own instance), verify, then the load at each multiple of its
+# rated rate in turn, every run kept in one folder with its report. Each step is a verb of its own in a
 # process of its own, so a size that fails is recorded and the next one still runs. Each definition in
 # experiments/ is a make target of its own name (box/Makefile): make ceiling.
 cmd_experiment() {
@@ -156,15 +157,23 @@ cmd_experiment() {
     "k3s, the images it pulled, the credentials, and the earlier experiments' results" ||
     fail "nothing changed" "the name did not match."
   CONFIRM="$install" run_experiment "$install" || exit 1
-  next "make up   (the last size stays held to its machine until a plain make up lifts the cap)"
+  next "make up   (the box's own settings again: the last size stays held to its machine, keeping runs a day, until a plain make up)"
 }
 
 run_experiment() {
-  local name="$1" out size sizes steps traffic until hold
+  local name="$1" out size sizes steps traffic until hold own
   out="$(experiment_folder)" || exit 1
   sizes="$(experiment_setting "$out" SIZES)" steps="$(experiment_setting "$out" STEPS)" traffic="$(experiment_setting "$out" TRAFFIC)"
   until="$(experiment_setting "$out" UNTIL)" hold="$(experiment_setting "$out" HOLD)"
-  heading "experiment" "$(experiment_setting "$out" LABEL): each size from no data, held to its machine, verify, then $(steps_said "$steps")${until:+, until a step does not hold}${hold:+; then the highest that held, for $hold minutes}"
+  # On AWS or Azure the instance is its size's machine, so an experiment runs on that size alone, as
+  # installed: another size would be another instance. On bare metal each size is held to its machine.
+  CLOUD="$(tf_eval var.cloud)"
+  if [[ "$CLOUD" != baremetal ]]; then
+    own="$(tf_output plan | json_get size)"
+    [[ " $sizes " == *" $own "* ]] || fail "$name does not run size $own" "on $CLOUD an experiment runs the installed size; its sizes are: $sizes."
+    sizes="$own"
+  fi
+  heading "experiment" "$(experiment_setting "$out" LABEL): each size from no data, on its machine, verify, then $(steps_said "$steps")${until:+, until a step does not hold}${hold:+; then the highest that held, for $hold minutes}"
   field "sizes" "$sizes"
   traffic_field "$traffic"
   for size in $sizes; do [[ -e "$out/$size/finished" ]] && field "$size" "finished earlier: kept"; done
@@ -186,16 +195,20 @@ run_experiment() {
 }
 
 # The experiment's one page, results/<run>/report/report.html: stamped with what ran (the definition, the
-# commit, the chart versions every size installed), each size against the rate its plan was designed for.
+# commit, the chart versions every size installed), each size against the rate its plan was rated for.
 # Made from the saved runs alone, so it can be drawn again: lib/prove.sh's experiment_report <run folder>.
 experiment_report() {
   local out="$1" args=() size
   args+=(--title "$(experiment_setting "$out" EXPERIMENT): $(experiment_setting "$out" LABEL)")
-  args+=(--stamp "commit $(experiment_setting "$out" COMMIT); each size from no data on one machine, held to the size's (emulate_machine)")
+  args+=(--stamp "commit $(experiment_setting "$out" COMMIT); each size from no data, on its own machine or held to it (emulate_machine)")
   [[ -e "$out/versions.json" ]] && args+=(--stamp "charts $(python3 -c 'import json, sys; c = json.load(open(sys.argv[1]))["resolved"]["charts"]; print(", ".join(f"{k} {v}" for k, v in sorted(c.items())))' "$out/versions.json")")
   for size in $(experiment_setting "$out" SIZES); do
-    [[ -e "$out/$size/plan.json" ]] && args+=(--design "$size=$(json_get runs_per_second <"$out/$size/plan.json")")
+    [[ -e "$out/$size/plan.json" ]] && args+=(--rated "$size=$(json_get runs_per_second <"$out/$size/plan.json")")
   done
+  # Every size of one run keeps runs as long: the first size's plan says how long.
+  local first
+  first="$(find "$out" -mindepth 2 -maxdepth 2 -name plan.json | head -1)"
+  [[ -n "$first" ]] && args+=(--redis-expiry-hours "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["data"]["redis_expiry_hours"])' "$first")")
   report "$out/report" "$out"/*/*x/ "${args[@]}"
 }
 
@@ -255,8 +268,8 @@ if d.get("until", "first-fail") != "first-fail":
 hold = d.get("hold", 0)
 if not isinstance(hold, int) or isinstance(hold, bool) or hold < 0 or (hold and "until" not in d):
     sys.exit(f"  ERROR  {where}: hold is whole minutes, and needs until: first-fail to say which step held")
-if not d["sizes"] or set(d["sizes"]) - {"xs", "s", "m", "l"} or d["traffic"] not in ("simple", "application", "coding"):
-    sys.exit(f"  ERROR  {where}: sizes are xs, s, m and l; traffic simple, application or coding")
+if not d["sizes"] or set(d["sizes"]) - {"xs", "s", "m", "l", "xl"} or d["traffic"] not in ("simple", "application", "coding"):
+    sys.exit(f"  ERROR  {where}: sizes are xs, s, m, l and xl; traffic simple, application or coding")
 if not isinstance(d["steps"], list) or not d["steps"]:
     sys.exit(f"  ERROR  {where}: steps is a list of one step or more")
 for n, step in enumerate(d["steps"], 1):
@@ -295,7 +308,7 @@ print(" ".join(":".join(f"{step[key]:g}" for key in ("rate", "minutes", "stall_m
 experiment_setting() { awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$1/settings"; }
 
 experiment_size() {
-  local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" until="$6" hold="$7" design i=0 highest=""
+  local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" until="$6" hold="$7" rated i=0 highest=""
   heading "experiment" "size $size"
   mkdir -p "$dir"
   # For this size's verbs only: exported from here it outlived the experiment and hid its own last next
@@ -309,15 +322,19 @@ experiment_size() {
   # the box as the experiment's last size; Robin's review, PR 591), so the next plain make up is the
   # person's own box.
   # Every size runs the versions the first one resolved, so the sizes differ in their size alone.
-  local versions="${dir%/*}/versions.json" from=()
+  # An experiment lasts hours, so its installs keep runs a day: retention sizes only the volumes, which
+  # local-path does not reserve, and at the 7-day default l's 6.7 TB of them outgrew the lab's 3.7 TB disk.
+  local versions="${dir%/*}/versions.json" from=() emulate=false
   [[ -e "$versions" ]] && from=(VERSIONS_FROM="$versions")
-  env ${from[@]+"${from[@]}"} TF_VAR_emulate_machine=true FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up -var "lite=$(tf_eval "jsonencode(merge(var.lite, { size = \"$size\" }))")" || { echo install >"$dir/stopped"; return 1; }
+  [[ "$CLOUD" == baremetal ]] && emulate=true
+  env ${from[@]+"${from[@]}"} TF_VAR_emulate_machine="$emulate" FRESH=1 CONFIRM="$name" YES=1 "$LITE/bin/lite" up \
+    -var "lite=$(tf_eval "jsonencode(merge(var.lite, { size = \"$size\", short_ttl_days = 1, long_ttl_days = 14, query_hot_days = 1 }))")" || { echo install >"$dir/stopped"; return 1; }
   [[ -e "$versions" ]] || cp "$ROOT/resolved.auto.tfvars.json" "$versions"
   # verify sends the simple traffic whatever the experiment's: it checks that traces flow, not a load.
   OUT="$dir/verify" "$LITE/bin/lite" verify || { echo verify >"$dir/stopped"; return 1; }
   # The plan the size ran with, beside its steps: a run is read against the plan it ran with, not today's.
   tf_output plan >"$dir/plan.json"
-  design="$(json_get runs_per_second <"$dir/plan.json")"
+  rated="$(json_get runs_per_second <"$dir/plan.json")"
   # Each step's folder is numbered in order, as a rate can repeat; its step.json is the step as it ran.
   local step rate minutes stall
   for step in $(steps_list "$steps"); do
@@ -328,7 +345,7 @@ experiment_size() {
     # Without until, a step that does not hold still runs the next: where each one fails is what this
     # measures. A stall step does not hold by design; what it measures is Redis's growth and how long the
     # backlog took. With until, the first that does not hold ends the ladder: the one before is the highest.
-    if experiment_step "$dir/$i-${rate}x" "$design" "$rate" "$minutes" "$stall" "$traffic"; then
+    if experiment_step "$dir/$i-${rate}x" "$rated" "$rate" "$minutes" "$stall" "$traffic"; then
       highest="$rate"
     elif [[ -n "$until" ]]; then
       warn "$size at ${rate}x (step $i) did not hold: the ladder stops, ${highest:-no step}${highest:+x} the highest that held"
@@ -341,18 +358,18 @@ experiment_size() {
     i=$((i + 1))
     mkdir -p "$dir/$i-${highest}x"
     printf '{"rate": %s, "minutes": %s, "stall_minutes": 0, "hold": true}\n' "$highest" "$hold" >"$dir/$i-${highest}x/step.json"
-    experiment_step "$dir/$i-${highest}x" "$design" "$highest" "$hold" 0 "$traffic" ||
+    experiment_step "$dir/$i-${highest}x" "$rated" "$highest" "$hold" 0 "$traffic" ||
       warn "$size did not hold ${highest}x for $hold minutes: a rate a short step holds is not one it sustains"
   fi
   # Written last: a size without it was stopped, and running the experiment again measures it again.
   touch "$dir/finished"
 }
 
-# One step: the soak at rate x the design rate for the minutes given, with ingest stopped part way when
+# One step: the soak at rate x the rated rate for the minutes given, with ingest stopped part way when
 # stall is above 0, its results in the folder given. Fails when the step did not hold.
 experiment_step() {
-  local out="$1" design="$2" rate="$3" minutes="$4" stall="$5" traffic="$6"
-  RATE="$(python3 -c "print(f'{$design * $rate:g}')")" DURATION="$((minutes * 60))" TRAFFIC="$traffic" \
+  local out="$1" rated="$2" rate="$3" minutes="$4" stall="$5" traffic="$6"
+  RATE="$(python3 -c "print(f'{$rated * $rate:g}')")" DURATION="$((minutes * 60))" TRAFFIC="$traffic" \
     STALL_SECONDS="$([[ "$stall" == 0 ]] || echo $((stall * 60)))" OUT="$out" "$LITE/bin/lite" soak
 }
 

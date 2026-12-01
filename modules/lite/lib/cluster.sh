@@ -231,7 +231,7 @@ cmd_cluster_verify() {
 }
 
 cmd_cluster_soak() {
-  heading "soak" "tenant ${TENANT:-?}: its design load through its own domain"
+  heading "soak" "tenant ${TENANT:-?}: its rated load through its own domain"
   local rate
   rate="${RATE:-$(tf_output plans | json_get "${TENANT:-}" runs_per_second 2>/dev/null)}"
   cluster_prove soak --runs-per-second "$rate" --readers "$(tf_output plans | json_get "${TENANT:-}" readers)" \

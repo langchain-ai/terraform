@@ -1,6 +1,7 @@
-# Sizing (SIZING.md): every preset fits its machine at its design load; the measured model sizes the
-# services; each store is sized from the load and the TTLs; a box that cannot hold its pods, its volumes
-# or a stalled ingest is refused at plan time, before any machine exists; past l is a full deployment.
+# Sizing (SIZING.md): every size fits its machine at its rating; the measured model sizes the services and
+# SmithDB's and RustFS's CPU; each store is sized from the load and the TTLs; a box that cannot hold its
+# pods, its volumes or a stalled ingest is refused at plan time, before any machine exists; past xl's
+# rating is a full deployment.
 
 variables {
   cloud                 = "baremetal"
@@ -30,7 +31,7 @@ run "s_fits" {
   }
   assert {
     condition     = output.plan.used_pct.cpu <= 100 && output.plan.used_pct.memory <= 100 && output.plan.disks.used_pct <= 80
-    error_message = "box s does not fit at its design load: ${jsonencode(output.plan.used_pct)}, disk ${output.plan.disks.used_pct}%."
+    error_message = "box s does not fit at its rating: ${jsonencode(output.plan.used_pct)}, disk ${output.plan.disks.used_pct}%."
   }
 }
 
@@ -41,50 +42,61 @@ run "m_fits" {
   }
   assert {
     condition     = output.plan.used_pct.cpu <= 100 && output.plan.used_pct.memory <= 100 && output.plan.disks.used_pct <= 80
-    error_message = "box m does not fit at its design load."
+    error_message = "box m does not fit at its rating."
   }
 }
 
-run "l_fits_at_its_design_rate" {
+run "l_fits_at_its_rating" {
   command = plan
   variables {
     lite = { size = "l" }
   }
   assert {
-    condition     = output.plan.runs_per_second == 100 && output.plan.used_pct.cpu <= 100 && output.plan.used_pct.memory <= 100 && output.plan.disks.used_pct <= 80
-    error_message = "box l should be designed for 100 runs/s and fit."
+    condition     = output.plan.runs_per_second == 250 && output.plan.used_pct.cpu <= 100 && output.plan.used_pct.memory <= 100 && output.plan.disks.used_pct <= 80
+    error_message = "box l should be rated for 250 runs/s and fit."
   }
 }
 
-# A size takes no more than it was measured to hold (sizes.yaml, held), whatever machine it is given.
-run "a_size_takes_only_what_it_was_measured_to_hold" {
+run "xl_fits_at_its_rating" {
   command = plan
   variables {
-    machine = { cpu = 64, memory_gi = 256, disk_gi = 16000 }
-    lite    = { size = "m", runs_per_second = 100 }
+    lite = { size = "xl" }
+  }
+  assert {
+    condition     = output.plan.runs_per_second == 500 && output.plan.used_pct.cpu <= 100 && output.plan.used_pct.memory <= 100 && output.plan.disks.used_pct <= 80
+    error_message = "box xl should be rated for 500 runs/s and fit: ${jsonencode(output.plan.used_pct)}, disk ${output.plan.disks.used_pct}%."
+  }
+}
+
+# A size takes no more than its rating (sizes.yaml, rated), whatever machine it is given.
+run "a_size_takes_no_more_than_its_rating" {
+  command = plan
+  variables {
+    machine = { cpu = 64, memory_gi = 512, disk_gi = 64000 }
+    lite    = { size = "m", runs_per_second = 200 }
   }
   expect_failures = [terraform_data.fit]
 }
 
-run "past_what_l_held_is_a_full_deployment" {
+run "past_xl_s_rating_is_a_full_deployment" {
   command = plan
   variables {
-    machine = { cpu = 64, memory_gi = 256, disk_gi = 16000 }
-    lite    = { size = "l", runs_per_second = 200 }
+    machine = { cpu = 64, memory_gi = 512, disk_gi = 64000 }
+    lite    = { size = "xl", runs_per_second = 600 }
   }
   expect_failures = [terraform_data.fit]
 }
 
-# ingest-queue at 10 runs/s: (0.025 + 0.007 x 10) x 1.5 = 143m; its 1,280 MiB x 1.2 = 1,536 MiB (sizes.yaml), its
-# limit twice that. Its CPU limit stays 2 CPU, as its workers follow it.
+# ingest-queue at 50 runs/s: (0.01 + 0.0045 x 50) x 1.25 = 294m; its 1,280 MiB x 1.2 = 1,536 MiB (sizes.yaml), its
+# limit twice that. Its CPU limit stays 2 CPU, as its workers follow it. SmithDB at 50: (0.03 + 0.012 x 50) x 1.25 = 788m.
 run "the_model_sizes_the_services_from_the_rate" {
   command = plan
   variables {
     lite = { size = "s" }
   }
   assert {
-    condition     = output.plan.pods.ingestQueue.cpu_m == 143 && output.plan.pods.ingestQueue.lim_cpu_m == 2000 && output.plan.pods.backend.cpu_m == 50
-    error_message = "ingestQueue should ask 143m at 10 runs/s under a 2-CPU limit, and backend sit at the 50m floor."
+    condition     = output.plan.pods.ingestQueue.cpu_m == 294 && output.plan.pods.ingestQueue.lim_cpu_m == 2000 && output.plan.pods.backend.cpu_m == 50 && output.plan.pods.smithdb.cpu_m == 788
+    error_message = "ingestQueue should ask 294m at 50 runs/s under a 2-CPU limit, SmithDB 788m, and backend sit at the 50m floor."
   }
   assert {
     condition     = output.plan.pods.ingestQueue.mem_mi == 1536 && output.plan.pods.ingestQueue.lim_mem_mi == 3072
@@ -92,24 +104,24 @@ run "the_model_sizes_the_services_from_the_rate" {
   }
 }
 
-# 10 runs/s at the peak is 288,000 runs a day at the average, each 40 KiB sent: 34.8 KB in SmithDB's bucket
-# kept 19.8 days (95% x (14 + 5) + 5% x (30 + 5)) and 15.2 KB of blobs kept 14.8 days: 245 GiB, 295 with
-# headroom.
+# 50 runs/s at the peak is 1,440,000 runs a day at the average, each 40 KiB sent: 34.8 KB in SmithDB's
+# bucket kept 13.15 days (95% x (7 + 5) + 5% x (30 + 5)) and 15.2 KB of blobs kept 8.15 days: 780 GiB, 936
+# with headroom.
 run "the_object_store_holds_the_traffic_for_its_ttls" {
   command = plan
   variables {
     lite = { size = "s" }
   }
   assert {
-    condition     = output.plan.data.runs_a_day == 288000 && output.plan.volumes_gi.object_store == 295
-    error_message = "box s should keep 288,000 runs a day in 295 GiB; got ${output.plan.data.runs_a_day} and ${output.plan.volumes_gi.object_store}."
+    condition     = output.plan.data.runs_a_day == 1440000 && output.plan.volumes_gi.object_store == 936
+    error_message = "box s should keep 1,440,000 runs a day in 936 GiB; got ${output.plan.data.runs_a_day} and ${output.plan.volumes_gi.object_store}."
   }
 }
 
 run "longer_ttls_and_more_extended_retention_need_more" {
   command = plan
   variables {
-    machine = { cpu = 4, memory_gi = 32, disk_gi = 16000 }
+    machine = { cpu = 4, memory_gi = 32, disk_gi = 64000 }
     lite = {
       size                   = "s"
       short_ttl_days         = 30
@@ -118,7 +130,7 @@ run "longer_ttls_and_more_extended_retention_need_more" {
     }
   }
   assert {
-    condition     = output.plan.volumes_gi.object_store > 10 * 295
+    condition     = output.plan.volumes_gi.object_store > 10 * 936
     error_message = "30/400-day TTLs with half the runs extended should need many times the default's object store."
   }
 }
@@ -130,34 +142,33 @@ run "attachments_go_to_the_blob_bucket" {
     lite    = { size = "s", attachment_kib_per_run = 100 }
   }
   assert {
-    condition     = output.plan.data.kb_a_run.blob > 100 && output.plan.volumes_gi.object_store > 295
+    condition     = output.plan.data.kb_a_run.blob > 100 && output.plan.volumes_gi.object_store > 936
     error_message = "100 KiB of attachments a run should add to the blob bucket's bytes a run and the object store."
   }
 }
 
-# SmithDB's bytes a day x 7 hot days x 1.2: box m writes about 50 GB a day, 393 GiB for a week.
+# SmithDB's bytes a day x 7 hot days x 1.2: box m writes about 125 GB a day, 981 GiB for a week.
 run "the_query_cache_holds_the_hot_window" {
   command = plan
   variables {
     lite = { size = "m" }
   }
   assert {
-    condition     = output.plan.volumes_gi.smithdb_cache == 393
+    condition     = output.plan.volumes_gi.smithdb_cache == 981
     error_message = "box m's cache should hold about a week of SmithDB's data; got ${output.plan.volumes_gi.smithdb_cache} GiB."
   }
 }
 
-# 50 runs/s x (2.5 KB x 6 h + 6.1 KB x 1 h) x 1.3 = 4,719 MiB maxmemory: each run's record for the expiry and an
-# hour of a stalled ingest's payloads, not every payload for 6 hours (5,433 MiB before chart 0.18's trim).
-# Redis's memory request equals its limit (reserved).
+# 125 runs/s x (2.5 KB x 2 h + 6.1 KB x 1 h) x 1.3 = 6,218 MiB maxmemory: each run's record for the 2-hour
+# expiry and an hour of a stalled ingest's payloads. Redis's memory request equals its limit (reserved).
 run "redis_holds_records_for_the_expiry_and_payloads_for_a_stall" {
   command = plan
   variables {
     lite = { size = "m" }
   }
   assert {
-    condition     = output.plan.data.redis_maxmemory_mi == 4719 && output.plan.pods.redis.mem_mi == output.plan.pods.redis.lim_mem_mi
-    error_message = "Redis should hold 4,719 MiB at 50 runs/s with its memory reserved; got ${output.plan.data.redis_maxmemory_mi}."
+    condition     = output.plan.data.redis_maxmemory_mi == 6218 && output.plan.data.redis_expiry_hours == 2 && output.plan.pods.redis.mem_mi == output.plan.pods.redis.lim_mem_mi
+    error_message = "Redis should hold 6,218 MiB at 125 runs/s for a 2-hour expiry with its memory reserved; got ${output.plan.data.redis_maxmemory_mi}."
   }
 }
 
@@ -215,7 +226,7 @@ run "a_data_path_holds_the_volumes_apart_from_the_system" {
   command = plan
   variables {
     data_path = "/srv/data"
-    machine   = { cpu = 4, memory_gi = 32, disk_gi = 40, data_disk_gi = 560 }
+    machine   = { cpu = 4, memory_gi = 32, disk_gi = 40, data_disk_gi = 2000 }
     lite      = { size = "s" }
   }
   assert {
@@ -255,8 +266,8 @@ run "retention_left_at_its_defaults_is_said_so" {
     lite = { size = "s" }
   }
   assert {
-    condition     = !output.plan.retention.set_by_person && output.plan.retention.short_days == 14
-    error_message = "unset TTLs should plan at 14 and 30 days and be flagged as the defaults."
+    condition     = !output.plan.retention.set_by_person && output.plan.retention.short_days == 7 && output.plan.retention.long_days == 30
+    error_message = "unset TTLs should plan at 7 and 30 days and be flagged as the defaults."
   }
 }
 
@@ -266,8 +277,8 @@ run "retention_set_is_said_so" {
     lite = { size = "s", short_ttl_days = 7, long_ttl_days = 14 }
   }
   assert {
-    condition     = output.plan.retention.set_by_person && output.plan.volumes_gi.object_store < 295
-    error_message = "set TTLs should be marked as set, and 7/14 days need less than the default's 295 GiB."
+    condition     = output.plan.retention.set_by_person && output.plan.volumes_gi.object_store < 936
+    error_message = "set TTLs should be marked as set, and 7/14 days need less than the default 7/30's 936 GiB."
   }
 }
 

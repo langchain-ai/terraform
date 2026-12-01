@@ -1,6 +1,6 @@
 # Evidence
 
-> **Status:** current · **Last verified:** 2026-12-01 (results `20261130T184911Z`, `20261201T004609Z`, `20261201T052410Z`)
+> **Status:** current · **Last verified:** 2026-12-01 (results `20261130T184911Z`, `20261201T004609Z`, `20261201T052410Z`, `20261201T172721Z`)
 
 What each published number rests on: how a size is measured, the traffic it is measured with, what the
 runs showed, what changed because of them, and what is not yet measured. [SIZING.md](SIZING.md) states the
@@ -9,40 +9,45 @@ names its folder under `results/`, which stays on the machine that ran it.
 
 ## What is claimed
 
-<img alt="Each size's highest step of application traffic held, as a multiple of the rate it is sized for, on one axis. xs held 0.3 traces a second (3.1 runs), 1.55 times its 0.2; s 1.5 traces a second (14.7 runs), 1.47 times its 1; m 7.5 (77.9 runs), 1.56 times its 5; l 15 (153.4 runs), 1.53 times its 10. One ten-minute step each, the highest tried, not where any size stops." src="diagrams/held.png">
-
-**Held** is a size's highest step measured: one 10-minute step of application traffic, on an emulated
-machine of the size's shape on one bare-metal server, judged as below (results `20261130T184911Z`; the
-numbers in [SIZING.md, What each size holds](SIZING.md#what-each-size-holds)). How long a size sustains it,
-and where each stops, is the `ceiling` experiment's to measure ([What is not yet
-measured](#what-is-not-yet-measured)).
+**Rated** is the peak a size is sized for and stands behind ([SIZING.md, What each size
+carries](SIZING.md#what-each-size-carries)). Each rating is set from the costs of a run measured layer by
+layer ([What the runs showed](#what-the-runs-showed)): the rate at which every layer stays inside its share
+of the size's machine, CPU at 50 to 60% of what its pods may ask, Redis under 80% of its maxmemory for a
+whole run expiry, SmithDB's memory under the point its reads slow. `make rated` proves a rating on an
+install: the rating past one run expiry, 1.5 times it for half an hour, and an hour with ingest stopped.
+`make ceiling` finds where a size stops above it.
 
 ## How a size is measured
 
-On one server (a 32-core Threadripper 9970X, 93 GiB, a PCIe 5 NVMe), chart 0.18. An experiment (`make ceiling`)
-installs each size from no data, holds every pod together to the size's machine less its reservation
+On one server (a 32-core Threadripper 9970X, 93 GiB, a PCIe 5 NVMe), chart 0.18. An experiment installs
+each size from no data, holds every pod together to the size's machine less its reservation
 (`emulate_machine`, through k3s's kubepods slice), runs `make verify`, then soaks it at each step of the
-experiment's definition in [`experiments/`](experiments): a multiple of the size's design rate for some
-minutes, with readers opening traces, after a 2-minute ramp. The load test ([`utils/langsmith-load-test`](../../utils/langsmith-load-test))
+experiment's definition in [`experiments/`](experiments): a multiple of the size's rating for some
+minutes, with readers opening traces, after a 2-minute ramp. On AWS or Azure the instance is the size's
+machine, so an experiment runs the installed size alone, on its own instance. An experiment's installs keep
+runs a day: retention sizes only the volumes, and a run of hours writes a small part of them. The load test ([`utils/langsmith-load-test`](../../utils/langsmith-load-test))
 sends from the laptop over ssh, with an API key it makes and revokes, and reads the install every 15 s.
 
 A step **holds** when the load test's judge says it does ([its
 README](../../utils/langsmith-load-test/README.md#does-it-work-and-what-does-it-hold)): every run stored,
 readable within 30 s and a trace opened within 5 s at p99 over at least 200 traces, the ingest backlog not
 still climbing, no container restarted, Redis under 80% of its maxmemory, and the test itself having sent
-what it was asked.
+what it was asked. The judge reads Redis at every sample, not only at the end, and stops the load at the
+first reading past 80%: held past it, a full Redis stopped ingest with every backlog at 0 ([An xs ladder
+to its ceiling](#an-xs-ladder-to-its-ceiling)).
 
 ## The experiments
 
-An experiment measures every size it names the same way: each from no data on a box on bare metal, held to
-the size's machine, `make verify`, then its steps in application traffic. Each is a file in
+An experiment measures every size it names the same way: each from no data, on a box on bare metal held to
+the size's machine or on AWS or Azure on the size's own instance, `make verify`, then its steps in
+application traffic. Each is a file in
 [`experiments/`](experiments) and a target of its own name in `box/`, and `make help` there lists them with
 what each answers. It deletes the box's data for each size, so it asks for the install's name.
 
 | Command | Answers | Steps | Sizes | Takes | Last run |
 |:--|:--|:--|:--|:--|:--|
-| `make ceiling` | Where does each size stop, and how long does it hold its peak? | 1, 2, 3, 4, 6, 8, 12, 16, 24 times the design rate, 10 minutes each, until one does not hold; then the highest that held for two hours | xs, s, m, l | two to four hours a size | not yet |
-| `make durability` | Does a size come through an ingest stall, and hours of load? | the design rate for 10 minutes; for 30 with ingest stopped for 10 of them; then for two hours | l | about three hours | `20261201T052410Z`, at 51.6 runs/s, the earlier design rate; ingest not restarted (fixed); runs again |
+| `make rated` | Does each size hold its rating past one run expiry, a burst and an hour's stalled ingest? | the rating for 150 minutes; 1.5 times it for 30; the rating for 90 with ingest stopped for 60 of them | xs, s, m, l, xl | about five hours a size | not yet |
+| `make ceiling` | Where does each size stop above its rating, and how long does it hold its peak? | 1, 1.25, 1.5, 2, 2.5, 3, 4 times the rating, 10 minutes each, until one does not hold; then the highest that held for 150 minutes, past one run expiry | xs, s, m, l, xl | two to four hours a size | `20261201T172721Z`, `xs` only, at its first design rate of 2 runs/s, before the ratings: 1 to 24 times held, the hold filled Redis ([An xs ladder to its ceiling](#an-xs-ladder-to-its-ceiling)) |
 
 Each run writes one page, `results/<run>/report/report.html`: stamped with the definition, the commit, the
 chart versions and the LangSmith build, then each size's highest step held, its long hold, and the first
@@ -51,7 +56,7 @@ step that did not hold with why, then every step and the figures. `make report A
 
 A new experiment is a new file: `about` (one line, what it answers, which `make help` prints), `label`,
 `traffic` (`application`, or the load test's `simple` or `coding`), `sizes`, and `steps`, each a `rate`
-(a multiple of the size's design rate), its `minutes` and optionally `stall_minutes` (ingest stopped part
+(a multiple of the size's rating), its `minutes` and optionally `stall_minutes` (ingest stopped part
 way); `until: first-fail` stops a size at its first step that does not hold, and `hold: <minutes>` then
 runs the highest that held for that long. A definition with anything it cannot run is refused before any
 data is deleted, and `make check` fails until this table lists it.
@@ -90,7 +95,8 @@ Three ways the test is kinder or harsher than a real application, each still ope
 ## What the runs showed
 
 Application traffic (`20261130T184911Z`, commit 3e48286e): 383,669 runs sent, 383,669 stored. Each size ran
-0.5 times today's design rate twice (the repeat not shown), then 1 and 1.5 times it, 10 minutes a step.
+0.5 times the design rate it had then twice (the repeat not shown), then 1 and 1.5 times it, 10 minutes a
+step.
 
 | `size` | Runs/s | Traces/s | KiB a run | MiB/s | Cores used | Lag p99 | Held |
 |:--|--:|--:|--:|--:|--:|--:|:--|
@@ -109,7 +115,7 @@ Application traffic (`20261130T184911Z`, commit 3e48286e): 383,669 runs sent, 38
 
 A run's bytes are drawn from a long tail, so a step of few traces draws fewer of the large ones: `xs` and
 `s` sent 23 to 34 KiB a run where `m` and `l` sent about 40, the traffic's mean. The small sizes' held
-rates are therefore at lighter bytes than the sizing assumes; the `ceiling` run repeats them.
+rates are therefore at lighter bytes than the sizing assumes; `xs`'s ladder below reached 41 KiB a run.
 
 `s` at 14.7 runs/s was recorded as falling behind when it ran: 2 tasks were waiting at its end, the oldest
 under a second. A backlog that small is noise, and the judge now needs 20 to call it one. Every trace
@@ -144,10 +150,68 @@ A capacity is therefore three numbers, not one: runs a second (Redis, ingest), b
 SmithDB, the disk) and the largest payload (ingest-queue's memory). Lite states traces a second at a stated
 runs a trace and KiB a run, which carries all three.
 
+### An xs ladder to its ceiling
+
+`make ceiling` at `xs`, before the ratings, at its first design rate of 2 runs/s (`20261201T172721Z`, app
+0.18.2026120100): nine 10-minute steps from 1 to 24 times it, every one held, every run stored. Each layer's
+cost a run is a straight line through them, and Redis's bytes a run are flat:
+
+| Runs/s | Traces/s | KiB a run | Cores, LangSmith and the stores | SmithDB | ingest-queue | RustFS | Redis, a run | Lag p99 | Trace read p99 | SmithDB's memory |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1.8 | 0.18 | 25.1 | 0.33 | 0.064 | 0.009 | 0.010 | 2.21 KB | 4.9 s | 0.05 s | 359 MiB |
+| 3.8 | 0.37 | 29.9 | 0.24 | 0.064 | 0.015 | 0.014 | 2.01 KB | 4.9 s | 0.04 s | 600 MiB |
+| 5.9 | 0.55 | 31.2 | 0.28 | 0.089 | 0.022 | 0.019 | 1.88 KB | 5.0 s | 0.09 s | 1,027 MiB |
+| 7.9 | 0.73 | 33.3 | 0.33 | 0.119 | 0.029 | 0.023 | 1.89 KB | 5.2 s | 0.12 s | 1,718 MiB |
+| 10.8 | 1.10 | 32.1 | 0.39 | 0.163 | 0.037 | 0.029 | 1.98 KB | 5.2 s | 0.14 s | 2,068 MiB |
+| 14.4 | 1.47 | 34.7 | 0.44 | 0.195 | 0.048 | 0.036 | 1.96 KB | 5.3 s | 0.17 s | 2,586 MiB |
+| 21.6 | 2.20 | 36.8 | 0.67 | 0.345 | 0.088 | 0.059 | 2.04 KB | 13.7 s | 0.35 s | 3,573 MiB |
+| 30.0 | 2.93 | 41.8 | 0.86 | 0.451 | 0.122 | 0.081 | 2.02 KB | 14.0 s | 0.44 s | 3,978 MiB |
+| 45.4 | 4.40 | 41.2 | 1.08 | 0.550 | 0.185 | 0.114 | 1.98 KB | 16.7 s | 1.21 s | 3,957 MiB |
+
+Fitted over these steps: every pod 0.19 cores plus 20.5 millicores a run/s (R² 0.97), SmithDB 12.4,
+ingest-queue 4.1, RustFS 2.5. The same fits over `20261130T184911Z`'s steps at `s`, `m` and `l` give
+SmithDB 8.8 to 14.6, ingest-queue 3.6 to 4.4, RustFS 2.1 to 2.7 and platform-backend 0.7 to 0.9, and Redis
+1,900 to 2,100 bytes a run from 4.9 to 141 runs/s.
+Trace reads slowed as SmithDB's memory reached its 4 GiB limit, from 30 runs/s.
+
+Then the highest, 45.4 runs/s, held for two hours, stopped by hand at 112 minutes:
+
+| Minute | Redis | of maxmemory | SmithDB rows flushed a second | platform-backend cores | ingest-queue cores | queue restarts |
+|--:|--:|--:|--:|--:|--:|--:|
+| 5 | 194 MiB | 76% | 53 | 0.02 | 0.13 | 0 |
+| 10 | 219 MiB | 85% | 75 | 0.03 | 0.20 | 0 |
+| 15 | 243 MiB | 95% | 77 | 0.04 | 0.20 | 0 |
+| 20 | 256 MiB | 100% | 44 | 0.13 | 0.28 | 0 |
+| 25 | 256 MiB | 100% | 0 | 0.34 | 0.52 | 1 |
+| 30 | 256 MiB | 100% | 0 | 0.33 | 0.53 | 1 |
+| 45 | 256 MiB | 100% | 4 | 0.32 | 0.49 | 3 |
+| 60 | 256 MiB | 100% | 0 | 0.35 | 0.50 | 6 |
+| 75 | 256 MiB | 100% | 0 | 0.35 | 0.52 | 8 |
+| 90 | 256 MiB | 100% | 0 | 0.36 | 0.55 | 10 |
+| 110 | 256 MiB | 100% | 0 | 0.36 | 0.53 | 13 |
+
+Redis grew 1.65 KB a run at 45.4 runs/s; the ladder's running total predicted 190 MiB at the hold's start,
+and 175 MiB was read. Full, with `noeviction`, it refused writes: SmithDB flushed nothing for 90 minutes
+while every queue's backlog read 0, the queue pod exited cleanly and restarted every 7 minutes, and nothing
+was killed for memory. With ingest stopped, compaction merged the 520 segments waiting in about 5 minutes.
+RustFS's memory rose from 499 to 1,130 MiB over those 90 minutes, with reads its only load. Whether the API
+refused the sender's runs, or accepted them and lost them, was not recorded: the judge now stops the load
+at 80%, before it can happen.
+
+### Where the lag steps
+
+Lag p99, sent to readable, steps from about 5 s to 11 to 17 s between 14 and 22 runs/s, and SmithDB's rows
+flushed a run from 2.0 to 2.6 at the same rate, on `xs`, `m` and `l` alike: machines of 2 to 16 cores, with
+CPU under half of each at it. A knee at one rate on every machine is a constant, not a resource. It is not
+SmithDB's merge trigger of 25,000 rows a partition (`crates/smithdb-ingestion/src/config.rs`), since Lite
+merges every minute, long before a partition gathers that many. Two constants are the same on every size:
+ingest-queue's 64 workers, each waiting on SmithDB's flush, and SmithDB's 1-second small segments. Lag
+stays within its 30 s target on either side.
+
 ### An ingest stall
 
-`durability` stops ingest-queue for 10 minutes of a 30-minute step at `l`, then holds two hours
-(`20261201T052410Z`, at 51.6 runs/s, `l`'s earlier design rate). It never started ingest-queue again: macOS's bash runs no EXIT trap for a function
+The first stall run stops ingest-queue for 10 minutes of a 30-minute step at `l`, then holds two hours
+(`20261201T052410Z`, at 51.6 runs/s, `l`'s first design rate; `make rated` now runs an hour's stall). It never started ingest-queue again: macOS's bash runs no EXIT trap for a function
 sent to the background, which is where the restart was, so nothing was stored for the rest of the run
 (fixed in `lib/prove.sh`). What it did measure: Redis held 455,945 waiting runs, 6.0 KB each, growing about
 16 MiB a minute, peaking at 52% of its maxmemory with nothing evicted. The ten-minute warm-up
@@ -163,6 +227,10 @@ held, 34,083 of 34,083 stored.
 | ingest-queue 3 GiB, GOMEMLIMIT at 90% | restarted at 1,500 of 1,536 MiB in coding traffic | `20261201T004609Z` |
 | the stores' bytes from the bytes a run sends | the sizing calculator's mix planned 25.7 KB a run; application traffic keeps about 50 across its steps (55 at `l` 1.5x), coding about 11 | `20261130T184911Z`, `20261201T004609Z` |
 | each size's design rate doubled | every size held about three times the old one, `s` to `l` on about a quarter of their CPU | `20261130T184911Z` |
+| sizes rated by what their machine carries, every pod's CPU from application traffic's cost a run x 1.25 | design rates were chosen first, then the boxes sized to them: every size held 3 times its, `xs` 24 times; at 1.5 on simple traffic's costs, `xs`'s pods asked 114% of its CPU for 0.71 cores of use | `20261130T184911Z`, `20261201T172721Z` |
+| every size on 8 GiB a vCPU, `l` on 128 GiB, and `xl` | on 64 GiB, `l` runs out of memory at 253 runs/s with 70 more of CPU idle, by the measured costs | `20261201T172721Z` |
+| a run's record kept 2 hours, and Redis sized for the rating at that expiry | at 6 hours and 256 MiB, `xs` held at 45 runs/s filled Redis in 18 minutes, then ingested nothing for 90 | `20261201T172721Z` |
+| the load test stops the load when Redis passes 80% | judged only once a step ended, a 2-hour hold ran on 90 minutes after Redis filled, every backlog at 0 | `20261201T172721Z` |
 | every pod waits for Postgres | a pod started before Postgres admitted it gave up on its first refusal | `20261129T221406Z` |
 
 ### SmithDB's merges
@@ -179,22 +247,24 @@ was.
 
 ## What is not yet measured
 
-- **Where each size stops, and for how long it holds.** Every size held the highest step tried. The
-  `ceiling` experiment climbs each size 1, 2, 3, 4, 6, 8, 12, 16 and 24 times its design rate until a step
-  does not hold, names what failed, then holds the highest for two hours.
-- **A stall drained.** How long the backlog of a 10-minute stall takes to clear: `durability`, run again.
+- **Each rating held for a whole run expiry, a burst and a stall.** `make rated`; the ratings above `xs`'s
+  ladder are set from the costs a run measured up to 153 runs/s.
+- **Where each size stops above its rating.** `make ceiling`, from each rating.
+- **Which constant steps the lag** at about 20 runs/s ([Where the lag steps](#where-the-lag-steps)): a
+  ladder at `xs` with `ingest_workers_per_cpu` doubled tells whether it is the workers.
 - **A real application's arrival:** runs as two events, traces spread over their duration.
 - **A cloud machine.** Every run is on one server whose cores and NVMe are faster than a cloud vCPU and
   disk; a box on AWS or Azure, and any cluster, is tested offline only.
-- **A full retention.** The object store after a TTL's expiry, and Redis at its expiry: a step is minutes.
+- **A full retention.** The object store after a TTL's expiry: a step is minutes.
 
 | Number | Source |
 |:--|:--|
 | LangSmith's services (idle and per-unit cores, memory) | `20261126T010357Z`, `20261126T204323Z`; frontend and backend, which follow readers, the bare-metal lab (2026-10-31, 2026-11-01, Reed Bender) |
 | The 2-CPU limit on the Go services | ingest-queue throttled in 98% of periods under 1 CPU at 4.3 traces/s (2026-10-22; terraform#513, Michael Frederick); its workers follow the limit (Dzmitry Dubarau, 2026-10-12) |
 | What a run keeps in each store | `20261130T184911Z` and `20261201T004609Z`, weighted by runs |
-| Redis's record a run, a stall's payloads | `20261126T204323Z` to `20261201T052410Z`; LangChain's load test at 20,000 to 200,000 runs/s (2.5 KB a run) |
+| Redis's record a run, a stall's payloads | `20261126T204323Z` to `20261201T172721Z`; LangChain's load test at 20,000 to 200,000 runs/s (2.5 KB a run) |
 | SmithDB's memory shares, merge timer, row trigger, fanout limit | SmithDB's source (v18) |
 | Peak factor 3, headroom 1.2, Redis 1.3, the connection budget | LangChain's sizing calculator ([`utils/langsmith-sizing`](../../utils/langsmith-sizing)) |
-| SmithDB, Postgres, RustFS per size | the bare-metal module's tested profiles; RustFS's 6 GiB at `m` from the lab, where 2 GiB was killed 9 times |
+| SmithDB's and RustFS's CPU | their cost a run, `20261130T184911Z` and `20261201T172721Z` |
+| SmithDB's memory, Postgres, RustFS's memory per size | about 100 MiB a run/s for SmithDB, where `xs`'s reads slowed past it (`20261201T172721Z`); the rest the bare-metal module's tested profiles; RustFS's 6 GiB at `m` from the lab, where 2 GiB was killed 9 times |
 | The traffic | LangSmith's sampled trace data and a customer's production week (application); SmithDB's runs export of LangChain's production coding agents, measured by Robin (coding); [`params.yaml`](../../utils/langsmith-sizing), `load.traffic` |

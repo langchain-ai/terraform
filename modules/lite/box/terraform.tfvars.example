@@ -44,12 +44,12 @@ lite = {
 
   # How long traces are kept: the largest lever on the disk, and yours to choose. Unset, every plan says
   # it is using these defaults (SIZING.md).
-  short_ttl_days = 14
+  short_ttl_days = 7
   long_ttl_days  = 30 # 14 or more
   # extended_retention_pct = 5 # the share of traces kept for the long TTL
   # query_hot_days         = 7 # days of SmithDB data the query cache holds
 
-  # The load it is sized for; unset, the size's design load.
+  # The load it is sized for, up to the size's rating; unset, the rating (SIZING.md, What each size carries).
   # runs_per_second     = 5
   # readers             = 2
   # payload_kib_per_run = 40 # your runs' average inputs and outputs; the stores keep about 1.2 times it

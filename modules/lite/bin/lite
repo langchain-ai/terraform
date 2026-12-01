@@ -59,7 +59,7 @@ BOX_VERBS='Install|up|ask what is missing, plan, apply, install; again to change
 Use|access|every login; tunnels to LangSmith, Grafana and Mission Control
 |status|each release, every pod, what the box uses (read-only)
 |verify|traces go in and come back out, checked hop by hop: about two minutes
-|soak|the design load with reads for DURATION=900 s, in an application'"'"'s traffic (TRAFFIC=coding for a coding agent'"'"'s); STEP=1 raises it until it breaks
+|soak|the rated load with reads for DURATION=900 s, in an application'"'"'s traffic (TRAFFIC=coding for a coding agent'"'"'s); STEP=1 raises it until it breaks
 |down|delete the box'"'"'s Lite and every trace in it
 '"$(experiment_rows)"'
 Inspect and change|secrets|change the license key or the tunnel token (box/.secrets.env, mode 600)
@@ -71,7 +71,7 @@ CLUSTER_VERBS='Install|up|plan and apply the cluster, its node pools and its sha
 Use|access|every tenant'"'"'s login and URL
 |status|each tenant'"'"'s releases and pods, and each node pool (read-only)
 |verify|TENANT=<name>: traces go in and come back out of that tenant, checked hop by hop
-|soak|TENANT=<name>: that tenant'"'"'s design load with reads for DURATION=900 s
+|soak|TENANT=<name>: that tenant'"'"'s rated load with reads for DURATION=900 s
 |down|delete the cluster and every tenant in it, or TENANT=<name> from it
 Inspect and change|secrets|change the license key (cluster/.secrets.env, mode 600)
 |values|every tenant'"'"'s releases, as the cluster gets them
