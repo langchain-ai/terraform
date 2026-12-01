@@ -130,6 +130,19 @@ resource "helm_release" "external_secrets" {
     name  = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
     value = var.eso_irsa_role_arn
   }
+
+  # The API server sends every SecretStore, ClusterSecretStore, and ExternalSecret
+  # write to the webhook, and the chart's failure policy is Fail. With the chart's
+  # default of one replica, a node drain or a pod restart blocks those writes until
+  # a new pod is ready. The budget keeps one replica up through a drain.
+  set {
+    name  = "webhook.replicaCount"
+    value = "2"
+  }
+  set {
+    name  = "webhook.podDisruptionBudget.enabled"
+    value = "true"
+  }
 }
 
 
