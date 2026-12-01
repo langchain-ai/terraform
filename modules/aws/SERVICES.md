@@ -143,6 +143,7 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 - **Deployed by**: Terraform `k8s-bootstrap` module
 - **IRSA**: Yes — SSM read permissions (separate `eso` role, not the LangSmith IRSA role)
 - **Objects**: `ClusterSecretStore` + `ExternalSecret` applied in `deploy.sh` (after ESO CRDs exist)
+- **Webhook**: Two replicas behind a PodDisruptionBudget. The API server calls the webhook for every ESO resource write and rejects the write when no replica is ready, so `apply-eso.sh` waits for a ready endpoint first.
 
 ### SmithDB
 - **What**: In-chart trace ingestion and query services

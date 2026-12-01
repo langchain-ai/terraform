@@ -1169,7 +1169,7 @@ Runs `helm/scripts/deploy.sh`. This is the main Helm orchestration script. Here 
 
 **Step 2 — Preflight checks** (`preflight-check.sh`). Confirms `aws`, `kubectl`, `helm`, `terraform` are installed; validates AWS credentials with `aws sts get-caller-identity`; verifies `kubectl` can reach the cluster; adds the `langchain` Helm repo if missing.
 
-**Step 3 — ESO sync** (`apply-eso.sh`). Applies the `ClusterSecretStore` (points ESO at SSM in your region) and the `ExternalSecret` (defines which SSM paths map to which K8s secret keys). Dynamically includes optional encryption keys only if they already exist in SSM — so addon keys are only synced when the addon is enabled. Waits 60s for the sync to complete.
+**Step 3 — ESO sync** (`apply-eso.sh`). First waits up to 300s for the ESO webhook to have a ready endpoint, because the API server rejects ESO resources until it has one. `ESO_WEBHOOK_WAIT_SECONDS` changes the limit. Then applies the `ClusterSecretStore` (points ESO at SSM in your region) and the `ExternalSecret` (defines which SSM paths map to which K8s secret keys). Dynamically includes optional encryption keys only if they already exist in SSM — so addon keys are only synced when the addon is enabled. Waits 60s for the sync to complete.
 
 **Step 4 — Read feature flags.** Reads the `enable_*` flags from `terraform.tfvars`. Fleet enables host-backend directly; it does not require the listener, operator, or full LangSmith Deployments. Fleet, LangSmith Chat and Insights keep their data on the shared RDS and ElastiCache.
 
@@ -1202,6 +1202,8 @@ Before that, it stops when a file is missing or was edited by hand, when an inpu
 **When to use:** When SSM secrets change but you don't need to redeploy Helm.
 
 Runs `helm/scripts/apply-eso.sh`. Re-applies just the ESO `ClusterSecretStore` and `ExternalSecret` resources and waits for the sync to complete (60s timeout). Useful for rotating credentials (license key, admin password) without triggering a full Helm upgrade.
+
+Before it applies them, the script waits up to 300s for the ESO webhook to have a ready endpoint. Set `ESO_WEBHOOK_WAIT_SECONDS` to change the limit. On a timeout, it prints the pods, EndpointSlices, and recent events of the `external-secrets` namespace, and stops. See Issue #24 in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 **What it creates/updates in Kubernetes:**
 
