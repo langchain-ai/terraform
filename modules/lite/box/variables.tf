@@ -183,6 +183,17 @@ variable "access_cidrs" {
   }
 }
 
+variable "tags" {
+  type        = map(string)
+  default     = {}
+  description = "cloud = aws or azure: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace. For an account whose policies require some (LangChain's langchain-test refuses resources without product = \"langsmith\")."
+
+  validation {
+    condition     = !contains(keys(var.tags), "langsmith-lite")
+    error_message = "tags may not set langsmith-lite: Lite sets it to the install's name, and its permissions key on it."
+  }
+}
+
 variable "acme_email" {
   type        = string
   default     = ""

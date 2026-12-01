@@ -94,7 +94,8 @@ policies and its role reach every volume in the account, so give each Lite an ac
 narrow both to its tag. Also: `admin_cidrs`, the addresses ssh is allowed from (never `0.0.0.0/0`);
 `ssh_public_key` (read from `~/.ssh` by default); a subnet with a public route (`subnet_id`, or the region's default VPC); and, for
 `access = ip` or `dns`, `access_cidrs`, the addresses allowed 443 (and 80 for `dns`, which Let's Encrypt
-needs open to the internet).
+needs open to the internet). An account whose policies require tags on what is made (LangChain's
+`langchain-test` requires `product`) takes them in `tags`.
 
 **Makes.** Ubuntu 24.04 on the size's type (`r7i`, memory optimized), a 40 GiB encrypted gp3 system disk, an
 encrypted gp3 data disk of its own sized from the plan (it only grows) mounted at k3s's storage folder and

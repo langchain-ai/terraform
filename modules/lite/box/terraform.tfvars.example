@@ -32,6 +32,7 @@ ssh_host = "lite.example.internal"
 # With lite.access = dns: the email Let's Encrypt registers the certificate to, and who may reach it.
 # acme_email   = "ops@example.com"
 # access_cidrs = ["0.0.0.0/0"] # aws or azure, with ip or dns
+# tags = { product = "langsmith" } # aws or azure: tags an account's policies require
 
 # The Lite on the box.
 lite = {

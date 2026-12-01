@@ -8,7 +8,7 @@
 
 locals {
   r    = var.request
-  tags = { "langsmith-lite" = local.r.name }
+  tags = merge(local.r.tags, { "langsmith-lite" = local.r.name })
   # Canonical's Ubuntu 24.04 LTS, generation 2; the arm64 SKU for an Arm size (Dpsv5 and the like).
   image_sku = local.r.arch == "arm64" ? "server-arm64" : "server"
   user      = "azureuser"

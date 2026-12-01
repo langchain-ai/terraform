@@ -34,6 +34,27 @@ run "azure_asks_for_the_vm_with_the_same_vcpus_and_memory" {
   }
 }
 
+# An account's policies may require tags (langchain-test refuses resources without product); they ride to the
+# machine's Terraform, which sets them beside langsmith-lite (box/aws/versions.tf, box/azure/main.tf).
+run "an_account_s_tags_reach_the_machine" {
+  command = plan
+  variables {
+    tags = { product = "langsmith" }
+  }
+  assert {
+    condition     = output.host_request.tags["product"] == "langsmith" && length(output.host_request.tags) == 1
+    error_message = "the box's tags should reach the machine's Terraform."
+  }
+}
+
+run "tags_may_not_replace_lite_s_own" {
+  command = plan
+  variables {
+    tags = { langsmith-lite = "other" }
+  }
+  expect_failures = [var.tags]
+}
+
 run "bare_metal_asks_for_no_machine" {
   command = plan
   variables {

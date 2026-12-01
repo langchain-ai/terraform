@@ -23,6 +23,7 @@ locals {
     admin_cidrs          = var.admin_cidrs
     web_ports            = local.web_ports
     access_cidrs         = var.access_cidrs
+    tags                 = var.tags
   }
 
   host = var.cloud == "baremetal" ? var.ssh_host : try(var.host.address, "")
