@@ -643,6 +643,37 @@ The header of `helm/values/langsmith-values-overrides.yaml` lists the sources of
 
 ---
 
+### Issue #24 — make deploy or make apply-eso stops: ESO webhook not ready
+
+**Symptom:** `apply-eso.sh` stops after it waits for the webhook:
+```
+ERROR: the External Secrets webhook was not ready after 300s, so its resources cannot be created: no ready endpoint
+```
+A module version without the wait stops at once:
+```
+failed calling webhook "validate.clustersecretstore.external-secrets.io": ... no endpoints available for service "external-secrets-webhook"
+```
+
+**Cause:** The API server sends every `ClusterSecretStore` and `ExternalSecret` write to the ESO webhook, and rejects the write while no webhook pod is ready. The webhook runs two replicas behind a PodDisruptionBudget, so the error means that neither replica is ready. Common reasons: the pods cannot be scheduled, they crash, or they wait for a new node.
+
+**Fix:**
+
+```bash
+# apply-eso.sh prints these two on a timeout
+kubectl get pods,endpointslices -n external-secrets -o wide
+kubectl get events -n external-secrets --sort-by=.metadata.creationTimestamp
+
+# Logs of a webhook pod
+kubectl logs -n external-secrets deploy/external-secrets-webhook --tail=50
+
+# When a webhook pod is Ready, re-apply the ESO resources
+./helm/scripts/apply-eso.sh
+```
+
+When the webhook needs more time, for example while the cluster autoscaler adds a node, set `ESO_WEBHOOK_WAIT_SECONDS` (default 300) and re-run.
+
+---
+
 ## Diagnostic Commands
 
 > **Quick start:** Before running individual commands, try the automated diagnostics:
@@ -698,6 +729,7 @@ kubectl get clusterissuer
 kubectl get externalsecret -n langsmith
 kubectl describe externalsecret langsmith-config -n langsmith
 kubectl get clustersecretstore langsmith-ssm
+kubectl get pods,endpointslices -n external-secrets -o wide
 kubectl get secret langsmith-config -n langsmith -o jsonpath='{.data}' | jq 'keys'
 ./infra/scripts/manage-ssm.sh validate
 ./infra/scripts/manage-ssm.sh diff

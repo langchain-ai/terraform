@@ -13,6 +13,7 @@
 #   _read_applied_flag <key> <default> — Resolve an applied boolean flag from Terraform outputs
 #   _stop_if_nginx_applied    — Return 1, with the reason, while the last apply ran NGINX ingress
 #   _use_cluster_kubeconfig <cluster> <region> — Export KUBECONFIG for one cluster
+#   _wait_for_eso_webhook     — Wait for a ready External Secrets webhook endpoint
 #   _set_tfvar <key> <value>  — Set one key in terraform.tfvars, editing only its line
 #   _ssm_exists / _ssm_put    — Check or write an SSM parameter in $_region
 #   _confirm <prompt>         — Yes/no prompt that defaults to no
@@ -137,26 +138,46 @@ _use_cluster_kubeconfig() {
   aws eks update-kubeconfig --name "$cluster" --region "$region" --alias "$cluster" --kubeconfig "$KUBECONFIG"
 }
 
-# terraform apply returns once the external-secrets release is installed, but its
-# webhook can still have no ready endpoint, and the API server then rejects every
-# ClusterSecretStore and ExternalSecret ("failed calling webhook ... no endpoints
-# available"). The first dev-homebase stack on cutover/0.18 stopped there a minute
-# after the apply. Returns 1, with what kubectl last said, when no endpoint is ready
-# within ESO_WEBHOOK_WAIT_SECONDS.
+# The API server rejects every ClusterSecretStore and ExternalSecret while the
+# External Secrets webhook has no ready endpoint ("failed calling webhook ... no
+# endpoints available"), and the webhook can lose its endpoint after its Helm
+# release reported ready. Only kubectl's stdout counts as an answer: while an
+# aggregated API such as metrics.k8s.io is down, kubectl exits 0 and prints
+# discovery errors on stderr. Returns 1, with kubectl's last answer and the state of
+# the namespace, when no endpoint is ready within ESO_WEBHOOK_WAIT_SECONDS.
 _wait_for_eso_webhook() {
-  local timeout="${ESO_WEBHOOK_WAIT_SECONDS:-180}" interval="${ESO_WEBHOOK_POLL_SECONDS:-5}"
-  local deadline=$((SECONDS + timeout)) ready
+  local timeout="${ESO_WEBHOOK_WAIT_SECONDS:-300}" interval="${ESO_WEBHOOK_POLL_SECONDS:-5}"
+  local start=$SECONDS deadline=$((SECONDS + timeout)) ready last err waited=""
+  err="$(mktemp)"
   while :; do
-    if ready=$(kubectl get endpointslices -n external-secrets \
+    if ready=$(kubectl get endpointslices -n external-secrets --request-timeout=10s \
         -l kubernetes.io/service-name=external-secrets-webhook \
-        -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[*]}' 2>&1); then
-      [[ -n "$ready" ]] && return 0
-      ready="no ready endpoint"
+        -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[*]}' 2>"$err"); then
+      if [[ -n "$ready" ]]; then
+        rm -f "$err"
+        [[ -z "$waited" ]] || echo "  External Secrets webhook ready after $((SECONDS - start))s."
+        return 0
+      fi
+      last="no ready endpoint"
+    else
+      last="$(<"$err")"
     fi
     if (( SECONDS >= deadline )); then
-      echo "ERROR: the External Secrets webhook was not ready after ${timeout}s, so its resources cannot be created: $ready" >&2
-      echo "       Check: kubectl get pods -n external-secrets" >&2
+      rm -f "$err"
+      {
+        echo "ERROR: the External Secrets webhook was not ready after ${timeout}s, so its resources cannot be created: $last"
+        echo "       Pods and EndpointSlices in external-secrets:"
+        kubectl get pods,endpointslices -n external-secrets -o wide --request-timeout=10s 2>&1 \
+          | sed 's/^/         /' || true
+        echo "       Recent events in external-secrets:"
+        kubectl get events -n external-secrets --sort-by=.metadata.creationTimestamp --request-timeout=10s 2>&1 \
+          | tail -n 15 | sed 's/^/         /' || true
+      } >&2
       return 1
+    fi
+    if [[ -z "$waited" ]]; then
+      echo "  Waiting up to ${timeout}s for the External Secrets webhook to have a ready endpoint..."
+      waited=1
     fi
     sleep "$interval"
   done
