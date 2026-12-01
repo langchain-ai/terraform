@@ -56,6 +56,7 @@ change that number, renaming or moving one does. `<class>` repeats once per read
 | `write.send_latency_seconds.p95` | number | seconds | 95th percentile; null when nothing was measured |
 | `write.send_latency_seconds.p99` | number | seconds | 99th percentile; null when nothing was measured |
 | `write.steady_traces_per_second` | number or null | traces/s | traces sent after the ramp over its duration; null outside open-loop mode |
+| `write.stopped_early` | null | - | why the load stopped before its duration (the install past a limit), or null |
 | `write.target_traces_per_second` | number | traces/s | the rate asked for, or null in closed-loop mode |
 | `write.traces_sent` | number | traces | traces handed to the SDK |
 | `write.traces_started` | number | traces | starts the schedule made, open-loop only |

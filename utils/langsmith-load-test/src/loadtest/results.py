@@ -26,6 +26,7 @@ class WriteCounts:
     feedback_sent: int = 0
     feedback_errors: int = 0
     first_error: str | None = None
+    stopped_early: str | None = None
 
 
 def verdict(target: float, observed: float | None, *, observed_name: str) -> dict[str, Any]:

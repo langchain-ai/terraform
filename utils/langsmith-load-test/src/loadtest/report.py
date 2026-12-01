@@ -1,12 +1,13 @@
 """What a set of runs showed, as figures for a deck and the numbers behind them.
 
-`load-test-report OUT RUN_DIR... [--title T] [--stamp LINE]... [--design [GROUP=]RUNS_PER_S]...` reads every
+`load-test-report OUT RUN_DIR... [--title T] [--stamp LINE]... [--rated [GROUP=]RUNS_PER_S]... [--redis-expiry-hours H]`
+reads every
 finished run in the folders (a results file and the install's samples beside it), and writes
 OUT/report.html, OUT/figures/<figure>-light.png and -dark.png, OUT/stats.json and OUT/stats.csv (every
 number a figure shows, per run) and OUT/runs/ (each run's own files and logs, copied as they were).
 
 The page is one experiment's record: its title and stamp (what ran, when, on which versions), then for
-each group of runs (a run's parent folder: an experiment's size) the rate it is designed for, the highest
+each group of runs (a run's parent folder: an experiment's size) the rate it is rated for, the highest
 step that held, the long hold if there was one, and the first step that did not hold with why
 (load-test-judge's reasons); then every step; then the figures. A title is computed from the runs, never
 typed: rerun the same runs and the same page comes back.
@@ -27,6 +28,7 @@ import statistics
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +46,8 @@ TOOL = "langsmith-load-test"
 # warn tokens for a real failure state, and a muted blue for the rest (its data-viz rules).
 ACCENT, WARN, MUTED, RAMP = "var(--accent)", "var(--warn-line)", "var(--line)", ("var(--line)", "var(--frame)", "var(--accent)")
 KIB = 1024
+# The chart's redisRunsExpirySeconds default, 21,600 s; an install that sets its own says it (--redis-expiry-hours).
+CHART_EXPIRY_HOURS = 6.0
 
 
 @dataclass
@@ -316,7 +320,7 @@ def target(runs: Sequence[Run], promise: str) -> float | None:
 
 
 def times(rate: float, design: float | None) -> str:
-    return f", {round(rate / design, 1):g} times the design rate" if design else ""
+    return f", {round(rate / design, 1):g} times the rated rate" if design else ""
 
 
 # -- the figures --------------------------------------------------------------------------------
@@ -388,7 +392,7 @@ def redis_cost(runs: Sequence[Run], _design: float | None) -> Made:
     return title, sub, legend([("one run", ACCENT), (f"mean, {mean:.2f} KiB", MUTED)]) + svg(frame, inner)
 
 
-def redis_sustained(runs: Sequence[Run], design: float | None, expiry_hours: float = 6) -> Made:
+def redis_sustained(runs: Sequence[Run], design: float | None, expiry_hours: float = CHART_EXPIRY_HOURS) -> Made:
     with_redis = [r for r in runs if r.stats["redis_kib_per_run"] and r.stats["redis_maxmemory_mib"]]
     if not with_redis:
         return None
@@ -405,10 +409,10 @@ def redis_sustained(runs: Sequence[Run], design: float | None, expiry_hours: flo
     if design:
         inner.append(dot(frame, design, design * gib_per_rate, "var(--good)", 9))
     title = f"Sustained, Redis would reach its maxmemory at about {ceiling:,.0f} runs/s{times(ceiling, design)}"
-    sub = (f"A projection, not a run: the measured {kib:.2f} KiB a run times the rate, kept {expiry_hours:g} hours (the default expiry) "
+    sub = (f"A projection, not a run: the measured {kib:.2f} KiB a run times the rate, kept {expiry_hours:g} hours (the install's run expiry) "
            "before Redis lets a run go. Dots mark the rates the runs held; maxmemory is the install's own, as it reported it. "
            "Runs left unprocessed during a stall cost more than this, which is what maxmemory's margin is for.")
-    items = [("projected", ACCENT), (f"maxmemory, {maxmem_gib:.1f} GiB", LIMIT)] + ([("design rate", "var(--good)")] if design else [])
+    items = [("projected", ACCENT), (f"maxmemory, {maxmem_gib:.1f} GiB", LIMIT)] + ([("rated rate", "var(--good)")] if design else [])
     return title, sub, legend(items) + svg(frame, inner)
 
 
@@ -466,10 +470,11 @@ FIGURES: dict[str, Callable[[Sequence[Run], float | None], Made]] = {
 }
 
 
-def pages(runs: Sequence[Run], design: float | None) -> dict[str, str]:
+def pages(runs: Sequence[Run], design: float | None, expiry_hours: float = CHART_EXPIRY_HOURS) -> dict[str, str]:
     source = f"{len(runs)} runs, {runs[0].stats['started_at'][:10]}, LangSmith {runs[-1].stats['app_version']}; load-test-report"
     out: dict[str, str] = {}
-    for name, make in FIGURES.items():
+    figures: dict[str, Callable[[Sequence[Run], float | None], Made]] = {**FIGURES, "redis-sustained": partial(redis_sustained, expiry_hours=expiry_hours)}
+    for name, make in figures.items():
         made = make(runs, design)
         if made:
             title, sub, body = made
@@ -516,7 +521,7 @@ def render(built: dict[str, str], out: Path, fonts_dir: Path | None, logos_dir: 
 
 
 def designs(values: Sequence[str]) -> dict[str, float]:
-    """--design 50 (every group) or --design l=100 (one group), as {group or "": runs/s}."""
+    """--rated 50 (every group) or --rated l=100 (one group), as {group or "": runs/s}."""
     out = {}
     for v in values:
         group, _, rate = v.rpartition("=")
@@ -529,7 +534,7 @@ def design_of(group: str, rates: dict[str, float]) -> float | None:
 
 
 def summary(runs: Sequence[Run], rates: dict[str, float]) -> list[tuple[str, ...]]:
-    """A row a group: what it is designed for, the highest step that held, the hold, and the first step that
+    """A row a group: what it is rated for, the highest step that held, the hold, and the first step that
     did not hold with why. A step lasting more than one and a half times the group's first is its hold."""
     rows: list[tuple[str, ...]] = []
     for group in dict.fromkeys(r.group for r in runs):
@@ -594,7 +599,7 @@ def index(runs: Sequence[Run], built: dict[str, str], out: Path, title: str, lin
             f"<title>{fig.e(title)}</title><style>{css}</style></head><body><h1>{fig.e(title)}</h1>{head}"
             + (f'<p class="draft">{fig.e(draft)}</p>' if draft else "")
             + "<h2>What each held</h2>"
-            + table(("", "designed for", "highest step that held", "the long hold", "first step that did not hold, and why"), summary(runs, rates))
+            + table(("", "rated for", "highest step that held", "the long hold", "first step that did not hold, and why"), summary(runs, rates))
             + "<h2>Every step</h2>"
             + table(("", "step", "min", "runs/s", "traces/s", "MiB/s", "stored", "lag p99 s", "read p99 s", "cores", "held"), step_rows(runs))
             + f"<h2>Figures</h2>{pictures}"
@@ -613,7 +618,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     a.add_argument("runs", type=Path, nargs="+", help="folders holding finished runs (a results file and its .metrics.jsonl)")
     a.add_argument("--title", default="Load test report", help="the page's title: the experiment's name and label")
     a.add_argument("--stamp", action="append", default=[], help="a line under the title: the commit, the chart versions, the machine")
-    a.add_argument("--design", action="append", default=[], help="the design rate in runs/s, for every group (50) or one (l=100); repeat")
+    a.add_argument("--rated", action="append", default=[], help="the rated rate in runs/s, for every group (50) or one (l=100); repeat")
+    a.add_argument("--redis-expiry-hours", type=float, default=CHART_EXPIRY_HOURS, help="how long the install keeps a run in Redis (the chart's redisRunsExpirySeconds)")
     a.add_argument("--fonts", type=Path, help="the folder holding the brand's four font files")
     a.add_argument("--logos", type=Path, help="the folder holding langchain-on-light.svg and langchain-on-dark.svg")
     x = a.parse_args(argv)
@@ -621,14 +627,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not runs:
         a.error(f"no finished run in {', '.join(map(str, x.runs))}: a results file with its .metrics.jsonl beside it")
     x.out.mkdir(parents=True, exist_ok=True)
-    rates = designs(x.design)
+    rates = designs(x.rated)
     one = {r.group for r in runs}
-    built = pages(runs, design_of(next(iter(one)), rates) if len(one) == 1 else None)
+    built = pages(runs, design_of(next(iter(one)), rates) if len(one) == 1 else None, x.redis_expiry_hours)
     write_stats(runs, x.out)
     copy_runs(runs, x.out)
     draft = render(built, x.out, x.fonts, x.logos)
     index(runs, built, x.out, x.title, x.stamp, rates, draft)
-    ui.table(Table("What each held", ("", "designed for", "highest step that held", "the long hold", "first step that did not hold, and why"),
+    ui.table(Table("What each held", ("", "rated for", "highest step that held", "the long hold", "first step that did not hold, and why"),
                    summary(runs, rates)))
     if draft:
         ui.warn(draft)

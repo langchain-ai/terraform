@@ -92,6 +92,13 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(judge.failures(results(redis=79.9)), [])
         self.assertIn("Redis reached 80%", judge.failures(results(redis=80.0))[0])
 
+    def test_a_load_stopped_at_a_limit_says_why_and_not_that_the_sender_fell_behind(self) -> None:
+        # The collector stopped the load at Redis's limit: it sent less than asked, and that is the install's.
+        r = results(redis=81.0)
+        r["settings"] = {"duration_seconds": 600}
+        r["write"] |= {"stopped_early": "Redis reached 81% of its maxmemory (at most 80%)", "target_traces_per_second": 5.0, "steady_traces_per_second": 1.0}
+        self.assertEqual(judge.failures(r), ["the load was stopped before its duration: Redis reached 81% of its maxmemory (at most 80%)"])
+
     def test_a_restart_did_not_hold_and_says_why(self) -> None:
         r = results(redis=50)
         r["metrics"]["oom-killed"] = {"during_run": 0, "restarts_during_run": 1,

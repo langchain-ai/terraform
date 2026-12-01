@@ -57,6 +57,21 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(section["coefficients"], {})
 
 
+class TripTest(unittest.TestCase):
+    def test_redis_at_its_limit_trips_the_collector_once_with_the_first_reading(self) -> None:
+        # The fake's Redis holds 50 + n of 100 MiB: under 80% nothing trips, at 80% it does and stays said.
+        fake = FakeCluster()
+        collector = cluster.Collector(fake, NS, RELEASE, STEP_SECONDS, clock=lambda: fake.t)
+        fake.n = 29
+        collector._record()
+        self.assertIsNone(collector.tripped)
+        fake.n = 30
+        collector._record()
+        fake.n = 40
+        collector._record()
+        self.assertEqual(collector.tripped, "Redis reached 80% of its maxmemory (at most 80%)")
+
+
 class MachineTest(unittest.TestCase):
     def test_every_node_s_pods_add_up_and_each_disk_keeps_its_node(self) -> None:
         text = "\n".join([

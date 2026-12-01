@@ -91,9 +91,6 @@ def _drained(pending: float | None, readable: bool | None) -> tuple[bool | None,
     return False, f"{pending:g} pending"
 
 
-# Redis past this share of its maxmemory fails a run: SmithDB's alerts warn at 80% (Steffen Hausmann's
-# alert levels), and LangChain's 200k runs/s load test stopped a step at 70 to 80%.
-REDIS_MAX_PCT = 80.0
 # The share of the asked traces the test must send, and how late a start may be, for a run to judge the
 # install: one that falls behind measured the sender (one process, one tunnel) as the install's ceiling.
 # Short by fewer than SENT_SLACK_TRACES is a count's rounding: a coding agent's step is due 5.1 traces and
@@ -106,6 +103,9 @@ SCHEDULE_LAG_MAX_SECONDS = 1.0
 def failures(results: dict[str, Any]) -> list[str]:
     """Why a run did not hold its load, each reason a sentence; none when it held."""
     out = [] if results["passed"] else ["a target failed or runs were lost (the targets above)"]
+    stopped = (results.get("write") or {}).get("stopped_early")
+    if stopped:
+        out.append(f"the load was stopped before its duration: {stopped}")
     if results.get("cluster", {}).get("kept_up", {}).get("ingestion_queue") is False:
         out.append("the ingestion backlog was still climbing at the window's end")
     metrics = results.get("metrics", {})
@@ -114,10 +114,10 @@ def failures(results: dict[str, Any]) -> list[str]:
         why = ", ".join(f"{r['container']} ({r.get('reason') or 'reason not read'}, exit {r.get('exit_code')})" for r in restarted)
         out.append(f"a container restarted during the run: {why or 'which one was not read'}")
     redis = (metrics.get("redis-memory") or {}).get("peak")
-    if redis is not None and redis >= REDIS_MAX_PCT:
-        out.append(f"Redis reached {redis:.0f}% of its maxmemory (at most {REDIS_MAX_PCT:g}%)")
-    out += sender_behind(results)
-    return out
+    if redis is not None and redis >= cluster.REDIS_MAX_PCT and not stopped:
+        out.append(f"Redis reached {redis:.0f}% of its maxmemory (at most {cluster.REDIS_MAX_PCT:g}%)")
+    # A load stopped early sent less than asked by design: that is the install's limit, not the sender's.
+    return out if stopped else out + sender_behind(results)
 
 
 def sender_behind(results: dict[str, Any]) -> list[str]:
