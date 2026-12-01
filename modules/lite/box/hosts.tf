@@ -19,7 +19,6 @@ locals {
     data_disk_gi         = local.data_disk_gi
     backup_snapshot_days = var.backup_snapshot_days
     subnet_id            = var.subnet_id
-    ssh_public_key       = var.ssh_public_key
     admin_cidrs          = var.admin_cidrs
     web_ports            = local.web_ports
     access_cidrs         = var.access_cidrs
@@ -33,6 +32,11 @@ resource "terraform_data" "host" {
   input = local.host
 
   lifecycle {
+    # The install's name is its folder's (make use); a name in its settings that differs would be ignored.
+    precondition {
+      condition     = terraform.workspace == "default" || try(var.lite.name, null) == null || try(var.lite.name, null) == terraform.workspace
+      error_message = "the settings name this Lite ${try(var.lite.name, "")}, but it is the install ${terraform.workspace}: its name is its folder's. Take name out of its terraform.tfvars."
+    }
     precondition {
       condition     = var.cloud != "baremetal" || var.ssh_host != ""
       error_message = "cloud = baremetal needs ssh_host: the box's address or ssh alias."
@@ -50,10 +54,6 @@ resource "terraform_data" "host" {
     precondition {
       condition     = local.host_request == null || length(var.admin_cidrs) > 0
       error_message = "cloud = ${var.cloud} needs admin_cidrs: without ssh from somewhere nothing can install the box."
-    }
-    precondition {
-      condition     = local.host_request == null || can(regex("^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+) ", var.ssh_public_key))
-      error_message = "cloud = ${var.cloud} needs ssh_public_key, an OpenSSH public key (ssh-ed25519 ...)."
     }
   }
 }

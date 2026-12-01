@@ -42,7 +42,7 @@ variables {
   request = {
     cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
     system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
-    ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+    admin_cidrs    = ["203.0.113.7/32"]
     web_ports      = [], access_cidrs = ["0.0.0.0/0"]
   }
 }
@@ -50,7 +50,7 @@ variables {
 run "the_vm_is_the_size_asked_for_reached_as_azureuser" {
   command = apply
   assert {
-    condition     = output.vm_size == "Standard_E4s_v5" && output.host.user == "azureuser" && output.host.address == "198.51.100.4" && startswith(output.host.host_key, "ssh-ed25519 ")
+    condition     = output.vm_size == "Standard_E4s_v5" && output.host.user == "azureuser" && output.host.address == "198.51.100.4" && startswith(output.host.host_key, "ssh-ed25519 ") && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
     error_message = "the VM should be the size asked for, at its fixed address, reached as azureuser with its generated host key."
   }
   assert {
@@ -77,7 +77,7 @@ run "backups_can_be_turned_off" {
     request = {
       cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 0, subnet_id = ""
-      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      admin_cidrs    = ["203.0.113.7/32"]
       web_ports      = [], access_cidrs = ["0.0.0.0/0"]
     }
   }
@@ -105,7 +105,7 @@ run "dns_opens_80_and_443_to_access_cidrs" {
     request = {
       cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
-      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      admin_cidrs    = ["203.0.113.7/32"]
       web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
     }
   }
@@ -121,7 +121,7 @@ run "an_aws_request_is_refused_here" {
     request = {
       cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
-      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      admin_cidrs    = ["203.0.113.7/32"]
       web_ports      = [], access_cidrs = []
     }
   }

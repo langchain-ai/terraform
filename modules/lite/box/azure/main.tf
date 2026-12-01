@@ -118,6 +118,11 @@ resource "tls_private_key" "host" {
   algorithm = "ED25519"
 }
 
+# The login key for the ssh user, made here (box/aws/main.tf says why).
+resource "tls_private_key" "login" {
+  algorithm = "ED25519"
+}
+
 resource "azurerm_linux_virtual_machine" "this" {
   name                            = local.r.name
   location                        = azurerm_resource_group.this.location
@@ -130,7 +135,7 @@ resource "azurerm_linux_virtual_machine" "this" {
 
   admin_ssh_key {
     username   = local.user
-    public_key = local.r.ssh_public_key
+    public_key = trimspace(tls_private_key.login.public_key_openssh)
   }
 
   os_disk {

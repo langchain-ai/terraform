@@ -101,7 +101,7 @@ variable "region" {
 variable "subnet_id" {
   type        = string
   default     = ""
-  description = "cloud = aws or azure: a subnet with a route to the internet for the machine. Empty: AWS's default VPC's first subnet; on Azure a virtual network of the install's own."
+  description = "cloud = aws or azure: a subnet with a route to the internet for the machine. Empty: a network of the install's own on either (on AWS a VPC, a public subnet in a zone offering the instance type, an internet gateway), made and removed with the box."
 }
 
 variable "instance_type" {
@@ -131,12 +131,6 @@ variable "hourly_usd" {
   type        = number
   default     = null
   description = "cloud = aws or azure: the machine's price an hour, for the plan's cost estimate, when it is not the list price sizes.yaml holds (another region, a reservation, a discount)."
-}
-
-variable "ssh_public_key" {
-  type        = string
-  default     = ""
-  description = "cloud = aws or azure: the public key the machine admits for its user."
 }
 
 variable "admin_cidrs" {
@@ -186,7 +180,7 @@ variable "access_cidrs" {
 variable "tags" {
   type        = map(string)
   default     = {}
-  description = "cloud = aws or azure: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace. For an account whose policies require some (LangChain's langchain-test refuses resources without product = \"langsmith\")."
+  description = "cloud = aws or azure: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace. For an account whose policies require some (LangChain's langchain-test refuses resources without owner, environment and product)."
 
   validation {
     condition     = !contains(keys(var.tags), "langsmith-lite")

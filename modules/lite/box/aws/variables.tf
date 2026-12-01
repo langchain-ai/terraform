@@ -9,7 +9,6 @@ variable "request" {
     data_disk_gi         = number
     backup_snapshot_days = number
     subnet_id            = string
-    ssh_public_key       = string
     admin_cidrs          = list(string)
     web_ports            = list(number)
     access_cidrs         = list(string)

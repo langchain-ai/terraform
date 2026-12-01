@@ -11,6 +11,143 @@
       "Resource": "*"
     },
     {
+      "Sid": "AwsVpc",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DeleteVpc",
+        "ec2:ModifyVpcAttribute"
+      ],
+      "Resource": "arn:aws:ec2:*:*:vpc/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsVpcCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateVpc",
+      "Resource": "arn:aws:ec2:*:*:vpc/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsInternetGateway",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AttachInternetGateway",
+        "ec2:DetachInternetGateway",
+        "ec2:DeleteInternetGateway"
+      ],
+      "Resource": [
+        "arn:aws:ec2:*:*:internet-gateway/*",
+        "arn:aws:ec2:*:*:vpc/*"
+      ],
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsInternetGatewayCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateInternetGateway",
+      "Resource": "arn:aws:ec2:*:*:internet-gateway/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsSubnet",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DeleteSubnet",
+        "ec2:ModifySubnetAttribute"
+      ],
+      "Resource": "arn:aws:ec2:*:*:subnet/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsSubnetCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSubnet",
+      "Resource": "arn:aws:ec2:*:*:subnet/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsSubnetIn",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateSubnet",
+        "ec2:CreateRouteTable"
+      ],
+      "Resource": "arn:aws:ec2:*:*:vpc/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsRouteTable",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DeleteRouteTable",
+        "ec2:CreateRoute",
+        "ec2:ReplaceRoute",
+        "ec2:DeleteRoute"
+      ],
+      "Resource": "arn:aws:ec2:*:*:route-table/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsRouteTableCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateRouteTable",
+      "Resource": "arn:aws:ec2:*:*:route-table/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
+      "Sid": "AwsRouteTableAssociation",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AssociateRouteTable",
+        "ec2:DisassociateRouteTable"
+      ],
+      "Resource": [
+        "arn:aws:ec2:*:*:route-table/*",
+        "arn:aws:ec2:*:*:subnet/*"
+      ],
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/langsmith-lite": "false"
+        }
+      }
+    },
+    {
       "Sid": "AwsInstance",
       "Effect": "Allow",
       "Action": [
@@ -65,7 +202,11 @@
             "ImportKeyPair",
             "CreateSecurityGroup",
             "AuthorizeSecurityGroupIngress",
-            "AuthorizeSecurityGroupEgress"
+            "AuthorizeSecurityGroupEgress",
+            "CreateVpc",
+            "CreateInternetGateway",
+            "CreateSubnet",
+            "CreateRouteTable"
           ]
         }
       }

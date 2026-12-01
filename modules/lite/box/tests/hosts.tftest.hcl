@@ -5,7 +5,6 @@
 
 variables {
   cloud                 = "aws"
-  ssh_public_key        = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test"
   admin_cidrs           = ["203.0.113.7/32"]
   langsmith_license_key = "test"
   resolved = {
