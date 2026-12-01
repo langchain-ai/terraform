@@ -205,11 +205,9 @@ resource "aws_iam_role_policy" "observability" {
 
 locals {
   cmk_services = {
-    ebs = { label = "EBS", via = ["ec2"], grant_for_aws_resource = true }
-    eks = { label = "EKS", via = ["eks"], grant_for_aws_resource = true }
-    rds = { label = "RDS", via = ["rds", "secretsmanager"], grant_for_aws_resource = true }
-    # ElastiCache calls KMS as ec.amazonaws.com, and its CreateGrant is denied
-    # under the ViaService + GrantIsForAWSResource pair the other services use.
+    ebs         = { label = "EBS", via = ["ec2"], grant_for_aws_resource = true }
+    eks         = { label = "EKS", via = ["eks"], grant_for_aws_resource = true }
+    rds         = { label = "RDS", via = ["rds", "secretsmanager"], grant_for_aws_resource = true }
     elasticache = { label = "ElastiCache", via = ["elasticache", "ec"], grant_for_aws_resource = false }
   }
   cmk_keys = { for service, arn in var.cmk_service_key_arns : service => arn if contains(keys(local.cmk_services), service) }
