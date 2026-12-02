@@ -18,11 +18,11 @@ variable "name" {
 variable "cloud" {
   type        = string
   default     = "existing"
-  description = "Where the cluster comes from. aws: an EKS cluster, azure: an AKS cluster, each made by its own Terraform in cluster/<cloud>, which make up applies first, with a node pool for each tenant on nodes of its own. existing: a cluster you already run (k3s, kubeadm, RKE2, or a managed one), reached through kubeconfig and kube_context, whose dedicated nodes you name per tenant."
+  description = "Where the cluster comes from. aws: an EKS cluster, azure: an AKS cluster, gcp: a GKE cluster, each made by its own Terraform in cluster/<cloud>, which make up applies first, with a node pool for each tenant on nodes of its own. existing: a cluster you already run (k3s, kubeadm, RKE2, or a managed one), reached through kubeconfig and kube_context, whose dedicated nodes you name per tenant."
 
   validation {
-    condition     = contains(["aws", "azure", "existing"], var.cloud)
-    error_message = "cloud must be aws, azure or existing."
+    condition     = contains(["aws", "azure", "gcp", "existing"], var.cloud)
+    error_message = "cloud must be aws, azure, gcp or existing."
   }
 }
 
@@ -31,7 +31,7 @@ variable "tenants" {
   default     = {}
   description = <<-EOT
     Each tenant by its name: a Lite's settings (install/variables.tf: size, retention, admin_email ...) and
-      nodes   "dedicated": nodes of its own, a node pool of the size's machine on aws and azure (labelled and
+      nodes   "dedicated": nodes of its own, a node pool of the size's machine on aws, azure and gcp (labelled and
               tainted langsmith-lite/tenant=<name>), or on existing the node named in node; "shared" (the
               default): the cluster's shared nodes, held apart by namespaces, network policies and credentials.
       node    existing with nodes = "dedicated": the Kubernetes node it runs on, which Lite labels and taints.
@@ -43,13 +43,19 @@ variable "tenants" {
 variable "region" {
   type        = string
   default     = null
-  description = "cloud = aws or azure: the region. Unset: us-east-1 on AWS, eastus on Azure."
+  description = "cloud = aws, azure or gcp: the region. Unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud."
+}
+
+variable "project" {
+  type        = string
+  default     = null
+  description = "cloud = gcp: the Google Cloud project the cluster is made in. Said, not read from gcloud's configuration, so a plan never lands in whichever project is current."
 }
 
 variable "admin_cidrs" {
   type        = list(string)
   default     = []
-  description = "cloud = aws or azure: who may reach the cluster's API server. Your address, as a /32."
+  description = "cloud = aws, azure or gcp: who may reach the cluster's API server. Your address, as a /32."
 
   validation {
     condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
@@ -60,13 +66,13 @@ variable "admin_cidrs" {
 variable "system_instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws or azure: the system pool's machine, which runs the cluster's add-ons and its one ingress. Unset: 4 vCPU and 16 GiB (m7i.xlarge, Standard_D4s_v5)."
+  description = "cloud = aws, azure or gcp: the system pool's machine, which runs the cluster's add-ons and its one ingress. Unset: 4 vCPU and 16 GiB (m7i.xlarge, Standard_D4s_v5, n2-standard-4)."
 }
 
 variable "shared_instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws or azure: the shared pool's machine, for tenants on shared nodes: one of a size's machines for that cloud (install/sizes.yaml), so its CPU, memory and reservation are known. Unset: size l's."
+  description = "cloud = aws, azure or gcp: the shared pool's machine, for tenants on shared nodes: one of a size's machines for that cloud (install/sizes.yaml), so its CPU, memory and reservation are known. Unset: size l's."
 
   validation {
     condition     = var.cloud == "existing" || var.shared_instance_type == null || var.shared_instance_type == "" || contains([for s in values(local.sizes.sizes) : s[var.cloud]], var.shared_instance_type)
@@ -77,7 +83,7 @@ variable "shared_instance_type" {
 variable "kubeconfig" {
   type        = string
   default     = null
-  description = "The kubeconfig the cluster is reached through. cloud = existing: yours (~/.kube/config, for example); aws and azure: written by make up from cluster/<cloud>'s output, never by hand."
+  description = "The kubeconfig the cluster is reached through. cloud = existing: yours (~/.kube/config, for example); aws, azure and gcp: written by make up from cluster/<cloud>'s output, never by hand."
 }
 
 variable "kube_context" {
@@ -89,13 +95,13 @@ variable "kube_context" {
 variable "storage_class" {
   type        = string
   default     = ""
-  description = "cloud = existing: the cluster's storage class for the stores' volumes, one that keeps a volume when its claim is deleted (Retain). On aws and azure Lite makes it."
+  description = "cloud = existing: the cluster's storage class for the stores' volumes, one that keeps a volume when its claim is deleted (Retain). On aws, azure and gcp Lite makes it."
 }
 
 variable "scratch_storage_class" {
   type        = string
   default     = ""
-  description = "cloud = existing: the class for SmithDB's query cache, rebuilt if lost. On aws and azure Lite makes it."
+  description = "cloud = existing: the class for SmithDB's query cache, rebuilt if lost. On aws, azure and gcp Lite makes it."
 }
 
 variable "acme_email" {
@@ -112,7 +118,7 @@ variable "provider_cluster" {
     tenant_pools    = map(string)
   })
   default     = null
-  description = "cloud = aws or azure: the cluster cluster/<cloud> made, written by make up to provider_cluster.auto.tfvars.json from that Terraform's output. Never set by hand."
+  description = "cloud = aws, azure or gcp: the cluster cluster/<cloud> made, written by make up to provider_cluster.auto.tfvars.json from that Terraform's output. Never set by hand."
 }
 
 variable "resolved" {

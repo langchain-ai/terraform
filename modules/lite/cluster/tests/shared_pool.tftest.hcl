@@ -63,6 +63,24 @@ run "four_large_tenants_have_enough_azure_minimum_capacity" {
   }
 }
 
+run "four_large_tenants_have_enough_gke_minimum_capacity" {
+  command = plan
+  variables {
+    cloud            = "gcp"
+    project          = "lite-test-project"
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = {} }
+  }
+  assert {
+    condition = (
+      output.cluster_request.shared_pool.instance_type == "n2-highmem-16" &&
+      output.cluster_request.shared_pool.nodes == run.four_large_tenants_have_enough_fixed_aws_nodes.cluster_request.shared_pool.nodes &&
+      output.cluster_request.shared_pool.min == output.cluster_request.shared_pool.nodes &&
+      output.cluster_request.shared_pool.max == output.cluster_request.shared_pool.nodes + 1
+    )
+    error_message = "GKE's minimum must cover the tenants' requests without waiting for autoscaling, as on AKS; max keeps one extra node."
+  }
+}
+
 run "mixed_sizes_use_their_requests_and_exclude_dedicated_tenants" {
   command = plan
   variables {
@@ -134,6 +152,31 @@ run "azure_custom_types_also_use_their_own_capacity" {
     condition     = output.cluster_request.shared_pool.nodes == run.known_custom_type_uses_its_own_capacity.cluster_request.shared_pool.nodes && output.cluster_request.shared_pool.instance_type == "Standard_E8s_v5"
     error_message = "Equivalent custom machines on AWS and Azure should yield the same capacity."
   }
+}
+
+run "gcp_custom_types_also_use_their_own_capacity" {
+  command = plan
+  variables {
+    cloud                = "gcp"
+    project              = "lite-test-project"
+    shared_instance_type = "n2-highmem-8"
+    provider_cluster     = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = {} }
+  }
+  assert {
+    condition     = output.cluster_request.shared_pool.nodes == run.known_custom_type_uses_its_own_capacity.cluster_request.shared_pool.nodes && output.cluster_request.shared_pool.instance_type == "n2-highmem-8"
+    error_message = "Equivalent custom machines on AWS and Google Cloud should yield the same capacity."
+  }
+}
+
+run "an_aws_machine_on_gcp_is_rejected" {
+  command = plan
+  variables {
+    cloud                = "gcp"
+    project              = "lite-test-project"
+    shared_instance_type = "r7i.4xlarge"
+    provider_cluster     = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = {} }
+  }
+  expect_failures = [var.shared_instance_type]
 }
 
 run "an_unknown_custom_type_is_rejected" {

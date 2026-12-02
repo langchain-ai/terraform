@@ -38,11 +38,15 @@ resource "helm_release" "ingress" {
     # Traefik runs as 65532 and a fresh EBS or Azure disk's root is root's: without the group it could not
     # write acme.json, and no tenant got a certificate (Robin's review, PR 591; the chart's own Let's
     # Encrypt example sets it).
-    podSecurityContext    = { fsGroup = 65532, fsGroupChangePolicy = "OnRootMismatch", runAsGroup = 65532, runAsUser = 65532, runAsNonRoot = true, seccompProfile = { type = "RuntimeDefault" } }
-    certificatesResolvers = { le = { acme = { email = var.acme_email, storage = "/data/acme.json", httpChallenge = { entryPoint = "web" } } } }
+    podSecurityContext = { fsGroup = 65532, fsGroupChangePolicy = "OnRootMismatch", runAsGroup = 65532, runAsUser = 65532, runAsNonRoot = true, seccompProfile = { type = "RuntimeDefault" } }
+    # The pod is replaced whole (Recreate: acme.json is on one volume) and asks for its certificates as it
+    # starts, before it is a Service endpoint: Let's Encrypt's fetch of the challenge was refused (GKE,
+    # 2026-12-02). The delay holds the validation until the pod is serving.
+    certificatesResolvers = { le = { acme = { email = var.acme_email, storage = "/data/acme.json", httpChallenge = { entryPoint = "web", delay = "30s" } } } }
     persistence           = { enabled = true, size = "128Mi", storageClass = local.storage_class }
-    service               = { type = "LoadBalancer" }
-    resources             = { requests = { cpu = "100m", memory = "128Mi" }, limits = { memory = "512Mi" } }
+    # Chart 43 moved the type under spec: service.type is refused by its schema.
+    service   = { spec = { type = "LoadBalancer" } }
+    resources = { requests = { cpu = "100m", memory = "128Mi" }, limits = { memory = "512Mi" } }
   })]
 
   depends_on = [kubernetes_storage_class_v1.retain]

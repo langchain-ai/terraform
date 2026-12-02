@@ -134,6 +134,7 @@ sizes:
     machine: { cpu: 2, memory_gi: 16, disk_gi: 1000 }
     aws: r7i.large
     azure: Standard_E2s_v5
+    gcp: n2-highmem-2
     rated: { runs_per_second: 25, readers: 1 }
     reserved: { cpu_m: 400, mem_mi: 1024 }
     features: { observability: false, mission_control: false }
@@ -145,6 +146,7 @@ sizes:
     machine: { cpu: 4, memory_gi: 32, disk_gi: 2000 }
     aws: r7i.xlarge
     azure: Standard_E4s_v5
+    gcp: n2-highmem-4
     rated: { runs_per_second: 50, readers: 2 }
     reserved: { cpu_m: 500, mem_mi: 1536 }
     features: { observability: true, mission_control: true }
@@ -156,6 +158,7 @@ sizes:
     machine: { cpu: 8, memory_gi: 64, disk_gi: 5000 }
     aws: r7i.2xlarge
     azure: Standard_E8s_v5
+    gcp: n2-highmem-8
     rated: { runs_per_second: 125, readers: 5 }
     reserved: { cpu_m: 750, mem_mi: 2048 }
     features: { observability: true, mission_control: true }
@@ -169,6 +172,7 @@ sizes:
     machine: { cpu: 16, memory_gi: 128, disk_gi: 10000 }
     aws: r7i.4xlarge
     azure: Standard_E16s_v5
+    gcp: n2-highmem-16
     rated: { runs_per_second: 250, readers: 10 }
     reserved: { cpu_m: 1000, mem_mi: 3072 }
     features: { observability: true, mission_control: true }
@@ -180,6 +184,7 @@ sizes:
     machine: { cpu: 32, memory_gi: 256, disk_gi: 20000 }
     aws: r7i.8xlarge
     azure: Standard_E32s_v5
+    gcp: n2-highmem-32
     rated: { runs_per_second: 500, readers: 20 }
     reserved: { cpu_m: 1500, mem_mi: 4096 }
     features: { observability: true, mission_control: true }

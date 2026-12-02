@@ -88,6 +88,48 @@ run "azure_pools_are_the_sizes_vms" {
   }
 }
 
+run "gcp_pools_are_the_sizes_machines_in_the_project_asked_for" {
+  command = plan
+  variables {
+    cloud            = "gcp"
+    project          = "lite-test-project"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = { acme = "t1234567890a" } }
+  }
+  assert {
+    condition     = output.cluster_request.tenant_pools.acme.instance_type == "n2-highmem-2" && output.cluster_request.region == "us-central1" && output.cluster_request.project == "lite-test-project" && output.cluster_request.system_pool.instance_type == "n2-standard-4" && output.tenants.acme.pool == "t1234567890a"
+    error_message = "size xs's dedicated pool on Google Cloud should be n2-highmem-2, in us-central1 by default, in the project asked for."
+  }
+  assert {
+    condition     = kubernetes_storage_class_v1.retain[0].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain[0].parameters.type == "pd-balanced" && kubernetes_storage_class_v1.retain[0].reclaim_policy == "Retain"
+    error_message = "on GKE the Retain class should be a balanced persistent disk from GKE's CSI driver."
+  }
+}
+
+run "gcp_without_a_project_is_refused" {
+  command = plan
+  variables {
+    cloud            = "gcp"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = { acme = "t1234567890a" } }
+  }
+  expect_failures = [terraform_data.tenants]
+}
+
+run "an_aws_request_carries_no_project" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    project          = "lite-test-project"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = !contains(keys(output.cluster_request), "project")
+    error_message = "project is Google Cloud's alone: cluster/aws's request has no such field."
+  }
+}
+
 run "a_tenant_without_a_domain_is_refused" {
   command = plan
   variables {

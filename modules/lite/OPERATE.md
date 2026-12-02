@@ -14,6 +14,7 @@ FAILED, and the next command; a step's output goes to `build/logs/`, shown only 
 | a box on an Azure VM Lite makes | [A box on Azure](#a-box-on-azure) | not yet |
 | tenants on an EKS cluster Lite makes | [A cluster on EKS](#a-cluster-on-eks) | not yet |
 | tenants on an AKS cluster Lite makes | [A cluster on AKS](#a-cluster-on-aks) | not yet |
+| tenants on a GKE cluster Lite makes | [A cluster on GKE](#a-cluster-on-gke) | not yet |
 | tenants on a Kubernetes cluster you run | [A cluster you run](#a-cluster-you-run) | not yet |
 
 **On your laptop**, every shape: `terraform` 1.11+, `helm` 3.12+, `python3` 3.9+, `kubectl` 1.28+, `uv`
@@ -202,6 +203,32 @@ pool, the load balancer and the tenants' disks. **Down:** as on EKS. The tenants
 cluster's node resource group (`MC_*`); look for any left (`az disk list --query
 "[?diskState=='Unattached']"`) after the cluster is gone.
 
+## A cluster on GKE
+
+As on EKS, with `cloud = "gcp"` and `project`, the Google Cloud project it is made in (Lite never reads it
+from gcloud's configuration); the same commands.
+
+**Needs.** `gcloud auth application-default login` (Terraform's credentials) and `gcloud auth login` (the
+kubeconfig's), as someone allowed to make a GKE cluster, a VPC with Cloud NAT, a service account and a
+project IAM binding, with the Compute Engine and Kubernetes Engine APIs on; and `gke-gcloud-auth-plugin`
+(`gcloud components install gke-gcloud-auth-plugin`), which the kubeconfig calls for a token and every
+cluster verb checks for. vCPU quotas (N2 is a quota of its own) are not checked.
+
+**Makes.** `cluster/gcp`, applied first: a VPC with one subnet and Cloud NAT (the nodes have no public
+address), and GKE on the Regular channel with a regional control plane, its API limited to `admin_cidrs`,
+Dataplane V2 enforcing network policy, and the persistent disk CSI driver. Every node is in the region's
+first zone, where the tenants' zonal disks are, and runs as a service account of its own with GKE's
+least-privileged node role. A system pool of two to three `n2-standard-4`, a pool of one node a dedicated
+tenant of its size's machine (`n2-highmem-2` to `-32`), labelled and tainted for it, and a shared pool of
+`n2-highmem-16` that autoscales from as many nodes as the shared tenants' requests fill to one more. Then
+storage classes on balanced persistent disk, Traefik and the tenants as on EKS; point each
+domain at the load balancer's address (an A record).
+
+**Costs** each node at its machine's price (the shapes of [SIZING.md, The
+cost](SIZING.md#the-cost), which lists no Google Cloud price), the system pool, GKE's cluster fee, Cloud
+NAT, the load balancer and the tenants' disks. **Down:** as on EKS. The tenants' Retain disks stay in the
+project; look for any left (`gcloud compute disks list --filter="-users:*"`) after the cluster is gone.
+
 ## A cluster you run
 
 `cloud = "existing"`: `kubeconfig` and `kube_context` for your cluster, `storage_class` (it must Retain) and
@@ -360,8 +387,8 @@ What only a running install can show, to read on the first of each kind:
    fixed address.
 2. **On Azure:** the data disk at LUN 0 is found; the backup vault's roles assign; `make down` removes the
    group whole.
-3. **On a cluster:** network policy is enforced between tenants (the VPC CNI, Cilium); the EKS kubeconfig
-   gets its token; a dedicated tenant lands on its own node; each domain gets its certificate; which
+3. **On a cluster:** network policy is enforced between tenants (the VPC CNI, Cilium, Dataplane V2); the
+   EKS and GKE kubeconfigs get their tokens; a dedicated tenant lands on its own node; each domain gets its certificate; which
    volumes `make down` leaves.
 4. **Anywhere:** the health dashboard's LangSmith signals read data (three metric names,
    `langsmith_ingest_task_failures_total`, `langsmith_asynq_queue_latency_seconds` and

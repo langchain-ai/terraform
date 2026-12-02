@@ -1,8 +1,8 @@
 #------------------------------------------------------------------------------
 # A cluster: many Lites (install/), each a tenant, on one Kubernetes cluster. This root says what cluster it
 # needs (cluster_request: a node pool for each tenant on nodes of its own), makes what every tenant shares (the
-# storage classes, one ingress), and installs each tenant (tenant/) with Helm. On aws and azure the cluster
-# is cluster/<cloud>'s own Terraform, applied first: azurerm signs in when it is configured, and this root's
+# storage classes, one ingress), and installs each tenant (tenant/) with Helm. On aws, azure and gcp the
+# cluster is cluster/<cloud>'s own Terraform, applied first: azurerm signs in when it is configured, and this root's
 # kubernetes and helm providers need a cluster to exist; a cluster of your own (existing) is reached by its
 # kubeconfig.
 #------------------------------------------------------------------------------
@@ -31,23 +31,31 @@ locals {
   } }
 
   provider_made = var.cloud != "existing"
-  region        = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus" }, var.cloud, null)
+  region        = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus", gcp = "us-central1" }, var.cloud, null)
+
+  # Each cloud's disk for the stores' volumes and the query cache: SSD-backed, as the box's.
+  disk_parameters = {
+    aws   = { type = "gp3", encrypted = "true" }
+    azure = { skuName = "Premium_LRS" }
+    gcp   = { type = "pd-balanced" }
+  }
 }
 
 # What cluster this needs, which make up hands to cluster/<cloud>: known at plan time, before the cluster
 # exists. A dedicated tenant's pool is one node of its size's machine, the same machine a box of that size
 # gets, so a size means the same thing on both shapes. The shared pool holds the shared tenants and grows
-# with their requests. AKS scales its pool between min and max; EKS runs no autoscaler here, so cluster/aws
-# makes nodes fixed nodes.
+# with their requests. AKS and GKE scale their pool between min and max; EKS runs no autoscaler here, so
+# cluster/aws makes nodes fixed nodes.
 locals {
-  cluster_request = !local.provider_made ? null : {
+  # project is Google Cloud's alone: the AWS and Azure requests carry none.
+  cluster_request = !local.provider_made ? null : merge({
     cloud              = var.cloud
     name               = var.name
     region             = local.region
     kubernetes_version = local.pins.cluster_kubernetes
     admin_cidrs        = var.admin_cidrs
     system_pool = {
-      instance_type = coalesce(var.system_instance_type, { aws = "m7i.xlarge", azure = "Standard_D4s_v5" }[var.cloud])
+      instance_type = coalesce(var.system_instance_type, { aws = "m7i.xlarge", azure = "Standard_D4s_v5", gcp = "n2-standard-4" }[var.cloud])
       min           = 2
       max           = 3
     }
@@ -62,7 +70,7 @@ locals {
       labels        = { (local.tenant_key) = name }
       taint         = { key = local.tenant_key, value = name, effect = "NoSchedule" }
     } }
-  }
+  }, var.cloud == "gcp" ? { project = var.project } : {})
 }
 
 # The stores' volumes keep their data when a claim is deleted (Retain); the query cache is disposable. On a
@@ -77,7 +85,7 @@ resource "kubernetes_storage_class_v1" "retain" {
   reclaim_policy         = "Retain"
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
-  parameters             = var.cloud == "aws" ? { type = "gp3", encrypted = "true" } : { skuName = "Premium_LRS" }
+  parameters             = local.disk_parameters[var.cloud]
 }
 
 resource "kubernetes_storage_class_v1" "scratch" {
@@ -90,7 +98,7 @@ resource "kubernetes_storage_class_v1" "scratch" {
   reclaim_policy         = "Delete"
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
-  parameters             = var.cloud == "aws" ? { type = "gp3", encrypted = "true" } : { skuName = "Premium_LRS" }
+  parameters             = local.disk_parameters[var.cloud]
 }
 
 locals {
@@ -176,6 +184,10 @@ resource "terraform_data" "tenants" {
     precondition {
       condition     = local.provider_made || (var.storage_class != "" && var.scratch_storage_class != "")
       error_message = "on a cluster of your own set storage_class (one that keeps a volume when its claim is deleted) and scratch_storage_class."
+    }
+    precondition {
+      condition     = var.cloud != "gcp" || (var.project == null ? false : var.project != "")
+      error_message = "cloud = gcp needs project: the Google Cloud project the cluster is made in."
     }
     precondition {
       condition     = !local.provider_made || length(var.admin_cidrs) > 0
