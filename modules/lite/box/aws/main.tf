@@ -116,11 +116,12 @@ resource "aws_vpc_security_group_ingress_rule" "web" {
   for_each = { for pair in setproduct(var.request.web_ports, var.request.access_cidrs) : "${pair[0]}-${pair[1]}" => pair }
 
   security_group_id = aws_security_group.this.id
-  description       = "LangSmith over ${each.value[0] == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and Let's Encrypt's challenge)"}"
-  cidr_ipv4         = each.value[1]
-  ip_protocol       = "tcp"
-  from_port         = each.value[0]
-  to_port           = each.value[0]
+  # EC2 takes letters, digits, spaces and ._-:/()#,@[]+=&;{}!$* only: an apostrophe refused the rule.
+  description = "LangSmith over ${each.value[0] == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and the ACME HTTP challenge)"}"
+  cidr_ipv4   = each.value[1]
+  ip_protocol = "tcp"
+  from_port   = each.value[0]
+  to_port     = each.value[0]
 }
 
 # k3s's installer, the charts and the images come from the internet.

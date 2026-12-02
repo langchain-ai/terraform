@@ -112,6 +112,23 @@ run "a_named_subnet_is_used_and_no_network_is_made" {
   }
 }
 
+# EC2 refuses a rule description with any character outside its set; an apostrophe failed a dns box's port 80.
+run "every_rule_description_is_one_ec2_accepts" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
+  assert {
+    condition     = alltrue([for r in values(aws_vpc_security_group_ingress_rule.web) : can(regex("^[a-zA-Z0-9. _:/()#,@\\[\\]+=&;{}!$*-]*$", r.description))])
+    error_message = "a security group rule's description has a character EC2 refuses."
+  }
+}
+
 run "localhost_opens_only_ssh" {
   command = plan
   assert {
