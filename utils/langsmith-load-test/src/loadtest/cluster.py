@@ -73,6 +73,12 @@ MEMORY = "container_memory_working_set_bytes"
 # Every DISK_EVERY samples, the bytes each store's volume holds: du over a large volume is not free, and
 # disk grows slowly enough that once a minute at the default interval resolves it.
 DISK_EVERY = 4
+# Redis past this share of its maxmemory stops the load at the reading that shows it, and fails the run:
+# SmithDB's alerts warn at 80% (Steffen Hausmann's alert levels), and LangChain's 200k runs/s load test
+# stopped a step at 70 to 80%. Judged only once a run ended, a 2-hour hold filled Redis at minute 18; on
+# noeviction it then refused writes and ingest stopped for 90 minutes with every backlog gauge at 0
+# (Lite xs at 24x, 2026-12-01).
+REDIS_MAX_PCT = 80.0
 
 
 def kubectl(context: str | None, timeout_seconds: float) -> Kube:
@@ -253,6 +259,8 @@ class Collector:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._services: dict[str, int] | None = None
+        # Why the install is past a limit, from the first reading that showed it; the load stops on it.
+        self.tripped: str | None = None
 
     def workload(self, component: str) -> str:
         prefix = f"{self.release}-"
@@ -477,6 +485,9 @@ class Collector:
     def _record(self) -> None:
         s = self.sample()
         self.samples.append(s)
+        pct = _pct(s)
+        if self.tripped is None and pct is not None and pct >= REDIS_MAX_PCT:
+            self.tripped = f"Redis reached {pct:.0f}% of its maxmemory (at most {REDIS_MAX_PCT:g}%)"
         if self.series_path is not None:
             with self.series_path.open("a") as out:
                 out.write(json.dumps(s) + "\n")

@@ -183,8 +183,12 @@ locals {
     # volumes and the system, not the size's whole disk. l's 5,120 GiB refused the lab server's 3,725
     # (2026-12-01), which holds l's volumes at the default TTLs.
     MACHINE_DISK_GI = tostring(var.emulate_machine ? module.lite.plan.volumes_total_gi + local.sizes.system_disk_gi : local.system_disk_gi)
-    DATA_DISK_GI    = tostring(local.data_disk_gi)
-    DATA_MOUNT      = local.data_mount
+    # What a first install must find free there: the volumes when they share the disk, and the images. The
+    # whole disk was asked free, which a provider's 40 GiB system disk, formatted to 37 with the OS on it,
+    # could never be (EC2, 2026-12-02).
+    DISK_FREE_GI = tostring((local.data_disk_separate ? 0 : module.lite.plan.volumes_total_gi) + local.sizes.images_gi)
+    DATA_DISK_GI = tostring(local.data_disk_gi)
+    DATA_MOUNT   = local.data_mount
     # Where a provider's data disk may appear, as the machine's own Terraform says: the install mounts the
     # first that exists at DATA_MOUNT.
     DATA_DEVICES   = join(" ", try(var.host.data_devices, []))

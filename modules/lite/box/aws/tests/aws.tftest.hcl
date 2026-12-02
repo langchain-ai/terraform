@@ -6,17 +6,20 @@ mock_provider "aws" {
   mock_data "aws_ami" {
     defaults = { id = "ami-0123456789abcdef0" }
   }
-  mock_data "aws_subnets" {
-    defaults = { ids = ["subnet-0123456789abcdef0"] }
+  mock_data "aws_ec2_instance_type_offerings" {
+    defaults = { locations = ["us-east-1d", "us-east-1b"] }
   }
   mock_data "aws_subnet" {
-    defaults = { id = "subnet-0123456789abcdef0", vpc_id = "vpc-0123456789abcdef0", availability_zone = "us-east-1a" }
+    defaults = { id = "subnet-0fedcba9876543210", vpc_id = "vpc-0fedcba9876543210", availability_zone = "us-east-1c" }
   }
-  mock_data "aws_vpc" {
+  mock_resource "aws_vpc" {
     defaults = { id = "vpc-0123456789abcdef0" }
   }
-  mock_resource "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::123456789012:role/lite-test-snapshots" }
+  mock_resource "aws_subnet" {
+    defaults = { id = "subnet-0123456789abcdef0" }
+  }
+  mock_data "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/AWSDataLifecycleManagerDefaultRole" }
   }
   mock_resource "aws_ebs_volume" {
     defaults = { id = "vol-0123456789abcdef0" }
@@ -27,7 +30,7 @@ variables {
   request = {
     cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
     system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
-    ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+    admin_cidrs    = ["203.0.113.7/32"]
     web_ports      = [], access_cidrs = ["0.0.0.0/0"]
   }
 }
@@ -35,12 +38,94 @@ variables {
 run "the_instance_is_the_one_asked_for_and_reached_as_ubuntu" {
   command = apply
   assert {
-    condition     = output.instance_type == "r7i.xlarge" && output.host.user == "ubuntu" && startswith(output.host.host_key, "ssh-ed25519 ")
+    condition     = output.instance_type == "r7i.xlarge" && output.host.user == "ubuntu" && startswith(output.host.host_key, "ssh-ed25519 ") && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
     error_message = "the instance should be the type asked for, reached as ubuntu with its generated host key."
   }
   assert {
     condition     = output.host.data_devices == ["/dev/disk/by-id/*vol0123456789abcdef0*"]
     error_message = "the data volume should be found by its id in the NVMe device's by-id link."
+  }
+}
+
+# The operator makes no role: snapshots run as the account's default DLM role, which an administrator makes
+# once (terraform#609, David Cisneros).
+run "snapshots_run_as_the_account_s_default_dlm_role" {
+  command = plan
+  assert {
+    condition     = data.aws_iam_role.dlm[0].name == "AWSDataLifecycleManagerDefaultRole" && aws_dlm_lifecycle_policy.snapshots[0].execution_role_arn == "arn:aws:iam::123456789012:role/AWSDataLifecycleManagerDefaultRole"
+    error_message = "DLM must run as the account's default role, not a role the operator made."
+  }
+  assert {
+    condition = alltrue(flatten([for s in jsondecode(file("${path.module}/iam-policy.json")).Statement : [
+      for a in flatten([s.Action]) : !startswith(lower(a), "iam:") || contains(["iam:GetRole", "iam:PassRole"], a)
+    ]]))
+    error_message = "The operator must not create roles, change their trust, or attach policies."
+  }
+  assert {
+    condition = alltrue([for s in jsondecode(file("${path.module}/iam-policy.json")).Statement :
+      s.Resource == "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole" && try(s.Condition.StringEquals["iam:PassedToService"], "") == "dlm.amazonaws.com"
+      if contains(flatten([s.Action]), "iam:PassRole")
+    ])
+    error_message = "Only the default DLM role may be passed, and only to DLM."
+  }
+}
+
+run "snapshots_disabled_need_no_role" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 0, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
+  assert {
+    condition     = length(data.aws_iam_role.dlm) == 0 && length(aws_dlm_lifecycle_policy.snapshots) == 0
+    error_message = "Disabling snapshots must not look up a role or create a DLM policy."
+  }
+}
+
+# No subnet named: a network of its own, in the first zone that offers the instance type, and the data
+# volume beside it. langchain-test has no default VPC (2026-12-02).
+run "without_a_subnet_the_box_makes_its_own_network" {
+  command = plan
+  assert {
+    condition     = length(aws_vpc.this) == 1 && aws_subnet.this[0].availability_zone == "us-east-1b" && aws_ebs_volume.data.availability_zone == "us-east-1b"
+    error_message = "with no subnet_id the box should make its own VPC and subnet in an offered zone, its volume in the same zone."
+  }
+}
+
+run "a_named_subnet_is_used_and_no_network_is_made" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = "subnet-0fedcba9876543210"
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
+  assert {
+    condition     = length(aws_vpc.this) == 0 && aws_instance.this.subnet_id == "subnet-0fedcba9876543210" && aws_ebs_volume.data.availability_zone == "us-east-1c"
+    error_message = "a named subnet should hold the box, with no network of its own."
+  }
+}
+
+# EC2 refuses a rule description with any character outside its set; an apostrophe failed a dns box's port 80.
+run "every_rule_description_is_one_ec2_accepts" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
+  assert {
+    condition     = alltrue([for r in values(aws_vpc_security_group_ingress_rule.web) : can(regex("^[a-zA-Z0-9. _:/()#,@\\[\\]+=&;{}!$*-]*$", r.description))])
+    error_message = "a security group rule's description has a character EC2 refuses."
   }
 }
 
@@ -58,7 +143,7 @@ run "dns_opens_80_and_443_to_access_cidrs" {
     request = {
       cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
-      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      admin_cidrs    = ["203.0.113.7/32"]
       web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
     }
   }
@@ -74,7 +159,7 @@ run "an_azure_request_is_refused_here" {
     request = {
       cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
-      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQjnXb1N5NHNrIyNHlx0TTQ8T7GDO6/JO7tP7zP7H72 test", admin_cidrs = ["203.0.113.7/32"]
+      admin_cidrs    = ["203.0.113.7/32"]
       web_ports      = [], access_cidrs = []
     }
   }

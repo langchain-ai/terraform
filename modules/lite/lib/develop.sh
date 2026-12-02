@@ -51,10 +51,10 @@ for name, r in releases.items():
   printf '\n'
 }
 
-# One case planned in its own root, with the versions make plan resolved for the box.
+# One case planned in its own root, with the versions render resolved.
 render_plan() {
   [[ -d "$1/.terraform" ]] || terraform -chdir="$1" init -input=false >/dev/null || return 1
-  terraform -chdir="$1" plan -input=false -lock=false -var-file="$2" -var-file="$LITE/box/resolved.auto.tfvars.json" -out="$3"
+  terraform -chdir="$1" plan -input=false -lock=false -var-file="$2" -var-file="$RESOLVED_FILE" -out="$3"
 }
 
 # Lite's Traefik settings over k3s's own, against the chart the pinned k3s release bundles (its manifest

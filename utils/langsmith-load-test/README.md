@@ -85,7 +85,7 @@ A run holds its load when all of these are true; `load-test-judge` prints each o
 | a trace opened within the target (5 s) at p99 | the UI stays usable under the load |
 | the ingestion backlog not still climbing at the window's end (20 tasks or more) | a queue that only grows is a loss deferred |
 | no container restarted (each restart's reason and exit code are recorded) | a restart loses work in flight and hides a limit |
-| Redis under 80% of its maxmemory | full, it refuses runs; SmithDB's alerts warn at 80% |
+| Redis under 80% of its maxmemory, read every sample: the load stops at the first past it (`write.stopped_early` says why) | full, it refuses writes and ingest stops while every backlog reads 0; SmithDB's alerts warn at 80% |
 | the test sent at least 95% of the traces asked (two traces of slack), each within a second | otherwise it measured itself, not the install |
 
 Any other watch item past its level is observed, not failed: an autoscaler scales on a backlog over its
@@ -221,10 +221,10 @@ Every sample is kept beside the results (`<results>.metrics.jsonl`). `uv run loa
 --plan <sizing>/plan.json` (or `make plot`) writes `<results>.html` beside them, `--out` elsewhere: one chart
 a signal, the window after the ramp shaded, and with `--plan` each watch item's alarm level as a line.
 
-`uv run load-test-report OUT RUN_DIR... [--title T] [--stamp LINE]... [--design [GROUP=]RUNS_PER_S]...`
+`uv run load-test-report OUT RUN_DIR... [--title T] [--stamp LINE]... [--rated [GROUP=]RUNS_PER_S]... [--redis-expiry-hours H]`
 reads every finished run in the folders and writes one page, `OUT/report.html`: the title and stamp (what
 ran, when, on which versions), then for each group of runs (the folder a run's folder sits in, as an
-experiment's size) the rate it is designed for, the highest step that held, any long hold, and the first
+experiment's size) the rate it is rated for, the highest step that held, any long hold, and the first
 step that did not hold with why, then every step, then the figures. It writes each figure as
 `OUT/figures/<figure>-light.png` and `-dark.png`, every number in `OUT/stats.json` and `OUT/stats.csv`, and
 each run's own files under `OUT/runs/`, and prints the summary. A title is computed from the runs, never

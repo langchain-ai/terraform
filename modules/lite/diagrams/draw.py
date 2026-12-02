@@ -251,16 +251,9 @@ def default_ttls() -> str:
     return f"{m[1]} / {m[2]}"
 
 
-def step_multiples() -> list[float]:
-    m = re.search(r"^STEPS = \(([^)]*)\)", (ROOT / "utils/langsmith-load-test/src/loadtest/judge.py").read_text(), re.M)
-    if not m:
-        raise SystemExit("judge.py no longer has STEPS")
-    return [float(v) for v in m[1].split(",") if v.strip()]
-
-
-def sizes_experiment() -> dict[str, Any]:
-    """experiments/ceiling.yaml, the experiment the figure draws: its sizes, its steps and its hold."""
-    return dict(yaml.safe_load(doc("experiments/ceiling.yaml")))
+def experiment(name: str) -> dict[str, Any]:
+    """experiments/<name>.yaml, as the figure draws it: its sizes, its steps and its hold."""
+    return dict(yaml.safe_load(doc(f"experiments/{name}.yaml")))
 
 
 def shell_default(name: str) -> str:
@@ -322,7 +315,7 @@ def lite_silos(x0: float) -> list[str]:
         o += [rect(sx + 12, 540, 131, 28, "", 6, f"fill:{c};fill-opacity:0.45"),
               text(sx + 77, 559, "Its own disk", "", "middle"), text(sx + 77, 604, "Its own keys", "b", "middle")]
     return o + [text(x0 + 24, 668, "Separation is physical: its own processes, databases, disk and credentials.", "b"),
-                text(x0 + 24, 694, f"Sized for up to {largest_traces():g} traces/s ({largest_runs():g} runs/s) a Lite, tracing only; a box is one failure domain.", "b")]
+                text(x0 + 24, 694, f"Rated up to {largest_traces():g} traces/s ({largest_runs():g} runs/s) a Lite, tracing only; a box is one failure domain.", "b")]
 
 
 def standard_vs_lite() -> str:
@@ -512,7 +505,7 @@ def the_box() -> str:
     return page(
         "What one box runs",
         f"Box s, to scale: {len(pods)} workloads ask {mem_total:g} of its {mem:g} GiB and {cpu_total:g} of its {cpu:g} vCPU",
-        f"At its design rate of {row['rate']:g} runs/s, with 14 and 30 days of retention. The stores' memory is reserved "
+        f"At its rating of {row['rate']:g} runs/s, with {default_ttls().replace(' / ', ' and ')} days of retention. The stores' memory is reserved "
         "(request equals limit), so a node short of memory reclaims it from the app first; every volume is a folder on one disk.",
         svg(630, "".join(o)),
         "SIZING.md, The sizes and What runs on box s",
@@ -772,7 +765,7 @@ def size_bars(r: dict[str, float | str], y: float, label_w: float, bar_w: float)
 
 def size_rows() -> str:
     rows = sizes()
-    label_w, bar_w = 300, W - 300 - 230
+    label_w, bar_w = 360, W - 360 - 250
     o, y = [], 0.0
     for r in rows:
         rate = float(r["rate"])
@@ -795,7 +788,7 @@ def size_rows() -> str:
     return page(
         "The sizes",
         "Each size against its machine: nearest its allowance is " + "; ".join(parts),
-        "At each size's design rate and the default retention. Requests may reach 85% of what k3s leaves; the "
+        "At each size's rating and the default retention. Requests may reach 85% of what k3s leaves; the "
         "volumes and the system may fill 80% of the disk, the rest kept for images and so k3s never evicts.",
         svg(y + 40, "".join(o)),
         "SIZING.md, The sizes",
@@ -824,56 +817,107 @@ def retention() -> str:
     return page(
         "The retention",
         f"Retention sizes the disk: at box s the object store runs from {lo:g} to {hi:g} GiB, {hi / lo:.0f} times over",
-        "The object store at box s's design rate for each pair of TTLs: the short, and the extended for 5% of traces. "
-        "m is five times each, l ten. make up asks for the TTLs because nothing else moves the disk as much.",
+        "The object store at box s's rating for each pair of TTLs: the short, and the extended for 5% of traces. "
+        "m is 2.5 times each, l 5, xl 10. make up asks for the TTLs because nothing else moves the disk as much.",
         svg(plot_h + 110, "".join(o)),
         "SIZING.md, The retention",
     )
 
 
-# ---- what each size holds -------------------------------------------------------------------------
+# ---- what a run costs, and the two ceilings ------------------------------------------------------
 
-HELD_HEAD = "| `size` | Machine | Sized for, the busiest minute | Held for 10 minutes, measured"
-
-
-def runs_in(cell: str) -> float:
-    """The runs a second in a cell that says '0.3 traces/s (3.1 runs/s)'."""
-    m = re.search(r"\(([\d.,]+) runs?/s\)", cell)
-    if not m:
-        raise SystemExit(f"no runs/s in {cell!r}")
-    return float(m[1].replace(",", ""))
+LADDER_HEAD = "| Runs/s | Traces/s | KiB a run | Cores, LangSmith and the stores"
+HOLD_HEAD = "| Minute | Redis | of maxmemory"
 
 
-def held() -> str:
-    """SIZING.md, What each size holds: each size's highest rate held against the rate it is sized for."""
-    rows = [(r[0].strip("`"), runs_in(r[2]), runs_in(r[3]), r[2].split(" (")[0], r[3].split(" (")[0])
-            for r in md_table("SIZING.md", HELD_HEAD)]
-    # One axis for every size, in times its sized-for rate: on each its own scale every bar was the same length.
-    label_w, bar_w, o, y = 120, W - 120 - 380, [], 0.0
-    span = math.ceil(max(top / design for _, design, top, _, _ in rows) * 2) / 2 + 0.5
-    k = bar_w / span
-    for size, design, top, design_t, top_t in rows:
-        o += [text(0, y + 34, size, "hl", code=True),
-              rect(label_w, y + 10, bar_w, 34, "track", 6),
-              rect(label_w, y + 10, top / design * k, 34, "", 6, "fill:var(--accent);fill-opacity:0.6"),
-              line(label_w + k, y + 2, label_w + k, y + 52, "mark"),
-              text(label_w + bar_w + 20, y + 26, f"held {top_t} ({top:g} runs/s), {top / design:.2f}x", "m"),
-              text(label_w + bar_w + 20, y + 48, f"sized for {design_t} ({design:g} runs/s)", "mm")]
-        y += 84
-    for tick in [i / 2 for i in range(int(span * 2) + 1)]:
-        o += [line(label_w + tick * k, y - 4, label_w + tick * k, y + 4, "rule"), text(label_w + tick * k, y + 24, f"{tick:g}x", "mm", "middle")]
-    y += 40
-    o += [rect(label_w, y + 4, 40, 18, "", 4, "fill:var(--accent);fill-opacity:0.6"),
-          text(label_w + 52, y + 18, "held for ten minutes, nothing lost", "b"),
-          line(label_w + 420, y, label_w + 420, y + 26, "mark"), text(label_w + 436, y + 18, "the rate the plan sizes for", "b")]
-    lo, hi = min(top / design for _, design, top, _, _ in rows), max(top / design for _, design, top, _, _ in rows)
+def fit(xs: Sequence[float], ys: Sequence[float]) -> tuple[float, float]:
+    """Least squares: (intercept, slope)."""
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True)) / sum((x - mx) ** 2 for x in xs)
+    return my - slope * mx, slope
+
+
+def axes(x0: float, y0: float, w: float, h: float, xmax: float, ymax: float, xstep: float, ystep: float,
+         xlabel: str, ylabel: str) -> tuple[list[str], Callable[[float], float], Callable[[float], float]]:
+    """A plot's frame: gridlines a step, their values, and the two maps from data to the page."""
+    def fx(v: float) -> float:
+        return x0 + v / xmax * w
+
+    def fy(v: float) -> float:
+        return y0 + h - v / ymax * h
+
+    o = [text(x0, y0 - 18, ylabel, "mm"), text(x0 + w, y0 + h + 48, xlabel, "mm", "end")]
+    for i in range(int(ymax / ystep + 1e-9) + 1):
+        v = i * ystep
+        o += [line(x0, fy(v), x0 + w, fy(v), "rule"), text(x0 - 10, fy(v) + 5, f"{v:g}", "mm", "end")]
+    for i in range(int(xmax / xstep + 1e-9) + 1):
+        v = i * xstep
+        o.append(text(fx(v), y0 + h + 24, f"{v:g}", "mm", "middle"))
+    return o, fx, fy
+
+
+def costs() -> str:
+    """EVIDENCE.md, An xs ladder to its ceiling: each layer's cores against the rate, and Redis's bytes a run."""
+    rows = md_table("EVIDENCE.md", LADDER_HEAD)
+    rate = [number(r[0]) for r in rows]
+    series = [("every pod", 3, "var(--text)"), ("SmithDB", 4, "var(--accent)"), ("ingest-queue", 5, "var(--good)"),
+              ("RustFS", 6, "var(--warn-line)")]
+    xmax = math.ceil(max(rate) / 10) * 10
+    top = max(number(r[3]) for r in rows)
+    o, fx, fy = axes(60, 40, 700, 420, xmax, math.ceil(top * 5) / 5 + 0.2, 10, 0.2, "runs/s sent", "cores used")
+    for name, col, colour in series:
+        ys = [number(r[col]) for r in rows]
+        a, b = fit(rate, ys)
+        o.append(f'<path d="M{fx(0):.1f},{fy(max(a, 0)):.1f} L{fx(xmax):.1f},{fy(a + b * xmax):.1f}" class="w" style="stroke:{colour}"/>')
+        o += [circle(fx(x), fy(y), 6, "", f"fill:{colour}") for x, y in zip(rate, ys, strict=True)]
+        o.append(text(fx(xmax) + 12, fy(a + b * xmax) + 5, f"{name}, {b * 1000:.1f}m a run/s", "m"))
+    kb = [number(r[7]) for r in rows]
+    mean = sum(kb) / len(kb)
+    p, gx, gy = axes(1110, 40, 360, 420, xmax, 3, 10, 0.5, "runs/s sent", "KB Redis keeps a run")
+    p += [line(gx(0), gy(mean), gx(xmax), gy(mean), "wr"), text(gx(xmax), gy(mean) - 14, f"{mean:.1f} KB a run", "m", "end")]
+    p += [circle(gx(x), gy(y), 6, "", "fill:var(--accent)") for x, y in zip(rate, kb, strict=True)]
+    _, slope = fit(rate, [number(r[3]) for r in rows])
     return page(
-        "What each size holds",
-        f"Every size held {lo:.2f} to {hi:.2f} times the rate it is sized for, in one ten-minute step of an application's traffic",
-        "Each size's highest step, on an emulated machine of its shape from a fresh install, every run stored and readable in "
-        "time. The highest step tried, not where any size stops or how long it lasts.",
-        svg(y + 40, "".join(o)),
-        "SIZING.md, What each size holds; results 20261130T184911Z",
+        "What a run costs",
+        f"Every layer's CPU grows in a straight line with the rate, about {slope * 1000:.0f} millicores a run/s in all, "
+        f"and Redis keeps {mean:.1f} KB a run at every rate",
+        f"Box xs in application traffic, {min(rate):g} to {max(rate):g} runs a second, ten minutes a step: each layer's cores used over "
+        "the step and its least-squares line. CPU sets a burst ceiling; Redis's bytes a run, held for the run expiry, a sustained one.",
+        svg(520, "".join(o + p)),
+        "EVIDENCE.md, An xs ladder to its ceiling; results 20261201T172721Z",
+    )
+
+
+def hold() -> str:
+    """EVIDENCE.md, An xs ladder to its ceiling: Redis and SmithDB's flushes over the two-hour hold."""
+    rows = md_table("EVIDENCE.md", HOLD_HEAD)
+    minute = [number(r[0]) for r in rows]
+    mib_used = [number(r[1]) for r in rows]
+    share = [number(r[2]) for r in rows]
+    flushed = [number(r[3]) for r in rows]
+    # The MiB Redis held once full: a share of rounded MiB would read 257.6.
+    maxmemory = next(m for m, s in zip(mib_used, share, strict=True) if s >= 100)
+    xmax = math.ceil(max(minute) / 10) * 10
+    o, fx, fy = axes(60, 40, 1100, 220, xmax, math.ceil(maxmemory / 50) * 50, 10, 50, "minutes held", "MiB Redis holds")
+    o += [line(fx(0), fy(maxmemory), fx(xmax), fy(maxmemory), "mark"), text(fx(xmax) + 12, fy(maxmemory) + 5, f"maxmemory, {maxmemory:g} MiB", "m"),
+          line(fx(0), fy(0.8 * maxmemory), fx(xmax), fy(0.8 * maxmemory), "wg"),
+          text(fx(xmax) + 12, fy(0.8 * maxmemory) + 5, "80%: the load test stops", "mm"),
+          path("M" + " L".join(f"{fx(x):.1f},{fy(y):.1f}" for x, y in zip(minute, mib_used, strict=True)), "wa")]
+    o += [circle(fx(x), fy(y), 6, "", "fill:var(--accent)") for x, y in zip(minute, mib_used, strict=True)]
+    top = math.ceil(max(flushed) / 20) * 20
+    p, gx, gy = axes(60, 380, 1100, 180, xmax, top, 10, 20, "minutes held", "rows SmithDB flushed a second")
+    p.append(path("M" + " L".join(f"{gx(x):.1f},{gy(y):.1f}" for x, y in zip(minute, flushed, strict=True)), "wa"))
+    p += [circle(gx(x), gy(y), 6, "", "fill:var(--accent)") for x, y in zip(minute, flushed, strict=True)]
+    full = next(m for m, s in zip(minute, share, strict=True) if s >= 100)
+    stopped = next(m for m, f in zip(minute, flushed, strict=True) if f == 0)
+    p.append(text(gx(stopped) + 12, gy(top * 0.5), f"from minute {stopped:g}: nothing ingested, every backlog reading 0", "b"))
+    return page(
+        "Two ceilings",
+        f"Held past its sustained ceiling, xs's Redis filled by minute {full:g}, and from minute {stopped:g} SmithDB ingested nothing",
+        f"Box xs at {max(number(r[0]) for r in md_table('EVIDENCE.md', LADDER_HEAD)):g} runs a second, which it carried for ten minutes, held for two hours. "
+        "Redis evicts nothing: full, it refused writes, and ingest stopped while no gauge of a backlog moved.",
+        svg(640, "".join(o + p)),
+        "EVIDENCE.md, An xs ladder to its ceiling; results 20261201T172721Z",
     )
 
 
@@ -902,60 +946,58 @@ def soak_lane(x0: float, xw: float, y: float) -> list[str]:
     top, design = rate_y(y, 1, 1.4), rate_y(y, 0, 1.4)
     return [path(f"M{x0},{design} L{x0 + ramp * kx},{top} L{x0 + (duration + ramp) * kx},{top}", "wa"),
             text(x0 + ramp * kx / 2 + 10, design - 8, f"A {ramp // 60}-minute ramp", "b"),
-            text(x0 + ramp * kx + 12, top - 12, f"The design rate with its readers for {duration // 60} minutes; every target judged", "b")]
+            text(x0 + ramp * kx + 12, top - 12, f"The rating with its readers for {duration // 60} minutes; every target judged", "b")]
 
 
-def step_lane(x0: float, xw: float, y: float) -> list[str]:
-    steps = step_multiples()
-    seg, top = (xw - 40) / len(steps), max(steps)
-    d, o = f"M{x0},{rate_y(y, 0, top)}", []
-    for j, s in enumerate(steps):
-        d += f" L{x0 + j * seg},{rate_y(y, s, top)} L{x0 + (j + 1) * seg},{rate_y(y, s, top)}"
-        o.append(text(x0 + j * seg + seg / 2, rate_y(y, s, top) - 10, f"{s:g}x", "m", "middle"))
-    return [path(d, "wa"), *o]
-
-
-def experiment_lane(x0: float, xw: float, y: float) -> list[str]:
-    steps = [float(s["rate"]) for s in sizes_experiment()["steps"]]
-    per, top, o = (xw - 40) / 4, max(steps) * 1.3, []
-    for j, box in enumerate(sizes_experiment()["sizes"]):
-        bx = x0 + j * per
-        sw = (per - 150) / len(steps)
-        d = f"M{bx + 124},{rate_y(y, 0, top)}"
-        for k, s in enumerate(steps):
-            d += f" L{bx + 124 + k * sw},{rate_y(y, s, top)} L{bx + 124 + (k + 1) * sw},{rate_y(y, s, top)}"
-            if k in (0, len(steps) - 1):  # nine labels in one lane overlap: the ends say the range
-                o.append(text(bx + 124 + k * sw + sw / 2, rate_y(y, s, top) - 8, f"{s:g}x", "mm", "middle"))
-        o += [rect(bx, y + 18, 82, 30, "gap", 15), text(bx + 41, y + 38, "FRESH=1", "mm", "middle"),
-              circle(bx + 104, y + 33, 8, "", "fill:var(--accent)"), text(bx + 104, y + 64, "verify", "mm", "middle"),
-              path(d, "wa"), text(bx + per / 2, y + LANE_H - 6, f"box {box}", "h", "middle")]
+def experiment_lane(x0: float, xw: float, y: float, name: str) -> list[str]:
+    """One experiment's steps for each size it runs, each step as wide as its minutes, a stall as a gap."""
+    exp = experiment(name)
+    steps = [(float(s["rate"]), float(s["minutes"]), float(s.get("stall_minutes", 0))) for s in exp["steps"]]
+    if exp.get("hold"):
+        steps.append((max(r for r, _, _ in steps), float(exp["hold"]), 0.0))
+    per, top, o = (xw - 40) / len(exp["sizes"]), max(r for r, _, _ in steps) * 1.3, []
+    minutes = sum(m for _, m, _ in steps)
+    for j, box in enumerate(exp["sizes"]):
+        bx, kx = x0 + j * per, (per - 40) / minutes
+        x, d = bx, f"M{bx},{rate_y(y, 0, top)}"
+        for rate, m, stall in steps:
+            d += f" L{x:.1f},{rate_y(y, rate, top):.1f}"
+            if stall:
+                at = x + 4 * kx  # the stall starts after the two-minute ramp and two minutes more
+                d += f" L{at:.1f},{rate_y(y, rate, top):.1f}"
+                o.append(rect(at, rate_y(y, top / 1.3, top), stall * kx, LANE_H - 70, "gap", 4))
+            x += m * kx
+            d += f" L{x:.1f},{rate_y(y, rate, top):.1f}"
+        o += [path(d, "wa"), text(bx + (per - 40) / 2, y + LANE_H - 6, f"box {box}", "h", "middle")]
     return o
 
 
 def proving() -> str:
     x0, xw, gap = 330, W - 330, 16
+    rated, ceiling = experiment("rated"), experiment("ceiling")
     lanes = [("make verify", "Do traces flow?", "about 2 minutes"),
-             ("make soak", "Does it hold its design load?",
+             ("make soak", "Does it hold its rated load?",
               f"About {(int(shell_default('DURATION')) + int(shell_default('RAMP'))) // 60} minutes, the ramp included"),
-             ("STEP=1 make soak", "What does it hold?", "until a step does not hold"),
-             ("make ceiling", "What does each size hold?", "an experiment: two to four hours a size")]
+             ("make rated", "Does each size hold its rating?", "an experiment: about five hours a size"),
+             ("make ceiling", "Where does each size stop?", "an experiment: two to four hours a size")]
     o = []
     for i, (verb, q, takes) in enumerate(lanes):
         y = i * (LANE_H + gap)
         o += [rect(0, y, W, LANE_H, "card", 12), text(24, y + 40, verb, "m"), text(24, y + 70, q, "h"), text(24, y + 96, takes, "b")]
-    o += verify_lane(x0) + soak_lane(x0, xw, LANE_H + gap) + step_lane(x0, xw, 2 * (LANE_H + gap))
-    o += experiment_lane(x0, xw, 3 * (LANE_H + gap))
-    experiment = sizes_experiment()
-    steps = [f"{float(s['rate']):g}" for s in experiment["steps"]]
+    o += verify_lane(x0) + soak_lane(x0, xw, LANE_H + gap)
+    o += experiment_lane(x0, xw, 2 * (LANE_H + gap), "rated") + experiment_lane(x0, xw, 3 * (LANE_H + gap), "ceiling")
+    r_steps = rated["steps"]
+    c_steps = [f"{float(s['rate']):g}" for s in ceiling["steps"]]
     return page(
         "Proving it works",
-        "Four questions, each a command: do traces flow, does it hold its load, what does it hold, what does each size hold",
+        "Four questions, each a command: do traces flow, does it hold its load, does each size hold its rating, where does each stop",
         f"Each runs the load test from the laptop with an API key it makes and revokes: on a box over ssh to its frontend, on a cluster "
-        f"through the tenant's own domain (TENANT=). The experiment, a box's, "
-        f"starts each size from no data and climbs {experiment['steps'][0]['minutes']}-minute steps of {join(steps)} times its design rate, in an application's traffic, "
-        f"until one does not hold; then it holds the highest for {experiment['hold'] // 60} hours.",
+        f"through the tenant's own domain (TENANT=). make rated holds each size's rating for {r_steps[0]['minutes']} minutes, "
+        f"{float(r_steps[1]['rate']):g} times it for {r_steps[1]['minutes']}, then the rating with ingest stopped for {r_steps[2]['stall_minutes']} minutes "
+        f"(the shaded gap). make ceiling climbs {ceiling['steps'][0]['minutes']}-minute steps of {join(c_steps)} times the rating until one "
+        f"does not hold, then holds the highest for {ceiling['hold']} minutes.",
         svg(4 * LANE_H + 3 * gap, "".join(o)),
-        "OPERATE.md, Proving it works; lib/prove.sh; experiments/ceiling.yaml; the load test's judge.py",
+        "OPERATE.md, Proving it works; lib/prove.sh; experiments/; the load test's judge.py",
     )
 
 
@@ -969,7 +1011,8 @@ FIGURES: dict[str, Callable[[], str]] = {
     "isolation": isolation,
     "sizes": size_rows,
     "retention": retention,
-    "held": held,
+    "costs": costs,
+    "hold": hold,
     "proving": proving,
 }
 

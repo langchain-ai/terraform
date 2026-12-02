@@ -13,6 +13,12 @@ output "host" {
   description = "The instance as the install reaches it: its fixed address, ssh user and host key, where its data volume appears, and its size."
 }
 
+output "login_key" {
+  value       = tls_private_key.login.private_key_openssh
+  sensitive   = true
+  description = "The ssh user's private key: make up writes it to the install's folder, mode 600."
+}
+
 output "instance_id" {
   value       = aws_instance.this.id
   description = "The instance, for the console and the AWS CLI."

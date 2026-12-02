@@ -18,7 +18,7 @@ PROVIDER_PLAN_FILE="$BUILD/cluster-provider.plan.out"
 
 provider_tf() {
   local dir="$ROOT/$CLOUD"
-  if [[ ! -d "$dir/.terraform" ]]; then
+  if [[ ! -f "$dir/.terraform/terraform.tfstate" ]]; then
     mkdir -p "$BUILD"
     terraform -chdir="$dir" init -input=false >"$BUILD/cluster-provider-init.log" 2>&1 ||
       fail "terraform init failed for cluster/$CLOUD" "its output: build/cluster-provider-init.log"
@@ -234,7 +234,7 @@ cmd_cluster_verify() {
 }
 
 cmd_cluster_soak() {
-  heading "soak" "tenant ${TENANT:-?}: its design load through its own domain"
+  heading "soak" "tenant ${TENANT:-?}: its rated load through its own domain"
   local rate
   rate="${RATE:-$(tf_output plans | json_get "${TENANT:-}" runs_per_second 2>/dev/null)}"
   cluster_prove soak --runs-per-second "$rate" --readers "$(tf_output plans | json_get "${TENANT:-}" readers)" \

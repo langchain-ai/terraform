@@ -1,7 +1,8 @@
-# A box: one Lite on one machine. make up writes terraform.tfvars (gitignored) from its questions; add any
-# of these to it, or copy this file and edit it. variables.tf has every box setting; install/variables.tf
-# every field of lite. The license key and a tunnel token never go here: make up asks for them and keeps
-# them in box/.secrets.env (make secrets changes them).
+# A box: one Lite on one machine, an install of its own name (make use NAME=<name>). make up writes its
+# installs/<name>/terraform.tfvars (gitignored) from its questions; add any of these to it, or copy this file
+# there and edit it. variables.tf has every box setting; install/variables.tf every field of lite, whose
+# name is the install's. The license key and a tunnel token never go here: make up asks for them and keeps
+# them in installs/<name>/.secrets.env (make secrets changes them).
 
 # Any Linux machine reached over ssh: a server, a VM in any cloud, a VM on a laptop (OPERATE.md, The machine).
 # The user needs sudo only to install and remove k3s. ssh_user and ssh_port default to your ssh config's.
@@ -18,7 +19,6 @@ ssh_host = "lite.example.internal"
 # Terraform in box/<cloud>, which make up applies first.
 # cloud          = "aws"                # or "azure"
 # region         = "us-east-1"          # unset: us-east-1 on AWS, eastus on Azure
-# ssh_public_key = "ssh-ed25519 AAAA... you@laptop"
 # admin_cidrs    = ["203.0.113.7/32"]   # your address
 # subnet_id      = "subnet-..."         # unset: AWS's default VPC; on Azure a network of the box's own
 # instance_type  = "r7i.4xlarge"        # a machine of another shape: set it with machine
@@ -32,11 +32,11 @@ ssh_host = "lite.example.internal"
 # With lite.access = dns: the email Let's Encrypt registers the certificate to, and who may reach it.
 # acme_email   = "ops@example.com"
 # access_cidrs = ["0.0.0.0/0"] # aws or azure, with ip or dns
+# tags = { owner = "you", environment = "test", product = "langsmith" } # aws or azure: tags an account's policies require
 
 # The Lite on the box.
 lite = {
-  name = "langsmith-lite"
-  size = "s" # xs (2 vCPU, 16 GiB), s (4, 32), m (8, 64), l (16, 64): README.md, Sizes
+  size = "s" # xs 25 runs/s (2 vCPU, 16 GiB), s 50 (4, 32), m 125 (8, 64), l 250 (16, 128), xl 500 (32, 256): SIZING.md
 
   # How LangSmith is reached: localhost (default), ip, dns or tunnel (OPERATE.md, Reaching it).
   access = "localhost"
@@ -44,12 +44,12 @@ lite = {
 
   # How long traces are kept: the largest lever on the disk, and yours to choose. Unset, every plan says
   # it is using these defaults (SIZING.md).
-  short_ttl_days = 14
+  short_ttl_days = 7
   long_ttl_days  = 30 # 14 or more
   # extended_retention_pct = 5 # the share of traces kept for the long TTL
   # query_hot_days         = 7 # days of SmithDB data the query cache holds
 
-  # The load it is sized for; unset, the size's design load.
+  # The load it is sized for, up to the size's rating; unset, the rating (SIZING.md, What each size carries).
   # runs_per_second     = 5
   # readers             = 2
   # payload_kib_per_run = 40 # your runs' average inputs and outputs; the stores keep about 1.2 times it

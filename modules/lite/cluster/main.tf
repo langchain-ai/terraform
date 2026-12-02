@@ -44,8 +44,8 @@ locals {
 # What cluster this needs, which make up hands to cluster/<cloud>: known at plan time, before the cluster
 # exists. A dedicated tenant's pool is one node of its size's machine, the same machine a box of that size
 # gets, so a size means the same thing on both shapes. The shared pool holds the shared tenants and grows
-# with them: one size-l machine for every four tenants (nodes), at least one. AKS and GKE scale their pool
-# between min and max; EKS runs no autoscaler here, so cluster/aws makes nodes fixed nodes.
+# with their requests. AKS and GKE scale their pool between min and max; EKS runs no autoscaler here, so
+# cluster/aws makes nodes fixed nodes.
 locals {
   # project is Google Cloud's alone: the AWS and Azure requests carry none.
   cluster_request = !local.provider_made ? null : merge({
@@ -61,9 +61,9 @@ locals {
     }
     shared_pool = {
       instance_type = coalesce(var.shared_instance_type, local.sizes.sizes.l[var.cloud])
-      nodes         = ceil(length(local.shared) / 4)
-      min           = length(local.shared) > 0 ? 1 : 0
-      max           = length(local.shared) > 0 ? ceil(length(local.shared) / 4) + 1 : 0
+      nodes         = local.shared_nodes
+      min           = local.shared_nodes
+      max           = length(local.shared) > 0 ? local.shared_nodes + 1 : 0
     }
     tenant_pools = { for name, t in local.dedicated : name => {
       instance_type = local.sizes.sizes[t.size][var.cloud]
@@ -211,6 +211,10 @@ resource "terraform_data" "tenants" {
     precondition {
       condition     = alltrue([for t in module.tenant : t.plan.releases == ["datastores", "langsmith"]])
       error_message = "observability and mission_control are the cluster's, not a tenant's: leave them unset in every tenant."
+    }
+    precondition {
+      condition     = length(local.shared_too_big) == 0
+      error_message = "A shared tenant's pod is larger than one shared node: ${join("; ", local.shared_too_big)}. Choose a larger shared_instance_type, or a smaller request."
     }
     precondition {
       condition     = length(flatten([for t in module.tenant : t.plan.fit_problems])) == 0

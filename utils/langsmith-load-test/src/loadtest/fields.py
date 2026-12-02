@@ -79,6 +79,7 @@ DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "write.run_errors": ("errors", "runs the SDK reported an error for"),
     "write.dropped_starts": ("traces", "starts dropped for being over max_in_flight, never delayed"),
     "write.first_error": ("", "the first error message, or null"),
+    "write.stopped_early": ("", "why the load stopped before its duration (the install past a limit), or null"),
     "feedback": ("", "feedback writes"),
     "feedback.per_trace": ("feedback/trace", "the rate the profile asks for"),
     "feedback.sent": ("feedback", "writes made"),

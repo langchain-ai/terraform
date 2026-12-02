@@ -197,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
             client, projects, app_version = _connect(profile, project_name, workspace_id, upload_errors)
         else:
             ui.note("tracing is off: payloads are generated locally and nothing is uploaded")
-        outcome, samples = _load_while_reading(watch, results_path, lambda: asyncio.run(run_load_test(settings, profile, client, projects, report_progress)))
+        outcome, samples = _load_while_reading(watch, results_path, lambda stop: asyncio.run(run_load_test(settings, profile, client, projects, report_progress, stop)))
         if ui.console.is_terminal:
             ui.console.print()
     except Exception as error:  # noqa: BLE001 - turn setup and flush failures into CLI errors
@@ -253,14 +253,16 @@ def _banner(settings: LoadSettings, profile_path: Path | None) -> None:
               + (f"\nprofile {profile_path}" if profile_path else ""))
 
 
-def _load_while_reading(watch: dict[str, Any], results_path: Path | None, run: Callable[[], LoadOutcome]) -> tuple[LoadOutcome, list[dict[str, Any]]]:
-    """The load, with the install read on its own thread from before it starts until it has settled."""
+def _load_while_reading(watch: dict[str, Any], results_path: Path | None,
+                        run: Callable[[Callable[[], str | None] | None], LoadOutcome]) -> tuple[LoadOutcome, list[dict[str, Any]]]:
+    """The load, with the install read on its own thread from before it starts until it has settled. A
+    reading past a limit (cluster.Collector.tripped) stops the load there."""
     collector = _collector(watch, results_path)
     if collector is None:
-        return run(), []
+        return run(None), []
     collector.start()
     try:
-        outcome = run()
+        outcome = run(lambda: collector.tripped)
     finally:
         samples = collector.stop()
     return outcome, samples

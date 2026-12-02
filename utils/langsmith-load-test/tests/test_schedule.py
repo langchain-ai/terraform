@@ -140,6 +140,15 @@ class OpenLoopTest(unittest.IsolatedAsyncioTestCase):
         stats = await open_loop(1000.0, 0.0, 10.0, instant, max_in_flight=100, limit=7)
         self.assertEqual(stats.scheduled, 7)
 
+    async def test_stop_ends_the_schedule_at_the_next_start(self) -> None:
+        started: list[int] = []
+
+        async def note(number: int) -> None:
+            started.append(number)
+
+        stats = await open_loop(1000.0, 0.0, 10.0, note, max_in_flight=100, stop=lambda: len(started) >= 3)
+        self.assertEqual(stats.started, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

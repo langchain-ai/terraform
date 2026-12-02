@@ -37,8 +37,9 @@ async def open_loop(
     start: Callable[[int], Coroutine[Any, Any, None]],
     max_in_flight: int,
     limit: int | None = None,
+    stop: Callable[[], object] | None = None,
 ) -> OpenLoopStats:
-    """Start `start(number)` at each due time until `total_seconds` or `limit` starts.
+    """Start `start(number)` at each due time until `total_seconds`, `limit` starts, or `stop()` is truthy.
 
     A start that is due while `max_in_flight` are still running is dropped and counted, never
     delayed: delaying it would turn this back into a closed loop that slows when the server does.
@@ -54,6 +55,8 @@ async def open_loop(
         if offset >= total_seconds:
             break
         await asyncio.sleep(max(0.0, origin + offset - loop.time()))
+        if stop is not None and stop():
+            break
         stats.scheduled += 1
         stats.lags_seconds.append(max(0.0, loop.time() - (origin + offset)))
         if len(running) >= max_in_flight:

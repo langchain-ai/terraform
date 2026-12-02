@@ -32,7 +32,7 @@ def machine(p: dict, outputs: dict, cloud: str) -> None:
     field("box", f"size {p['size']}: {m['cpu']} vCPU, {m['memory_gi']} GiB, on {host}")
     field("sized for", f"{p['runs_per_second']} runs/s at peak, {p['readers']} reader{'s' if p['readers'] != 1 else ''}; {p['data']['runs_a_day']:,} runs a day "
           f"of {p['data']['payload_kib_per_run']:g} KiB")
-    field("held", f"up to {p['held']['runs_per_second']:g} runs/s of application traffic, measured  {DIM}(results {p['held']['run']}){OFF}")
+    field("rated", f"{p['rated']['runs_per_second']:g} runs/s of application traffic at peak, {p['rated']['readers']} reader{'s' if p['rated']['readers'] != 1 else ''}  {DIM}(SIZING.md, What each size carries){OFF}")
     field("cpu", share(req["cpu_m"] / 1000, allowed["cpu_m"] / 1000, "vCPU requested"))
     field("memory", share(req["mem_mi"] / 1024, allowed["mem_mi"] / 1024, "GiB requested"))
 
@@ -58,7 +58,7 @@ def retention(ret: dict) -> None:
         field("retention", text)
         return
     field("retention", f"{BOLD}{YELLOW}{text}: the defaults{OFF}")
-    field("", f"{YELLOW}set short_ttl_days and long_ttl_days in box/terraform.tfvars's lite block to what you must keep: they size the disk{OFF}")
+    field("", f"{YELLOW}set short_ttl_days and long_ttl_days in the install's terraform.tfvars (lite block) to what you must keep: they size the disk{OFF}")
 
 
 def the_rest(p: dict, outputs: dict, cloud: str) -> None:

@@ -8,13 +8,14 @@
 # before anything is installed) and by box/install.sh first, so a box passes or fails the same way.
 #
 #   MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI   the machine the plan is for; the disk is the system's
+#   DISK_FREE_GI                                 what a first install needs free on it: volumes there, images
 #   DATA_MOUNT DATA_DISK_GI DATA_DEVICES         where the volumes go, when they have a disk of their own
 #   ACCESS                                       localhost, ip, dns or tunnel
 #
 # One row a check: ok, warn (it may work; the detail says what to watch) or FAIL (it will not). When any
 # fails, the last line names each one. Needs lib/ui.sh's row and fail, sourced before this file.
 
-: "${MACHINE_CPU:?} ${MACHINE_MEM_GI:?} ${MACHINE_DISK_GI:?} ${ACCESS:?}"
+: "${MACHINE_CPU:?} ${MACHINE_MEM_GI:?} ${MACHINE_DISK_GI:?} ${DISK_FREE_GI:?} ${ACCESS:?}"
 failed=""
 ours=0
 check() {
@@ -77,16 +78,16 @@ check_size() {
     check FAIL memory "$mem_gi GiB, the plan is for $MACHINE_MEM_GI"; fi
 }
 
-# The system disk's size against the plan (the filesystem keeps up to a tenth); on a first install its
-# free space too (an update's volumes already use some of it, by design).
+# The system disk's size against the plan (the filesystem keeps up to a tenth); on a first install, room for
+# what goes there: the volumes when they share it, and the images (an update's already use some, by design).
 check_disk() {
   local disk_gi free_gi
   disk_gi="$(gib_of /var/lib 2)"
   free_gi="$(gib_of /var/lib 4)"
   if ((disk_gi * 10 < MACHINE_DISK_GI * 9)); then
     check FAIL disk "$disk_gi GiB under /var/lib, the plan is for $MACHINE_DISK_GI"
-  elif [[ ! -e /etc/rancher/k3s/installed-by-langsmith-lite ]] && ((free_gi * 10 < MACHINE_DISK_GI * 9)); then
-    check FAIL disk "$free_gi GiB free of $disk_gi under /var/lib, the plan needs $MACHINE_DISK_GI"
+  elif [[ ! -e /etc/rancher/k3s/installed-by-langsmith-lite ]] && ((free_gi < DISK_FREE_GI)); then
+    check FAIL disk "$free_gi GiB free of $disk_gi under /var/lib, the install needs $DISK_FREE_GI"
   else
     check ok disk "$disk_gi GiB under /var/lib, $free_gi free (the plan: $MACHINE_DISK_GI)"
   fi

@@ -31,7 +31,7 @@ run "a_merge_timeout_past_an_hour_is_refused" {
 run "an_unknown_size_is_refused" {
   command = plan
   variables {
-    settings = { size = "xl" }
+    settings = { size = "xxl" }
   }
   expect_failures = [var.settings]
 }

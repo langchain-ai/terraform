@@ -18,37 +18,87 @@ data "aws_ami" "ubuntu" {
   }
 }
 
-data "aws_vpc" "default" {
-  count   = var.request.subnet_id == "" ? 1 : 0
-  default = true
-}
-
-data "aws_subnets" "default" {
-  count = var.request.subnet_id == "" ? 1 : 0
+# A network of its own, unless subnet_id names one: a VPC, one public subnet in a zone that offers the
+# instance type, an internet gateway and its route, all tagged and gone with make down. It used the region's
+# default VPC, which an account may not have: LangChain's langchain-test has none in us-east-1, and its VPCs
+# are other teams' (2026-12-02). Azure's box has always made its own (box/azure).
+data "aws_ec2_instance_type_offerings" "zones" {
+  count         = var.request.subnet_id == "" ? 1 : 0
+  location_type = "availability-zone"
 
   filter {
-    name   = "vpc-id"
-    values = [data.aws_vpc.default[0].id]
-  }
-  filter {
-    name   = "default-for-az"
-    values = ["true"]
+    name   = "instance-type"
+    values = [var.request.instance_type]
   }
 }
 
-data "aws_subnet" "chosen" {
-  id = var.request.subnet_id != "" ? var.request.subnet_id : sort(data.aws_subnets.default[0].ids)[0]
+resource "aws_vpc" "this" {
+  count                = var.request.subnet_id == "" ? 1 : 0
+  cidr_block           = "10.200.0.0/24"
+  enable_dns_hostnames = true
+  tags                 = { Name = var.request.name }
+}
+
+resource "aws_internet_gateway" "this" {
+  count  = var.request.subnet_id == "" ? 1 : 0
+  vpc_id = aws_vpc.this[0].id
+  tags   = { Name = var.request.name }
+}
+
+resource "aws_subnet" "this" {
+  count             = var.request.subnet_id == "" ? 1 : 0
+  vpc_id            = aws_vpc.this[0].id
+  cidr_block        = "10.200.0.0/24"
+  availability_zone = sort(data.aws_ec2_instance_type_offerings.zones[0].locations)[0]
+  tags              = { Name = var.request.name }
+}
+
+resource "aws_route_table" "this" {
+  count  = var.request.subnet_id == "" ? 1 : 0
+  vpc_id = aws_vpc.this[0].id
+  tags   = { Name = var.request.name }
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.this[0].id
+  }
+}
+
+resource "aws_route_table_association" "this" {
+  count          = var.request.subnet_id == "" ? 1 : 0
+  subnet_id      = aws_subnet.this[0].id
+  route_table_id = aws_route_table.this[0].id
+}
+
+data "aws_subnet" "given" {
+  count = var.request.subnet_id != "" ? 1 : 0
+  id    = var.request.subnet_id
+}
+
+locals {
+  subnet = var.request.subnet_id != "" ? {
+    id = data.aws_subnet.given[0].id, vpc_id = data.aws_subnet.given[0].vpc_id, zone = data.aws_subnet.given[0].availability_zone
+    } : {
+    id = aws_subnet.this[0].id, vpc_id = aws_vpc.this[0].id, zone = aws_subnet.this[0].availability_zone
+  }
+}
+
+# The login key for the ssh user, made here as the host key below is: make up keeps its private half in the
+# install's folder (mode 600) and every ssh to the box uses it, so nothing is asked of the person. It asked
+# for an ssh public key, which a laptop reaching its other machines through Tailscale SSH may not have.
+resource "tls_private_key" "login" {
+  algorithm = "ED25519"
 }
 
 resource "aws_key_pair" "this" {
   key_name   = var.request.name
-  public_key = var.request.ssh_public_key
+  public_key = trimspace(tls_private_key.login.public_key_openssh)
 }
 
 resource "aws_security_group" "this" {
   name        = var.request.name
   description = "LangSmith Lite: ssh from the operator; HTTPS on the address when LangSmith is served on it"
-  vpc_id      = data.aws_subnet.chosen.vpc_id
+  vpc_id      = local.subnet.vpc_id
   tags        = { Name = var.request.name }
 }
 
@@ -66,11 +116,12 @@ resource "aws_vpc_security_group_ingress_rule" "web" {
   for_each = { for pair in setproduct(var.request.web_ports, var.request.access_cidrs) : "${pair[0]}-${pair[1]}" => pair }
 
   security_group_id = aws_security_group.this.id
-  description       = "LangSmith over ${each.value[0] == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and Let's Encrypt's challenge)"}"
-  cidr_ipv4         = each.value[1]
-  ip_protocol       = "tcp"
-  from_port         = each.value[0]
-  to_port           = each.value[0]
+  # EC2 takes letters, digits, spaces and ._-:/()#,@[]+=&;{}!$* only: an apostrophe refused the rule.
+  description = "LangSmith over ${each.value[0] == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and the ACME HTTP challenge)"}"
+  cidr_ipv4   = each.value[1]
+  ip_protocol = "tcp"
+  from_port   = each.value[0]
+  to_port     = each.value[0]
 }
 
 # k3s's installer, the charts and the images come from the internet.
@@ -91,7 +142,7 @@ resource "tls_private_key" "host" {
 resource "aws_instance" "this" {
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.request.instance_type
-  subnet_id              = data.aws_subnet.chosen.id
+  subnet_id              = local.subnet.id
   key_name               = aws_key_pair.this.key_name
   vpc_security_group_ids = [aws_security_group.this.id]
 
@@ -127,12 +178,14 @@ resource "aws_eip" "this" {
   instance = aws_instance.this.id
   domain   = "vpc"
   tags     = { Name = var.request.name }
+  # An address needs its VPC's gateway, and its own network's route: without them the association fails.
+  depends_on = [aws_internet_gateway.this, aws_route_table_association.this]
 }
 
 # Every store's volume, apart from the system. It outlives the instance (a new image, a replaced or
 # resized instance reattaches it); make down deletes it after the install's name is typed.
 resource "aws_ebs_volume" "data" {
-  availability_zone = data.aws_subnet.chosen.availability_zone
+  availability_zone = local.subnet.zone
   type              = "gp3"
   size              = var.request.data_disk_gi
   encrypted         = true
@@ -147,27 +200,22 @@ resource "aws_volume_attachment" "data" {
   stop_instance_before_detaching = true
 }
 
-# Daily snapshots of the data volume: crash-consistent copies Postgres and RustFS recover from.
-resource "aws_iam_role" "snapshots" {
+# Daily snapshots of the data volume: crash-consistent copies Postgres and RustFS recover from. They run
+# as AWS's default DLM role, which an administrator makes once an account (OPERATE.md, A box on AWS). The
+# operator used to make a role of its own: no IAM condition can limit a trust policy, so CreateRole and
+# UpdateAssumeRolePolicy on *-snapshots let it make a role trusting itself with DLM's account-wide
+# snapshot rights (David Cisneros, terraform#609). Read by name, so the operator needs GetRole on this one
+# role, not a list of every role in the account; a plan without it names the role it could not find.
+data "aws_iam_role" "dlm" {
   count = var.request.backup_snapshot_days > 0 ? 1 : 0
-  name  = "${var.request.name}-snapshots"
-  assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "dlm.amazonaws.com" } }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "snapshots" {
-  count      = var.request.backup_snapshot_days > 0 ? 1 : 0
-  role       = aws_iam_role.snapshots[0].name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+  name  = "AWSDataLifecycleManagerDefaultRole"
 }
 
 resource "aws_dlm_lifecycle_policy" "snapshots" {
   count = var.request.backup_snapshot_days > 0 ? 1 : 0
   # DLM allows letters, digits, spaces, hyphens and underscores only.
   description        = "${var.request.name} LangSmith Lite data volume daily snapshots"
-  execution_role_arn = aws_iam_role.snapshots[0].arn
+  execution_role_arn = data.aws_iam_role.dlm[0].arn
   state              = "ENABLED"
 
   policy_details {

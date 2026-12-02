@@ -30,7 +30,7 @@ variables {
     cloud       = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
     admin_cidrs = ["203.0.113.7/32"]
     system_pool = { instance_type = "n2-standard-4", min = 2, max = 3 }
-    shared_pool = { instance_type = "n2-standard-16", nodes = 3, min = 1, max = 4 }
+    shared_pool = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
     tenant_pools = {
       "acme-prod" = { instance_type = "n2-highmem-4", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
     }
@@ -93,11 +93,11 @@ run "each_tenant_gets_one_node_with_its_label_and_taint_and_a_short_name" {
   }
 }
 
-run "the_shared_pool_starts_at_its_min_and_scales_to_its_max" {
+run "the_shared_pool_starts_at_the_nodes_its_tenants_need_and_scales_to_its_max" {
   command = plan
   assert {
-    condition     = length(google_container_node_pool.shared) == 1 && google_container_node_pool.shared[0].initial_node_count == 1 && google_container_node_pool.shared[0].autoscaling[0].max_node_count == 4
-    error_message = "the shared pool should start at min and let GKE's autoscaler grow it to max."
+    condition     = length(google_container_node_pool.shared) == 1 && google_container_node_pool.shared[0].initial_node_count == 3 && google_container_node_pool.shared[0].autoscaling[0].min_node_count == 3 && google_container_node_pool.shared[0].autoscaling[0].max_node_count == 4
+    error_message = "the shared pool should start at min, the nodes the shared tenants' requests fill, and let GKE's autoscaler grow it to max."
   }
 }
 
@@ -108,7 +108,7 @@ run "no_shared_pool_when_its_max_is_zero" {
       cloud        = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-standard-16", nodes = 0, min = 0, max = 0 }
+      shared_pool  = { instance_type = "n2-highmem-16", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
@@ -139,7 +139,7 @@ run "a_request_without_a_project_is_refused" {
       cloud        = "gcp", name = "lite-test", project = "", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
       system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-standard-16", nodes = 3, min = 1, max = 4 }
+      shared_pool  = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
       tenant_pools = {}
     }
   }
@@ -153,7 +153,7 @@ run "an_open_api_server_is_refused" {
       cloud        = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["0.0.0.0/0"]
       system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-standard-16", nodes = 3, min = 1, max = 4 }
+      shared_pool  = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
       tenant_pools = {}
     }
   }

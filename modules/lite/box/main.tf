@@ -7,7 +7,9 @@
 module "lite" {
   source = "../install"
 
-  settings = var.lite
+  # The install's name is its workspace's (make use NAME=<name>); the default workspace, a plan with no
+  # install named (the tests), keeps the settings' own.
+  settings = merge(var.lite, terraform.workspace == "default" ? {} : { name = terraform.workspace })
   platform = {
     # k3s's local-path, with Retain for the stores' volumes, which bundle.tf makes; Traefik in kube-system.
     storage_class         = "local-path-retain"

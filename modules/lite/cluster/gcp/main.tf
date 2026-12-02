@@ -184,8 +184,9 @@ resource "google_container_node_pool" "system" {
 }
 
 # Tenants on shared nodes. max = 0 means none: every tenant has a pool of its own. GKE's autoscaler moves
-# it between min and max, as AKS's does. It starts at min, not at nodes: initial_node_count replaces the
-# pool when it changes, and nodes grows with every shared tenant added.
+# it between min and max, as AKS's does, and min is the nodes the shared tenants' requests need (../shared.tf),
+# so it rises as tenants are added. The pool starts at min; after that the autoscaler's floor does the
+# growing: initial_node_count replaces the pool when it changes, every shared tenant's node with it.
 resource "google_container_node_pool" "shared" {
   count              = local.r.shared_pool.max > 0 ? 1 : 0
   name               = "shared"
@@ -195,6 +196,10 @@ resource "google_container_node_pool" "shared" {
   autoscaling {
     min_node_count = local.r.shared_pool.min
     max_node_count = local.r.shared_pool.max
+  }
+
+  lifecycle {
+    ignore_changes = [initial_node_count]
   }
 
   node_config {

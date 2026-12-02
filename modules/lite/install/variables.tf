@@ -37,7 +37,7 @@ variable "settings" {
     blob_min_kb               = optional(number, 20)
     ingest_workers_per_cpu    = optional(number, 32)
     smithdb_merge             = optional(object({ l0_flush_ms = optional(number, 1000), l1_timeout_minutes = optional(number, 1), l1_jitter_seconds = optional(number, 10) }), {})
-    redis_runs_expiry_hours   = optional(number, 6)
+    redis_runs_expiry_hours   = optional(number, 2)
     prometheus_retention_days = optional(number, 15)
 
     access      = optional(string, "localhost")
@@ -50,10 +50,11 @@ variable "settings" {
 
     name                      Names the Lite: its namespaces, its objects' label, its cloud resources.
     namespace                 LangSmith's namespace; the stores go in <namespace>-data. Unset: name.
-    size                      xs (2 vCPU, 16 GiB, 2 runs/s), s (4, 32, 10), m (8, 64, 50) or l (16, 64, 100): the machine
-                              (on a cluster, the node), the design load and every per-size number (sizes.yaml).
+    size                      xs (2 vCPU, 16 GiB, rated 25 runs/s), s (4, 32, 50), m (8, 64, 125), l (16, 128, 250) or
+                              xl (32, 256, 500): the machine (on a cluster, the node), the rating and every per-size number
+                              (sizes.yaml; SIZING.md, What each size carries).
     runs_per_second           Peak runs a second it is sized for; sizes the services by the measured model, and may not
-                              pass what the size was measured to hold (sizes.yaml, held). Unset: the size's design rate.
+                              pass the size's rating (sizes.yaml, rated). Unset: the size's rated rate.
     readers                   People reading traces at once; sizes the frontend and backend. Unset: the size's.
     payload_kib_per_run       Average KiB a run sends, its inputs and outputs; the stores keep about 1.2 times it
                               (sizes.yaml, storage). Unset: 40, the application traffic Lite is measured with.
@@ -63,7 +64,7 @@ variable "settings" {
     mission_control           Mission Control of its own. Unset: as observability.
     resources                 Requests and limits that replace a pod's computed ones, keyed as in the plan's pods. For
                               a size a load test measured; cite the run beside it.
-    short_ttl_days            Days a trace is kept, the largest lever on the disk. Unset: 14, said on every plan.
+    short_ttl_days            Days a trace is kept, the largest lever on the disk. Unset: 7, said on every plan.
     long_ttl_days             Days on extended retention, and SmithDB's long retention (14 or more). Unset: 30.
     extended_retention_pct    Percent of runs on extended retention.
     attachment_kib_per_run    Average KiB of attachments a run carries; they go to the blob bucket.
@@ -85,7 +86,11 @@ variable "settings" {
                               SmithDB's own 10 minutes let up to 1,200 segments wait on one project; Lite's earlier 4 let
                               1,510 wait over 20 projects at m (results 20261129T221406Z); one minute about halves it
                               (results 20261130T014714Z).
-    redis_runs_expiry_hours   Hours a run waits in Redis for the ingest workers before it is dropped (1 or more).
+    redis_runs_expiry_hours   Hours Redis keeps a run's record, for its late updates and feedback, and a run waits for the
+                              ingest workers before it is dropped (1 or more). Redis holds about 2 KB a run for it, so its
+                              memory is the rate x 2 KB x this: at 6 hours a size's Redis capped its sustained rate near
+                              1.9x its first design rate (results 20261201T172721Z). Unset: 2. A run that ends, or
+                              feedback that arrives, later than this after the run starts is skipped as expired.
     prometheus_retention_days Days of metrics its own Prometheus keeps.
     access                    How LangSmith is reached. localhost: not served on the box's addresses, make access
                               forwards it; ip: HTTPS on the box's address, self-signed; dns: HTTPS on domain, Let's
@@ -99,8 +104,8 @@ variable "settings" {
     error_message = "name and namespace must be lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
   }
   validation {
-    condition     = contains(["xs", "s", "m", "l"], var.settings.size)
-    error_message = "size must be xs, s, m or l; past l, a full deployment: a cloud module (../aws, ../gcp, ../azure)."
+    condition     = contains(["xs", "s", "m", "l", "xl"], var.settings.size)
+    error_message = "size must be xs, s, m, l or xl; past xl, a full deployment: a cloud module (../aws, ../gcp, ../azure)."
   }
   validation {
     condition     = (var.settings.runs_per_second == null || try(var.settings.runs_per_second > 0, false)) && (var.settings.readers == null || try(var.settings.readers >= 1, false))
@@ -179,8 +184,6 @@ variable "platform" {
       disk_gi      = number
       data_disk_gi = optional(number)
     }))
-    # The share of the machine's allocatable CPU and memory its pods may request.
-    max_request_ratio = optional(number, 0.85)
     # Its pods held to a tenant's own nodes; null on a box or shared nodes.
     placement = optional(object({
       node_selector = map(string)
@@ -197,10 +200,6 @@ variable "platform" {
   })
   description = "What the shape gives this Lite: set by box/ for a box, by cluster/ for each tenant. Never set by hand."
 
-  validation {
-    condition     = var.platform.max_request_ratio > 0 && var.platform.max_request_ratio <= 1
-    error_message = "platform.max_request_ratio must be above 0 and at most 1."
-  }
 }
 
 variable "resolved" {

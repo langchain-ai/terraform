@@ -4,7 +4,41 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# Using a box: preflight, access, status, values. Sourced by bin/lite. None needs root on the box.
+# Using a box: use, preflight, access, status, values. Sourced by bin/lite. None needs root on the box.
+
+# NAME=<name> selects the install every later verb acts on, making its folder the first time; alone, lists
+# the installs here: each one's cloud and size from its settings, and whether Terraform holds state for it.
+cmd_use() {
+  local dir name cloud size state mark
+  if [[ -n "${NAME:-}" ]]; then
+    [[ "$NAME" =~ $NAME_PATTERN ]] ||
+      fail "NAME=$NAME is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
+    mkdir -p "$INSTALLS/$NAME"
+    printf '%s\n' "$NAME" >"$INSTALLS/.selected"
+    heading "use" "$NAME: every verb in box/ acts on it until make use names another"
+    if [[ -f "$INSTALLS/$NAME/terraform.tfvars" ]]; then
+      next "make up   (shows the plan from installs/$NAME/terraform.tfvars and asks before it changes anything)"
+    else
+      field "settings" "make up asks for what it needs; or write them first: cp terraform.tfvars.example installs/$NAME/terraform.tfvars"
+      next "make up"
+    fi
+    return
+  fi
+  heading "use" "the installs here; make use NAME=<name> selects one or makes it"
+  for dir in "$INSTALLS"/*/; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    cloud="$(awk -F'"' '/^cloud *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null)"
+    size="$(awk -F'"' '/^ *size *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null)"
+    state="no state"
+    [[ -s "$ROOT/terraform.tfstate.d/$name/terraform.tfstate" ]] && state="installed (Terraform has its state)"
+    mark=""
+    [[ "$name" == "$(cat "$INSTALLS/.selected" 2>/dev/null)" ]] && mark="  $GREEN<- selected$OFF"
+    field "$name" "${cloud:-no settings yet}${size:+, size $size}; $state$mark"
+  done
+  [[ -n "$(find "$INSTALLS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]] || field "none" "make use NAME=<name> makes the first"
+  printf '\n'
+}
 
 # box/machine/checks.sh over ssh as the ssh user, before anything is installed; make up runs the same checks
 # on the box first, so a box passes or fails the same way either way.
@@ -23,14 +57,14 @@ cmd_preflight() {
     ssh_to "$(tf_eval var.ssh_user)" "$(tf_eval var.ssh_host)" "$port"
     pin_host_key "$(tf_eval var.ssh_host)" "$(tf_eval 'trimspace(var.ssh_host_key)')"
   fi
-  machine="$(tf_eval '{ cpu = local.machine.cpu, memory_gi = local.machine.memory_gi, system_gi = local.system_disk_gi, data_gi = local.data_disk_gi, data_mount = local.data_mount }')"
+  machine="$(tf_eval '{ cpu = local.machine.cpu, memory_gi = local.machine.memory_gi, system_gi = local.system_disk_gi, free_gi = local.lite_env.DISK_FREE_GI, data_gi = local.data_disk_gi, data_mount = local.data_mount }')"
   start_log "$BUILD/logs"
   run ssh "reach $SSH_TARGET over ssh" ssh "${SSH_OPTS[@]}" "$SSH_TARGET" true
   printf '\n'
   [[ -n "$GREEN" ]] && colour=1
   # shellcheck disable=SC2029  # the machine's size is read here and passed to the box
   cat "$LITE/lib/ui.sh" "$LITE/box/machine/checks.sh" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval local.settings.access) bash -s" ||
+    "FORCE_COLOR=$colour MACHINE_CPU=$(json_get cpu <<<"$machine") MACHINE_MEM_GI=$(json_get memory_gi <<<"$machine") MACHINE_DISK_GI=$(json_get system_gi <<<"$machine") DISK_FREE_GI=$(json_get free_gi <<<"$machine") DATA_DISK_GI=$(json_get data_gi <<<"$machine") DATA_MOUNT=$(json_get data_mount <<<"$machine") DATA_DEVICES='$(tf_eval 'join(" ", try(var.host.data_devices, []))')' ACCESS=$(tf_eval local.settings.access) bash -s" ||
     exit 1  # checks.sh named what failed
   next "make up"
 }
@@ -53,7 +87,12 @@ for name, l in json.load(sys.stdin).items():
 ' "$DIM" "$OFF" <<<"$logins"
   # One tunnel a UI that runs: Grafana and Mission Control are off on some boxes (xs).
   forwards=()
-  remote="$BOX_K"
+  # A session closed with Ctrl-C leaves the box's shell without a hangup (it has no terminal), so its trap
+  # never ran and its port-forwards kept 13000 and 13001: the next make access could not bind them
+  # (EC2, 2026-12-02). Each session first ends whatever of this user's still listens on them, found by port:
+  # k3s shows a port-forward as a bare "kubectl", and matching the arguments matched this shell instead.
+  # shellcheck disable=SC2016  # expands on the box
+  remote="$BOX_K"$'\n''for p in 13000 13001 18080; do ss -ltnpH "sport = :$p" | grep -o "pid=[0-9]*" | cut -d= -f2 | sort -u | xargs -r kill 2>/dev/null; done; sleep 1'
   if json_get grafana <<<"$logins" >/dev/null 2>&1; then
     forwards+=(-L 3000:127.0.0.1:13000)
     remote+=$'\n'"k -n $(json_get observe <<<"$ns") port-forward svc/grafana 13000:80 >/dev/null &"

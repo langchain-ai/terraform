@@ -158,9 +158,10 @@ class _Run:
 
     def __init__(
         self, settings: LoadSettings, profile: Profile, client: Client | None, projects: Projects,
-        on_progress: Callable[[int, int, float], None] | None,
+        on_progress: Callable[[int, int, float], None] | None, stop: Callable[[], str | None] | None = None,
     ) -> None:
         self.settings, self.profile, self.client, self.projects, self.on_progress = settings, profile, client, projects, on_progress
+        self.stop = stop
         self.generator = PayloadGenerator(profile.mix, profile.sizes_kib, settings.data_seed)
         # Trace trees are built a trace at a time from their own seeded stream (payloads/agent.py).
         self.trees = AgentTraces(profile.traffic.tree, settings.data_seed) if profile.traffic.tree is not None else None
@@ -227,7 +228,7 @@ class _Run:
     async def run_user(self, user_number: int) -> None:
         s, loop = self.settings, asyncio.get_running_loop()
         await asyncio.sleep(s.ramp_up_seconds * user_number / s.users)
-        while loop.time() < self.deadline:
+        while loop.time() < self.deadline and not (self.stop and self.stop()):
             if s.run_limit is not None and self.counts.traces_started >= s.run_limit:
                 return
             self.counts.traces_started += 1
@@ -258,11 +259,11 @@ class _Run:
         s = self.settings
         load: list[Any] = []
         if s.traces_per_second:
-            load.append(open_loop(s.traces_per_second, s.ramp_up_seconds, self.total_seconds, self.one_trace, s.max_in_flight, s.run_limit))
+            load.append(open_loop(s.traces_per_second, s.ramp_up_seconds, self.total_seconds, self.one_trace, s.max_in_flight, s.run_limit, self.stop))
         else:
             load.extend(self.run_user(user) for user in range(s.users))
         if self.reader is not None and s.reads_per_second:
-            load.append(open_loop(s.reads_per_second, s.ramp_up_seconds, self.total_seconds, self.reader.read, s.max_in_flight))
+            load.append(open_loop(s.reads_per_second, s.ramp_up_seconds, self.total_seconds, self.reader.read, s.max_in_flight, stop=self.stop))
         return load
 
     async def _settle(self, finished: asyncio.Event, poll_task: asyncio.Task[None] | None) -> Stored:
@@ -321,6 +322,7 @@ class _Run:
         try:
             outcomes = await asyncio.gather(*self._loads())
             self.counts.duration_seconds = loop.time() - self.origin
+            self.counts.stopped_early = self.stop() if self.stop else None
             if s.traces_per_second:
                 write_loop = outcomes[0]
                 self.counts.traces_started, self.counts.dropped_starts, self.counts.schedule_lags_seconds = write_loop.started, write_loop.dropped, write_loop.lags_seconds
@@ -355,8 +357,10 @@ async def run_load_test(
     client: Client | None,
     projects: Projects,
     on_progress: Callable[[int, int, float], None] | None = None,
+    stop: Callable[[], str | None] | None = None,
 ) -> LoadOutcome:
-    return await _Run(settings, profile, client, projects, on_progress).go()
+    """stop: why the install was found past a limit mid-run, or None; once it says, no load starts."""
+    return await _Run(settings, profile, client, projects, on_progress, stop).go()
 
 
 def _write_section(write: Any, settings: LoadSettings, profile: Profile, tracing_enabled: bool, first_upload_error: str | None) -> dict[str, Any]:
@@ -379,6 +383,7 @@ def _write_section(write: Any, settings: LoadSettings, profile: Profile, tracing
         "send_latency_seconds": {key: send[key] for key in ("p50", "p95", "p99", "max")},
         "schedule_lag_seconds": {key: schedule[key] for key in ("p50", "p95", "p99", "max")},
         "first_error": write.first_error or first_upload_error,
+        "stopped_early": write.stopped_early,
         "traffic": profile.traffic.record(),
     }
 

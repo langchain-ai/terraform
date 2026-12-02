@@ -13,7 +13,7 @@ output "instance" {
 
 output "cluster_request" {
   value       = local.cluster_request
-  description = "cloud = aws or azure: the cluster this needs, which make up hands to cluster/<cloud>: its version, its pools (one for each dedicated tenant), who may reach its API. Known at plan time, before the cluster exists."
+  description = "cloud = aws, azure or gcp: the cluster this needs, which make up hands to cluster/<cloud>: its version, its pools (one for each dedicated tenant), who may reach its API. Known at plan time, before the cluster exists."
 }
 
 output "tenants" {

@@ -5,7 +5,6 @@
 
 variables {
   cloud                 = "aws"
-  ssh_public_key        = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test"
   admin_cidrs           = ["203.0.113.7/32"]
   langsmith_license_key = "test"
   resolved = {
@@ -31,6 +30,37 @@ run "azure_asks_for_the_vm_with_the_same_vcpus_and_memory" {
   assert {
     condition     = output.host_request.instance_type == "Standard_E4s_v5" && output.host_request.region == "eastus"
     error_message = "box s on Azure should ask for Standard_E4s_v5 (4 vCPU, 32 GiB) in eastus."
+  }
+}
+
+# An account's policies may require tags (langchain-test refuses resources without product); they ride to the
+# machine's Terraform, which sets them beside langsmith-lite (box/aws/versions.tf, box/azure/main.tf).
+run "an_account_s_tags_reach_the_machine" {
+  command = plan
+  variables {
+    tags = { product = "langsmith" }
+  }
+  assert {
+    condition     = output.host_request.tags["product"] == "langsmith" && length(output.host_request.tags) == 1
+    error_message = "the box's tags should reach the machine's Terraform."
+  }
+}
+
+run "tags_may_not_replace_lite_s_own" {
+  command = plan
+  variables {
+    tags = { langsmith-lite = "other" }
+  }
+  expect_failures = [var.tags]
+}
+
+# A provider's system disk holds no volume: a first install needs room for the images alone, not the
+# whole 40 GiB free, which a formatted 40 GiB disk with its OS on it never had (EC2, 2026-12-02).
+run "a_provider_s_system_disk_needs_room_for_the_images_alone" {
+  command = plan
+  assert {
+    condition     = local.lite_env.DISK_FREE_GI == "20"
+    error_message = "with a data disk of its own, the system disk should need only the images' room."
   }
 }
 
@@ -74,25 +104,47 @@ run "snapshots_can_be_turned_off" {
   }
 }
 
-# r7i.xlarge at $0.2646 x 730 h, 40 + 500 GiB of gp3 at $0.08, snapshots of 395 GiB at $0.05, an address.
+# r7i.xlarge at $0.2646 x 730 h ($193), 40 + 1,690 GiB of gp3 at $0.08 ($138), snapshots of the 1,352 GiB of
+# volumes at $0.05 ($68), an address ($4): about $403.
 run "the_aws_cost_is_the_instance_the_disks_the_snapshots_and_the_address" {
   command = plan
   assert {
-    condition     = output.plan.cost_usd_a_month.total >= 252 && output.plan.cost_usd_a_month.total <= 268
-    error_message = "box s on AWS should cost about $260 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
+    condition     = output.plan.cost_usd_a_month.total >= 395 && output.plan.cost_usd_a_month.total <= 410
+    error_message = "box s on AWS should cost about $403 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
   }
 }
 
-# Standard_E4s_v5 at $0.252 x 730 h, a P6 system disk ($10.21) and a P20 data disk ($73.22, the tier for
-# 500 GiB), snapshots of 395 GiB at $0.05, an address: about $291.
+# Standard_E4s_v5 at $0.252 x 730 h ($184), a P6 system disk ($10.21) and a P40 data disk ($259.05, the tier
+# for 1,690 GiB), snapshots of 1,352 GiB at $0.05 ($68), an address ($4): about $525.
 run "the_azure_cost_prices_each_disk_by_its_tier" {
   command = plan
   variables {
     cloud = "azure"
   }
   assert {
-    condition     = output.plan.cost_usd_a_month.total >= 283 && output.plan.cost_usd_a_month.total <= 298 && output.plan.cost_usd_a_month.disks > 83.4 && output.plan.cost_usd_a_month.disks < 83.5
-    error_message = "box s on Azure should cost about $291 a month, $83.43 of it the two disks' tiers; got ${output.plan.cost_usd_a_month.total}."
+    condition     = output.plan.cost_usd_a_month.total >= 515 && output.plan.cost_usd_a_month.total <= 535 && output.plan.cost_usd_a_month.disks > 269.2 && output.plan.cost_usd_a_month.disks < 269.3
+    error_message = "box s on Azure should cost about $525 a month, $269.25 of it the two disks' tiers; got ${output.plan.cost_usd_a_month.total}."
+  }
+}
+
+# At the 7-day default, xl's volumes need a 16,860 GiB data disk: past EBS's largest (16,384), so AWS is
+# refused at plan time, before an instance is made; Azure's P80 (32 TiB) holds it, and a 6-day TTL fits AWS.
+run "a_data_disk_past_ebs_s_largest_is_refused" {
+  command = plan
+  variables {
+    lite = { size = "xl" }
+  }
+  expect_failures = [terraform_data.fit]
+}
+
+run "xl_fits_aws_with_a_6_day_ttl_and_azure_at_the_default" {
+  command = plan
+  variables {
+    lite = { size = "xl", short_ttl_days = 6, long_ttl_days = 30 }
+  }
+  assert {
+    condition     = output.plan.disks.data_gi <= 16384 && output.host_request.instance_type == "r7i.8xlarge"
+    error_message = "xl at a 6-day TTL should fit one EBS volume on r7i.8xlarge; got ${output.plan.disks.data_gi} GiB."
   }
 }
 
@@ -184,10 +236,10 @@ run "a_data_path_with_a_shell_metacharacter_is_refused" {
 run "the_data_disk_never_plans_smaller_than_it_is" {
   command = plan
   variables {
-    host = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/by-id/*vol0*"], data_disk_gi = 900 }
+    host = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/by-id/*vol0*"], data_disk_gi = 3000 }
   }
   assert {
-    condition     = output.host_request.data_disk_gi == 900 && output.plan.disks.data_gi == 900
+    condition     = output.host_request.data_disk_gi == 3000 && output.plan.disks.data_gi == 3000
     error_message = "a data disk larger than the plan needs should be kept at its size, never planned smaller."
   }
 }
@@ -195,8 +247,8 @@ run "the_data_disk_never_plans_smaller_than_it_is" {
 run "a_data_disk_set_smaller_than_it_is_is_refused" {
   command = plan
   variables {
-    data_disk_gi = 200
-    host         = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/by-id/*vol0*"], data_disk_gi = 900 }
+    data_disk_gi = 2000
+    host         = { address = "198.51.100.4", user = "ubuntu", host_key = "ssh-ed25519 AAAAhostkey", data_devices = ["/dev/disk/by-id/*vol0*"], data_disk_gi = 3000 }
   }
   expect_failures = [terraform_data.host]
 }

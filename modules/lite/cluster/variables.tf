@@ -72,7 +72,12 @@ variable "system_instance_type" {
 variable "shared_instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws, azure or gcp: the shared pool's machine, for tenants on shared nodes. Unset: size l's machine."
+  description = "cloud = aws, azure or gcp: the shared pool's machine, for tenants on shared nodes: one of a size's machines for that cloud (install/sizes.yaml), so its CPU, memory and reservation are known. Unset: size l's."
+
+  validation {
+    condition     = var.cloud == "existing" || var.shared_instance_type == null || var.shared_instance_type == "" || contains([for s in values(local.sizes.sizes) : s[var.cloud]], var.shared_instance_type)
+    error_message = "shared_instance_type must be one of a size's machines for this cloud (install/sizes.yaml)."
+  }
 }
 
 variable "kubeconfig" {

@@ -14,6 +14,10 @@
 */*.auto.tfvars.json
 */*/*.auto.tfvars.json
 
+# A box's installs, each its own settings, secrets and the files make up writes for it (box/installs/<name>/),
+# and the workspace that selects one: a person's, never the module's.
+*/installs/
+
 # The license key and tunnel token, mode 600, where every module keeps its secrets.
 */.secrets.env
 */.secrets.env.*

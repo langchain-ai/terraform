@@ -24,7 +24,7 @@ class SummaryTest(unittest.TestCase):
         runs = [run("l", "1-1x", 100, 12), run("l", "2-2x", 200, 12), run("l", "3-3x", 300, 12, held=False), run("l", "4-2x", 200, 122)]
         (row,) = report.summary(runs, report.designs(["l=100"]))
         self.assertEqual(row[0:2], ("l", "100 runs/s"))
-        self.assertEqual(row[2], "200 runs/s, 20 traces/s, 2 times the design rate")
+        self.assertEqual(row[2], "200 runs/s, 20 traces/s, 2 times the rated rate")
         self.assertEqual(row[3], "200 runs/s for 122 min: held")
         self.assertTrue(row[4].startswith("300 runs/s: a target failed"))
 

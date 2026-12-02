@@ -9,11 +9,12 @@ locals {
   preset  = local.sizes.sizes[local.s.size]
   machine = var.platform.machine != null ? var.platform.machine : local.preset.machine
 
-  peak    = coalesce(local.s.runs_per_second, local.preset.design.runs_per_second)
-  readers = coalesce(local.s.readers, local.preset.design.readers)
+  rated   = local.preset.rated
+  peak    = coalesce(local.s.runs_per_second, local.rated.runs_per_second)
+  readers = coalesce(local.s.readers, local.rated.readers)
 
   # Retention has defaults, but every plan says when they are in use (summary.py, retention).
-  short_ttl     = coalesce(local.s.short_ttl_days, 14)
+  short_ttl     = coalesce(local.s.short_ttl_days, 7)
   long_ttl      = coalesce(local.s.long_ttl_days, 30)
   retention_set = local.s.short_ttl_days != null && local.s.long_ttl_days != null
 
@@ -89,9 +90,11 @@ locals {
   postgres_connections     = 2 * local.pg.pool_api_pod + 2 * local.pg.pool_worker_pod + local.pg.others
   postgres_max_connections = coalesce(local.s.postgres_max_connections, max(local.pg.min_connections, ceil(local.postgres_connections / local.pg.budget / local.pg.round_to) * local.pg.round_to))
 
+  # SmithDB's and RustFS's CPU from the model at the peak (sizes.yaml, model.stores); the rest the size's.
+  store_cpu_m = { for name, w in local.model.stores : name => max(local.model.min_cpu_m, ceil((w.base + w.per_unit * local.peak) * local.model.headroom * 1000)) }
   store_pods = {
-    smithdb  = local.preset.smithdb
-    rustfs   = local.preset.rustfs
+    smithdb  = merge(local.preset.smithdb, { cpu_m = local.store_cpu_m.smithdb, lim_cpu_m = max(local.preset.smithdb.lim_cpu_m, 2 * local.store_cpu_m.smithdb) })
+    rustfs   = merge(local.preset.rustfs, { cpu_m = local.store_cpu_m.rustfs, lim_cpu_m = max(local.preset.rustfs.lim_cpu_m, 2 * local.store_cpu_m.rustfs) })
     postgres = merge(local.preset.postgres, { lim_mem_mi = local.preset.postgres.mem_mi })
     redis    = { cpu_m = local.rd.cpu_m, mem_mi = local.redis_limit_mi, lim_cpu_m = local.rd.lim_cpu_m, lim_mem_mi = local.redis_limit_mi }
   }
@@ -102,29 +105,28 @@ locals {
 }
 
 # SIZING.md's computation, the fit. Requests within the share of the machine pods may ask; the volumes on the data disk
-# (or with the system on one disk); a peak no higher than the size was measured to hold.
+# (or with the system on one disk); a peak no higher than the size is rated for.
 locals {
   allocatable = {
     cpu_m  = local.machine.cpu * 1000 - local.preset.reserved.cpu_m
     mem_mi = local.machine.memory_gi * 1024 - local.preset.reserved.mem_mi
   }
   allowed = {
-    cpu_m  = floor(local.allocatable.cpu_m * var.platform.max_request_ratio)
-    mem_mi = floor(local.allocatable.mem_mi * var.platform.max_request_ratio)
+    cpu_m  = floor(local.allocatable.cpu_m * local.sizes.max_request_ratio)
+    mem_mi = floor(local.allocatable.mem_mi * local.sizes.max_request_ratio)
   }
   requested = {
     cpu_m  = sum([for p in values(local.pods) : p.cpu_m])
     mem_mi = sum([for p in values(local.pods) : p.mem_mi])
   }
 
-  held      = local.preset.held
-  held_most = max([for size in values(local.sizes.sizes) : size.held.runs_per_second]...)
+  rated_most = max([for size in values(local.sizes.sizes) : size.rated.runs_per_second]...)
   fit_problems = compact([
-    !var.platform.fit || local.requested.cpu_m <= local.allowed.cpu_m ? "" : "the pods request ${local.requested.cpu_m}m CPU; the machine allows ${local.allowed.cpu_m}m ((${local.machine.cpu} vCPU - ${local.preset.reserved.cpu_m}m reserved) x ${var.platform.max_request_ratio})",
-    !var.platform.fit || local.requested.mem_mi <= local.allowed.mem_mi ? "" : "the pods request ${local.requested.mem_mi}Mi memory; the machine allows ${local.allowed.mem_mi}Mi ((${local.machine.memory_gi} GiB - ${local.preset.reserved.mem_mi}Mi reserved) x ${var.platform.max_request_ratio})",
-    local.peak <= local.held.runs_per_second ? "" : local.peak <= local.held_most
-    ? "${local.peak} runs/s is past what size ${local.s.size} was measured to hold (${local.held.runs_per_second} runs/s of application traffic, results ${local.held.run}): a larger size holds it"
-    : "${local.peak} runs/s is past what any size was measured to hold (${local.held_most} runs/s): that is a full deployment, a cloud module (../aws, ../gcp, ../azure)",
+    !var.platform.fit || local.requested.cpu_m <= local.allowed.cpu_m ? "" : "the pods request ${local.requested.cpu_m}m CPU; the machine allows ${local.allowed.cpu_m}m ((${local.machine.cpu} vCPU - ${local.preset.reserved.cpu_m}m reserved) x ${local.sizes.max_request_ratio})",
+    !var.platform.fit || local.requested.mem_mi <= local.allowed.mem_mi ? "" : "the pods request ${local.requested.mem_mi}Mi memory; the machine allows ${local.allowed.mem_mi}Mi ((${local.machine.memory_gi} GiB - ${local.preset.reserved.mem_mi}Mi reserved) x ${local.sizes.max_request_ratio})",
+    local.peak <= local.rated.runs_per_second ? "" : local.peak <= local.rated_most
+    ? "${local.peak} runs/s is past size ${local.s.size}'s rated ${local.rated.runs_per_second} runs/s of application traffic: a larger size carries it"
+    : "${local.peak} runs/s is past every size's rating (xl's ${local.rated_most} runs/s): that is a full deployment, a cloud module (../aws, ../gcp, ../azure)",
   ])
   unknown_overrides = [for name in keys(local.s.resources) : name if !contains(keys(local.pods_sized), name)]
 

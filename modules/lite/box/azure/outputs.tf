@@ -13,6 +13,12 @@ output "host" {
   description = "The VM as the install reaches it: its fixed address, ssh user and host key, where its data disk appears, and its size."
 }
 
+output "login_key" {
+  value       = tls_private_key.login.private_key_openssh
+  sensitive   = true
+  description = "The ssh user's private key: make up writes it to the install's folder, mode 600."
+}
+
 output "resource_group" {
   value       = azurerm_resource_group.this.name
   description = "Everything this install made on Azure, for the portal and the az CLI."

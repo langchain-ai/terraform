@@ -36,9 +36,9 @@ source "$SRC/ui.sh"
 while IFS= read -r line; do
   [[ -n "$line" ]] && printf -v "${line%%=*}" '%s' "${line#*=}"
 done <"$SRC/lite.env"
-: "${NAME:?} ${K3S_VERSION:?} ${MACHINE_CPU:?} ${MACHINE_MEM_GI:?} ${MACHINE_DISK_GI:?} ${ACCESS:?} ${DATASTORES_TGZ:?}"
+: "${NAME:?} ${K3S_VERSION:?} ${MACHINE_CPU:?} ${MACHINE_MEM_GI:?} ${MACHINE_DISK_GI:?} ${DISK_FREE_GI:?} ${ACCESS:?} ${DATASTORES_TGZ:?}"
 : "${DATA_MOUNT:?} ${NS:?} ${NS_DATA:?} ${RELEASES:?} ${POD_CPU_M:?} ${POD_MEM_MI:?}"
-export MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI DATA_DISK_GI DATA_MOUNT DATA_DEVICES ACCESS
+export MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI DISK_FREE_GI DATA_DISK_GI DATA_MOUNT DATA_DEVICES ACCESS
 
 heading "$NAME" "k3s $K3S_VERSION on $(hostname)"
 
