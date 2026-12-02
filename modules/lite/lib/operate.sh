@@ -87,7 +87,12 @@ for name, l in json.load(sys.stdin).items():
 ' "$DIM" "$OFF" <<<"$logins"
   # One tunnel a UI that runs: Grafana and Mission Control are off on some boxes (xs).
   forwards=()
-  remote="$BOX_K"
+  # A session closed with Ctrl-C leaves the box's shell without a hangup (it has no terminal), so its trap
+  # never ran and its port-forwards kept 13000 and 13001: the next make access could not bind them
+  # (EC2, 2026-12-02). Each session first ends whatever of this user's still listens on them, found by port:
+  # k3s shows a port-forward as a bare "kubectl", and matching the arguments matched this shell instead.
+  # shellcheck disable=SC2016  # expands on the box
+  remote="$BOX_K"$'\n''for p in 13000 13001 18080; do ss -ltnpH "sport = :$p" | grep -o "pid=[0-9]*" | cut -d= -f2 | sort -u | xargs -r kill 2>/dev/null; done; sleep 1'
   if json_get grafana <<<"$logins" >/dev/null 2>&1; then
     forwards+=(-L 3000:127.0.0.1:13000)
     remote+=$'\n'"k -n $(json_get observe <<<"$ns") port-forward svc/grafana 13000:80 >/dev/null &"
