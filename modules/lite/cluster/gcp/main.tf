@@ -1,0 +1,236 @@
+#------------------------------------------------------------------------------
+# One GKE cluster for LangSmith Lite's cluster shape: many single-tenant Lites on one cluster, each
+# tenant optionally on a node pool of its own. A network of its own with Cloud NAT (the nodes have no
+# public address), a system pool (the shared ingress and the cluster's add-ons run there), a shared pool,
+# and one pool a tenant. The cluster root installs Lite onto it.
+#
+# Why not ../../gcp's modules: they install their own ingress, gateway and add-ons, none of which Lite
+# runs, and carry their own kubernetes and helm providers; Lite installs one shared Traefik itself.
+#------------------------------------------------------------------------------
+
+locals {
+  r = var.request
+
+  # GKE's API spells a taint effect in capitals; Kubernetes spells it NoSchedule.
+  taint_effects = {
+    NoSchedule       = "NO_SCHEDULE"
+    PreferNoSchedule = "PREFER_NO_SCHEDULE"
+    NoExecute        = "NO_EXECUTE"
+  }
+
+  # A pool name is at most 40 characters, lowercase, starting with a letter, so a tenant's name is not
+  # always its pool's: "t" and the first 11 hex characters of its sha1, as on AKS. The real name rides in
+  # the pool's label.
+  pool_names = { for t, _ in local.r.tenant_pools : t => "t${substr(sha1(t), 0, 11)}" }
+
+  # The control plane is regional; every node is in one zone, the region's first. A tenant's volumes are
+  # zonal persistent disks: with its nodes in one zone a pod rescheduled after a node is replaced finds
+  # its disks, and a one-node pool is one node, where a pool across three zones is three.
+  zone = sort(data.google_compute_zones.up.names)[0]
+
+  # The node's own disk holds the images of every tenant's pods, as on EKS; the 100 GB default is kept
+  # and said.
+  boot_disk_gb = 100
+
+  # Pods take a /24 a node at GKE's 110 a node, so a /14 holds 1,024 nodes, as on AKS. Kept apart from
+  # each other and from 10.0.0.0/16.
+  ranges = {
+    nodes    = "10.10.0.0/20"
+    pods     = "10.244.0.0/14"
+    services = "10.192.0.0/20"
+  }
+}
+
+data "google_compute_zones" "up" {
+  region = local.r.region
+  status = "UP"
+}
+
+#--- The network: private nodes, reaching the internet through Cloud NAT --------------------------------------
+
+resource "google_compute_network" "this" {
+  name                    = local.r.name
+  auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "nodes" {
+  name                     = local.r.name
+  network                  = google_compute_network.this.id
+  region                   = local.r.region
+  ip_cidr_range            = local.ranges.nodes
+  private_ip_google_access = true
+
+  secondary_ip_range {
+    range_name    = "pods"
+    ip_cidr_range = local.ranges.pods
+  }
+  secondary_ip_range {
+    range_name    = "services"
+    ip_cidr_range = local.ranges.services
+  }
+}
+
+# The nodes pull every image from public registries (Docker Hub, the chart's own) and Let's Encrypt is
+# reached from Traefik's pod: both go out through the NAT.
+resource "google_compute_router" "this" {
+  name    = local.r.name
+  network = google_compute_network.this.id
+  region  = local.r.region
+}
+
+resource "google_compute_router_nat" "this" {
+  name                               = local.r.name
+  router                             = google_compute_router.this.name
+  region                             = local.r.region
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+}
+
+#--- The nodes' identity: Google's least-privileged role for a GKE node, not the Compute default ----------------
+
+resource "google_service_account" "nodes" {
+  account_id   = substr("${local.r.name}-nodes", 0, 30)
+  display_name = "LangSmith Lite nodes: ${local.r.name}"
+}
+
+resource "google_project_iam_member" "nodes" {
+  project = local.r.project
+  role    = "roles/container.defaultNodeServiceAccount"
+  member  = "serviceAccount:${google_service_account.nodes.email}"
+}
+
+#--- The cluster ------------------------------------------------------------------------------------------------
+
+resource "google_container_cluster" "this" {
+  name                = local.r.name
+  location            = local.r.region
+  node_locations      = [local.zone]
+  network             = google_compute_network.this.id
+  subnetwork          = google_compute_subnetwork.nodes.id
+  min_master_version  = local.r.kubernetes_version
+  resource_labels     = { "langsmith-lite" = local.r.name }
+  deletion_protection = false # make down destroys it, after the cluster's name is typed
+
+  # Every pool is this root's own, so the default one is removed as soon as the cluster is made.
+  remove_default_node_pool = true
+  initial_node_count       = 1
+
+  release_channel {
+    channel = "REGULAR"
+  }
+
+  # Tenants are isolated by NetworkPolicy, so it must be enforced: Dataplane V2 (Cilium) enforces it, with
+  # no network_policy block of its own.
+  datapath_provider = "ADVANCED_DATAPATH"
+  networking_mode   = "VPC_NATIVE"
+  ip_allocation_policy {
+    cluster_secondary_range_name  = "pods"
+    services_secondary_range_name = "services"
+  }
+
+  # The nodes have no public address; the API server keeps its public endpoint, open to admin_cidrs alone.
+  private_cluster_config {
+    enable_private_nodes    = true
+    enable_private_endpoint = false
+  }
+  master_authorized_networks_config {
+    dynamic "cidr_blocks" {
+      for_each = local.r.admin_cidrs
+      content {
+        cidr_block   = cidr_blocks.value
+        display_name = "admin"
+      }
+    }
+  }
+
+  addons_config {
+    gce_persistent_disk_csi_driver_config {
+      enabled = true
+    }
+  }
+
+  depends_on = [google_compute_router_nat.this]
+}
+
+locals {
+  node_config = {
+    disk_size_gb    = local.boot_disk_gb
+    disk_type       = "pd-balanced"
+    service_account = google_service_account.nodes.email
+  }
+}
+
+# CriticalAddonsOnly is not tainted: the shared ingress runs on these nodes too.
+resource "google_container_node_pool" "system" {
+  name               = "system"
+  cluster            = google_container_cluster.this.id
+  initial_node_count = local.r.system_pool.min
+
+  autoscaling {
+    min_node_count = local.r.system_pool.min
+    max_node_count = local.r.system_pool.max
+  }
+
+  node_config {
+    machine_type    = local.r.system_pool.instance_type
+    disk_size_gb    = local.node_config.disk_size_gb
+    disk_type       = local.node_config.disk_type
+    service_account = local.node_config.service_account
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    labels          = { "langsmith-lite/pool" = "system" }
+  }
+
+  depends_on = [google_project_iam_member.nodes]
+}
+
+# Tenants on shared nodes. max = 0 means none: every tenant has a pool of its own. GKE's autoscaler moves
+# it between min and max, as AKS's does. It starts at min, not at nodes: initial_node_count replaces the
+# pool when it changes, and nodes grows with every shared tenant added.
+resource "google_container_node_pool" "shared" {
+  count              = local.r.shared_pool.max > 0 ? 1 : 0
+  name               = "shared"
+  cluster            = google_container_cluster.this.id
+  initial_node_count = local.r.shared_pool.min
+
+  autoscaling {
+    min_node_count = local.r.shared_pool.min
+    max_node_count = local.r.shared_pool.max
+  }
+
+  node_config {
+    machine_type    = local.r.shared_pool.instance_type
+    disk_size_gb    = local.node_config.disk_size_gb
+    disk_type       = local.node_config.disk_type
+    service_account = local.node_config.service_account
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    labels          = { "langsmith-lite/pool" = "shared" }
+  }
+
+  depends_on = [google_project_iam_member.nodes]
+}
+
+# One node a tenant, never scaled: the tenant's Lite is one machine's worth of work, and its taint keeps
+# every other tenant's pods off it.
+resource "google_container_node_pool" "tenant" {
+  for_each   = local.r.tenant_pools
+  name       = local.pool_names[each.key]
+  cluster    = google_container_cluster.this.id
+  node_count = 1
+
+  node_config {
+    machine_type    = each.value.instance_type
+    disk_size_gb    = local.node_config.disk_size_gb
+    disk_type       = local.node_config.disk_type
+    service_account = local.node_config.service_account
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    labels          = each.value.labels
+
+    taint {
+      key    = each.value.taint.key
+      value  = each.value.taint.value
+      effect = local.taint_effects[each.value.taint.effect]
+    }
+  }
+
+  depends_on = [google_project_iam_member.nodes]
+}

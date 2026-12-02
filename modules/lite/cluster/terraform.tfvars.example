@@ -4,10 +4,16 @@
 name       = "acme-langsmith"
 acme_email = "ops@example.com"
 
-# An AKS cluster Lite makes (azure), or an EKS one (aws), each by its own Terraform in cluster/<cloud>.
+# An AKS cluster Lite makes (azure), an EKS one (aws), or a GKE one (gcp), each by its own Terraform in
+# cluster/<cloud>.
 cloud       = "azure"
 region      = "eastus"
 admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your address
+
+# On Google Cloud, the project too.
+# cloud   = "gcp"
+# project = "my-project-id"
+# region  = "us-central1"
 
 # Or a cluster you already run, reached by its kubeconfig, on its own storage classes.
 # cloud                 = "existing"

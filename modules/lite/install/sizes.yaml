@@ -118,6 +118,7 @@ sizes:
     machine: { cpu: 2, memory_gi: 16, disk_gi: 160 }
     aws: r7i.large
     azure: Standard_E2s_v5
+    gcp: n2-highmem-2
     design: { runs_per_second: 2, readers: 1 }
     held: { runs_per_second: 3.1, run: "20261130T184911Z" }
     reserved: { cpu_m: 400, mem_mi: 1024 }
@@ -130,6 +131,7 @@ sizes:
     machine: { cpu: 4, memory_gi: 32, disk_gi: 560 }
     aws: r7i.xlarge
     azure: Standard_E4s_v5
+    gcp: n2-highmem-4
     design: { runs_per_second: 10, readers: 2 }
     held: { runs_per_second: 14.7, run: "20261130T184911Z" }
     reserved: { cpu_m: 500, mem_mi: 1536 }
@@ -142,6 +144,7 @@ sizes:
     machine: { cpu: 8, memory_gi: 64, disk_gi: 2560 }
     aws: r7i.2xlarge
     azure: Standard_E8s_v5
+    gcp: n2-highmem-8
     design: { runs_per_second: 50, readers: 5 }
     held: { runs_per_second: 77.9, run: "20261130T184911Z" }
     reserved: { cpu_m: 750, mem_mi: 2048 }
@@ -156,6 +159,7 @@ sizes:
     machine: { cpu: 16, memory_gi: 64, disk_gi: 5120 }
     aws: m7i.4xlarge
     azure: Standard_D16s_v5
+    gcp: n2-standard-16
     design: { runs_per_second: 100, readers: 10 }
     held: { runs_per_second: 153.4, run: "20261130T184911Z" }
     reserved: { cpu_m: 1000, mem_mi: 3072 }

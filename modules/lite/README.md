@@ -8,7 +8,7 @@ object store, its own credentials, sized from the load and the retention you nam
 | Shape | What it is | Where it comes from (`cloud`) | Run it from |
 |:--|:--|:--|:--|
 | **Box** | one Lite on one machine: k3s, every store beside the app, Prometheus and Grafana with a health dashboard and LangSmith's recommended alerts, and Mission Control, installed from your laptop over ssh | `baremetal` (a machine you have), `aws` (an EC2 instance Lite makes), `azure` (a VM Lite makes) | `box/` |
-| **Cluster** | many Lites on one Kubernetes cluster, each a **tenant** with its own namespaces, data, credentials and domain, on nodes of its own or shared, behind one ingress | `aws` (EKS), `azure` (AKS), `existing` (a cluster you run) | `cluster/` |
+| **Cluster** | many Lites on one Kubernetes cluster, each a **tenant** with its own namespaces, data, credentials and domain, on nodes of its own or shared, behind one ingress | `aws` (EKS), `azure` (AKS), `gcp` (GKE), `existing` (a cluster you run) | `cluster/` |
 
 Both are the same Lite (`install/`): the same releases, values and sizes, so a size means the same thing
 on a box and on a tenant's own node. A box is for a team that wants its own LangSmith on one machine, or

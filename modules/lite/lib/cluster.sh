@@ -8,7 +8,7 @@
 # which calls cmd_cluster_<verb> for the cluster's Makefile. What a box and a cluster share (Terraform with
 # the secrets, the versions, the license key, a confirmation by name) is common.sh's and deploy.sh's.
 
-#--- The cluster's own Terraform, on AWS and Azure ----------------------------------------------------------
+#--- The cluster's own Terraform, on AWS, Azure and Google Cloud ----------------------------------------------
 # A cluster Lite makes is cluster/<cloud>'s own Terraform (cluster/main.tf says why). This root says what
 # it needs (cluster_request, read with terraform console, which configures no provider: this root's
 # kubernetes and helm providers cannot plan before the cluster exists); that Terraform makes it and hands
@@ -37,6 +37,9 @@ cluster_context() {
     KUBE_CONTEXT=""
     export TF_VAR_kubeconfig="$KUBECONFIG"
   fi
+  # GKE's kubeconfig signs in through gcloud's plugin: without it every kubectl and Helm call fails after
+  # the cluster is made, with an exec error that does not name what is missing.
+  [[ "$CLOUD" != gcp ]] || need gcloud gke-gcloud-auth-plugin
   export KUBECONFIG
 }
 
@@ -64,8 +67,8 @@ apply_provider() {
 
 #--- plan, up, down ------------------------------------------------------------------------------------------
 
-# Every tenant is planned against the cluster: on AWS and Azure that needs the cluster, so the first up plans
-# the cluster alone, asks, makes it, then plans and applies the tenants.
+# Every tenant is planned against the cluster: on AWS, Azure and Google Cloud that needs the cluster, so the
+# first up plans the cluster alone, asks, makes it, then plans and applies the tenants.
 cluster_plan() {
   license
   need helm curl kubectl
@@ -135,7 +138,7 @@ for name, t in sorted(json.load(sys.stdin).items()):
 }
 
 # TENANT=<name> removes that tenant, its releases and its namespaces (its volumes are kept by their
-# storage class, Retain); without it, every tenant and, on AWS and Azure, the cluster itself.
+# storage class, Retain); without it, every tenant and, on AWS, Azure and Google Cloud, the cluster itself.
 cmd_cluster_down() {
   need terraform python3
   cluster_context
