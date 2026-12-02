@@ -218,6 +218,16 @@ sender:
   aws: c7i.xlarge
   runs_per_second: 600
 
+# The data disk on AWS: io2, not gp3. On gp3 each of SmithDB's object writes to RustFS took 21 to 37 ms,
+# against 2.3 to 5.1 on magus's NVMe at as many writes a second, with the machine's CPU half used, nothing
+# throttled and the volume 14 to 27% busy: a write's time is a chain of syncs, each EBS's 1.1 ms (its own
+# counters), and SmithDB writes a flush's objects one after another, so ingest fell behind at s's rating
+# (box s, 2026-12-02). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about
+# three times the 7 a run/s measured, and never fewer than the 3,000 gp3 gave. io2 holds 64 TiB in one
+# volume.
+data_disk:
+  aws: { type: io2, iops_per_run: 20, iops_min: 3000, max_gi: 65536 }
+
 # Disk beyond the volumes: the operating system, images and logs. On AWS and Azure, the system disk's size.
 system_disk_gi: 40
 # What a first install must find free on the system disk beyond any volumes it holds: the images k3s pulls
@@ -245,6 +255,9 @@ prices:
   aws:
     instance_hourly_usd: { r7i.large: 0.1323, r7i.xlarge: 0.2646, r7i.2xlarge: 0.5292, r7i.4xlarge: 1.0584, r7i.8xlarge: 2.1168 }
     gp3_gb_month_usd: 0.08
+    # io2: a GB a month, and a provisioned IOPS a month up to 32,000 (the next tier is past xl's).
+    io2_gb_month_usd: 0.125
+    io2_iops_month_usd: 0.065
     snapshot_gb_month_usd: 0.05
     public_ipv4_hourly_usd: 0.005
   azure:

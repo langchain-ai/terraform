@@ -33,12 +33,16 @@ locals {
   provider_made = var.cloud != "existing"
   region        = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus", gcp = "us-central1" }, var.cloud, null)
 
-  # Each cloud's disk for the stores' volumes and the query cache: SSD-backed, as the box's.
-  disk_parameters = {
+  # Each cloud's disk for the stores' volumes and the query cache: SSD-backed, as the box's, and XFS, as
+  # RustFS asks: on ext4 a box's object writes queued behind one journal commit at a time
+  # (box/machine/install.sh). ponytail: gp3 on EKS, where the box has io2; a class can set IOPS only by a
+  # volume's size, and a tenant's need follows its rate. The upgrade path is a class a tenant, its IOPS
+  # from its rating, once a cluster has been measured under load.
+  disk_parameters = { for cloud, p in {
     aws   = { type = "gp3", encrypted = "true" }
     azure = { skuName = "Premium_LRS" }
     gcp   = { type = "pd-balanced" }
-  }
+  } : cloud => merge(p, { "csi.storage.k8s.io/fstype" = "xfs" }) }
 }
 
 # What cluster this needs, which make up hands to cluster/<cloud>: known at plan time, before the cluster

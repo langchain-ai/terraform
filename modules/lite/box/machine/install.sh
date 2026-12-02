@@ -61,6 +61,9 @@ start_log "$LITE_HOME/logs"
 # if it has no filesystem: a reattached disk keeps its data. Found at the paths the machine's own
 # Terraform names (DATA_DEVICES: AWS's by the volume's id, as Nitro names NVMe devices in attach order;
 # Azure's by its LUN), never by a device name, which neither provider keeps.
+# XFS, as RustFS asks (docs.rustfs.com, Linux prerequisites): on ext4 every store's fsync waited on one
+# journal commit at a time, and box s on AWS stalled near 200 object writes a second with its volume 14 to
+# 27% busy (2026-12-02). A disk already formatted ext4 is refused, not reformatted: it holds the stores.
 data_device() {
   local pattern found
   for pattern in $DATA_DEVICES; do
@@ -71,15 +74,20 @@ data_device() {
   return 1
 }
 mount_data_volume() {
-  local dev uuid
+  local dev uuid fs
   dev="$(data_device)" || { echo "the data disk is not attached: none of $DATA_DEVICES exists"; return 1; }
-  blkid "$dev" >/dev/null 2>&1 || mkfs.ext4 -q -L langsmith-data "$dev"
+  command -v mkfs.xfs >/dev/null || apt-get install -y -qq xfsprogs || { echo "xfsprogs could not be installed"; return 1; }
+  # blkid exits 2 when the disk has no filesystem; anything else it could not read is a failure, not empty.
+  fs="$(blkid -s TYPE -o value "$dev")" || [[ $? -eq 2 ]] || { echo "could not read $dev's filesystem"; return 1; }
+  # An XFS label is at most 12 characters.
+  [[ -n "$fs" ]] || { mkfs.xfs -q -i size=512 -n ftype=1 -L lite-data "$dev" && fs=xfs; }
+  [[ "$fs" == xfs ]] || { echo "the data disk is $fs, not XFS: make down and make up give the box a new one"; return 1; }
   uuid="$(blkid -s UUID -o value "$dev")"
   install -d -m 755 "$DATA_MOUNT"
-  grep -q "UUID=$uuid" /etc/fstab || echo "UUID=$uuid $DATA_MOUNT ext4 defaults,nofail 0 2" >>/etc/fstab
+  grep -q "UUID=$uuid" /etc/fstab || echo "UUID=$uuid $DATA_MOUNT xfs defaults,noatime,nofail 0 2" >>/etc/fstab
   mountpoint -q "$DATA_MOUNT" || mount "$DATA_MOUNT"
   # A grown volume: the filesystem follows it.
-  resize2fs "$dev" >/dev/null
+  xfs_growfs "$DATA_MOUNT" >/dev/null
 }
 if [[ -n "${DATA_DEVICES:-}" ]]; then
   run data "the data disk at $DATA_MOUNT" mount_data_volume
@@ -198,7 +206,12 @@ run pending "finish what an earlier install failed to delete, before anything is
 # volumes are Retain, so their volumes and folders are removed by name: only a volume claimed in one of
 # this install's namespaces, and only a folder named for that volume.
 remove_volume() {
-  local pv="$1" path
+  local pv="$1" path found
+  # A volume of a Delete class (the query cache's) goes with its claim, and with it the namespace: listed
+  # before the namespaces went, it was gone by its turn, and its NotFound stopped a FRESH up (EC2, 2026-12-02).
+  # Only a read that worked and found nothing is "gone"; a failed read stops, as it always did.
+  found="$(kubectl get pv "$pv" --ignore-not-found -o name)" || return 1
+  [[ -n "$found" ]] || { echo "volume $pv: already gone with its claim"; return 0; }
   path="$(kubectl get pv "$pv" -o jsonpath='{.spec.local.path}{.spec.hostPath.path}')" || return 1
   # Checked before anything is deleted, so a volume that is not local-path's is left whole.
   [[ -z "$path" || "$(basename "$path")" == "${pv}_"* ]] || { echo "volume $pv: $path is not a folder local-path made for it, left in place"; return 1; }

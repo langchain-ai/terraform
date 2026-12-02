@@ -29,9 +29,11 @@ locals {
     ) : (
     local.volumes + local.sizes.system_disk_gi <= local.machine.disk_gi * local.fill ? "" : "the volumes and the system need ${local.volumes + local.sizes.system_disk_gi} GiB, which may fill the disk to ${local.fill * 100}%: it needs ${ceil((local.volumes + local.sizes.system_disk_gi) / local.fill)} GiB, and has ${local.machine.disk_gi} (the object store alone ${local.plan.volumes_gi.object_store} GiB for ${local.plan.data.runs_a_day} runs a day kept ${local.plan.retention.short_days} days)"
   )
-  # The largest single disk each provider makes: EBS 16 TiB; Azure's P80, 32 TiB. Past it the apply would
+  # The data disk's provisioned IOPS on AWS, from the size's rating (sizes.yaml, data_disk).
+  data_disk_iops = var.cloud == "aws" ? max(local.sizes.data_disk.aws.iops_min, ceil(local.plan.rated.runs_per_second * local.sizes.data_disk.aws.iops_per_run)) : 0
+  # The largest single disk each provider makes: io2 64 TiB; Azure's P80, 32 TiB. Past it the apply would
   # fail after the machine was made.
-  disk_max_gi      = { aws = 16384, azure = 32767 }
+  disk_max_gi      = { aws = local.sizes.data_disk.aws.max_gi, azure = 32767 }
   disk_max_problem = local.provider_machine && local.data_disk_gi > local.disk_max_gi[var.cloud] ? "the data disk needs ${local.data_disk_gi} GiB, past ${var.cloud}'s largest single disk (${local.disk_max_gi[var.cloud]} GiB): shorten short_ttl_days or query_hot_days, or use a smaller size" : ""
   fit_problems     = compact(concat(local.plan.fit_problems, [local.disk_problem, local.disk_max_problem]))
 }
@@ -49,7 +51,7 @@ locals {
   azure_disk_usd = { for role, gi in { system = local.sizes.system_disk_gi, data = local.data_disk_gi } : role => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly * local.hours
-    disks = var.cloud == "aws" ? (local.sizes.system_disk_gi + local.data_disk_gi) * local.price.gp3_gb_month_usd : (
+    disks = var.cloud == "aws" ? local.sizes.system_disk_gi * local.price.gp3_gb_month_usd + local.data_disk_gi * local.price.io2_gb_month_usd + local.data_disk_iops * local.price.io2_iops_month_usd : (
       local.azure_disk_usd.system + local.azure_disk_usd.data
     )
     # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'

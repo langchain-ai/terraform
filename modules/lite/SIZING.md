@@ -15,11 +15,11 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
 
 | `size` | Machine | Rated, the busiest minute | Kept a day, at the 7-day TTL | AWS, a month | Azure, a month |
 |:--|:--|:--|:--|--:|--:|
-| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | 72,000 traces (720,000 runs) | about $206 | about $275 |
-| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | 144,000 traces (1.44M runs) | about $403 | about $525 |
-| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | 360,000 traces (3.6M runs) | about $899 | about $1,497 |
-| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $1,792 | about $2,889 |
-| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $3,461 | about $5,764 |
+| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | 72,000 traces (720,000 runs) | about $439 | about $275 |
+| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | 144,000 traces (1.44M runs) | about $674 | about $525 |
+| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | 360,000 traces (3.6M runs) | about $1,283 | about $1,497 |
+| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $2,496 | about $2,889 |
+| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $4,984 | about $5,764 |
 
 - **Rated** is the peak a size is sized for and stands behind, in application traffic ([Traces and
   runs](#traces-and-runs)): every run stored and readable within 30 s, a trace opened within 5 s, held past
@@ -34,7 +34,8 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
   with at least the same on bare metal. The disk is the plan's: the volumes at the rating for the
   retention, at most 80% full ([The sizes](#the-sizes)).
 - **A month** is the instance, the disks, a week of snapshots and an address at on-demand list prices
-  ([The cost](#the-cost)). `xl` on AWS is at a 6-day TTL: at 7 its data disk passes EBS's largest, 16 TiB.
+  ([The cost](#the-cost)). On AWS the data disk is io2, more than half of each month's bill: on gp3 a
+  sync took long enough that ingest fell behind at `s`'s rating ([The cost](#the-cost) says why).
 
 To pick a size, convert your load to runs a second at your own runs a trace and KiB a run, and take the
 smallest size rated above your busiest minute. A load test of your own traffic against it is `make soak`.
@@ -160,7 +161,7 @@ requested = every pod's request                            <= allowed
 volumes   = object_store + cache + Redis + Postgres + Prometheus
           <= 80% of the data disk, or volumes + 40 GiB system <= 80% of the one disk
                                                             # k3s evicts under 15% free, cleans images at 80%
-data disk <= the provider's largest: 16,384 GiB on AWS, 32,767 on Azure
+data disk <= the provider's largest: 65,536 GiB on AWS (io2), 32,767 on Azure
 peak      <= the size's rating                              # past xl's: a full deployment
 ```
 
@@ -214,21 +215,28 @@ Retail Prices API, 2026-11-30 and 2026-12-01), a month of 730 hours. On AWS:
 
 ```
 instance  = the size's type, hourly x 730               # or hourly_usd, a negotiated price
-disks     = (40 GiB system + data disk) x $0.08 gp3     # data disk = the volumes / 0.8, rounded up to 10 GiB
+disks     = 40 GiB system x $0.08 gp3
+          + data disk x $0.125 io2                      # data disk = the volumes / 0.8, rounded up to 10 GiB
+          + its IOPS x $0.065                           # 20 a rated run/s, at least 3,000
 snapshots = the volumes x $0.05                         # incremental; the volumes bound them
 address   = $0.005 x 730                                # the instance's fixed public address
 ```
 
 | `size` | Instance | Instance | Disks | Snapshots | Address | Total |
 |:--|:--|--:|--:|--:|--:|--:|
-| `xs` | r7i.large | $96.58 | $71.20 | $33.85 | $3.65 | about $206 |
-| `s` | r7i.xlarge | $193.16 | $138.40 | $67.60 | $3.65 | about $403 |
-| `m` | r7i.2xlarge | $386.32 | $340.00 | $168.35 | $3.65 | about $899 |
-| `l` | r7i.4xlarge | $772.63 | $677.60 | $337.15 | $3.65 | about $1,792 |
-| `xl` | r7i.8xlarge | $1,545.26 | $1,275.20 | $636.00 | $3.65 | about $3,461, at a 6-day TTL |
+| `xs` | r7i.large | $96.58 | $304.45 | $33.85 | $3.65 | about $439 |
+| `s` | r7i.xlarge | $193.16 | $409.45 | $67.60 | $3.65 | about $674 |
+| `m` | r7i.2xlarge | $386.32 | $724.45 | $168.35 | $3.65 | about $1,283 |
+| `l` | r7i.4xlarge | $772.63 | $1,381.95 | $337.15 | $3.65 | about $2,496 |
+| `xl` | r7i.8xlarge | $1,545.26 | $2,760.70 | $674.20 | $3.65 | about $4,984 |
 
-`xl`'s volumes at the 7-day default need a 16,860 GiB data disk, past the 16,384 GiB of one EBS volume, so
-the plan refuses it on AWS and says so; a 6-day TTL fits one volume.
+The data disk is io2, three to four times its bill on gp3 and more than the instance at every size. On gp3, `s` at
+its rating fell behind: each of SmithDB's object writes to RustFS took 21 to 37 ms, against 2.3 to 5.1 ms
+on bare-metal NVMe at as many writes a second, while the machine's CPU was half used, nothing was throttled
+and the volume was 14 to 27% busy. A write is a chain of syncs, each paying EBS's 1.1 ms, and SmithDB writes
+a flush's objects one after another; io2 is rated under 0.5 ms an I/O (box `s` on AWS, 2026-12-02). Its
+IOPS are provisioned at 20 a rated run/s, about three times what `s` used, and at least 3,000. io2 also
+holds `xl`'s 16,860 GiB at the 7-day default in one volume, past gp3's 16,384.
 
 On Azure, the VM with the same vCPUs and memory, and each disk a Premium SSD billed by the smallest tier
 that holds it (P6 64 GiB for the system; the data disk's P30 to P80):

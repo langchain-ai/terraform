@@ -101,8 +101,8 @@ run "gcp_pools_are_the_sizes_machines_in_the_project_asked_for" {
     error_message = "size xs's dedicated pool on Google Cloud should be n2-highmem-2, in us-central1 by default, in the project asked for."
   }
   assert {
-    condition     = kubernetes_storage_class_v1.retain[0].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain[0].parameters.type == "pd-balanced" && kubernetes_storage_class_v1.retain[0].reclaim_policy == "Retain"
-    error_message = "on GKE the Retain class should be a balanced persistent disk from GKE's CSI driver."
+    condition     = kubernetes_storage_class_v1.retain[0].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain[0].parameters.type == "pd-balanced" && kubernetes_storage_class_v1.retain[0].parameters["csi.storage.k8s.io/fstype"] == "xfs" && kubernetes_storage_class_v1.retain[0].reclaim_policy == "Retain"
+    error_message = "on GKE the Retain class should be a balanced persistent disk from GKE's CSI driver, formatted XFS."
   }
 }
 

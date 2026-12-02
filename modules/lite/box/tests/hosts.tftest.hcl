@@ -133,13 +133,18 @@ run "snapshots_can_be_turned_off" {
   }
 }
 
-# r7i.xlarge at $0.2646 x 730 h ($193), 40 + 1,690 GiB of gp3 at $0.08 ($138), snapshots of the 1,352 GiB of
-# volumes at $0.05 ($68), an address ($4): about $403.
+# r7i.xlarge at $0.2646 x 730 h ($193), the 40 GiB system on gp3 at $0.08 ($3), the 1,690 GiB data disk on io2
+# at $0.125 ($211) with its 3,000 IOPS at $0.065 ($195), snapshots of the 1,352 GiB of volumes at $0.05
+# ($68), an address ($4): about $674.
 run "the_aws_cost_is_the_instance_the_disks_the_snapshots_and_the_address" {
   command = plan
   assert {
-    condition     = output.plan.cost_usd_a_month.total >= 395 && output.plan.cost_usd_a_month.total <= 410
-    error_message = "box s on AWS should cost about $403 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
+    condition     = output.plan.cost_usd_a_month.total >= 665 && output.plan.cost_usd_a_month.total <= 680
+    error_message = "box s on AWS should cost about $674 a month at list prices; got ${output.plan.cost_usd_a_month.total}."
+  }
+  assert {
+    condition     = output.host_request.data_disk_iops == 3000
+    error_message = "s's data disk should get io2's floor of 3,000 IOPS (20 a rated run/s is 1,000); got ${output.host_request.data_disk_iops}."
   }
 }
 
@@ -156,25 +161,26 @@ run "the_azure_cost_prices_each_disk_by_its_tier" {
   }
 }
 
-# At the 7-day default, xl's volumes need a 16,860 GiB data disk: past EBS's largest (16,384), so AWS is
-# refused at plan time, before an instance is made; Azure's P80 (32 TiB) holds it, and a 6-day TTL fits AWS.
-run "a_data_disk_past_ebs_s_largest_is_refused" {
+# At the 7-day default, xl's volumes need a 16,860 GiB data disk: past gp3's largest volume (16,384), inside
+# io2's (65,536), with 20 IOPS a rated run/s.
+run "xl_fits_one_io2_volume_at_the_default" {
   command = plan
   variables {
     lite = { size = "xl" }
   }
-  expect_failures = [terraform_data.fit]
+  assert {
+    condition     = output.plan.disks.data_gi > 16384 && output.plan.disks.data_gi <= 65536 && output.host_request.instance_type == "r7i.8xlarge" && output.host_request.data_disk_iops == 10000
+    error_message = "xl at the default TTL should fit one io2 volume of 10,000 IOPS on r7i.8xlarge; got ${output.plan.disks.data_gi} GiB at ${output.host_request.data_disk_iops}."
+  }
 }
 
-run "xl_fits_aws_with_a_6_day_ttl_and_azure_at_the_default" {
+# Past the largest single volume the apply would fail after the instance was made; the plan refuses first.
+run "a_data_disk_past_the_largest_volume_is_refused" {
   command = plan
   variables {
-    lite = { size = "xl", short_ttl_days = 6, long_ttl_days = 30 }
+    data_disk_gi = 70000
   }
-  assert {
-    condition     = output.plan.disks.data_gi <= 16384 && output.host_request.instance_type == "r7i.8xlarge"
-    error_message = "xl at a 6-day TTL should fit one EBS volume on r7i.8xlarge; got ${output.plan.disks.data_gi} GiB."
-  }
+  expect_failures = [terraform_data.fit]
 }
 
 run "a_negotiated_price_replaces_the_list_price" {

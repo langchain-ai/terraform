@@ -183,10 +183,12 @@ resource "aws_eip" "this" {
 }
 
 # Every store's volume, apart from the system. It outlives the instance (a new image, a replaced or
-# resized instance reattaches it); make down deletes it after the install's name is typed.
+# resized instance reattaches it); make down deletes it after the install's name is typed. io2, for a
+# sync's latency: install/sizes.yaml, data_disk, says what gp3's cost SmithDB.
 resource "aws_ebs_volume" "data" {
   availability_zone = local.subnet.zone
-  type              = "gp3"
+  type              = "io2"
+  iops              = var.request.data_disk_iops
   size              = var.request.data_disk_gi
   encrypted         = true
   tags              = { Name = "${var.request.name}-data", "langsmith-lite/data" = var.request.name }

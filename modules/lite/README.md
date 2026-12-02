@@ -93,11 +93,11 @@ goes to `build/logs/`, shown only when it fails. `VERBOSE=1 make plan` prints th
 
 | `size` | Machine | Rated, the busiest minute | On AWS, a month | On Azure, a month |
 |:--|:--|:--|:--|:--|
-| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | r7i.large, about $206 | Standard_E2s_v5, about $275 |
-| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | r7i.xlarge, about $403 | Standard_E4s_v5, about $525 |
-| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | r7i.2xlarge, about $899 | Standard_E8s_v5, about $1,497 |
-| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | r7i.4xlarge, about $1,792 | Standard_E16s_v5, about $2,889 |
-| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | r7i.8xlarge, about $3,461 | Standard_E32s_v5, about $5,764 |
+| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | r7i.large, about $439 | Standard_E2s_v5, about $275 |
+| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | r7i.xlarge, about $674 | Standard_E4s_v5, about $525 |
+| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | r7i.2xlarge, about $1,283 | Standard_E8s_v5, about $1,497 |
+| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | r7i.4xlarge, about $2,496 | Standard_E16s_v5, about $2,889 |
+| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | r7i.8xlarge, about $4,984 | Standard_E32s_v5, about $5,764 |
 
 **A trace is not a run:** a trace is one request to an application, a run each step inside it. These rates
 are an application's traffic, about 10 runs a trace; convert yours with [SIZING.md, Traces and

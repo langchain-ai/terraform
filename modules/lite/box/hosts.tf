@@ -17,6 +17,7 @@ locals {
     arch                 = can(regex("^[a-z][0-9]+g", local.instance_type)) || can(regex("^Standard_[A-Z][0-9]+p", local.instance_type)) ? "arm64" : "amd64"
     system_disk_gi       = local.system_disk_gi
     data_disk_gi         = local.data_disk_gi
+    data_disk_iops       = local.data_disk_iops
     backup_snapshot_days = var.backup_snapshot_days
     subnet_id            = var.subnet_id
     admin_cidrs          = var.admin_cidrs

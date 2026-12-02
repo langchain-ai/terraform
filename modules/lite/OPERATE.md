@@ -115,13 +115,13 @@ needs open to the internet). An account whose policies require tags on what is m
 `langchain-test` requires `owner`, `environment` and `product`) takes them in `tags`.
 
 **Makes.** Ubuntu 24.04 on the size's type (`r7i`, memory optimized), a 40 GiB encrypted gp3 system disk, an
-encrypted gp3 data disk of its own sized from the plan (it only grows) mounted at k3s's storage folder and
+encrypted io2 data disk of its own, XFS, sized from the plan (it only grows) mounted at k3s's storage folder and
 kept when the instance is replaced, a fixed public address, a security group (ssh from `admin_cidrs`, the
 web ports per access mode), IMDSv2, an ssh host key Lite generates and pins, and a daily snapshot at 03:00
 UTC kept `backup_snapshot_days` (7). The ssh user is `ubuntu`, with a key Lite makes and keeps in the install's folder (`login_key`, mode 600), so nothing asks for one. `make up` also asks for `region`
 (us-east-1); `make preflight` works once the instance exists.
 
-**Costs** the size's row in [SIZING.md, The cost](SIZING.md#the-cost) (about $206 to $3,461 a month at a 7-day TTL),
+**Costs** the size's row in [SIZING.md, The cost](SIZING.md#the-cost) (about $439 to $4,984 a month at a 7-day TTL),
 which `make plan` prints for the box it plans; `hourly_usd` replaces the list price with yours.
 **Down:** `make down` destroys the install, then the instance, its disks and its snapshot policy. The
 snapshots already taken are kept as the last copy of the data and billed until deleted: `make down`

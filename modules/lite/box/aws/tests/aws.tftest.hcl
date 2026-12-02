@@ -45,6 +45,10 @@ run "the_instance_is_the_one_asked_for_and_reached_as_ubuntu" {
     condition     = output.host.data_devices == ["/dev/disk/by-id/*vol0123456789abcdef0*"]
     error_message = "the data volume should be found by its id in the NVMe device's by-id link."
   }
+  assert {
+    condition     = aws_ebs_volume.data.type == "io2" && aws_ebs_volume.data.iops == 3000 && aws_ebs_volume.data.encrypted
+    error_message = "the data volume should be encrypted io2 at the IOPS asked for: on gp3 a sync's latency held SmithDB's flushes back."
+  }
 }
 
 # The operator makes no role: snapshots run as the account's default DLM role, which an administrator makes
