@@ -202,7 +202,7 @@ variable "langsmith_domain" {
 # ClickHouse Configuration
 #------------------------------------------------------------------------------
 variable "clickhouse_source" {
-  description = "ClickHouse deployment type: 'in-cluster', 'langsmith-managed', or 'external'"
+  description = "ClickHouse deployment type: 'in-cluster' or 'external'"
   type        = string
   default     = "in-cluster"
 }

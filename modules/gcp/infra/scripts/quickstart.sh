@@ -298,11 +298,11 @@ fi
 echo ""
 _ask_choice "ClickHouse:" \
   "In-cluster — single pod, dev/POC only" \
-  "LangSmith-managed — production-grade, managed by LangChain"
+  "External — LangChain-managed or self-managed"
 
 CH_SOURCE="in-cluster"
 CH_HOST=""
-[[ "$_CHOICE" == "2" ]] && CH_SOURCE="langsmith-managed"
+[[ "$_CHOICE" == "2" ]] && CH_SOURCE="external"
 
 if [[ "$PROFILE" == "prod" && "$CH_SOURCE" == "in-cluster" ]]; then
   echo ""

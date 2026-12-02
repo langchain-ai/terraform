@@ -1553,7 +1553,7 @@ _run_section_7() {
   _answered 7 && { [[ "$CH_SOURCE" == "external" ]] && ch_choice=2 || ch_choice=1; }
   _ask_choice --default "$ch_choice" "ClickHouse:" \
     "In-cluster — single pod, dev/POC only (data lost on pod restart without PV backup)" \
-    "External   — LangChain Managed ClickHouse (production-grade, contact LangChain)"
+    "External   — LangChain-managed or self-managed ClickHouse"
 
   [[ "$_CHOICE" == "2" ]] && CH_SOURCE="external" || CH_SOURCE="in-cluster"
 

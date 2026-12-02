@@ -424,7 +424,7 @@ make deploy
 | `redis_memory_size` | `5` | no | Memorystore Redis memory size in GB |
 | `redis_high_availability` | `true` | no | Enable Memorystore HA tier (Standard HA) |
 | `redis_prevent_destroy` | `false` | no | Prevent accidental Terraform destroy of Redis |
-| `clickhouse_source` | `in-cluster` | no | `in-cluster`, `langsmith-managed`, or `external` |
+| `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
 | `clickhouse_host` | `""` | when external | ClickHouse host (external/managed only) |
 | `clickhouse_port` | `9440` | no | ClickHouse native protocol port |
 | `clickhouse_http_port` | `8443` | no | ClickHouse HTTP port |

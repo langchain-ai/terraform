@@ -769,18 +769,18 @@ variable "gateway_load_balancer_type" {
 # Reference: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
 #------------------------------------------------------------------------------
 variable "clickhouse_source" {
-  description = "ClickHouse deployment type: 'in-cluster' (dev/POC only), 'langsmith-managed' (recommended for production — see https://docs.langchain.com/langsmith/langsmith-managed-clickhouse), or 'external' (self-hosted)"
+  description = "ClickHouse deployment type: 'in-cluster' (dev/POC only), or 'external' (LangChain-managed or self-managed)"
   type        = string
   default     = "in-cluster"
 
   validation {
-    condition     = contains(["in-cluster", "langsmith-managed", "external"], var.clickhouse_source)
-    error_message = "clickhouse_source must be one of: in-cluster, langsmith-managed, external"
+    condition     = contains(["in-cluster", "external"], var.clickhouse_source)
+    error_message = "clickhouse_source must be one of: in-cluster, external"
   }
 }
 
 variable "clickhouse_host" {
-  description = "ClickHouse host (required for 'langsmith-managed' or 'external')"
+  description = "ClickHouse host (required for 'external')"
   type        = string
   default     = ""
 }
@@ -798,13 +798,13 @@ variable "clickhouse_http_port" {
 }
 
 variable "clickhouse_user" {
-  description = "ClickHouse username (required for 'langsmith-managed' or 'external')"
+  description = "ClickHouse username (required for 'external')"
   type        = string
   default     = "default"
 }
 
 variable "clickhouse_password" {
-  description = "ClickHouse password (required for 'langsmith-managed' or 'external')"
+  description = "ClickHouse password (required for 'external')"
   type        = string
   default     = ""
   sensitive   = true
