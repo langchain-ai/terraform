@@ -46,8 +46,7 @@ locals {
   hourly        = coalesce(var.hourly_usd, try(local.price.instance_hourly_usd[local.instance_type], null), 0)
   # Azure bills a Premium SSD by the smallest tier at least its size. A disk past the largest tier has no
   # price: the plan fails here rather than read it as free.
-  # Keyed by role, not size: a data disk the system's size made both the same key and stopped every plan
-  #.
+  # Keyed by role, not size: a data disk the system's size made both the same key and stopped every plan.
   azure_disk_usd = { for role, gi in { system = local.sizes.system_disk_gi, data = local.data_disk_gi } : role => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly * local.hours

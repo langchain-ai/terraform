@@ -160,8 +160,7 @@ UFW_RULES="ufw allow from 10.42.0.0/16 to any; ufw allow from 10.43.0.0/16 to an
 check_firewall() {
   if systemctl is-active -q firewalld 2>/dev/null; then
     check warn firewall "firewalld is on: allow the 10.42.0.0/16 and 10.43.0.0/16 ranges into the trusted zone, or turn it off"
-  # ufw.conf, not ufw status: status needs root, and read as the ssh user its error passed for off
-  #.
+  # ufw.conf, not ufw status: status needs root, and read as the ssh user its error passed for off.
   elif grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
     check_ufw_rules
   else

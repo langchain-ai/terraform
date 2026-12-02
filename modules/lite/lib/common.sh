@@ -152,11 +152,29 @@ confirm_delete() {
   [[ "$typed" == "$name" ]]
 }
 
-confirm_provider_change() {
-  [[ -n "$1" ]] || { rm -f "$PLAN_FILE" "$2"; fail "could not determine the install name: nothing changed"; }
-  confirm_delete "$1" "the cloud resources marked above; replacing infrastructure can lose stored traces" \
+# GUARDED: the addresses the plans so far would delete or replace that hold data (summary.py --destructive);
+# CONFIRMED: those the name was typed for. A plan made again after the machine or cluster changed asks
+# again only for what it adds.
+GUARDED="" CONFIRMED=""
+
+# A new plan from the start: nothing guarded or confirmed yet.
+reset_guard() { GUARDED="" CONFIRMED=""; }
+
+guard() {
+  local a list
+  [[ "$1" != - ]] || return 0
+  IFS=, read -ra list <<<"$1"
+  for a in "${list[@]}"; do [[ ",$GUARDED," == *",$a,"* ]] || GUARDED+="${GUARDED:+,}$a"; done
+}
+
+confirm_destructive() {
+  local name="$1" other_plan="${2:-}"
+  [[ -n "$GUARDED" && "$GUARDED" != "$CONFIRMED" ]] || return 0
+  [[ -n "$name" ]] || { rm -f "$PLAN_FILE" "$other_plan"; fail "could not determine the install name: nothing changed"; }
+  confirm_delete "$name" "the resources marked above: a replaced machine, disk or node pool, a removed tenant or a replaced password loses stored traces or locks LangSmith out of them" \
     "check your backups before continuing; this command does not restore data" ||
-    { rm -f "$PLAN_FILE" "$2"; fail "nothing changed" "the name did not match; use CONFIRM=$1 to authorize the listed changes."; }
+    { rm -f "$PLAN_FILE" "$other_plan"; fail "nothing changed" "the name did not match; use CONFIRM=$name to authorize the listed changes."; }
+  CONFIRMED="$GUARDED"
 }
 
 tf_eval() {

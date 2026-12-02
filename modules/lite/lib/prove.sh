@@ -311,8 +311,7 @@ experiment_size() {
   local size="$1" dir="$2" name="$3" steps="$4" traffic="$5" until="$6" hold="$7" rated i=0 highest=""
   heading "experiment" "size $size"
   mkdir -p "$dir"
-  # For this size's verbs only: exported from here it outlived the experiment and hid its own last next
-  #.
+  # For this size's verbs only: exported from here it outlived the experiment and hid its own last next.
   local -x LITE_INNER=1
   # From no data on the same k3s: the box keeps k3s and every image it pulled, and each size costs one
   # root step, not a down and an up (two touches, k3s installed again and every image pulled again).

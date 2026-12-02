@@ -164,7 +164,8 @@ same machine), so what a cluster buys over boxes is operating them together, not
 (`langsmith-lite/instance=<name>`), for any Prometheus to label its series by, and every output is data keyed
 the same for every tenant (`tenants`, `plans`, `values`); a box or a cluster is one folder whose state is a
 local file beside its settings (`box/backend.tf`, `cluster/versions.tf`). `YES=1 make up` skips
-ordinary prompts, not confirmation for destructive cloud changes. Each install keeps its exact resolved chart versions until you opt in to an upgrade, so you can upgrade
+ordinary prompts, not the name a change that would lose data asks for. Each install keeps its exact
+resolved chart versions until you opt in to an upgrade, so you can upgrade
 one install before the rest ([OPERATE.md, Changing and upgrading it](OPERATE.md#changing-and-upgrading-it)).
 
 **Not built.** Observability on a cluster: no Prometheus or Grafana, per tenant or shared; the cluster's

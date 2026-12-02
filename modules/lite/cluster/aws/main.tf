@@ -32,6 +32,10 @@ locals {
     }
   }
 
+  # Each group's name is a prefix EKS completes: the eks module replaces a group create-before-destroy, so a
+  # fixed name made every replace (a size's new instance type, the subnet a group is pinned to) fail with
+  # ResourceInUseException while the old group still held it. A prefix is at most 37 characters with its
+  # hyphen, so a tenant's is cut there; the labels, not the name, say whose node it is.
   # ponytail: x86_64 AL2023 only (the module's default ami_type), so Graviton types are refused at
   # apply; add an ami_type per pool in the request to lift it.
   node_group_specs = merge(
@@ -39,7 +43,7 @@ locals {
       system = {
         name                     = "system"
         iam_role_name            = "${var.request.name}-system"
-        use_name_prefix          = false
+        use_name_prefix          = true
         iam_role_use_name_prefix = false
         instance_types           = [var.request.system_pool.instance_type]
         min_size                 = var.request.system_pool.min
@@ -54,7 +58,7 @@ locals {
     { for i in range(var.request.shared_pool.nodes) : "shared-${i}" => {
       name                     = "shared-${i}"
       iam_role_name            = "${var.request.name}-shared-${i}"
-      use_name_prefix          = false
+      use_name_prefix          = true
       iam_role_use_name_prefix = false
       instance_types           = [var.request.shared_pool.instance_type]
       min_size                 = 1
@@ -65,11 +69,11 @@ locals {
     } },
     {
       for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
-        name = "tenant-${tenant}"
+        name = substr("tenant-${tenant}", 0, 36)
         # IAM role names are unique across the account: each carries its cluster's name, and a tenant's a hash
         # of its own so the name stays inside IAM's 64 characters.
         iam_role_name            = "${var.request.name}-t-${substr(sha1(tenant), 0, 12)}"
-        use_name_prefix          = false
+        use_name_prefix          = true
         iam_role_use_name_prefix = false
         instance_types           = [pool.instance_type]
         min_size                 = 1

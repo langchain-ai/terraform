@@ -54,7 +54,7 @@ class Cluster(unittest.TestCase):
             self.assertEqual(summary.cluster(), 1)
 
 
-class Provider(unittest.TestCase):
+class Destructive(unittest.TestCase):
     def test_lists_every_removal_and_guards_data_bearing_replacements(self) -> None:
         doc = {"resource_changes": [
             {"address": 'module.eks.aws_eks_node_group.this[0]', "type": "aws_eks_node_group", "change": {"actions": ["create", "delete"]}},
@@ -64,8 +64,8 @@ class Provider(unittest.TestCase):
         ]}
         out, details = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), mock.patch.object(sys, "stderr", details), redirect_stdout(out):
-            self.assertEqual(summary.provider(), 0)
-        self.assertEqual(out.getvalue().strip(), "1 6")
+            self.assertEqual(summary.destructive(), 0)
+        self.assertEqual(out.getvalue().strip(), "6 aws_ebs_volume.data,module.eks.aws_eks_node_group.this[0]")
         rows = [line.split()[:2] for line in details.getvalue().splitlines()]
         self.assertEqual(rows, [["replace", "module.eks.aws_eks_node_group.this[0]"], ["replace", "aws_ebs_volume.data"], ["delete", "aws_security_group_rule.old"]])
 
@@ -73,8 +73,22 @@ class Provider(unittest.TestCase):
         doc = {"resource_changes": [{"address": "aws_instance.this", "type": "aws_instance", "change": {"actions": ["update"]}}]}
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), redirect_stdout(out):
-            self.assertEqual(summary.provider(), 0)
-        self.assertEqual(out.getvalue().strip(), "0 1")
+            self.assertEqual(summary.destructive(), 0)
+        self.assertEqual(out.getvalue().strip(), "1 -")
+
+    def test_a_removed_tenant_and_a_replaced_password_are_guarded(self) -> None:
+        doc = {"resource_changes": [
+            {"address": 'module.tenant["acme"].kubernetes_namespace_v1.app', "type": "kubernetes_namespace_v1", "change": {"actions": ["delete"]}},
+            {"address": 'module.tenant["acme"].helm_release.datastores', "type": "helm_release", "change": {"actions": ["delete"]}},
+            {"address": 'module.tenant["beta"].module.lite.random_password.this["postgres"]', "type": "random_password", "change": {"actions": ["delete", "create"]}},
+            {"address": 'module.tenant["beta"].helm_release.langsmith', "type": "helm_release", "change": {"actions": ["update"]}},
+        ]}
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), mock.patch.object(sys, "stderr", io.StringIO()), redirect_stdout(out):
+            self.assertEqual(summary.destructive(), 0)
+        total, guarded = out.getvalue().split(maxsplit=1)
+        self.assertEqual(guarded.strip().split(","), sorted(c["address"] for c in doc["resource_changes"][:3]))
+        self.assertEqual(total, "5")
 
 
 class Summary(unittest.TestCase):
@@ -108,8 +122,8 @@ class Summary(unittest.TestCase):
         doc = {"resource_changes": [{"change": {"actions": ["no-op"]}}], "output_changes": {"values": {"actions": ["update"]}}}
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), redirect_stdout(out):
-            summary.count()
-        self.assertEqual(out.getvalue().strip(), "1")
+            summary.destructive()
+        self.assertEqual(out.getvalue().strip(), "1 -")
 
     def test_share_colours_by_how_full(self) -> None:
         self.assertIn("(50%)", summary.share(1, 2, "vCPU"))

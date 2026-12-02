@@ -107,7 +107,8 @@ aws dlm create-default-role --resource-type snapshot   # once an account, by an 
 
 Assume a separate IAM role for each install name. An administrator must set `langsmith-lite` on
 that identity to the exact install name and prevent operators from overriding it with session tags.
-The policy uses the identity's tag to scope resource changes. The operator does not create IAM roles.
+The policy uses the identity's tag to scope resource changes. The operator never creates an IAM role: a role it
+could create, it could make trust itself (David Cisneros, terraform#609).
 `backup_snapshot_days = 0` needs no snapshot role. If the account rejects untagged role creation,
 an administrator can create `AWSDataLifecycleManagerDefaultRole` with the required tags, trust
 `dlm.amazonaws.com`, and attach `arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole`.
@@ -115,10 +116,12 @@ Pass any account-required resource tags in `tags`. The operator still has accoun
 reads and permissions to use an existing subnet. The default DLM role reaches every volume in the
 account; use an account per Lite or scope the role to the install's tag.
 
-Terraform pins the box and optional sender's SSH host keys before the first connection. The host
-private keys live in Terraform state and EC2 user data. A principal that can read the state or the
-instance's user data, including through `ec2:DescribeInstanceAttribute`, can impersonate the SSH host.
-Restrict access to the state and EC2 user data. These are host keys, not the key used to log in.
+Terraform makes the box's ssh host key, and the sender's, and gives each to its instance at boot in its user
+data, so the first ssh checks the key it is shown. The private key is therefore in Terraform's state and in
+the user data. The policy lets only the install's own identity read the user data
+(`ec2:DescribeInstanceAttribute` on its tagged instance), and that identity holds the state anyway; pods on
+the box cannot reach the instance metadata (IMDSv2, one hop). Whoever else can read the state or describe
+the instance can impersonate the box to an ssh client. It is the host's key, not the login key.
 
 ### A box on Azure
 
@@ -260,18 +263,21 @@ Change a setting in the install's `terraform.tfvars` or on the command line, the
 plan, asks, and reinstalls only the releases whose values changed. On AWS and Azure the data disk grows
 and never shrinks, and the plan refuses a size whose volumes it cannot hold.
 
-Ordinary plans and applies reuse the last resolved remote chart versions. Use `make plan UPGRADE=1`
-to preview newer versions, then `make up UPGRADE=1` to plan again and apply them. A preview does not
-change the saved versions. `make pins`, in `modules/lite`, shows what each line resolves to. To move
-to another line, edit [`install/pins.yaml`](install/pins.yaml), read the chart's changelog, and run
-`make render UPGRADE=1` before installing it.
+An install keeps the exact chart versions it last applied, so changing a setting never upgrades a chart.
+`make plan UPGRADE=1` previews the newest version inside each pinned line, and `make up UPGRADE=1` applies
+it; a preview changes nothing. `make pins`, in `modules/lite`, shows what each line resolves to. To move to
+another line, edit [`install/pins.yaml`](install/pins.yaml), read the chart's changelog, run `make render`
+in `modules/lite`, then `make up UPGRADE=1`: until then, a plan stops and names the line the install does
+not run.
 Each changed release is upgraded, the stores first, and its migrations run as Jobs before the new pods.
 Migrations do not reverse, so take a snapshot first and go one line at a time. With many installs,
 upgrade one, watch its health dashboard, then the rest.
 
-Cloud plans list every deletion and replacement by Terraform address. If a plan removes a VM, data
-disk, AWS subnet, cluster, or node group or pool, `make up` also requires the install or cluster name
-to be typed (or supplied as `CONFIRM=<name>`). `YES=1` does not bypass that check.
+Every plan lists each deletion and replacement by Terraform address. If one removes or replaces what holds
+data or its credentials (a VM, a data disk, an AWS subnet, a cluster, a node group or pool, a tenant's
+namespace or Helm release, or a generated password), `make up` also requires the install or cluster name to
+be typed, or `CONFIRM=<name>`. `YES=1` does not bypass that check. Taking a tenant out of `tenants` is such a
+change.
 
 `FRESH=1 make up` empties a box and installs it again on the same k3s: its releases, namespaces and
 volumes go, k3s and its images stay. It asks for the install's name, or takes `CONFIRM=<name>`. It keeps

@@ -89,9 +89,12 @@ plan_and_summarise() {
   local json
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" <<<"$json"
-  PLAN_CHANGES="$(python3 "$LITE/lib/summary.py" --count <<<"$json")"
+  local guarded
+  read -r PLAN_CHANGES guarded <<<"$(python3 "$LITE/lib/summary.py" --destructive <<<"$json")"
+  reset_guard
+  guard "$guarded"
   CLOUD="$(tf_eval var.cloud)"
-  HOST_CHANGES=0 PROVIDER_DESTRUCTIVE=0
+  HOST_CHANGES=0
   [[ "$CLOUD" == baremetal ]] || plan_host "$json"
 }
 
@@ -122,9 +125,9 @@ r = json.load(sys.stdin)["planned_values"]["outputs"]["host_request"]["value"]
 json.dump({"request": r}, open(sys.argv[1], "w"), indent=2)' "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json" <<<"$1" ||
     fail "the plan has no host_request" "make plan VERBOSE=1 shows the plan."
   run host "plan the $CLOUD machine" host_tf plan -input=false -out="$HOST_PLAN_FILE"
-  local report
-  report="$(host_tf show -json "$HOST_PLAN_FILE" | python3 "$LITE/lib/summary.py" --provider)"
-  read -r PROVIDER_DESTRUCTIVE HOST_CHANGES <<<"$report"
+  local guarded
+  read -r HOST_CHANGES guarded <<<"$(host_tf show -json "$HOST_PLAN_FILE" | python3 "$LITE/lib/summary.py" --destructive)"
+  guard "$guarded"
   field "machine" "box/$CLOUD: $( ((HOST_CHANGES)) && echo "$HOST_CHANGES to make or change" || echo "as it is")"
 }
 
@@ -145,6 +148,10 @@ apply_host() {
   if [[ "$(cat "$facts")" != "$before" ]]; then
     run replan "plan again with the machine's address and host key" plan_install "$@"
     PLAN_CHANGES=1
+    local guarded
+    read -r _ guarded <<<"$(tf show -json "$PLAN_FILE" | python3 "$LITE/lib/summary.py" --destructive)"
+    guard "$guarded"
+    confirm_destructive "$(tf_eval local.name)"
   fi
 }
 
@@ -164,7 +171,7 @@ cmd_up() {
   plan_and_summarise "$@"
   local question="Apply this plan and install it?"
   [[ "${FRESH:-}" != 1 ]] || confirm_fresh
-  if ((PROVIDER_DESTRUCTIVE)); then confirm_provider_change "$(tf_eval local.name)" "$HOST_PLAN_FILE"; fi
+  confirm_destructive "$(tf_eval local.name)" "$HOST_PLAN_FILE"
   ((PLAN_CHANGES + HOST_CHANGES)) || question="Nothing to apply. Install it again?"
   if [[ "${YES:-}" != 1 ]]; then
     local answer
@@ -263,7 +270,7 @@ cmd_down() {
   if [[ "$cloud" == baremetal ]]; then
     ssh_from_outputs
     # Only a k3s Lite installed (its marker), never someone else's. k3s's uninstaller leaves a data_path
-    # outside its own folder, so the volume folders go too and nothing else (the uninstaller does not remove data outside its own folder).
+    # outside its own folder, so the volume folders go too and nothing else: the data stayed behind.
     data_path="$(tf_eval var.data_path)"
     # Built apart: inside ${data_path:+...} the } of find's {} ended the expansion, so find got "{ +}" and
     # failed, and make down kept the state with the volumes still there.
@@ -287,8 +294,7 @@ cmd_down() {
     rm -f "$INSTALL_DIR/$cloud/request.auto.tfvars.json" "$INSTALL_DIR/host.auto.tfvars.json" "$INSTALL_DIR/login_key"
   fi
   rm -f "$PLAN_FILE" "$RESOLVED_FILE"
-  # The daily snapshots outlive their policy and are billed until deleted; the docs said nothing was kept
-  #.
+  # The daily snapshots outlive their policy and are billed until deleted; the docs said nothing was kept.
   if [[ -n "$volume" ]]; then
     printf '\n'
     warn "the data volume's snapshots are kept, the last copy of every trace, and billed until deleted:"

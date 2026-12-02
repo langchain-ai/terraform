@@ -23,20 +23,28 @@ pinned_charts() {
 for n, c in json.loads(sys.argv[1])["charts"].items(): print(n, c["repo"], c["chart"], c["version"])' "$1"
 }
 
+# An install keeps the exact chart versions it last applied (RESOLVED_FILE): a new patch inside a line
+# arrived with any plan, so a TTL change could also upgrade LangSmith, whose migrations do not reverse.
+# UPGRADE=1 resolves every line again; the plan applies it from
+# RESOLVED_FILE.upgrade, which replaces RESOLVED_FILE only once that plan is applied. make render and make
+# pins (SHAPE=module) always resolve, since they check what an upgrade would bring.
 UPGRADE_FILE=""
 
 resolve_versions() {
   local tmp source="$RESOLVED_FILE" pins
   umask 077
   mkdir -p "$(dirname "$RESOLVED_FILE")"
+  rm -f "$RESOLVED_FILE.upgrade"
   tmp="$(mktemp -d "$(dirname "$RESOLVED_FILE")/.versions.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -rf -- $(printf '%q' "$tmp")" EXIT
   run datastores "package the datastores chart" package_datastores "$tmp"
-  if [[ ! -s "$source" || "${UPGRADE:-}" == 1 || -n "${VERSIONS_FROM:-}" ]]; then
-    pins="$(pins_json)"
+  pins="$(pins_json)"
+  if [[ "$SHAPE" == module || ! -s "$source" || "${UPGRADE:-}" == 1 || -n "${VERSIONS_FROM:-}" ]]; then
     source="$tmp/remote.json"
     resolve_chart_versions "$pins" "$tmp" "$source"
+  else
+    held_versions_match "$pins" "$source"
   fi
   python3 - "$source" "$tmp/name" "$tmp/resolved.json" <<'PYJSON'
 import json, pathlib, sys
@@ -45,13 +53,50 @@ resolved = json.loads(source.read_text())
 resolved["resolved"]["charts"]["datastores"] = chart.read_text()
 output.write_text(json.dumps(resolved, indent=2, sort_keys=True))
 PYJSON
+  # Outside tmp: install_bundle sets an EXIT trap of its own, which replaced this one and left tmp behind.
   if [[ "${UPGRADE:-}" == 1 && "$SHAPE" != module ]]; then
-    UPGRADE_FILE="$tmp/resolved.json"
+    UPGRADE_FILE="$RESOLVED_FILE.upgrade"
+    mv "$tmp/resolved.json" "$UPGRADE_FILE"
   else
     mv "$tmp/resolved.json" "$RESOLVED_FILE"
-    rm -rf -- "$tmp"
-    trap - EXIT
   fi
+  rm -rf -- "$tmp"
+  trap - EXIT
+}
+
+# Every chart pins.yaml names, at a version inside its line, in the versions held. Holding them made an edit
+# to a line (0.18 to 0.19) a silent no-op, and a chart added to pins.yaml had no version to plan with.
+held_versions_match() {
+  local moved
+  moved="$(python3 - "$1" "$2" <<'PYJSON'
+import json, sys
+pins, held = json.loads(sys.argv[1]), json.load(open(sys.argv[2]))["resolved"]["charts"]
+def parts(v):
+    return tuple(int(x) for x in v.split("-")[0].split("+")[0].split("."))
+def inside(version, line):
+    if not line.startswith("~"):
+        return version == line
+    base = parts(line[1:])
+    return parts(version)[:2] == base[:2] and parts(version) >= base
+for name, chart in pins.get("charts", {}).items():
+    version = held.get(name)
+    if version is None or not inside(version, chart["version"]):
+        print(f"{name} {chart['version']} (this install runs {version or 'none'})")
+PYJSON
+)" || fail "could not compare install/pins.yaml with the versions this install runs" "make up UPGRADE=1 resolves them again."
+  [[ -z "$moved" ]] || fail "install/pins.yaml names a line this install does not run: ${moved//$'\n'/, }" \
+    "make plan UPGRADE=1 shows the upgrade, make up UPGRADE=1 applies it; read each chart's changelog first (OPERATE.md, Changing and upgrading it)."
+}
+
+plan_install() {
+  local version_args=()
+  [[ -z "$UPGRADE_FILE" ]] || version_args=("-var-file=$UPGRADE_FILE")
+  tf plan -input=false -out="$PLAN_FILE" "${version_args[@]+"${version_args[@]}"}" "$@"
+}
+
+save_upgraded_versions() {
+  [[ -z "$UPGRADE_FILE" ]] || mv "$UPGRADE_FILE" "$RESOLVED_FILE"
+  UPGRADE_FILE=""
 }
 
 resolve_chart_versions() {
@@ -84,15 +129,7 @@ json.dump({"resolved": {"charts": charts, "app_versions": apps, "scrape_values":
 ' "$output" "$tmp/scrape.yaml"
 }
 
-plan_install() {
-  local version_args=()
-  [[ -z "$UPGRADE_FILE" ]] || version_args=("-var-file=$UPGRADE_FILE")
-  tf plan -input=false -out="$PLAN_FILE" "${version_args[@]+"${version_args[@]}"}" "$@"
-}
 
-save_upgraded_versions() {
-  [[ -z "$UPGRADE_FILE" ]] || mv "$UPGRADE_FILE" "$RESOLVED_FILE"
-}
 
 # The datastores chart, named for its version and a digest of every file in it: a change to a template
 # without a version bump still gives helm-controller a new chart URL to install.

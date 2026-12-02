@@ -149,6 +149,28 @@ run "no_shared_group_when_the_shared_pool_is_zero" {
   }
 }
 
+run "every_group_can_be_replaced_under_its_prefix" {
+  command = plan
+  variables {
+    request = {
+      cloud       = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+      admin_cidrs = ["203.0.113.7/32"]
+      system_pool = { instance_type = "m7i.large", min = 2, max = 3 }
+      shared_pool = { instance_type = "m7i.xlarge", nodes = 1, min = 1, max = 3 }
+      tenant_pools = {
+        "a-tenant-name-of-forty-one-characters-xyz" = {
+          instance_type = "r7i.xlarge", labels = { "langsmith-lite/tenant" = "a-tenant-name-of-forty-one-characters-xyz" }
+          taint         = { key = "langsmith-lite/tenant", value = "a-tenant-name-of-forty-one-characters-xyz", effect = "NoSchedule" }
+        }
+      }
+    }
+  }
+  assert {
+    condition     = alltrue([for g in values(output.node_groups) : g.use_name_prefix && length(g.name) <= 36])
+    error_message = "every node group is replaced create-before-destroy: a fixed name, or a prefix past 36 characters, fails the replace."
+  }
+}
+
 run "the_system_group_is_not_tainted" {
   command = plan
   assert {

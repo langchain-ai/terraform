@@ -54,9 +54,9 @@ plan_provider() {
   tf_eval local.cluster_request | python3 -c 'import json,sys; json.dump({"request": json.load(sys.stdin)}, open(sys.argv[1], "w"), indent=2)' "$ROOT/$CLOUD/request.auto.tfvars.json" ||
     fail "could not read the cluster's request" "check cluster/terraform.tfvars."
   run provider "plan the $CLOUD cluster and its node pools" provider_tf plan -input=false -out="$PROVIDER_PLAN_FILE"
-  local report
-  report="$(provider_tf show -json "$PROVIDER_PLAN_FILE" | python3 "$LITE/lib/summary.py" --provider)"
-  read -r PROVIDER_DESTRUCTIVE PROVIDER_CHANGES <<<"$report"
+  local guarded
+  read -r PROVIDER_CHANGES guarded <<<"$(provider_tf show -json "$PROVIDER_PLAN_FILE" | python3 "$LITE/lib/summary.py" --destructive)"
+  guard "$guarded"
   field "cluster" "cluster/$CLOUD: $( ((PROVIDER_CHANGES)) && echo "$PROVIDER_CHANGES to make or change" || echo "as it is")"
 }
 
@@ -82,7 +82,8 @@ cluster_plan() {
   cluster_context
   umask 077
   rm -f "$PLAN_FILE"
-  PLAN_CHANGES=0 PROVIDER_CHANGES=0 PROVIDER_DESTRUCTIVE=0 TENANTS_PLANNED=0
+  PLAN_CHANGES=0 PROVIDER_CHANGES=0 TENANTS_PLANNED=0
+  reset_guard
   [[ "$CLOUD" == existing ]] || plan_provider
   if [[ "$CLOUD" == existing || -s "$KUBECONFIG" ]]; then
     plan_tenants
@@ -92,11 +93,12 @@ cluster_plan() {
 }
 
 plan_tenants() {
-  local json
+  local json guarded
   run plan "plan the shared ingress and every tenant" plan_install
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" --cluster <<<"$json"
-  PLAN_CHANGES="$(python3 "$LITE/lib/summary.py" --count <<<"$json")"
+  read -r PLAN_CHANGES guarded <<<"$(python3 "$LITE/lib/summary.py" --destructive <<<"$json")"
+  guard "$guarded"
   TENANTS_PLANNED=1
 }
 
@@ -110,7 +112,7 @@ cmd_cluster_plan() {
 cmd_cluster_up() {
   heading "up" "plan, then make the cluster and install every tenant"
   cluster_plan "$@"
-  if ((PROVIDER_DESTRUCTIVE)); then confirm_provider_change "$CLUSTER_NAME" "$PROVIDER_PLAN_FILE"; fi
+  confirm_destructive "$CLUSTER_NAME" "$PROVIDER_PLAN_FILE"
   if [[ "${YES:-}" != 1 ]]; then
     local answer
     [[ -t 0 ]] || { rm -f "$PLAN_FILE" "$PROVIDER_PLAN_FILE"; fail "no terminal to ask: nothing changed" "YES=1 make up applies without asking."; }
@@ -122,7 +124,7 @@ cmd_cluster_up() {
   [[ "$CLOUD" == existing ]] || apply_provider
   # The tenants are planned again against the cluster as it now is: on a first up they were not planned at
   # all, and a cluster made or changed hands back new facts.
-  if ((TENANTS_PLANNED == 0 || PROVIDER_CHANGES > 0)); then plan_tenants; fi
+  if ((TENANTS_PLANNED == 0 || PROVIDER_CHANGES > 0)); then plan_tenants && confirm_destructive "$CLUSTER_NAME"; fi
   ((PLAN_CHANGES == 0)) || run apply "install the shared ingress and every tenant" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
   rm -f "$PLAN_FILE"

@@ -94,23 +94,33 @@ def changes(plan: dict) -> dict:
     return counts
 
 
-def provider() -> int:
+# What holds data, or the credentials its stores were made with. A machine, disk, subnet, cluster or node pool
+# replaced starts with empty stores; a tenant's namespace or release removed takes its stores with it; a
+# password replaced locks LangSmith out of a Postgres that keeps the old one. Removing a tenant from
+# tenants destroyed its namespace and stores on YES=1 with no name asked, as make down TENANT= asks it.
+GUARDED = {
+    "aws_instance", "aws_ebs_volume", "aws_subnet", "aws_eks_cluster", "aws_eks_node_group",
+    "azurerm_linux_virtual_machine", "azurerm_managed_disk", "azurerm_kubernetes_cluster",
+    "azurerm_kubernetes_cluster_node_pool", "google_container_cluster", "google_container_node_pool",
+    "kubernetes_namespace_v1", "helm_release", "random_password",
+}
+
+
+def destructive() -> int:
+    """Each delete and replace by address, on stderr; on stdout the plan's count of changes, then the guarded
+    addresses comma-joined (or -), last so an address with a space stays whole for make up's read."""
     plan = json.load(sys.stdin)
-    watched = {
-        "aws_instance", "aws_ebs_volume", "aws_subnet", "aws_eks_cluster", "aws_eks_node_group",
-        "azurerm_linux_virtual_machine", "azurerm_managed_disk", "azurerm_kubernetes_cluster",
-        "azurerm_kubernetes_cluster_node_pool", "google_container_cluster", "google_container_node_pool",
-    }
-    guarded = False
+    guarded = []
     for resource in plan.get("resource_changes", []):
         actions = resource["change"]["actions"]
         if "delete" in actions:
             action = "replace" if "create" in actions else "delete"
-            requires_confirmation = resource["type"] in watched
+            requires_confirmation = resource["type"] in GUARDED
             hint = " (name confirmation required)" if requires_confirmation else ""
             field(action, resource["address"] + hint, file=sys.stderr)
-            guarded |= requires_confirmation
-    print(int(guarded), sum(changes(plan).values()), sep=" ")
+            if requires_confirmation:
+                guarded.append(resource["address"])
+    print(sum(changes(plan).values()), ",".join(sorted(guarded)) or "-")
     return 0
 
 
@@ -152,11 +162,7 @@ def cluster() -> int:
     return 0
 
 
-def count() -> int:
-    """make up's question: the number of changes to apply, outputs included."""
-    print(sum(changes(json.load(sys.stdin)).values()))
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit({"--count": count, "--cluster": cluster, "--provider": provider}.get(sys.argv[1] if sys.argv[1:] else "", main)())
+    sys.exit({"--cluster": cluster, "--destructive": destructive}.get(sys.argv[1] if sys.argv[1:] else "", main)())

@@ -23,9 +23,10 @@ model:
   min_cpu_m: 50
   workloads:
     # Go services keep a 2-CPU limit: Go sets GOMAXPROCS to the limit, and at 1 CPU ingest-queue was
-    # throttled in 98% of periods at 4.3 traces/s (EVIDENCE.md, Where each number comes from).
+    # throttled in 98% of periods at 4.3 traces/s (Michael Frederick, terraform#513; EVIDENCE.md, Where each
+    # number comes from).
     # An ingest-queue pod starts as many workers as its CPU limit allows, so its limit stays at 2 CPU
-    # however little it uses: a smaller limit backlogs with the CPU idle.
+    # however little it uses: a smaller limit backlogs with the CPU idle (Dzmitry Dubarau).
     # Measured 0.5 to 0.9 millicores a run/s (platform-backend) and 3.6 to 4.4 (ingest-queue) in application
     # traffic on every size; simple traces cost ingest-queue 6.9, and 4.5 and 35 were planned before.
     # Past 2 CPU of request a Go service's limit rises with it (sizing.tf), and ingest-queue's workers with that.

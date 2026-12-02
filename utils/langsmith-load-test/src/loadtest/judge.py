@@ -175,8 +175,7 @@ LOG_SHOWN = 10
 
 def log_summary(text: str) -> list[str]:
     """A workload's recent log as what matters: its warnings and errors, each message once with how often
-    it came. Forty raw JSON lines, each cut at 200 characters, said nothing about why traces stopped
-   ."""
+    it came. Forty raw JSON lines, each cut at 200 characters, said nothing about why traces stopped."""
     counts: dict[tuple[str, str], int] = {}
     for line in text.splitlines():
         body = line.split("] ", 1)[-1] if line.startswith("[pod/") else line
@@ -247,8 +246,7 @@ def verify_main(argv: Sequence[str] | None = None) -> int:
         ui.error(f"traces stop at {failed}: {HOP_WORKLOAD[failed]} is where to look")
         return 1
     # A hop between may go unread (no Prometheus), but end to end is said only when the last one was read:
-    # a stored count that could not be read printed "traces flow end to end: None runs stored" and passed
-    #.
+    # a stored count that could not be read printed "traces flow end to end: None runs stored" and passed.
     if not verdicts.get("readable"):
         ui.error(f"could not confirm the traces are readable: {results['stored'].get('error') or 'the stored count was not read'}")
         return 1
@@ -269,8 +267,8 @@ def judge_main(argv: Sequence[str] | None = None) -> int:
     verdicts = signals(results, plan, series)
     over = {v["item"].removeprefix("watch:") for v in crossed(verdicts)}
     rows, unread = watch_table(results.get("metrics", {}), watch_items(plan, _topology(series)), over)
-    # The targets are the run summary's verdict table; repeated here, every soak printed them twice
-    #. This is what the install showed while it held, or did not.
+    # The targets are the run summary's verdict table; repeated here, every soak printed them twice.
+    # This is what the install showed while it held, or did not.
     if rows:
         ui.table(Table("Watched", ("item", "reading", "alarm at", ""), rows))
     if unread:
