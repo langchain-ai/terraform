@@ -204,6 +204,15 @@ fixed:
   k3s-coredns: { cpu_m: 100, mem_mi: 70, lim_cpu_m: 0, lim_mem_mi: 170, feature: k3s }
   k3s-metrics-server: { cpu_m: 100, mem_mi: 70, lim_cpu_m: 0, lim_mem_mi: 0, feature: k3s }
 
+# The machine an experiment on AWS sends its load from, beside the box: a laptop's upload, through ssh to
+# a region, cannot carry a size's rating and its steps (xs to xl at their ratings is about 300 Mbit/s).
+# runs_per_second: what one load-test process sends, about 600 runs/s (LangChain's 200k runs/s test put one
+# SDK process at about 600 on 1.2 CPU); an experiment that needs more is refused until several processes
+# send. An xlarge leaves a core for the process, a core for its threads, and memory for the payloads.
+sender:
+  aws: c7i.xlarge
+  runs_per_second: 600
+
 # Disk beyond the volumes: the operating system, images and logs. On AWS and Azure, the system disk's size.
 system_disk_gi: 40
 # What a first install must find free on the system disk beyond any volumes it holds: the images k3s pulls

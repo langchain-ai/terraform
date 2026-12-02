@@ -13,6 +13,18 @@ output "host" {
   description = "The instance as the install reaches it: its fixed address, ssh user and host key, where its data volume appears, and its size."
 }
 
+# The experiment's sender, while one is asked for: reached as the box is, and reaching the box on its
+# private address.
+output "sender" {
+  value = var.request.sender_instance_type == "" ? null : {
+    address     = aws_instance.sender[0].public_ip
+    user        = "ubuntu"
+    host_key    = trimspace(tls_private_key.sender_host[0].public_key_openssh)
+    box_address = aws_instance.this.private_ip
+  }
+  description = "The sender machine an experiment sends from, and the box's address as it sees it; null without one."
+}
+
 output "login_key" {
   value       = tls_private_key.login.private_key_openssh
   sensitive   = true

@@ -236,3 +236,87 @@ resource "aws_dlm_lifecycle_policy" "snapshots" {
     }
   }
 }
+
+#------------------------------------------------------------------------------
+# An experiment's sender: a machine beside the box that sends the load and reads the box over ssh, as a
+# laptop would, with no laptop's upload in the way. Only while an experiment's install asks for it
+# (sender_instance_type); it reaches the box on its private address, and only on ssh.
+#------------------------------------------------------------------------------
+
+resource "tls_private_key" "sender_host" {
+  count     = var.request.sender_instance_type != "" ? 1 : 0
+  algorithm = "ED25519"
+}
+
+resource "aws_security_group" "sender" {
+  count       = var.request.sender_instance_type != "" ? 1 : 0
+  name        = "${var.request.name}-sender"
+  description = "LangSmith Lite sender: ssh from the operator; everything out"
+  vpc_id      = local.subnet.vpc_id
+  tags        = { Name = "${var.request.name}-sender" }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "sender_ssh" {
+  for_each          = var.request.sender_instance_type != "" ? toset(var.request.admin_cidrs) : toset([])
+  security_group_id = aws_security_group.sender[0].id
+  description       = "ssh"
+  cidr_ipv4         = each.value
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+}
+
+resource "aws_vpc_security_group_egress_rule" "sender_all" {
+  count             = var.request.sender_instance_type != "" ? 1 : 0
+  security_group_id = aws_security_group.sender[0].id
+  description       = "everything out"
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
+# The box admits the sender's ssh, which carries the load test's tunnels, and nothing else of it.
+resource "aws_vpc_security_group_ingress_rule" "box_from_sender" {
+  count                        = var.request.sender_instance_type != "" ? 1 : 0
+  security_group_id            = aws_security_group.this.id
+  description                  = "ssh from the experiment's sender"
+  referenced_security_group_id = aws_security_group.sender[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 22
+  to_port                      = 22
+}
+
+resource "aws_instance" "sender" {
+  count                  = var.request.sender_instance_type != "" ? 1 : 0
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = var.request.sender_instance_type
+  subnet_id              = local.subnet.id
+  key_name               = aws_key_pair.this.key_name
+  vpc_security_group_ids = [aws_security_group.sender[0].id]
+  # A public address of its own, not an Elastic IP: it lives for one experiment, and the account's are few.
+  associate_public_ip_address = true
+
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = 20
+    encrypted             = true
+    delete_on_termination = true
+    tags                  = { Name = "${var.request.name}-sender" }
+  }
+
+  user_data = "#cloud-config\n${yamlencode({
+    ssh_deletekeys  = true
+    ssh_genkeytypes = []
+    ssh_keys        = { ed25519_private = tls_private_key.sender_host[0].private_key_openssh, ed25519_public = trimspace(tls_private_key.sender_host[0].public_key_openssh) }
+  })}"
+
+  metadata_options {
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  tags = { Name = "${var.request.name}-sender" }
+
+  lifecycle {
+    ignore_changes = [ami]
+  }
+}

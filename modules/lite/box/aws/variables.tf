@@ -13,6 +13,7 @@ variable "request" {
     web_ports            = list(number)
     access_cidrs         = list(string)
     tags                 = optional(map(string), {})
+    sender_instance_type = optional(string, "")
   })
   description = "The machine the install needs: its host_request output, written by make up to request.auto.tfvars.json. Never set by hand."
 

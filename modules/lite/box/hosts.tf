@@ -23,6 +23,7 @@ locals {
     web_ports            = local.web_ports
     access_cidrs         = var.access_cidrs
     tags                 = var.tags
+    sender_instance_type = var.sender ? try(local.sizes.sender[var.cloud], "") : ""
   }
 
   host = var.cloud == "baremetal" ? var.ssh_host : try(var.host.address, "")
@@ -32,6 +33,12 @@ resource "terraform_data" "host" {
   input = local.host
 
   lifecycle {
+    # ponytail: AWS only; Azure's box makes no sender machine yet. The upgrade path is box/azure's VM, NIC
+    # and address again, with a rule letting it reach the box's ssh.
+    precondition {
+      condition     = !var.sender || var.cloud == "aws"
+      error_message = "an experiment's sender machine is made on AWS only: on ${var.cloud} the load comes from the laptop."
+    }
     # The install's name is its folder's (make use); a name in its settings that differs would be ignored.
     precondition {
       condition     = terraform.workspace == "default" || try(var.lite.name, null) == null || try(var.lite.name, null) == terraform.workspace

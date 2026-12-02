@@ -64,6 +64,35 @@ run "a_provider_s_system_disk_needs_room_for_the_images_alone" {
   }
 }
 
+# An experiment asks for a sender machine on AWS (install/sizes.yaml, sender); Azure makes none yet.
+run "an_experiment_asks_aws_for_its_sender" {
+  command = plan
+  variables {
+    sender = true
+  }
+  assert {
+    condition     = output.host_request.sender_instance_type == "c7i.xlarge"
+    error_message = "an experiment on AWS should ask for its sender machine."
+  }
+}
+
+run "a_plain_install_asks_for_no_sender" {
+  command = plan
+  assert {
+    condition     = output.host_request.sender_instance_type == ""
+    error_message = "a plain install should ask for no sender."
+  }
+}
+
+run "azure_has_no_sender_yet" {
+  command = plan
+  variables {
+    cloud  = "azure"
+    sender = true
+  }
+  expect_failures = [terraform_data.host]
+}
+
 run "bare_metal_asks_for_no_machine" {
   command = plan
   variables {

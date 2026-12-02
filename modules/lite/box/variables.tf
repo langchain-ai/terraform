@@ -177,6 +177,12 @@ variable "access_cidrs" {
   }
 }
 
+variable "sender" {
+  type        = bool
+  default     = false
+  description = "cloud = aws: a machine beside the box to send an experiment's load from (install/sizes.yaml, sender). An experiment sets it for its own install; a plain make up leaves it off, and removes one an experiment made."
+}
+
 variable "tags" {
   type        = map(string)
   default     = {}

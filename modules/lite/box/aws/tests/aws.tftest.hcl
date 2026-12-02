@@ -129,6 +129,36 @@ run "every_rule_description_is_one_ec2_accepts" {
   }
 }
 
+# An experiment's sender: beside the box, ssh from the operator alone, and the box admits its ssh and nothing
+# else of it. Without one asked for, nothing of it is made.
+run "an_experiment_s_sender_sits_beside_the_box_and_reaches_it_on_ssh_alone" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = ["0.0.0.0/0"], sender_instance_type = "c7i.xlarge"
+    }
+  }
+  assert {
+    condition     = aws_instance.sender[0].instance_type == "c7i.xlarge" && aws_instance.sender[0].associate_public_ip_address && keys(aws_vpc_security_group_ingress_rule.sender_ssh) == ["203.0.113.7/32"]
+    error_message = "the sender should be its own instance with a public address, ssh only from the operator."
+  }
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.box_from_sender[0].from_port == 22 && aws_vpc_security_group_ingress_rule.box_from_sender[0].to_port == 22
+    error_message = "the box should admit the sender on ssh alone."
+  }
+}
+
+run "no_sender_without_an_experiment" {
+  command = plan
+  assert {
+    condition     = length(aws_instance.sender) == 0 && length(aws_vpc_security_group_ingress_rule.box_from_sender) == 0 && output.sender == null
+    error_message = "a plain install should make no sender."
+  }
+}
+
 run "localhost_opens_only_ssh" {
   command = plan
   assert {
