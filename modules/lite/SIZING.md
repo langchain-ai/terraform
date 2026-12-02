@@ -1,6 +1,6 @@
 # Sizing
 
-> **Status:** current · **Last verified:** 2026-12-01 (plan output at each size and on each cloud; per-run costs from every size at 1 to 3 times its first design rate and `xs` from 1 to 24 times, in application traffic)
+> **Status:** current · **Last verified:** 2026-12-02
 
 What each size carries, why, and how every pod and volume follows from its rating and the retention you
 name. A size is rated by what its machine carries: the costs of a run were measured layer by layer, each
@@ -34,8 +34,8 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
   with at least the same on bare metal. The disk is the plan's: the volumes at the rating for the
   retention, at most 80% full ([The sizes](#the-sizes)).
 - **A month** is the instance, the disks, a week of snapshots and an address at on-demand list prices
-  ([The cost](#the-cost)). On AWS the data disk is io2, more than half of each month's bill: on gp3 a
-  sync took long enough that ingest fell behind at `s`'s rating ([The cost](#the-cost) says why).
+  ([The cost](#the-cost)). On AWS the data disk is io2, more than half of each month's bill
+  ([The disk](#the-disk)).
 
 To pick a size, convert your load to runs a second at your own runs a trace and KiB a run, and take the
 smallest size rated above your busiest minute. A load test of your own traffic against it is `make soak`.
@@ -71,7 +71,7 @@ expiry, SmithDB's working set and the services' buffers: a machine with less mem
 out of memory with CPU to spare. On 4 GiB a vCPU, `l` carried 253 runs/s by memory with 70 more of CPU idle;
 every size is on 8 GiB a vCPU for that reason.
 
-## Two ceilings: a burst and a sustained one
+## Two ceilings
 
 A size has a ceiling for minutes and one for hours, and they are set by different layers. CPU answers a
 rate at once, so a short step finds the burst ceiling: `xs` carried 24 times its first design rate, 45.4
@@ -102,6 +102,39 @@ for the rating at that expiry, which costs about 66 MiB of memory a run/s of the
 the longest a run may take to end, or its feedback to arrive, after it starts: later than that, ingest
 skips it as expired. An application whose runs or feedback span hours sets it longer, and the plan sizes
 Redis for it.
+
+## The disk
+
+A disk is sized by space, and on a cloud it is also chosen for latency. SmithDB writes each flush's
+objects to RustFS one after another, and RustFS syncs each to disk, so a write's time is a chain of the
+disk's round trips. On local NVMe a round trip is a fraction of a millisecond; on a network disk it is
+about a millisecond, and the chain shows. Box `s` on AWS, at its rating:
+
+| Data disk | Load | Object writes/s | ms each | Disk busy | Lag p99 | Held |
+|:--|:--|--:|--:|--:|--:|:--|
+| local NVMe, ext4 | `xs` to `l` on bare metal, every step that held | 5 to 278 | 2.8 to 4.9 | | 4.5 to 11.7 s | yes |
+| gp3, ext4 | `s` on AWS, 50 runs/s, 3 s flush | 154 | 20.7 | 14% | 46.7 s | no |
+| io2, XFS | `s` on AWS, 50 runs/s, 3 s flush | 156 | 14.5 | 4% | 28.7 s | yes |
+
+<img alt="Box s on AWS at 50 runs a second, four soaks. Left, each object write in milliseconds against a band for local NVMe at 2.8 to 4.9: gp3 and ext4 at a 1 s flush 26.1, with 128 workers 37, at a 3 s flush 20.7; io2 and XFS at a 3 s flush 14.5. Right, lag p99 against the 30 s promise: 126.3, 86 and 46.7 s for the three gp3 soaks, which did not hold, and 28.7 s for io2, which held." src="diagrams/disk.png">
+
+Nothing on the AWS box was saturated: CPU half used, no pod throttled, the volume at most 27% busy.
+The writes queued behind the disk's latency, and more ingest workers only lengthened the queue
+([EVIDENCE.md, On a cloud disk](EVIDENCE.md#on-a-cloud-disk)). So Lite chooses each disk for it:
+
+| Where | Data disk |
+|:--|:--|
+| a box on bare metal | yours: local NVMe is the disk every size's costs come from |
+| a box on AWS | io2, its IOPS 20 a rated run/s and at least 3,000; XFS |
+| a box on Azure | Premium SSD; XFS |
+| a cluster's tenants | gp3 (EKS), Premium SSD (AKS), balanced persistent disk (GKE); XFS |
+
+XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. io2 costs three
+to four times gp3 ([The cost](#the-cost)) and holds 64 TiB in one volume, so `xl`'s 16,860 GiB at the
+default retention fits one disk. The 14.5 ms left on io2 is still three to five times NVMe's with the disk
+4% busy, so the rest is RustFS's own work a write. Both AWS rows ran SmithDB's flush every 3 s
+(`smithdb_merge`), which cuts the writes a second by about a third; on gp3 at the default 1 s the backlog grew without
+end.
 
 ## Traces and runs
 
@@ -151,7 +184,7 @@ object_store    = runs_a_day x (kb.smithdb x smithdb_days + kb.blob x blob_days)
 smithdb_cache   = max(10 GiB, runs_a_day x kb.smithdb x query_hot_days x 1.2)
 redis.maxmemory = max(256 MiB, peak x (2.5 KB x run expiry + kb.redis x 1 h) x 1.3)
                                                             # a record a run for the expiry, and an hour of
-                                                            # a stalled ingest's payloads (Each store)
+                                                            # a stalled ingest's payloads ([Each store](#each-store))
 redis.memory    = maxmemory / 0.75                          # request = limit: reserved
 postgres.max_connections = round up to 50 of (2 API pods x 50 + 2 workers x 3 + 20) / 0.8, at least 100
 
@@ -206,8 +239,6 @@ same computation. Where it runs decides the rest:
 - **The cluster's own pieces** (its system pool, two to three 4-vCPU, 16-GiB machines for the add-ons and
   the one Traefik) are not part of any tenant's size.
 
-Nothing on a cluster has been measured under load yet; every number above comes from the boxes' runs.
-
 ## The cost
 
 On AWS and Azure, at on-demand list prices (`install/sizes.yaml`: AWS us-east-1; Azure eastus from its
@@ -230,13 +261,7 @@ address   = $0.005 x 730                                # the instance's fixed p
 | `l` | r7i.4xlarge | $772.63 | $1,381.95 | $337.15 | $3.65 | about $2,496 |
 | `xl` | r7i.8xlarge | $1,545.26 | $2,760.70 | $674.20 | $3.65 | about $4,984 |
 
-The data disk is io2, three to four times its bill on gp3 and more than the instance at every size. On gp3, `s` at
-its rating fell behind: each of SmithDB's object writes to RustFS took 21 to 37 ms, against 2.3 to 5.1 ms
-on bare-metal NVMe at as many writes a second, while the machine's CPU was half used, nothing was throttled
-and the volume was 14 to 27% busy. A write is a chain of syncs, each paying EBS's 1.1 ms, and SmithDB writes
-a flush's objects one after another; io2 is rated under 0.5 ms an I/O (box `s` on AWS, 2026-12-02). Its
-IOPS are provisioned at 20 a rated run/s, about three times what `s` used, and at least 3,000. io2 also
-holds `xl`'s 16,860 GiB at the 7-day default in one volume, past gp3's 16,384.
+The data disk is io2 ([The disk](#the-disk)), more than the instance at every size.
 
 On Azure, the VM with the same vCPUs and memory, and each disk a Premium SSD billed by the smallest tier
 that holds it (P6 64 GiB for the system; the data disk's P30 to P80):
@@ -299,7 +324,7 @@ At chart 0.18, the chart's defaults against what Lite renders (`make render`; th
 | platform-backend x3, ingest-queue x3, backend x2, frontend, queue | one each, sized from the rate or the readers | the tracing path; one box has no second node to spread onto |
 | ClickHouse | off | SmithDB is the trace store at 0.18 |
 | SmithDB as separate services (ingestion, query, compaction and its workers, a cluster manager, and stats-query, mutations and run rules where enabled) at the `small` tier | one unified pod, below that tier, merging every minute | one process for one machine's load ([EVIDENCE.md, SmithDB's merges](EVIDENCE.md#smithdbs-merges)) |
-| a run's record in Redis for 6 hours | 2 hours, Redis sized for it | Redis's memory is the rate x the expiry ([Two ceilings](#two-ceilings-a-burst-and-a-sustained-one)) |
+| a run's record in Redis for 6 hours | 2 hours, Redis sized for it | Redis's memory is the rate x the expiry ([Two ceilings](#two-ceilings)) |
 | Insights and Polly, each with its own Postgres and Redis | off | products beyond tracing |
 | playground | 0 replicas, always | prompts against model providers, not tracing |
 | ace-backend | 0 replicas; `code_evaluators = true` runs it | runs custom code evaluators only; nothing on the tracing path calls it |
@@ -344,7 +369,7 @@ That record measured 2.0 KB a run (1.9 to 2.2) at every rate and size; LangChain
 to 200,000 runs a second measured about 2.5 KB, and Lite plans the larger. On top it plans an hour of the
 peak's payloads for an ingest that stops (a SmithDB restart, an object store outage): a stalled ingest
 held 6.0 KB a run in Redis. Redis evicts nothing: full, it refuses writes and ingest stops ([Two
-ceilings](#two-ceilings-a-burst-and-a-sustained-one)). The run expiry is also the longest stall that loses
+ceilings](#two-ceilings)). The run expiry is also the longest stall that loses
 nothing, since a run waiting longer is skipped.
 
 **SmithDB's memory.** One SmithDB pod divides its memory limit among its parts: 40% the query pool, 25%

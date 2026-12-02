@@ -1001,6 +1001,52 @@ def proving() -> str:
     )
 
 
+# ---- the disk: a cloud disk's latency against local NVMe -----------------------------------------
+
+DISK_HEAD = "| Soak | Object writes/s | ms each"
+
+
+def disk() -> str:
+    rows = md_table("EVIDENCE.md", DISK_HEAD)
+    nvme = next(r for r in md_table("SIZING.md", "| Data disk | Load |") if r[0].startswith("local NVMe"))
+    lo, hi = (float(v) for v in re.findall(r"[\d.]+", nvme[3]))
+    soaks = [(re.sub(r"\s*\(`\d+T\d+Z`\)", "", r[0]), number(r[2]), number(r[4].split("/")[2]), r[6] == "pass") for r in rows]
+    label_w, row_h, top = 420, 64, 50
+    ax, aw = label_w + 20, 470
+    bx, bw = ax + aw + 70, W - (ax + aw + 70)
+    ms_max = math.ceil(max(s[1] for s in soaks) / 10) * 10
+    lag_max = math.ceil(max(s[2] for s in soaks) / 30) * 30
+    h = top + row_h * len(soaks)
+    o = [text(ax, 24, "Each object write, in ms", "cap"), text(bx, 24, "Lag p99, sent to readable, in s; red did not hold", "cap")]
+    # magus's NVMe, every step that held: the band each cloud disk is read against
+    o.append(rect(ax + lo / ms_max * aw, top - 10, (hi - lo) / ms_max * aw, h - top + 10, "", 0, "fill:var(--good);fill-opacity:0.18"))
+    o.append(text(ax + hi / ms_max * aw + 8, h + 22, f"local NVMe, {lo:g} to {hi:g} ms", "mm"))
+    target = 30
+    tx = bx + target / lag_max * bw
+    o += [line(tx, top - 10, tx, h, "wg"), text(tx + 8, h + 22, f"the {target} s promise", "mm")]
+    for t in range(0, ms_max + 1, 10):
+        o += [line(ax + t / ms_max * aw, top - 10, ax + t / ms_max * aw, h, "rule"), text(ax + t / ms_max * aw, h + 44, f"{t}", "mm", "middle")]
+    for t in range(0, lag_max + 1, 30):
+        o += [line(bx + t / lag_max * bw, top - 10, bx + t / lag_max * bw, h, "rule"), text(bx + t / lag_max * bw, h + 44, f"{t}", "mm", "middle")]
+    for i, (name, ms, lag, held) in enumerate(soaks):
+        y = top + i * row_h
+        fill = "fill:var(--accent);fill-opacity:0.85" if held else "fill:var(--warn-line);fill-opacity:0.55"
+        o += [text(0, y + 26, name, "h" if held else "", code=True),
+              rect(ax, y + 6, ms / ms_max * aw, 30, "", 4, fill), text(ax + ms / ms_max * aw + 8, y + 27, f"{ms:g}", "m"),
+              rect(bx, y + 6, lag / lag_max * bw, 30, "", 4, fill), text(bx + lag / lag_max * bw + 8, y + 27, f"{lag:g} s", "m")]
+    best = next(s for s in soaks if s[3])
+    worst_ms = max(s[1] for s in soaks)
+    return page(
+        "The disk",
+        f"On a network disk an object write took {best[1]:g} to {worst_ms:g} ms against NVMe's {lo:g} to {hi:g}, and the lag followed",
+        "Box s on AWS at its rating of 50 runs a second, one change a soak. SmithDB writes a flush's objects one after another and "
+        "RustFS syncs each, so a write pays the disk's round trip several times; nothing on the machine was saturated. "
+        "io2 with XFS and a 3 s flush is the first that held.",
+        svg(h + 56, "".join(o)),
+        "EVIDENCE.md, On a cloud disk; SIZING.md, The disk",
+    )
+
+
 FIGURES: dict[str, Callable[[], str]] = {
     "standard-vs-lite": standard_vs_lite,
     "two-shapes": two_shapes,
@@ -1013,6 +1059,7 @@ FIGURES: dict[str, Callable[[], str]] = {
     "retention": retention,
     "costs": costs,
     "hold": hold,
+    "disk": disk,
     "proving": proving,
 }
 

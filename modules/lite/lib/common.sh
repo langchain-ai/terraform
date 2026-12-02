@@ -76,7 +76,7 @@ need() {
       version_at_least "${have#v}" "$min" || problems+=("$tool is ${have#v}; Lite needs $min or later")
     fi
   done
-  ((${#problems[@]} == 0)) || fail "missing tools" "${problems[@]}" "README.md, Quick start, lists what each is for."
+  ((${#problems[@]} == 0)) || fail "missing tools" "${problems[@]}" "OPERATE.md, On your laptop, lists what each is for."
 }
 
 # Terraform in the shape's root, with the license key and tunnel token passed as TF_VAR_ environment variables,

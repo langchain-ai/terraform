@@ -219,7 +219,7 @@ sender:
   runs_per_second: 600
 
 # The data disk on AWS: io2, not gp3. On gp3 each of SmithDB's object writes to RustFS took 21 to 37 ms,
-# against 2.3 to 5.1 on magus's NVMe at as many writes a second, with the machine's CPU half used, nothing
+# against 2.8 to 4.9 on magus's NVMe at as many writes a second, with the machine's CPU half used, nothing
 # throttled and the volume 14 to 27% busy: a write's time is a chain of syncs, each EBS's 1.1 ms (its own
 # counters), and SmithDB writes a flush's objects one after another, so ingest fell behind at s's rating
 # (box s, 2026-12-02). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about

@@ -1,9 +1,9 @@
 # Evidence
 
-> **Status:** current · **Last verified:** 2026-12-01 (results `20261130T184911Z`, `20261201T004609Z`, `20261201T052410Z`, `20261201T172721Z`)
+> **Status:** current · **Last verified:** 2026-12-02
 
 What each published number rests on: how a size is measured, the traffic it is measured with, what the
-runs showed, what changed because of them, and what is not yet measured. [SIZING.md](SIZING.md) states the
+runs showed, and what changed because of them. [SIZING.md](SIZING.md) states the
 numbers; this page is where they come from. Each run is named for its UTC start, as an experiment
 names its folder under `results/`, which stays on the machine that ran it.
 
@@ -44,10 +44,10 @@ application traffic. Each is a file in
 [`experiments/`](experiments) and a target of its own name in `box/`, and `make help` there lists them with
 what each answers. It deletes the box's data for each size, so it asks for the install's name.
 
-| Command | Answers | Steps | Sizes | Takes | Last run |
-|:--|:--|:--|:--|:--|:--|
-| `make rated` | Does each size hold its rating past one run expiry, a burst and an hour's stalled ingest? | the rating for 150 minutes; 1.5 times it for 30; the rating for 90 with ingest stopped for 60 of them | xs, s, m, l, xl | about five hours a size | not yet |
-| `make ceiling` | Where does each size stop above its rating, and how long does it hold its peak? | 1, 1.25, 1.5, 2, 2.5, 3, 4 times the rating, 10 minutes each, until one does not hold; then the highest that held for 150 minutes, past one run expiry | xs, s, m, l, xl | two to four hours a size | `20261201T172721Z`, `xs` only, at its first design rate of 2 runs/s, before the ratings: 1 to 24 times held, the hold filled Redis ([An xs ladder to its ceiling](#an-xs-ladder-to-its-ceiling)) |
+| Command | Answers | Steps | Sizes | Takes |
+|:--|:--|:--|:--|:--|
+| `make rated` | Does each size hold its rating past one run expiry, a burst and an hour's stalled ingest? | the rating for 150 minutes; 1.5 times it for 30; the rating for 90 with ingest stopped for 60 of them | xs, s, m, l, xl | about five hours a size |
+| `make ceiling` | Where does each size stop above its rating, and how long does it hold its peak? | 1, 1.25, 1.5, 2, 2.5, 3, 4 times the rating, 10 minutes each, until one does not hold; then the highest that held for 150 minutes, past one run expiry | xs, s, m, l, xl | two to four hours a size |
 
 Each run writes one page, `results/<run>/report/report.html`: stamped with the definition, the commit, the
 chart versions and the LangSmith build, then each size's highest step held, its long hold, and the first
@@ -217,6 +217,27 @@ sent to the background, which is where the restart was, so nothing was stored fo
 16 MiB a minute, peaking at 52% of its maxmemory with nothing evicted. The ten-minute warm-up
 held, 34,083 of 34,083 stored.
 
+### On a cloud disk
+
+The first box on AWS, `s` on r7i.xlarge at its rating of 50 runs/s, fell behind where magus's NVMe never
+had. Four soaks, each 15 minutes after a 2-minute ramp, changed one thing at a time (`make soak`, folders
+under `build/soak/`; the object store's figures from SmithDB's own timer, averaged over the middle 60%):
+
+| Soak | Object writes/s | ms each | Volume busy | Lag p50 / p95 / p99 | Stored | Verdict |
+|:--|--:|--:|--:|:--|:--|:--|
+| gp3, ext4, 64 workers, 1 s flush (`20261202T005809Z`) | 219 | 26.1 | 25% | 26.7 / 121.7 / 126.3 s | all | fail |
+| gp3, ext4, 128 workers, 1 s flush (`20261202T021305Z`) | 173 | 37.0 | 27% | 17.7 / 77.8 / 86.0 s | 35,126 of 50,118 | fail |
+| gp3, ext4, 64 workers, 3 s flush (`20261202T024401Z`) | 154 | 20.7 | 14% | 13.1 / 29.0 / 46.7 s | all | fail |
+| io2, XFS, 64 workers, 3 s flush (`20261202T042004Z`) | 156 | 14.5 | 4% | 12.5 / 24.1 / 28.7 s | all | pass |
+
+On magus's NVMe the same writes took 2.8 to 4.9 ms, at up to 278 a second, in every step that held (`20261130T014714Z`). Nothing on the AWS
+box was saturated: the machine's CPU about half used, no store throttled, EBS's own counters at 1.1 ms a
+write. Doubling the workers lowered the rate and raised each write's time, a queue in front of one serial
+step: ext4 commits its journal one transaction at a time and each of RustFS's fsyncs waits on one. A longer
+flush cut the writes a run needs, and io2 with XFS cut each write's time by 30% and the disk's busy time to
+4%, enough to pass with 1.3 s to spare at p99. The 14.5 ms left is not the disk, and is still three to
+five times magus's.
+
 ## What changed because of a run
 
 | Change | What failed before | Results |
@@ -231,6 +252,7 @@ held, 34,083 of 34,083 stored.
 | every size on 8 GiB a vCPU, `l` on 128 GiB, and `xl` | on 64 GiB, `l` runs out of memory at 253 runs/s with 70 more of CPU idle, by the measured costs | `20261201T172721Z` |
 | a run's record kept 2 hours, and Redis sized for the rating at that expiry | at 6 hours and 256 MiB, `xs` held at 45 runs/s filled Redis in 18 minutes, then ingested nothing for 90 | `20261201T172721Z` |
 | the load test stops the load when Redis passes 80% | judged only once a step ended, a 2-hour hold ran on 90 minutes after Redis filled, every backlog at 0 | `20261201T172721Z` |
+| on an AWS box the data disk is io2, and every data disk Lite formats is XFS | on gp3 and ext4, `s` at its rating stored every run but lag p99 was 46.7 s even with a 3 s flush; at 1 s the backlog grew without end ([On a cloud disk](#on-a-cloud-disk)) | `20261202T024401Z`, `20261202T042004Z` |
 | every pod waits for Postgres | a pod started before Postgres admitted it gave up on its first refusal | `20261129T221406Z` |
 
 ### SmithDB's merges
@@ -245,17 +267,7 @@ at p99 while compaction kept up, with SmithDB at 2.4 cores of its 8-core limit a
 than 10,000 partitions is refused (HTTP 429); only a stats query across many projects, which no page sends,
 was.
 
-## What is not yet measured
-
-- **Each rating held for a whole run expiry, a burst and a stall.** `make rated`; the ratings above `xs`'s
-  ladder are set from the costs a run measured up to 153 runs/s.
-- **Where each size stops above its rating.** `make ceiling`, from each rating.
-- **Which constant steps the lag** at about 20 runs/s ([Where the lag steps](#where-the-lag-steps)): a
-  ladder at `xs` with `ingest_workers_per_cpu` doubled tells whether it is the workers.
-- **A real application's arrival:** runs as two events, traces spread over their duration.
-- **A cloud machine.** Every run is on one server whose cores and NVMe are faster than a cloud vCPU and
-  disk; a box on AWS or Azure, and any cluster, is tested offline only.
-- **A full retention.** The object store after a TTL's expiry: a step is minutes.
+## Where each number comes from
 
 | Number | Source |
 |:--|:--|
