@@ -63,13 +63,13 @@ variable "ebs_kms_key_arns" {
 }
 
 variable "cmk_service_key_arns" {
-  description = "Optional. Customer-managed KMS key ARN per data plane service: s3, ebs, eks, rds, or elasticache."
+  description = "Optional. Customer-managed KMS key ARN per data plane service: s3, ebs, eks, rds, elasticache, or secretsmanager."
   type        = map(string)
   default     = {}
 
   validation {
-    condition     = alltrue([for service, arn in var.cmk_service_key_arns : contains(["s3", "ebs", "eks", "rds", "elasticache"], service) && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", arn))])
-    error_message = "Keys must be s3, ebs, eks, rds, or elasticache, and values must be KMS key ARNs."
+    condition     = alltrue([for service, arn in var.cmk_service_key_arns : contains(["s3", "ebs", "eks", "rds", "elasticache", "secretsmanager"], service) && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", arn))])
+    error_message = "Keys must be s3, ebs, eks, rds, elasticache, or secretsmanager, and values must be KMS key ARNs."
   }
 }
 
@@ -144,6 +144,12 @@ variable "workload_migration_source_blob_kms_key_arns" {
 
 variable "dedicated_deployments" {
   description = "Let LangSmith run dedicated deployments. Grants the workload role RDS access to lg- instances."
+  type        = bool
+  default     = false
+}
+
+variable "deployment_builds" {
+  description = "Let LangSmith build GitHub deployments and langgraph deploy images in the cluster. Creates the byoc-build-smith-workload-iam-role build role and the byoc-push-smith-workload-iam-role push role, and grants the workload role ECR repository management on lsd/* and access to the deployment source buckets."
   type        = bool
   default     = false
 }
