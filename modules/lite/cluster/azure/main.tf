@@ -34,8 +34,8 @@ resource "azurerm_kubernetes_cluster" "this" {
   kubernetes_version  = local.r.kubernetes_version
   tags                = local.tags
 
-  # The cluster root reads an admin kubeconfig from a file: its kubernetes and helm providers have no
-  # Entra login to use. The API server's address list is the guard.
+  # The deploy workflow uses the local-account kubeconfig. Disable local accounts only together
+  # with Entra authentication and operator authorization; the API allowlist does not rotate this credential.
   local_account_disabled = false
   # Kubernetes RBAC on, said rather than left to the provider's default: the operator's access and every
   # tenant's ServiceAccounts rest on it.
@@ -79,6 +79,26 @@ resource "azurerm_kubernetes_cluster" "this" {
       condition     = local.pools_used <= local.pool_limit
       error_message = "AKS allows at most 100 node pools a cluster and this request needs ${local.pools_used} (one per tenant, plus the system pool and the shared pool). Split the tenants over more clusters."
     }
+  }
+}
+
+resource "azurerm_log_analytics_workspace" "audit" {
+  name                = "${local.r.name}-audit"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  tags                = local.tags
+}
+
+resource "azurerm_monitor_diagnostic_setting" "aks_audit" {
+  name                           = "kube-audit"
+  target_resource_id             = azurerm_kubernetes_cluster.this.id
+  log_analytics_workspace_id     = azurerm_log_analytics_workspace.audit.id
+  log_analytics_destination_type = "Dedicated"
+
+  enabled_log {
+    category = "kube-audit"
   }
 }
 

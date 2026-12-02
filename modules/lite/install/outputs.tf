@@ -103,6 +103,11 @@ output "pins" {
   description = "The versions pins.yaml holds beside the charts: k3s and the images a shape runs itself."
 }
 
+output "setting_keys" {
+  value       = keys(var.settings)
+  description = "The accepted top-level settings keys."
+}
+
 output "settings" {
   value       = var.settings
   description = "The settings with every default filled in: what a shape reads of them (its access mode, its name)."

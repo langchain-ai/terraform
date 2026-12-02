@@ -33,7 +33,7 @@ from loadtest.verify import Stored, settle
 READ_BATCH_WINDOW = datetime.timedelta(minutes=1)
 # The endpoint is probed with a TCP connect this often, and the run ends after this many misses in a
 # row: when a laptop slept, its tunnel to the install closed and the SDK retried every upload for the
-# rest of the run, printing each payload (magus, 2026-11-25).
+# rest of the run, printing each payload.
 ENDPOINT_PROBE_SECONDS = 10.0
 ENDPOINT_GONE_AFTER = 3
 

@@ -5,6 +5,8 @@ on:
     paths:
       - "modules/**"
       - "scripts/**"
+      - "utils/langsmith-load-test/**"
+      - "utils/langsmith-sizing/**"
       - ".github/scripts/**"
       - ".github/actions/setup-shellcheck/**"
       - ".github/workflows/checks.yaml"
@@ -14,6 +16,8 @@ on:
     paths:
       - "modules/**"
       - "scripts/**"
+      - "utils/langsmith-load-test/**"
+      - "utils/langsmith-sizing/**"
       - ".github/scripts/**"
       - ".github/actions/setup-shellcheck/**"
       - ".github/workflows/checks.yaml"

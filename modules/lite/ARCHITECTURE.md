@@ -147,8 +147,11 @@ first lands on. No other tenant's pod can schedule there. Separated: CPU, memory
 disk. Shared: the API server and etcd (every tenant's Secrets, encrypted at rest), the cluster network
 (network policies are the wall: each tenant's namespaces admit the ingress's namespace and their own, and
 nothing else; EKS's VPC CNI, AKS's Cilium and GKE's Dataplane V2 enforce them, set in each `cluster/<cloud>`), the
-cluster's administrators, and its upgrades. Tenants on shared nodes are held apart by the same policies and
-credentials, not by the machine.
+cluster's administrators, shared Traefik ingress, license key, upgrades, and one Terraform state file
+that holds all tenants' generated credentials. Helm keeps each tenant's objects release history in
+that tenant's application namespace. Kubernetes administrators can read the release Secrets, and
+anyone with state access can read the credentials. Tenants on shared nodes are held apart by the
+same policies and credentials, not by the machine.
 
 **The limits a cluster meets.** AKS allows 100 node pools a cluster (1,000 nodes a pool), so at most 98
 dedicated tenants beside the system and shared pools; EKS allows 30 managed node groups by default, a quota
@@ -160,9 +163,9 @@ same machine), so what a cluster buys over boxes is operating them together, not
 **What a system driving many needs, Lite gives.** Every object carries its Lite's name
 (`langsmith-lite/instance=<name>`), for any Prometheus to label its series by, and every output is data keyed
 the same for every tenant (`tenants`, `plans`, `values`); a box or a cluster is one folder whose state is a
-local file beside its settings (`box/backend.tf`, `cluster/versions.tf`), and nothing is asked with
-`YES=1 make up`. Every Lite pins the same chart lines (`install/pins.yaml`), so many move one line at a
-time, one first ([OPERATE.md, Changing and upgrading it](OPERATE.md#changing-and-upgrading-it)).
+local file beside its settings (`box/backend.tf`, `cluster/versions.tf`). `YES=1 make up` skips
+ordinary prompts, not confirmation for destructive cloud changes. Each install keeps its exact resolved chart versions until you opt in to an upgrade, so you can upgrade
+one install before the rest ([OPERATE.md, Changing and upgrading it](OPERATE.md#changing-and-upgrading-it)).
 
 **Not built.** Observability on a cluster: no Prometheus or Grafana, per tenant or shared; the cluster's
 own monitoring scrapes the tenants' pods ([OPERATE.md, Watching it](OPERATE.md#watching-it)).

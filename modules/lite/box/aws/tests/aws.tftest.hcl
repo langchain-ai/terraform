@@ -51,8 +51,26 @@ run "the_instance_is_the_one_asked_for_and_reached_as_ubuntu" {
   }
 }
 
-# The operator makes no role: snapshots run as the account's default DLM role, which an administrator makes
-# once (terraform#609, David Cisneros).
+run "an_offering_change_keeps_the_subnet_and_data_volume_in_their_zone" {
+  command = plan
+  override_data {
+    target = data.aws_ec2_instance_type_offerings.zones[0]
+    values = { locations = ["us-east-1d"] }
+  }
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r8i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = []
+    }
+  }
+  assert {
+    condition     = tolist(data.aws_ec2_instance_type_offerings.zones[0].locations) == tolist(["us-east-1d"]) && aws_subnet.this[0].availability_zone == "us-east-1b" && aws_ebs_volume.data.availability_zone == "us-east-1b"
+    error_message = "A change to the instance type's available zones must not move the subnet or its data disk."
+  }
+}
+
 run "snapshots_run_as_the_account_s_default_dlm_role" {
   command = plan
   assert {
@@ -74,6 +92,24 @@ run "snapshots_run_as_the_account_s_default_dlm_role" {
   }
 }
 
+run "the_operator_policy_matches_the_box_tag_on_create_and_modify" {
+  command = plan
+  assert {
+    condition = alltrue([for statement in jsondecode(file("${path.module}/iam-policy.json")).Statement :
+      try(statement.Condition.StringEquals["aws:RequestTag/langsmith-lite"], statement.Condition.StringEquals["aws:ResourceTag/langsmith-lite"], null) == "$${aws:PrincipalTag/langsmith-lite}"
+      if contains(["AwsInstanceRun", "TagOnCreate", "AwsInstance", "AwsEbsVolume", "AwsEbsSnapshot", "AwsVpcSecurityGroupIngressRule", "AwsVpcSecurityGroupEgressRule", "AwsDlmCreate", "AwsDlmLifecyclePolicy", "TagLite"], statement.Sid)
+    ])
+    error_message = "Creates and changes must match the operator principal's langsmith-lite tag, not just require tag presence."
+  }
+  assert {
+    condition = alltrue([for statement in jsondecode(file("${path.module}/iam-policy.json")).Statement :
+      try(statement.Condition["ForAllValues:StringNotEqualsIgnoreCase"]["aws:TagKeys"], null) == "langsmith-lite"
+      if contains(flatten([statement.Action]), "ec2:DeleteTags") || contains(flatten([statement.Action]), "dlm:UntagResource")
+    ])
+    error_message = "Tag updates must not let the operator transfer ownership of an existing resource."
+  }
+}
+
 run "snapshots_disabled_need_no_role" {
   command = plan
   variables {
@@ -91,7 +127,7 @@ run "snapshots_disabled_need_no_role" {
 }
 
 # No subnet named: a network of its own, in the first zone that offers the instance type, and the data
-# volume beside it. langchain-test has no default VPC (2026-12-02).
+# volume beside it.
 run "without_a_subnet_the_box_makes_its_own_network" {
   command = plan
   assert {
@@ -171,19 +207,35 @@ run "localhost_opens_only_ssh" {
   }
 }
 
-run "dns_opens_80_and_443_to_access_cidrs" {
+run "dns_opens_80_publicly_and_limits_443_to_access_cidrs" {
   command = plan
   variables {
     request = {
       cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"]
-      web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
+      web_ports      = [80, 443], access_cidrs = ["198.51.100.0/24", "203.0.113.0/24"]
     }
   }
   assert {
-    condition     = toset(output.web_rules) == toset(["80-0.0.0.0/0", "443-0.0.0.0/0"])
-    error_message = "dns should open 80 (redirect and Let's Encrypt) and 443."
+    condition     = toset(output.web_rules) == toset(["80-0.0.0.0/0", "443-198.51.100.0/24", "443-203.0.113.0/24"])
+    error_message = "dns should open 80 for Let's Encrypt but limit 443 to access_cidrs."
+  }
+}
+
+run "ip_opens_only_443_to_access_cidrs" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "aws", name = "lite-test", region = "us-east-1", instance_type = "r7i.xlarge", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [443], access_cidrs = ["198.51.100.0/24"]
+    }
+  }
+  assert {
+    condition     = toset(output.web_rules) == toset(["443-198.51.100.0/24"])
+    error_message = "ip should not open any port besides 443, limited to access_cidrs."
   }
 }
 

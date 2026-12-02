@@ -97,7 +97,7 @@ def cluster_options(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 # The fewest traces a rate-mode run follows until readable, whatever --lag-sample says. At 30 a step's p99
-# was its slowest trace, and one slow trace during a restart failed size m (results 20261201T004609Z).
+# was its slowest trace, and one slow trace during a restart failed size m (modules/lite/EVIDENCE.md, Coding traffic).
 LAG_TRACES = 200
 
 
@@ -128,7 +128,7 @@ def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile
     if arguments["reads_per_second"] is None and profile is not None and base.read_requests_per_second:
         arguments["reads_per_second"] = base.read_requests_per_second
     # Enough traces followed for a lag to be measured: 5% of a coding agent's 15 traces in a step followed
-    # none, and readable-in-time read "not measured" (magus, 2026-11-29).
+    # none, and readable-in-time read "not measured".
     if rate is not None and arguments.get("lag_sample"):
         expected = rate * (arguments["duration_seconds"] + arguments["ramp_up_seconds"] / 2)
         arguments["lag_sample"] = max(arguments["lag_sample"], min(1.0, LAG_TRACES / expected)) if expected > 0 else 1.0
@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     last_line = [0.0]
 
     # One line rewritten in place at a terminal; a line a minute in a log. A line every 10 s made a
-    # 10-minute soak 72 lines long (magus, 2026-11-25).
+    # 10-minute soak 72 lines long.
     def report_progress(traces: int, errors: int, elapsed_seconds: float) -> None:
         errors += upload_errors.qsize()
         line = f"  {elapsed_seconds:>4.0f} of {total:g} s   {traces:,} traces   {traces / elapsed_seconds:.2f} traces/s   {errors:,} errors"
@@ -332,7 +332,7 @@ TARGET_NAMES = {
 def print_summary(report: dict[str, Any]) -> None:
     """One panel of what was sent and what came of it, the reads, the install under the load, then one
     verdict a promise. A table of one row (send to readable) and a second list of the same targets made
-    a 10-minute run's summary longer than its progress (magus, 2026-11-26)."""
+    a 10-minute run's summary longer than its progress."""
     write, lag, stored, fb = report["write"], report["lag"], report["stored"], report["feedback"]
     ui.facts([
         ("Install", f"LangSmith {(report.get('server') or {}).get('app_version') or 'version not read'}, project {report['project']}"),
@@ -419,7 +419,7 @@ def _print_cluster(section: dict[str, Any]) -> None:
     rows = cluster_rows(section["coefficients"])
     if section["steady_samples"] < 2 and not rows:
         return
-    # No per-pod reading (xs runs without Prometheus) printed the table's header over no rows (magus, 2026-11-25).
+    # No per-pod reading (xs runs without Prometheus) printed the table's header over no rows.
     note = (f"Averaged over {section['steady_samples']} readings after the ramp, at {section['runs_per_second_sent'] or 0:.1f} runs/s sent"
             + (f"; SmithDB flushed {flushed:.1f} rows/s" if flushed is not None else "")
             + f"; compaction kept up: {_yes(section['kept_up']['compaction'])}.")

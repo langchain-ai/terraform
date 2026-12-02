@@ -168,11 +168,35 @@ module "tenant" {
   depends_on = [kubernetes_storage_class_v1.retain, kubernetes_storage_class_v1.scratch, kubernetes_labels.tenant_node, kubernetes_node_taint.tenant_node, helm_release.ingress]
 }
 
+data "kubernetes_resources" "legacy_tenant_namespace" {
+  api_version    = "v1"
+  kind           = "Namespace"
+  field_selector = "metadata.name=lite-tenants"
+}
+
+locals {
+  unknown_tenant_settings = flatten([for name, t in var.tenants : [
+    for key in sort(tolist(setsubtract(keys(t), concat(tolist(module.tenant[name].setting_keys), ["nodes", "node"])))) : "${name}.${key}"
+  ]])
+}
+
 # The plan fails here, before anything is made, on a tenant this cluster cannot run.
 resource "terraform_data" "tenants" {
   input = keys(local.tenants)
 
   lifecycle {
+    precondition {
+      condition     = length(data.kubernetes_resources.legacy_tenant_namespace.objects) == 0
+      error_message = "The legacy lite-tenants namespace exists. The new release layout cannot be applied in place: do not uninstall the old Helm releases, which own tenant namespaces and Secrets. See OPERATE.md for the upgrade limitation."
+    }
+    precondition {
+      condition     = alltrue([for t in module.tenant : t.lite.namespaces.langsmith != "lite-tenants"])
+      error_message = "lite-tenants is reserved for detecting releases from the previous cluster layout. Choose a different tenant namespace."
+    }
+    precondition {
+      condition     = length(local.unknown_tenant_settings) == 0
+      error_message = "Unknown tenant settings: ${join(", ", local.unknown_tenant_settings)}. See install/variables.tf for the supported settings."
+    }
     precondition {
       condition     = alltrue([for t in values(local.tenants) : contains(["dedicated", "shared"], t.nodes)])
       error_message = "each tenant's nodes must be dedicated or shared."

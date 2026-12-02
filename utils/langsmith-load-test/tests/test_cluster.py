@@ -156,7 +156,7 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(s["unread"], [])
 
     def test_the_stores_namespace_is_read_with_langsmiths(self) -> None:
-        # magus, 2026-11-26: Postgres used 1.7 cores on an idle install and no run showed it.
+        # Postgres used 1.7 cores on an idle install and no run showed it.
         fake = FakeCluster(data_namespace="ls-data")
         s = cluster.Collector(fake, NS, RELEASE, STEP_SECONDS, clock=lambda: fake.t, data_namespace="ls-data", prometheus="obs/prometheus-server:80").sample()
         self.assertIn("postgres", {e["workload"] for e in s["cpu"].values()})

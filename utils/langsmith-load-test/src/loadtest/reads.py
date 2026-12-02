@@ -105,7 +105,7 @@ class Reader:
         # client.traces.query: the most recent root traces of the project, one page. Its window opens a
         # TRACE_WINDOW before the run: the server closes it at its own now, and a read in the run's first
         # second from a client clock ahead of the box's was refused, "min_start_time must be before
-        # max_start_time", failing a soak that held its load (magus, 2026-11-25).
+        # max_start_time", failing a soak that held its load.
         return await self.client.traces.query(
             project_id=self._project(), min_start_time=self.started - TRACE_WINDOW, page_size=LIST_LIMIT, selects=LIST_SELECTS,
         )
@@ -130,7 +130,7 @@ class Reader:
         # picker's window (smith-frontend useProjectRunStats.tsx). It once asked across every project with a
         # feedback-key filter, which no page does: the key takes the query off SmithDB's rolled-up stats onto
         # one scan partition a segment, every project's segments add up, and at box m, application traffic,
-        # 108 to 127 a step were refused as over 10,000 partitions (HTTP 429, results 20261129T221406Z).
+        # 108 to 127 a step were refused as over 10,000 partitions (HTTP 429, modules/lite/EVIDENCE.md, What changed because of a run).
         now = datetime.datetime.now(datetime.UTC)
         return await asyncio.to_thread(
             self.client.get_run_stats, project_ids=[self._project()], is_root=True,

@@ -276,21 +276,10 @@ misconfigurations:
   - id: AWS-0104
     paths:
       - "modules/lite/box/aws/main.tf"
-      - "terraform-aws-modules/eks/aws/node_groups.tf"
     statement: |
       A Lite box installs k3s, pulls its charts and images and renews its Let's Encrypt
-      certificate from the internet, and a cluster's nodes pull images the same way, so
-      egress is open. Ingress stays limited to admin_cidrs and access_cidrs. A customer
-      with a mirror and a proxy narrows egress in their own deployment.
-    expired_at: 2027-01-01
-
-  - id: AWS-0040
-    paths:
-      - "terraform-aws-modules/eks/aws/main.tf"
-    statement: |
-      modules/lite/cluster/aws installs every tenant with Helm from the operator's machine,
-      so the EKS API is public and limited to var.admin_cidrs (endpoint_public_access_cidrs),
-      the same reason modules/azure keeps AKS public behind authorized_ip_ranges (AZU-0065).
+      certificate from the internet, so egress is open. Ingress stays limited to
+      admin_cidrs and access_cidrs. A customer with a mirror and a proxy can narrow egress.
     expired_at: 2027-01-01
 
   - id: AWS-0178

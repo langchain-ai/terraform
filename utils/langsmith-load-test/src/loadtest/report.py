@@ -311,7 +311,7 @@ def stored_of(stats: dict[str, Any]) -> str:
 
 def run_ticks(runs: Sequence[Run]) -> list[tuple[float, list[str]]]:
     """Each run under its bar: its group and step, then its rate, short enough not to collide: a rate of
-    0.904545 runs/s and a stored count under each of 16 runs overlapped into one line (results 20261130T184911Z)."""
+    0.904545 runs/s and a stored count under each of 16 runs overlapped into one line (modules/lite/EVIDENCE.md, What the runs showed)."""
     return [(i + 0.5, [f"{r.group} {r.step.split('-', 1)[-1]}", f"{r.rate:.3g}"]) for i, r in enumerate(runs)]
 
 
@@ -498,7 +498,7 @@ def write_stats(runs: Sequence[Run], out: Path) -> None:
 
 def copy_runs(runs: Sequence[Run], out: Path) -> None:
     # Keyed as the runs are labelled, parent/folder: an experiment's sizes each have a 2-1x, and keyed by
-    # the folder's name alone the second size's files overwrote the first's (Robin's review, PR 591).
+    # the folder's name alone the second size's files overwrote the first's.
     for folder in dict.fromkeys(r.folder for r in runs):
         dest = out / "runs" / folder.parent.name / folder.name
         shutil.copytree(folder, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("kubeconfig", "*.env"))

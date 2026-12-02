@@ -1,12 +1,14 @@
 #------------------------------------------------------------------------------
-# One tenant: a Lite (install/) applied with Helm, in order: its objects (namespaces, network policies, its
-# stores' priority class, its Secrets), its stores, then LangSmith, whose migrations need the stores. The
-# objects are one release of a chart that renders what it is given (charts/objects), so removing a tenant
-# removes its namespaces with it; the stores' volumes are kept by their storage class (Retain).
+# Terraform makes the tenant's app namespace before Helm stores that tenant's objects release there.
+# That release owns the other namespaces, policies, priority class and Secrets. The stores and LangSmith
+# install after the objects and uninstall before them; the stores' volumes use a Retain storage class.
 #------------------------------------------------------------------------------
 
 terraform {
   required_providers {
+    kubernetes = {
+      source = "hashicorp/kubernetes"
+    }
     helm = {
       source = "hashicorp/helm"
     }
@@ -54,27 +56,45 @@ module "lite" {
 }
 
 locals {
-  name     = module.lite.lite.name
-  ns       = module.lite.lite.namespaces
-  releases = module.lite.releases.each
+  name          = module.lite.lite.name
+  ns            = module.lite.lite.namespaces
+  releases      = module.lite.releases.each
+  app_namespace = one([for obj in module.lite.objects : obj.metadata if obj.kind == "Namespace" && obj.metadata.name == local.ns.langsmith])
+  objects       = [for obj in module.lite.objects : obj if obj.kind != "Namespace" || obj.metadata.name != local.ns.langsmith]
 }
 
-resource "helm_release" "objects" {
-  name             = "${local.name}-objects"
-  namespace        = "lite-tenants"
-  create_namespace = true
-  chart            = var.objects
-  values           = [sensitive(yamlencode({ objects = concat(module.lite.objects, module.lite.secrets.manifests) }))]
+removed {
+  from = helm_release.objects
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+resource "kubernetes_namespace_v1" "app" {
+  metadata {
+    name   = local.app_namespace.name
+    labels = local.app_namespace.labels
+  }
+}
+
+resource "helm_release" "tenant_objects" {
+  name        = "${local.name}-objects"
+  namespace   = kubernetes_namespace_v1.app.metadata[0].name
+  chart       = var.objects
+  max_history = 5
+  values      = [sensitive(yamlencode({ objects = concat(local.objects, module.lite.secrets.manifests) }))]
 }
 
 resource "helm_release" "datastores" {
-  name      = "datastores"
-  namespace = local.ns.data
-  chart     = var.datastores
-  values    = [yamlencode(local.releases.datastores.values)]
-  timeout   = 900
+  name        = "datastores"
+  namespace   = local.ns.data
+  chart       = var.datastores
+  values      = [yamlencode(local.releases.datastores.values)]
+  timeout     = 900
+  max_history = 5
 
-  depends_on = [helm_release.objects]
+  depends_on = [helm_release.tenant_objects]
 }
 
 resource "helm_release" "langsmith" {
@@ -84,8 +104,9 @@ resource "helm_release" "langsmith" {
   chart      = local.releases.langsmith.chart.chart
   version    = local.releases.langsmith.chart.version
   # A first install pulls every image, and LangSmith's migrations run inside it.
-  timeout = 1200
-  values  = compact([yamlencode(local.releases.langsmith.values), local.releases.langsmith.layer])
+  timeout     = 1200
+  max_history = 5
+  values      = compact([yamlencode(local.releases.langsmith.values), local.releases.langsmith.layer])
 
   depends_on = [helm_release.datastores]
 }
@@ -109,4 +130,9 @@ output "logins" {
   value       = module.lite.logins
   sensitive   = true
   description = "The tenant's logins."
+}
+
+output "setting_keys" {
+  value       = module.lite.setting_keys
+  description = "Settings accepted by the Lite install module."
 }

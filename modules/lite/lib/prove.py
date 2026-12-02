@@ -74,7 +74,7 @@ def load_test(a: argparse.Namespace, env: Dict[str, str], command: str, *args: s
 
 # A reader is a person in the UI: three reads (the trace list, a filtered query, opening a trace) every
 # 5 s, as in the lab bench that measured the frontend's and backend's cores per reader (sizing params,
-# lite.measured). Without a rate the soak's --read refused to start (magus, 2026-11-25).
+# lite.measured). Without a rate the soak's --read refused to start.
 READS_PER_READER = 3 / 5
 
 

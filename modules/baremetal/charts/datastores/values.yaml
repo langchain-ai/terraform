@@ -146,6 +146,7 @@ rustfs:
   # Buckets that take LangSmith's two expiry rules (ttl_s/ and ttl_l/): the blob bucket only.
   ttlBuckets: []
   ttlDays: { short: 14, long: 400 }
+  abortIncompleteUploadDays: 0
   allowedCidrs: []
   resources:
     requests: { cpu: 100m, memory: 256Mi }

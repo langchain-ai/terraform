@@ -20,11 +20,9 @@ locals {
   # conditional's two branches must be objects of the same shape.
   services = ["platformBackend", "ingestQueue", "queue", "playground", "aceBackend"]
 
-  # Every LangSmith and SmithDB pod starts once Postgres accepts it. A new pod is refused until k3s's
-  # network policy admits its IP, and what connects at once gives up on the first refusal: SmithDB's
-  # metastore migration failed all five attempts on magus (2026-11-24), and platform-backend panics on
-  # its first failed connect (smith-go database/postgres.go, 0.18), so it restarted once on a fresh box
-  # m (results 20261129T221406Z). Postgres is the datastores release's, so nothing here waits on itself.
+  # Every LangSmith and SmithDB pod waits until Postgres accepts connections. A new pod can be refused
+  # before k3s's network policy admits its IP, and some callers give up on the first refusal
+  # (EVIDENCE.md, What changed because of a run). Postgres is installed by the datastores release.
   wait_for_postgres = [{
     name    = "wait-for-postgres"
     image   = local.pins.images.postgres
@@ -53,8 +51,7 @@ locals {
       commonLabels         = local.instance_label
       commonInitContainers = local.wait_for_postgres
       # A hash of LangSmith's Secrets on every pod, so a changed Secret rolls them: the pods read the
-      # license key and credentials at start, and a new key reached only the pods crash-looping on the
-      # expired one (magus, 2026-11-25). A hash of random secrets, never the secrets.
+      # license key and credentials at start. A hash of random secrets, never the secrets.
       commonPodAnnotations = { "langsmith-lite/secrets" = nonsensitive(sha256(jsonencode([for s in local.secret_list : s if s.namespace == local.ns.langsmith]))) }
       config = {
         existingSecretName   = "langsmith-config"
@@ -194,14 +191,15 @@ locals {
       juicefs = { enabled = false }
     } }
     rustfs = {
-      enabled    = true
-      namespace  = local.ns.data
-      image      = local.pins.images.rustfs
-      buckets    = [local.s3.smithdb, local.s3.blobs]
-      ttlBuckets = [local.s3.blobs]
-      ttlDays    = { short = local.short_ttl, long = local.long_ttl }
-      resources  = local.k8s.rustfs
-      volumeSize = "${local.volumes.object_store}Gi"
+      enabled                   = true
+      namespace                 = local.ns.data
+      image                     = local.pins.images.rustfs
+      buckets                   = [local.s3.smithdb, local.s3.blobs]
+      ttlBuckets                = [local.s3.blobs]
+      ttlDays                   = { short = local.short_ttl, long = local.long_ttl }
+      abortIncompleteUploadDays = 7
+      resources                 = local.k8s.rustfs
+      volumeSize                = "${local.volumes.object_store}Gi"
     }
   }
 }
@@ -425,7 +423,7 @@ locals {
       auth               = { enabled = true, existingSecret = "mission-control-auth", jwtSecretKey = "jwt-secret" }
       discoverNamespaces = "${local.ns.langsmith},${local.ns.data}"
       # One switch for every write and disclosure endpoint and every write verb in its RBAC: with auth on,
-      # the chart granted a Role create on Secrets, enough to mint a token (security review, 2026-11-24).
+      # the chart granted a Role create on Secrets, enough to mint a token.
       # It also turns off the database tools, discover and chat (which calls out).
       features = { chat = false }
     }

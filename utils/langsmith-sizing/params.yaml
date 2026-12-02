@@ -321,7 +321,7 @@ params:
     unit: KB per run (decimal)
     chart_has_no_key: "what the application keeps; the chart has no counterpart"
     why: "What a stored run keeps in Redis for the expiry once its payload is trimmed (redis.payload_trimmed_from): the same whatever the payload, 1.56 to 1.73 KiB a run at 34 to 97 KiB payloads on one machine, about 2.5 KB in LangChain's load test at 20,000 to 200,000 runs a second. The larger of the two."
-    source: {kind: load-test, ref: "LangSmith Lite on magus, 2026-11-26: Redis used_memory over runs stored, 28 ten-minute steps of simple and agent traces, chart 0.18.5; LangChain's load test at 20,000 to 200,000 runs/s, 2026-11"}
+    source: {kind: load-test, ref: "LangSmith Lite on the bare-metal test box, 2026-11-26: Redis used_memory over runs stored, 28 ten-minute steps of simple and agent traces, chart 0.18.5; LangChain's load test at 20,000 to 200,000 runs/s, 2026-11"}
     by: Reed Bender
     since: 2026-11-27
   redis.stall_hours:
@@ -329,7 +329,7 @@ params:
     unit: hours
     chart_has_no_key: "how long a stalled ingest Redis must hold at the peak; the chart has no such setting"
     why: "Once payloads are trimmed, Redis holds them only while ingest is behind: this many hours of the peak rate's payloads (payload.redis_kb_per_run) buffer a stalled ingest before Redis fills. A drain measured under two minutes on one machine; an hour covers a SmithDB restart or an object store outage with room to spare, and the expiry still bounds a longer stall."
-    source: {kind: decision, ref: "Reed Bender, 2026-11-27, from LangSmith Lite's experiments on magus (oldest queued task at most 59 s) and the 6 h chart expiry"}
+    source: {kind: decision, ref: "Reed Bender, 2026-11-27, from LangSmith Lite's experiments on the bare-metal test box (oldest queued task at most 59 s) and the 6 h chart expiry"}
     by: Reed Bender
     since: 2026-11-27
   redis.queue_partitions:

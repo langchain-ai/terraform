@@ -1,7 +1,11 @@
 # A cluster: tenants installed as Lites with Helm, each in its own namespaces behind its own network policy,
 # on nodes of its own or shared, behind one ingress. No cluster and no cloud: every provider is mocked.
 
-mock_provider "kubernetes" {}
+mock_provider "kubernetes" {
+  mock_data "kubernetes_resources" {
+    defaults = { objects = [] }
+  }
+}
 mock_provider "helm" {}
 mock_provider "random" {}
 
@@ -49,6 +53,29 @@ run "a_cluster_of_your_own_with_a_dedicated_and_a_shared_tenant" {
     )
     error_message = "each tenant should have its own namespaces, the cluster's storage class, its own domain on the cluster's ingress class, and nothing asked of a provider."
   }
+  assert {
+    condition     = output.tenants.acme.retention.short_days == 7 && output.tenants.globex.retention.long_days == 30
+    error_message = "The plan summary must include each tenant's effective retention."
+  }
+}
+
+run "a_mistyped_tenant_setting_is_rejected" {
+  command = plan
+  variables {
+    tenants = {
+      acme = { domain = "acme.langsmith.example.com", short_ttl_day = 90 }
+    }
+  }
+  expect_failures = [terraform_data.tenants]
+}
+
+run "a_legacy_objects_namespace_blocks_the_plan" {
+  command = plan
+  override_data {
+    target = data.kubernetes_resources.legacy_tenant_namespace
+    values = { objects = [{ metadata = { name = "lite-tenants" } }] }
+  }
+  expect_failures = [terraform_data.tenants]
 }
 
 # On a provider the cluster is asked for: a pool of the size's machine for each dedicated tenant, the same

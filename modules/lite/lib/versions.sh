@@ -23,26 +23,48 @@ pinned_charts() {
 for n, c in json.loads(sys.argv[1])["charts"].items(): print(n, c["repo"], c["chart"], c["version"])' "$1"
 }
 
-# Writes the install's resolved.auto.tfvars.json (RESOLVED_FILE) and build/charts/datastores-*.tgz. VERSIONS_FROM, an earlier
-# resolved file, holds each chart to the exact version it names: an experiment's sizes otherwise each
-# resolve the line again, and its l ran a LangSmith release a day newer than its s and m (magus, 2026-11-27).
+UPGRADE_FILE=""
+
 resolve_versions() {
-  local pins lines="" name repo chart line meta version release scrape_url tmp
-  pins="$(pins_json)"
+  local tmp source="$RESOLVED_FILE" pins
+  umask 077
   mkdir -p "$(dirname "$RESOLVED_FILE")"
+  tmp="$(mktemp -d "$(dirname "$RESOLVED_FILE")/.versions.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -rf -- $(printf '%q' "$tmp")" EXIT
+  run datastores "package the datastores chart" package_datastores "$tmp"
+  if [[ ! -s "$source" || "${UPGRADE:-}" == 1 || -n "${VERSIONS_FROM:-}" ]]; then
+    pins="$(pins_json)"
+    source="$tmp/remote.json"
+    resolve_chart_versions "$pins" "$tmp" "$source"
+  fi
+  python3 - "$source" "$tmp/name" "$tmp/resolved.json" <<'PYJSON'
+import json, pathlib, sys
+source, chart, output = map(pathlib.Path, sys.argv[1:])
+resolved = json.loads(source.read_text())
+resolved["resolved"]["charts"]["datastores"] = chart.read_text()
+output.write_text(json.dumps(resolved, indent=2, sort_keys=True))
+PYJSON
+  if [[ "${UPGRADE:-}" == 1 && "$SHAPE" != module ]]; then
+    UPGRADE_FILE="$tmp/resolved.json"
+  else
+    mv "$tmp/resolved.json" "$RESOLVED_FILE"
+    rm -rf -- "$tmp"
+    trap - EXIT
+  fi
+}
+
+resolve_chart_versions() {
+  local pins="$1" tmp="$2" output="$3" lines="" charts name repo chart line meta version release scrape_url
+  charts="$(pinned_charts "$pins")"
   while read -r name repo chart line; do
-    [[ -n "${VERSIONS_FROM:-}" ]] && line="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["resolved"]["charts"][sys.argv[2]])' "$VERSIONS_FROM" "$name")"
+    [[ -n "${VERSIONS_FROM:-}" ]] && line="$(json_get resolved charts "$name" <"$VERSIONS_FROM")"
     meta="$(helm show chart --repo "$repo" "$chart" --version "$line" 2>/dev/null)" \
       || fail "$chart: no release of line $line in $repo" "check the line in install/pins.yaml, or the network."
     version="$(chart_field version <<<"$meta")"
     lines+="$name $version $(chart_field appVersion <<<"$meta")"$'\n'
-  done < <(pinned_charts "$pins")
+  done <<<"$charts"
 
-  tmp="$(mktemp -d)"
-  run datastores "package the datastores chart" package_datastores "$tmp"
-  lines+="datastores $(cat "$tmp/name") -"$'\n'
-
-  # The chart's own scrape annotations at the release that will run (pins.yaml, observability).
   release="$(awk '$1 == "langsmith" { print $2 }' <<<"$lines")"
   scrape_url="$(json_get observability scrape_values <<<"$pins")"
   run scrape "the chart's metrics annotations at langsmith $release" \
@@ -52,15 +74,24 @@ resolve_versions() {
 import json, sys
 charts, apps = {}, {}
 for row in sys.stdin.read().splitlines():
-    name, version, app = row.split(" ")
+    name, version, app = row.split(" ", 2)
     charts[name] = version
-    if app != "-":
+    if app:
         apps[name] = app
 scrape = open(sys.argv[2]).read()
 json.dump({"resolved": {"charts": charts, "app_versions": apps, "scrape_values": scrape}},
           open(sys.argv[1], "w"), indent=2, sort_keys=True)
-' "$RESOLVED_FILE" "$tmp/scrape.yaml"
-  rm -rf "$tmp"
+' "$output" "$tmp/scrape.yaml"
+}
+
+plan_install() {
+  local version_args=()
+  [[ -z "$UPGRADE_FILE" ]] || version_args=("-var-file=$UPGRADE_FILE")
+  tf plan -input=false -out="$PLAN_FILE" "${version_args[@]+"${version_args[@]}"}" "$@"
+}
+
+save_upgraded_versions() {
+  [[ -z "$UPGRADE_FILE" ]] || mv "$UPGRADE_FILE" "$RESOLVED_FILE"
 }
 
 # The datastores chart, named for its version and a digest of every file in it: a change to a template
@@ -92,5 +123,5 @@ cmd_pins() {
   stable="$(curl -fsS --max-time 15 -o /dev/null -w '%{redirect_url}' https://update.k3s.io/v1-release/channels/stable 2>/dev/null \
     | sed 's|.*/tag/||; s|%2B|+|')"
   printf '\n  %-18s %-21s %s\n' k3s "$(json_get k3s <<<"$pins")" "stable channel ${stable:-unknown}"
-  printf '\n  %sA newer patch inside a line arrives with the next make plan; a new line is an edit to install/pins.yaml.%s\n\n' "$DIM" "$OFF"
+  printf '\n  %sInstalled versions stay pinned until make up UPGRADE=1; a new line is an edit to install/pins.yaml.%s\n\n' "$DIM" "$OFF"
 }

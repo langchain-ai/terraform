@@ -63,7 +63,7 @@ variable "settings" {
                               off on a cluster, which watches every tenant from one stack.
     mission_control           Mission Control of its own. Unset: as observability.
     resources                 Requests and limits that replace a pod's computed ones, keyed as in the plan's pods. For
-                              a size a load test measured; cite the run beside it.
+                              a size a load test measured; document the evidence beside it.
     short_ttl_days            Days a trace is kept, the largest lever on the disk. Unset: 7, said on every plan.
     long_ttl_days             Days on extended retention, and SmithDB's long retention (14 or more). Unset: 30.
     extended_retention_pct    Percent of runs on extended retention.
@@ -76,21 +76,18 @@ variable "settings" {
     ingest_workers_per_cpu    Ingest tasks ingest-queue runs at once a CPU of its limit (GO_INGESTION_CONCURRENCY_PER_CPU).
                               SmithDB answers an ingest call only once the session's segment is flushed (smithdb-ingestion
                               ingestion_grpc_service.rs), so a worker spends most of a task waiting and their count, not
-                              CPU, sets how fast ingest drains. Unset, smith-go runs 8 a CPU capped at the machine's CPUs:
-                              16 on the lab's slices, 8 on a real 8-CPU box. Those 16 fell behind from 78 runs/s of
-                              application traffic at 0.32 of 2 cores (results 20261130T014714Z). 32, 64 workers on any
-                              machine, held size l at 153 runs/s (results 20261130T184911Z).
+                              CPU, sets how fast ingest drains. Lite defaults to 32 workers per CPU of its limit
+                              (EVIDENCE.md, What changed because of a run).
     smithdb_merge             How SmithDB batches what it ingests (SIZING.md, SmithDB's merges): a small segment a
                               partition at most every l0_flush_ms; a partition's merged into one L1 segment every
                               l1_timeout_minutes (plus up to l1_jitter_seconds and the 30-second check) or at 25,000 rows.
-                              SmithDB's own 10 minutes let up to 1,200 segments wait on one project; Lite's earlier 4 let
-                              1,510 wait over 20 projects at m (results 20261129T221406Z); one minute about halves it
-                              (results 20261130T014714Z).
+                              A shorter merge interval reduces the number of segments each query has to scan
+                              (EVIDENCE.md, SmithDB's merges).
     redis_runs_expiry_hours   Hours Redis keeps a run's record, for its late updates and feedback, and a run waits for the
                               ingest workers before it is dropped (1 or more). Redis holds about 2 KB a run for it, so its
-                              memory is the rate x 2 KB x this: at 6 hours a size's Redis capped its sustained rate near
-                              1.9x its first design rate (results 20261201T172721Z). Unset: 2. A run that ends, or
-                              feedback that arrives, later than this after the run starts is skipped as expired.
+                              memory for records is the run rate multiplied by the record size and expiry window
+                              (EVIDENCE.md, An xs ladder to its ceiling). Unset: 2. A run that ends, or feedback that
+                              arrives, later than this after the run starts is skipped as expired.
     prometheus_retention_days Days of metrics its own Prometheus keeps.
     access                    How LangSmith is reached. localhost: not served on the box's addresses, make access
                               forwards it; ip: HTTPS on the box's address, self-signed; dns: HTTPS on domain, Let's
@@ -100,8 +97,8 @@ variable "settings" {
   EOT
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{0,40}$", var.settings.name)) && (var.settings.namespace == null || can(regex("^[a-z][a-z0-9-]{0,40}$", var.settings.namespace)))
-    error_message = "name and namespace must be lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
+    condition     = can(regex("^[a-z]([a-z0-9-]{0,39}[a-z0-9])?$", var.settings.name)) && (var.settings.namespace == null || can(regex("^[a-z]([a-z0-9-]{0,39}[a-z0-9])?$", var.settings.namespace)))
+    error_message = "name and namespace must be at most 41 characters, using lowercase letters, digits and hyphens, starting with a letter and ending with a letter or digit."
   }
   validation {
     condition     = contains(["xs", "s", "m", "l", "xl"], var.settings.size)

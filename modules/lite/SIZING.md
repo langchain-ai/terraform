@@ -77,7 +77,7 @@ A size has a ceiling for minutes and one for hours, and they are set by differen
 rate at once, so a short step finds the burst ceiling: `xs` carried 24 times its first design rate, 45.4
 runs/s, for ten minutes on 1.08 of its 1.36 allowed cores, every run stored. Redis fills over a whole run
 expiry before it levels, so only a hold finds the sustained one. Held at 45.4 runs/s, `xs`'s Redis passed
-80% of its 256 MiB at minute 7.5 and filled at minute 18 (results `20261201T172721Z`).
+80% of its 256 MiB at minute 7.5 and filled at minute 18 (see [An xs ladder to its ceiling](EVIDENCE.md#an-xs-ladder-to-its-ceiling)).
 
 <img alt="xs held at 45.4 runs a second for two hours. Top: Redis's memory climbing from 194 MiB to its 256 MiB maxmemory by minute 20 and flat there after. Bottom: SmithDB's rows flushed a second, 53 to 77 while Redis filled, then zero from minute 25 to the end, while platform-backend's CPU rose tenfold and the queue pod restarted 13 times." src="diagrams/hold.png">
 

@@ -40,7 +40,7 @@ COMPONENT = "app.kubernetes.io/component"
 # its Redis and Postgres were never found, and the results said "not measured" as if they were managed.
 NAME = "app.kubernetes.io/name"
 # RustFS too: the object store holds every payload, and without it neither its CPU nor its volume's growth,
-# the disk a size is planned on, was read (magus, 2026-11-26).
+# the disk a size is planned on, was read.
 STORES = ("redis", "postgres", "rustfs")
 BUCKET_STORES = ("rustfs",)  # an object store: each folder at its volume's top is a bucket
 # Volumes read one folder deep: an object store's buckets, and SmithDB's data volume, whose ingest folder
@@ -124,7 +124,7 @@ def family_sum(values: dict[str, float], family: str, **match: str) -> float | N
         if name.removesuffix("_total") != family.removesuffix("_total"):
             continue
         # Values compare without case: SmithDB 0.17 labelled a level l0 and 0.18 labels it L0, and an exact
-        # match read the pending-segments item as not measured on every 0.18 run (magus, 2026-11-25).
+        # match read the pending-segments item as not measured on every 0.18 run.
         kept = labels.rstrip("}").lower().split(",")
         if all(f"{k}={v}".lower() in kept for k, v in match.items()):
             found = (found or 0.0) + value
@@ -163,8 +163,7 @@ def _claim_mounts(spec: dict[str, Any]) -> list[tuple[str, str]]:
 def prometheus_federate(where: str, namespaces: Sequence[str]) -> str:
     """The API path to a Prometheus's /federate for one namespace's cAdvisor CPU series. It serves the
     counters cAdvisor does, in the same text, through services/proxy: a kubeconfig without nodes/proxy
-    (Lite's operator, by design) read no CPU at all, and every soak's cores table was empty (magus,
-    2026-11-25)."""
+    (Lite's operator, by design) read no CPU at all, and every soak's cores table was empty."""
     ns, _, service = where.partition("/")
     names = "|".join(CONTAINER_FIELD)
     query = urlencode({"match[]": f'{{namespace=~"{"|".join(namespaces)}",__name__=~"{names}"}}'})
@@ -355,7 +354,7 @@ class Collector:
         volumes report no usage to the kubelet, so this is the one reading that works on every class. An
         object store's volume is read one folder deep too, each folder a bucket: the payload blobs and
         SmithDB's segments read apart. Read whole, a store's growth hid which of them it was, and the
-        split, read by hand, was blobs 34 KiB a run and segments 86 (magus, box l, 2026-11-26)."""
+        split, read by hand, was blobs 34 KiB a run and segments 86."""
         for pod in (p for p in pods if p["running"] and p["mounts"]):
             for container, mount in pod["mounts"]:
                 depth = ["-d", "1"] if pod["workload"] in DEEP_VOLUMES else ["-s"]
@@ -421,7 +420,7 @@ class Collector:
     def _cpu(self, sample: Sample, pods: list[dict[str, Any]]) -> None:
         owners = {p["name"]: p["workload"] for p in pods}
         # The stores' namespace too: only LangSmith's was read, and Postgres using 1.7 cores on an idle
-        # install showed nowhere in a run (magus, 2026-11-26).
+        # install showed nowhere in a run.
         namespaces = list(dict.fromkeys((self.ns, self.data_ns)))
         markers = [f'namespace="{ns}"' for ns in namespaces]
         if self.prometheus:
@@ -446,7 +445,7 @@ class Collector:
         """Without Prometheus or the kubelet (an operator's kubeconfig reaches neither; Lite's xs runs no
         Prometheus), the metrics API: metrics-server's cores averaged over its window, integrated here into
         the CPU-seconds the rest of this module reads as a counter. It reads no throttling and no machine
-        totals, so those stay unread. Without it, xs's runs read no CPU or memory at all (magus, 2026-11-26)."""
+        totals, so those stay unread. Without it, xs's runs read no CPU or memory at all."""
         now = sample["t"]
         for ns in namespaces:
             doc = self._json("get", "--raw", f"/apis/metrics.k8s.io/v1beta1/namespaces/{ns}/pods")
@@ -494,7 +493,7 @@ class Collector:
 
     def _loop(self) -> None:
         # One more reading once stopped, so a run shorter than the interval still has two to compare:
-        # verify's ten traces were stored in seconds, and its flushed hop read nothing (magus, 2026-11-25).
+        # verify's ten traces were stored in seconds, and its flushed hop read nothing.
         while True:
             started = self.clock()
             self._record()
@@ -563,7 +562,7 @@ def flushed_rows(sample: Sample) -> float | None:
     """Rows SmithDB has flushed since it started; None when its metrics were not read.
 
     ingest_flush_rows is a histogram, so its _sum is the rows. Its series appears only at the first
-    flush, so a sample that read SmithDB without it has flushed none: on magus the first sample came
+    flush, so a sample that read SmithDB without it has flushed none: on the bare-metal test box the first sample came
     before any flush, and a delta over the samples that had the series measured 0 of 100 rows
     (2026-11-25).
     """
@@ -594,8 +593,8 @@ def _mean_seconds(window: Sequence[Sample], family: str) -> dict[str, Any] | Non
 
 
 # A backlog this small is noise, not a queue falling behind: 2 tasks pending at the end, the oldest under a
-# second old, read as "fell behind" at size s (results 20261130T184911Z); the falls it exists for ended at
-# 554 to 3,928 (results 20261130T014714Z).
+# second old, read as "fell behind" at size s (modules/lite/EVIDENCE.md, What the runs showed); the falls it exists for ended at
+# 554 to 3,928 (modules/lite/EVIDENCE.md, Where the lag steps).
 KEPT_UP_MIN_PENDING = 20
 
 
@@ -812,7 +811,7 @@ def _oom(samples: Sequence[Sample], window: Sequence[Sample], workload: str) -> 
 def _restarted(samples: Sequence[Sample]) -> list[dict[str, Any]]:
     """Each container that restarted during the run, with why it last stopped. A count alone left a restart
     at size m unexplained: ingest-queue at 1,500 of its 1,536 MiB restarted, not as OOMKilled, and the pod
-    was gone before anyone read it (results 20261201T004609Z)."""
+    was gone before anyone read it (modules/lite/EVIDENCE.md, Coding traffic)."""
     read = [s["terminated"] for s in samples if "terminated" in s]
     if len(read) < 2:
         return []
@@ -845,7 +844,7 @@ READERS: dict[str, Reader] = {
     "compaction_queue_job_count": _gauge("compaction_queue_job_count", per_pod=True, status="pending"),
     "ingest_pending_segment_entry_count": _gauge("ingest_pending_segment_entry_count", level="l0"),
     # The same gauge's L1 series: small segments waiting for their merge, which every read scans. The L0
-    # series alone read 0 through a soak whose L1 pile is what slowed reads (magus, 2026-11-26 and 29).
+    # series alone read 0 through a soak whose L1 pile is what slowed reads.
     "ingest_pending_segment_entry_count:l1": _gauge("ingest_pending_segment_entry_count", level="l1"),
     QUEUE_LATENCY: _oldest_task,
     f"log:{EXPIRED_LINE}": _expired,

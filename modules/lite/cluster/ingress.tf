@@ -33,11 +33,10 @@ resource "helm_release" "ingress" {
     # could not share.
     deployment = { replicas = 1 }
     # The volume is ReadWriteOnce: a surge pod beside the old one could not attach it, and every upgrade
-    # hung until the helm timeout. Recreate stops the old pod first (Robin's review, PR 591).
+    # hung until the helm timeout. Recreate stops the old pod first.
     updateStrategy = { type = "Recreate", rollingUpdate = null }
     # Traefik runs as 65532 and a fresh EBS or Azure disk's root is root's: without the group it could not
-    # write acme.json, and no tenant got a certificate (Robin's review, PR 591; the chart's own Let's
-    # Encrypt example sets it).
+    # write acme.json, and no tenant got a certificate.
     podSecurityContext = { fsGroup = 65532, fsGroupChangePolicy = "OnRootMismatch", runAsGroup = 65532, runAsUser = 65532, runAsNonRoot = true, seccompProfile = { type = "RuntimeDefault" } }
     # The pod is replaced whole (Recreate: acme.json is on one volume) and asks for its certificates as it
     # starts, before it is a Service endpoint: Let's Encrypt's fetch of the challenge was refused (GKE,

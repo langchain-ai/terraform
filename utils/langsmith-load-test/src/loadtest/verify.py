@@ -34,7 +34,7 @@ async def stored_counts(client: Client, project_ids: Sequence[UUID], test_id: st
 
     Every run carries the test's id in its metadata, so a filter on it counts the test's own runs
     in a project that holds other data too. POST /runs/stats (Client.get_run_stats) answered 0 for
-    runs SmithDB had stored and runs.query returned (LangSmith 0.18 on SmithDB, magus, 2026-11-25).
+    runs SmithDB had stored and runs.query returned (LangSmith 0.18 on SmithDB).
     ponytail: one id per run read, fine to about 100,000 runs a test; a SmithDB count endpoint is the
     upgrade path.
     """

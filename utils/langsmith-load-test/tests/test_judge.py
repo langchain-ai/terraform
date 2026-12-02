@@ -140,7 +140,7 @@ if __name__ == "__main__":
 
 class VerifyReadingTest(unittest.TestCase):
     def test_a_task_left_in_the_queue_after_every_run_is_stored_is_not_this_runs(self) -> None:
-        # magus, 2026-11-26: 0.18.4's backfill left one task; verify failed a run that lost nothing.
+        # 0.18.4's backfill left one task; verify failed a run that lost nothing.
         self.assertEqual(judge._drained(1.0, True)[0], True)
         self.assertEqual(judge._drained(1.0, False), (False, "1 pending"))
         self.assertEqual(judge._drained(None, True), (None, "not read"))

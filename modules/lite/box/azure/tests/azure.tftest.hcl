@@ -69,6 +69,27 @@ run "the_data_disk_is_its_own_premium_ssd_at_lun_0_backed_up_daily" {
     condition     = azurerm_data_protection_backup_policy_disk.daily[0].default_retention_duration == "P7D" && length(azurerm_role_assignment.backup_reads_disk) == 1
     error_message = "the data disk should be backed up daily, kept seven days, by a vault allowed to read it."
   }
+  assert {
+    condition     = azurerm_data_protection_backup_vault.this[0].soft_delete == "Off"
+    error_message = "Soft delete should default to Off to let make down clean up the vault."
+  }
+}
+
+run "vault_soft_delete_can_be_enabled" {
+  command = plan
+  variables {
+    request = {
+      cloud              = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi     = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs        = ["203.0.113.7/32"]
+      web_ports          = [], access_cidrs = []
+      backup_soft_delete = "On"
+    }
+  }
+  assert {
+    condition     = azurerm_data_protection_backup_vault.this[0].soft_delete == "On"
+    error_message = "Subscription policies that require soft delete must be supported."
+  }
 }
 
 run "backups_can_be_turned_off" {
@@ -99,19 +120,41 @@ run "localhost_opens_only_ssh_and_the_network_is_outside_k3s" {
   }
 }
 
-run "dns_opens_80_and_443_to_access_cidrs" {
+run "dns_opens_80_publicly_and_limits_443_to_access_cidrs" {
   command = plan
   variables {
     request = {
       cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
       system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"]
-      web_ports      = [80, 443], access_cidrs = ["0.0.0.0/0"]
+      web_ports      = [80, 443], access_cidrs = ["198.51.100.0/24", "203.0.113.0/24"]
     }
   }
   assert {
-    condition     = toset(output.web_rules) == toset(["80-0.0.0.0/0", "443-0.0.0.0/0"])
-    error_message = "dns should open 80 (redirect and Let's Encrypt) and 443."
+    condition     = toset(output.web_rules) == toset(["80-0.0.0.0/0", "443-198.51.100.0/24", "443-203.0.113.0/24"])
+    error_message = "dns should open 80 for Let's Encrypt but limit 443 to access_cidrs."
+  }
+  assert {
+    condition = { for k, rule in azurerm_network_security_rule.web : k => "${rule.name}:${rule.priority}" } == {
+      "443-198.51.100.0/24" = "web-2:202", "443-203.0.113.0/24" = "web-3:203", http = "web-http:4096"
+    }
+    error_message = "DNS must preserve existing HTTPS rule names and priorities and use a separate priority for public HTTP."
+  }
+}
+
+run "ip_opens_only_443_to_access_cidrs" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [443], access_cidrs = ["198.51.100.0/24"]
+    }
+  }
+  assert {
+    condition     = toset(output.web_rules) == toset(["443-198.51.100.0/24"])
+    error_message = "ip should not open any port besides 443, limited to access_cidrs."
   }
 }
 

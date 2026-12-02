@@ -16,7 +16,7 @@ locals {
   fill               = local.sizes.disk_fill_max
   # A provider's data disk only grows: EBS refuses a smaller size, so every later make up failed once a
   # setting lowered the plan's, and Azure plans a smaller managed disk as a new one, without the stores on
-  # it (Robin's review, PR 591). The disk as it is comes back from box/<cloud> in var.host.
+  # it. The disk as it is comes back from box/<cloud> in var.host.
   data_disk_now_gi = try(coalesce(var.host.data_disk_gi, 0), 0)
   data_disk_gi = (
     local.provider_machine ? max(coalesce(var.data_disk_gi, ceil(local.volumes / local.fill / 10) * 10), local.data_disk_now_gi) :
@@ -47,7 +47,7 @@ locals {
   # Azure bills a Premium SSD by the smallest tier at least its size. A disk past the largest tier has no
   # price: the plan fails here rather than read it as free.
   # Keyed by role, not size: a data disk the system's size made both the same key and stopped every plan
-  # (Robin's review, PR 591).
+  #.
   azure_disk_usd = { for role, gi in { system = local.sizes.system_disk_gi, data = local.data_disk_gi } : role => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly * local.hours

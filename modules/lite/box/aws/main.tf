@@ -1,5 +1,5 @@
 #------------------------------------------------------------------------------
-# One EC2 instance for Lite: Ubuntu 24.04 LTS, one encrypted gp3 volume, a fixed public address, and a
+# One EC2 instance for Lite: Ubuntu 24.04 LTS, one encrypted io2 data volume, a fixed public address, and a
 # security group that admits ssh from the operator and HTTPS only when LangSmith is served on the address.
 # k3s and everything on it are installed over ssh, so this root makes a machine and nothing more. Its own
 # Terraform, applied by make up before the install's (infra/hosts.tf says why), from the install's
@@ -20,8 +20,7 @@ data "aws_ami" "ubuntu" {
 
 # A network of its own, unless subnet_id names one: a VPC, one public subnet in a zone that offers the
 # instance type, an internet gateway and its route, all tagged and gone with make down. It used the region's
-# default VPC, which an account may not have: LangChain's langchain-test has none in us-east-1, and its VPCs
-# are other teams' (2026-12-02). Azure's box has always made its own (box/azure).
+# default VPC, which an account may not have.
 data "aws_ec2_instance_type_offerings" "zones" {
   count         = var.request.subnet_id == "" ? 1 : 0
   location_type = "availability-zone"
@@ -51,6 +50,10 @@ resource "aws_subnet" "this" {
   cidr_block        = "10.200.0.0/24"
   availability_zone = sort(data.aws_ec2_instance_type_offerings.zones[0].locations)[0]
   tags              = { Name = var.request.name }
+
+  lifecycle {
+    ignore_changes = [availability_zone]
+  }
 }
 
 resource "aws_route_table" "this" {
@@ -113,15 +116,17 @@ resource "aws_vpc_security_group_ingress_rule" "ssh" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "web" {
-  for_each = { for pair in setproduct(var.request.web_ports, var.request.access_cidrs) : "${pair[0]}-${pair[1]}" => pair }
+  for_each = { for rule in flatten([for port in var.request.web_ports :
+    [for cidr in port == 80 ? ["0.0.0.0/0"] : var.request.access_cidrs : { port = port, cidr = cidr }]
+  ]) : "${rule.port}-${rule.cidr}" => rule }
 
   security_group_id = aws_security_group.this.id
   # EC2 takes letters, digits, spaces and ._-:/()#,@[]+=&;{}!$* only: an apostrophe refused the rule.
-  description = "LangSmith over ${each.value[0] == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and the ACME HTTP challenge)"}"
-  cidr_ipv4   = each.value[1]
+  description = "LangSmith over ${each.value.port == 443 ? "HTTPS" : "HTTP (redirected to HTTPS, and the ACME HTTP challenge)"}"
+  cidr_ipv4   = each.value.cidr
   ip_protocol = "tcp"
-  from_port   = each.value[0]
-  to_port     = each.value[0]
+  from_port   = each.value.port
+  to_port     = each.value.port
 }
 
 # k3s's installer, the charts and the images come from the internet.
@@ -133,8 +138,8 @@ resource "aws_vpc_security_group_egress_rule" "all" {
 }
 
 # The instance's ssh host key, made here and given to it at boot, so the first ssh, which carries every
-# credential, checks the key it is shown (accept-new took any key; security review, 2026-11-24). Like
-# every credential, it lives in Terraform's state.
+# credential, checks the key it is shown. The private key is readable in Terraform state and EC2
+# user data (OPERATE.md, A box on AWS).
 resource "tls_private_key" "host" {
   algorithm = "ED25519"
 }
@@ -182,9 +187,8 @@ resource "aws_eip" "this" {
   depends_on = [aws_internet_gateway.this, aws_route_table_association.this]
 }
 
-# Every store's volume, apart from the system. It outlives the instance (a new image, a replaced or
-# resized instance reattaches it); make down deletes it after the install's name is typed. io2, for a
-# sync's latency: install/sizes.yaml, data_disk, says what gp3's cost SmithDB.
+# The stores use a separate io2 volume for sync latency (EVIDENCE.md, On a cloud disk). Replacing
+# the instance is not a data recovery procedure; replacing the volume or running make down deletes it.
 resource "aws_ebs_volume" "data" {
   availability_zone = local.subnet.zone
   type              = "io2"
@@ -206,7 +210,7 @@ resource "aws_volume_attachment" "data" {
 # as AWS's default DLM role, which an administrator makes once an account (OPERATE.md, A box on AWS). The
 # operator used to make a role of its own: no IAM condition can limit a trust policy, so CreateRole and
 # UpdateAssumeRolePolicy on *-snapshots let it make a role trusting itself with DLM's account-wide
-# snapshot rights (David Cisneros, terraform#609). Read by name, so the operator needs GetRole on this one
+# snapshot rights. Read by name, so the operator needs GetRole on this one
 # role, not a list of every role in the account; a plan without it names the role it could not find.
 data "aws_iam_role" "dlm" {
   count = var.request.backup_snapshot_days > 0 ? 1 : 0

@@ -143,7 +143,7 @@ def _stores(body: Mapping[str, Any], values: dict[str, Any], chart: Chart) -> No
 
 # The retention and Redis expiry the plan sized the stores for, written where they differ from the
 # chart's: left out, a plan sized for 7 days installed a LangSmith keeping 14 (the chart's), on a bucket
-# and an object store sized for 7 (Robin's review, PR 591). The chart reads each as a string of seconds.
+# and an object store sized for 7. The chart reads each as a string of seconds.
 RETENTION_KEYS = (
     ("retention_days", "config.ttl.ttl_period_seconds.shortlived", SECONDS_PER_DAY),
     ("extended_retention_days", "config.ttl.ttl_period_seconds.longlived", SECONDS_PER_DAY),

@@ -10,9 +10,9 @@ Terraform describes both, so size `s` means the same pods on a box and on a tena
 <img alt="Two panels. A full deployment: four tenants, each an organization in one LangSmith install whose services scale out over managed Postgres, Redis and object storage shared by all of them; separation is logical. LangSmith Lite: four tenants, each with its own install, its own LangSmith, Postgres, Redis and RustFS, its own disk and its own keys; separation is physical, each install one failure domain." src="diagrams/standard-vs-lite.png">
 
 A full deployment keeps every tenant in one install, with their rows side by side in shared stores. Lite
-gives each tenant its own install, so no two share a process, a database or a key. That is the shape for
-data that must stay apart, one install per customer, and it costs one machine per tenant instead of a
-share of a platform. What it gives up is in [What Lite is not](#what-lite-is-not).
+gives each tenant its own application processes, datastores, and datastore credentials. A box has its
+own machine. Cluster tenants share the Kubernetes control plane, ingress, license key, and Terraform
+state, even when they use dedicated nodes. What it gives up is in [What Lite is not](#what-lite-is-not).
 
 ## Where it runs
 

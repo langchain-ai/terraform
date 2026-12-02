@@ -85,13 +85,13 @@ plan_and_summarise() {
   resolve_versions
   umask 077
   rm -f "$PLAN_FILE"
-  run plan "size the box and plan the change" tf plan -input=false -out="$PLAN_FILE" "$@"
+  run plan "size the box and plan the change" plan_install "$@"
   local json
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" <<<"$json"
   PLAN_CHANGES="$(python3 "$LITE/lib/summary.py" --count <<<"$json")"
   CLOUD="$(tf_eval var.cloud)"
-  HOST_CHANGES=0
+  HOST_CHANGES=0 PROVIDER_DESTRUCTIVE=0
   [[ "$CLOUD" == baremetal ]] || plan_host "$json"
 }
 
@@ -122,14 +122,16 @@ r = json.load(sys.stdin)["planned_values"]["outputs"]["host_request"]["value"]
 json.dump({"request": r}, open(sys.argv[1], "w"), indent=2)' "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json" <<<"$1" ||
     fail "the plan has no host_request" "make plan VERBOSE=1 shows the plan."
   run host "plan the $CLOUD machine" host_tf plan -input=false -out="$HOST_PLAN_FILE"
-  HOST_CHANGES="$(host_tf show -json "$HOST_PLAN_FILE" | python3 "$LITE/lib/summary.py" --count)"
+  local report
+  report="$(host_tf show -json "$HOST_PLAN_FILE" | python3 "$LITE/lib/summary.py" --provider)"
+  read -r PROVIDER_DESTRUCTIVE HOST_CHANGES <<<"$report"
   field "machine" "box/$CLOUD: $( ((HOST_CHANGES)) && echo "$HOST_CHANGES to make or change" || echo "as it is")"
 }
 
 # The machine first, then what it made into the install's var.host. A host that changed (a new machine, a
 # new address) is planned into the install again before it applies, with the same arguments, so that plan
 # differs from the one asked about only by the machine's own facts: planned without them, make up
-# ARGS=... applied a plan that left them out (Robin's review, PR 591).
+# ARGS=... applied a plan that left them out.
 apply_host() {
   local facts="$INSTALL_DIR/host.auto.tfvars.json" before=""
   [[ -f "$facts" ]] && before="$(cat "$facts")"
@@ -141,7 +143,7 @@ apply_host() {
   (umask 077 && host_tf output -raw login_key >"$INSTALL_DIR/login_key") ||
     fail "box/$CLOUD has no login key" "make up again: it picks up where it stopped."
   if [[ "$(cat "$facts")" != "$before" ]]; then
-    run replan "plan again with the machine's address and host key" tf plan -input=false -out="$PLAN_FILE" "$@"
+    run replan "plan again with the machine's address and host key" plan_install "$@"
     PLAN_CHANGES=1
   fi
 }
@@ -153,7 +155,7 @@ cmd_plan() {
   plan_and_summarise "$@"
   if [[ "${VERBOSE:-}" == 1 ]]; then tf show "$PLAN_FILE"; fi
   # The plan file holds the license key and every generated password; make up writes its own.
-  rm -f "$PLAN_FILE"
+  rm -f "$PLAN_FILE" "$HOST_PLAN_FILE"
   next "make up"
 }
 
@@ -162,6 +164,7 @@ cmd_up() {
   plan_and_summarise "$@"
   local question="Apply this plan and install it?"
   [[ "${FRESH:-}" != 1 ]] || confirm_fresh
+  if ((PROVIDER_DESTRUCTIVE)); then confirm_provider_change "$(tf_eval local.name)" "$HOST_PLAN_FILE"; fi
   ((PLAN_CHANGES + HOST_CHANGES)) || question="Nothing to apply. Install it again?"
   if [[ "${YES:-}" != 1 ]]; then
     local answer
@@ -174,6 +177,7 @@ cmd_up() {
   printf '\n'
   [[ "$CLOUD" == baremetal ]] || apply_host "$@"
   ((PLAN_CHANGES == 0)) || run apply "terraform apply" tf apply -input=false "$PLAN_FILE"
+  save_upgraded_versions
   rm -f "$PLAN_FILE"
   install_bundle
 }
@@ -247,7 +251,7 @@ cmd_down() {
       fail "nothing deleted" "the name did not match."
   elif [[ "$cloud" == azure ]]; then
     confirm_delete "$name" "the VM, its data disk with every trace, its backups, its resource group, and the generated credentials" \
-      "nothing on Azure: the resource group goes whole" ||
+      "Azure soft-deleted backups if the vault has soft delete enabled" ||
       fail "nothing deleted" "the name did not match."
   else
     confirm_delete "$name" "k3s, every trace and volume of $name on the box, and the generated credentials" \
@@ -259,16 +263,15 @@ cmd_down() {
   if [[ "$cloud" == baremetal ]]; then
     ssh_from_outputs
     # Only a k3s Lite installed (its marker), never someone else's. k3s's uninstaller leaves a data_path
-    # outside its own folder, so the volume folders go too and nothing else (security review, 2026-11-24:
-    # the data stayed behind).
+    # outside its own folder, so the volume folders go too and nothing else (the uninstaller does not remove data outside its own folder).
     data_path="$(tf_eval var.data_path)"
     # Built apart: inside ${data_path:+...} the } of find's {} ended the expansion, so find got "{ +}" and
-    # failed, and make down kept the state with the volumes still there (Robin's review, PR 591).
+    # failed, and make down kept the state with the volumes still there.
     local volumes=""
-    # Quoted for the box's shell as well as checked by box/variables.tf: it reaches a root command (Corridor).
+    # Quoted for the box's shell as well as checked by box/variables.tf: it reaches a root command.
     [[ -n "$data_path" ]] && volumes=" && sudo find $(printf '%q' "$data_path") -maxdepth 1 -name 'pvc-*' -exec rm -rf {} +"
     # The uninstaller traces every command it runs (set -x): kept to the box and shown only when it fails,
-    # it filled the screen with hundreds of lines on every down (magus, 2026-11-25).
+    # it filled the screen with hundreds of lines on every down.
     # shellcheck disable=SC2016  # expands on the box
     ssh_root "k3s's uninstaller removes the service and every volume: asked once" \
       'if [ -e /etc/rancher/k3s/installed-by-langsmith-lite ]; then out="$(sudo /usr/local/bin/k3s-uninstall.sh 2>&1)" || { printf "%s\n" "$out" | tail -n 15; exit 1; }; elif [ -e /etc/systemd/system/k3s.service ]; then echo "this k3s was not installed by Lite: left as it is"; exit 1; fi && sudo rm -rf /var/lib/langsmith-lite "$HOME/.kube/langsmith-lite.yaml" /etc/systemd/system/k3s.service.d/langsmith-lite-data.conf /etc/systemd/system.control/kubepods.slice.d'"$volumes" \
@@ -285,7 +288,7 @@ cmd_down() {
   fi
   rm -f "$PLAN_FILE" "$RESOLVED_FILE"
   # The daily snapshots outlive their policy and are billed until deleted; the docs said nothing was kept
-  # (docs review, 2026-11-24).
+  #.
   if [[ -n "$volume" ]]; then
     printf '\n'
     warn "the data volume's snapshots are kept, the last copy of every trace, and billed until deleted:"

@@ -148,7 +148,7 @@ run node "wait for the node to be Ready" node_ready
 # set-property applies at once and persists; empty values lift a cap an earlier install set. ponytail:
 # CPU and memory only, not the disk's size or speed, nor k3s's own server, which runs outside the slice.
 # The cap is read back and checked: inside run's if, a failed set-property passed as the echo after it
-# succeeded, and an experiment could have measured a size held to no machine (Robin's review, PR 591).
+# succeeded, and an experiment could have measured a size held to no machine.
 cap_pods() {
   local want_cpu want_mem cpu mem percent="$((POD_CPU_M / 10))"
   if ((POD_CPU_M > 0)); then
@@ -171,13 +171,13 @@ fi
 
 # unplace FILE: take a manifest out of k3s's folder, delete what it made, and forget it. k3s keeps an
 # Addon per manifest with the file's checksum and skips a file whose checksum it has applied: left
-# behind, a release removed and placed again unchanged never came back (magus, 2026-11-26: after
+# behind, a release removed and placed again unchanged never came back (after
 # FRESH=1, Grafana, the exporters and Mission Control, whose manifests are the same at every size, had
 # no HelmChart).
 # A delete that fails keeps its manifest in PENDING, outside the folder k3s watches, and the next install
 # retries it before it places anything: deleted with the rest, a failed delete lost the one file that
 # said what to remove; retried after placing, it uninstalled a release the bundle had just installed
-# again (both Robin's review, PR 591).
+# again.
 PENDING=/var/lib/langsmith-lite/pending-delete
 unplace() {
   local file="$1"
@@ -253,7 +253,7 @@ rm -f "$SRC/secrets.yaml"
 
 #--- 6. The ssh user's kubeconfig ---------------------------------------------------------------------
 # The operator ServiceAccount's (bundle.tf), not k3s's admin one, which stays root-only. Written before
-# the releases: written after them, a release that failed left nothing to read it with but root (magus).
+# the releases: written after them, a release that failed left nothing to read it with but root.
 user_kubeconfig() {
   local home token="" ca tmp
   home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
@@ -363,7 +363,7 @@ run available "every LangSmith deployment available" \
 retire() {
   local old release kept=" $RELEASES base " ns
   # The tunnel is kept only while this bundle has it: kept whatever it had, turning access = tunnel off
-  # left cloudflared running and LangSmith published on its hostname (Robin's review, PR 591).
+  # left cloudflared running and LangSmith published on its hostname.
   [[ -f "$SRC/lite-90-tunnel.yaml" ]] && kept+="tunnel "
   for old in "$MANIFESTS"/lite-*.yaml; do
     [[ -e "$old" && ! -f "$SRC/$(basename "$old")" ]] || continue

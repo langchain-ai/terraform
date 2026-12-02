@@ -78,9 +78,15 @@ resource "azurerm_network_security_rule" "ssh" {
 }
 
 resource "azurerm_network_security_rule" "web" {
-  for_each                    = { for i, pair in setproduct(local.r.web_ports, local.r.access_cidrs) : "${pair[0]}-${pair[1]}" => { port = pair[0], cidr = pair[1], i = i } }
-  name                        = "web-${each.value.i}"
-  priority                    = 200 + each.value.i
+  for_each = merge(
+    contains(local.r.web_ports, 443) ? { for i, cidr in local.r.access_cidrs : "443-${cidr}" => {
+      port = 443, cidr = cidr, index = i + (contains(local.r.web_ports, 80) ? length(local.r.access_cidrs) : 0)
+    } } : {},
+    contains(local.r.web_ports, 80) ? { http = { port = 80, cidr = "0.0.0.0/0", index = null } } : {},
+  )
+
+  name                        = each.key == "http" ? "web-http" : "web-${each.value.index}"
+  priority                    = each.key == "http" ? 4096 : 200 + each.value.index
   direction                   = "Inbound"
   access                      = "Allow"
   protocol                    = "Tcp"
@@ -112,8 +118,7 @@ resource "azurerm_network_interface_security_group_association" "this" {
 }
 
 # The VM's ssh host key, made here and given to it at boot, so the first ssh, which carries every
-# credential, checks the key it is shown (accept-new took any key; security review, 2026-11-24). Like
-# every credential, it lives in Terraform's state.
+# credential, checks the key it is shown. The private key lives in Terraform state and VM custom data.
 resource "tls_private_key" "host" {
   algorithm = "ED25519"
 }
@@ -158,15 +163,14 @@ resource "azurerm_linux_virtual_machine" "this" {
     ssh_keys        = { ed25519_private = tls_private_key.host.private_key_openssh, ed25519_public = trimspace(tls_private_key.host.public_key_openssh) }
   })}")
 
-  # A newer image or a changed boot script would replace the VM; the data disk would survive, but the
-  # replacement is never wanted from a plan alone.
+  # A newer image or a changed boot script would replace the VM.
   lifecycle {
     ignore_changes = [source_image_reference, custom_data]
   }
 }
 
-# Every store's volume, apart from the system. It outlives the VM (a replaced or resized VM reattaches
-# it); make down deletes it after the install's name is typed.
+# The stores use a separate managed disk. Replacing the VM is not a data recovery procedure;
+# replacing the disk or running make down deletes it.
 resource "azurerm_managed_disk" "data" {
   name                 = "${local.r.name}-data"
   location             = azurerm_resource_group.this.location
@@ -197,10 +201,8 @@ resource "azurerm_data_protection_backup_vault" "this" {
   resource_group_name = azurerm_resource_group.this.name
   datastore_type      = "VaultStore"
   redundancy          = "LocallyRedundant"
-  # Off: azurerm's default keeps a deleted disk backup 14 days, Azure refuses to delete a vault holding
-  # one, and make down stopped with the resource group half deleted (Robin's review, PR 591).
-  soft_delete = "Off"
-  tags        = local.tags
+  soft_delete         = local.r.backup_soft_delete
+  tags                = local.tags
 
   identity {
     type = "SystemAssigned"

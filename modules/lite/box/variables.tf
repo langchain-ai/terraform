@@ -70,7 +70,7 @@ variable "ssh_host_key" {
   description = "cloud = baremetal: the machine's ssh host public key (ssh-ed25519 AAAA..., from ssh-keyscan on a network you trust, or /etc/ssh/ssh_host_ed25519_key.pub on the machine). Set, every ssh checks it strictly, the first included; empty, the first ssh trusts the key it is shown and refuses any change after."
 
   # The first ssh carries the license key and every generated password, so a machine's key can be named
-  # before it is ever reached (Corridor's review, PR 591).
+  # before it is ever reached.
   validation {
     condition     = var.ssh_host_key == "" || can(regex("^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+) [A-Za-z0-9+/=]+$", trimspace(var.ssh_host_key)))
     error_message = "ssh_host_key must be one OpenSSH public key, type and key only (ssh-ed25519 AAAA...)."
@@ -84,7 +84,7 @@ variable "data_path" {
 
   validation {
     # Letters, digits and . _ - / only: make down passes it to a root shell on the box, where a quote or a
-    # metacharacter would run as a command (Corridor's review, PR 591).
+    # metacharacter would run as a command.
     condition     = var.data_path == "" || can(regex("^/[A-Za-z0-9._/-]+$", var.data_path))
     error_message = "data_path must be an absolute path of letters, digits and . _ - / only."
   }
@@ -127,6 +127,18 @@ variable "backup_snapshot_days" {
   }
 }
 
+variable "azure_backup_soft_delete" {
+  type        = string
+  default     = "Off"
+  nullable    = false
+  description = "cloud = azure: backup vault soft delete. Set to On or AlwaysOn if your subscription requires it. Soft-deleted backups can block vault deletion; AlwaysOn cannot be turned off."
+
+  validation {
+    condition     = contains(["Off", "On", "AlwaysOn"], var.azure_backup_soft_delete)
+    error_message = "azure_backup_soft_delete must be Off, On, or AlwaysOn."
+  }
+}
+
 variable "hourly_usd" {
   type        = number
   default     = null
@@ -157,7 +169,7 @@ variable "host" {
 
   # The device paths reach a shell on the box (make preflight, the install's lite.env), so only a path
   # under /dev of plain characters and the glob AWS's needs is accepted: a tampered host.auto.tfvars.json
-  # could otherwise run a command there (Corridor's review, PR 591).
+  # could otherwise run a command there.
   validation {
     condition     = var.host == null || alltrue([for d in try(var.host.data_devices, []) : can(regex("^/dev/[A-Za-z0-9._/*-]+$", d))])
     error_message = "host.data_devices must be paths under /dev of letters, digits and . _ - / * only. host.auto.tfvars.json is written by make up from box/<cloud>'s outputs: make up again rewrites it."
@@ -186,7 +198,7 @@ variable "sender" {
 variable "tags" {
   type        = map(string)
   default     = {}
-  description = "cloud = aws or azure: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace. For an account whose policies require some (LangChain's langchain-test refuses resources without owner, environment and product)."
+  description = "cloud = aws or azure: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace. Use this for any tags required by your cloud account."
 
   validation {
     condition     = !contains(keys(var.tags), "langsmith-lite")

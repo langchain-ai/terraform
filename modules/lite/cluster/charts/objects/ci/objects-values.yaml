@@ -1,10 +1,10 @@
-# A tenant's objects as cluster/tenant hands them over: a namespace, its policy and a Secret.
+# A tenant's objects: its data namespace, an app network policy and a Secret.
 objects:
   - apiVersion: v1
     kind: Namespace
     metadata:
-      name: acme
-      labels: { langsmith-lite/instance: acme }
+      name: acme-data
+      labels: { langsmith-lite/instance: acme, pod-security.kubernetes.io/enforce: baseline }
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata: { name: langsmith-lite-ingress, namespace: acme }

@@ -27,8 +27,8 @@ metadata:
 {{- end }}
 {{- /*
 Not in a namespace the stores' clients share (datastore_namespace = LangSmith's): a deny on every pod there
-cut off every LangSmith pod, since nothing here admits traffic to them (Robin's review of #488). The stores
-there stay isolated by their own policies, which select them.
+would cut off every LangSmith pod, since nothing here admits traffic to them. The stores there stay
+isolated by their own policies, which select them.
 */ -}}
 {{- if not (has $ns $.Values.allowedNamespaces) }}
 ---

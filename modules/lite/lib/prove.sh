@@ -61,7 +61,7 @@ prove() {
   start_log "$BUILD/logs"
   # $work expanded now, a local being gone by the time EXIT runs (see install_bundle); TUNNELS then.
   # Each tunnel is disowned and killed by its pid: a job killed at exit printed bash's "Terminated"
-  # notice with its whole command line after a passing verify (magus, 2026-11-25).
+  # notice with its whole command line after a passing verify.
   TUNNELS=()
   # shellcheck disable=SC2064
   trap "kill \"\${TUNNELS[@]}\" 2>/dev/null; rm -f '$work/kubeconfig'" EXIT
@@ -72,9 +72,9 @@ prove() {
   run kube "reach the box's Kubernetes API over ssh" open_tunnel "$kport" "127.0.0.1:6443"
   run kube-ready "the API answers through it" wait_for kubectl get --raw /readyz
   # The load goes over ssh to the frontend's Service address on the box, which the box itself reaches
-  # through the network policies (checked on magus, 2026-11-30). kubectl port-forward carried it before:
+  # through the network policies (checked on the bare-metal test box, 2026-11-30). kubectl port-forward carried it before:
   # one connection's broken pipe ended the whole forward, "lost connection to pod", and with it the step,
-  # three times at box l (results 20261130T014714Z, T053233Z, T095922Z). ssh carries each connection on a
+  # three times at box l (EVIDENCE.md, Where the lag steps). ssh carries each connection on a
   # channel of its own, and the path is the same in every access mode and on every provider.
   wport="$(free_port)"
   run forward "a tunnel to LangSmith's frontend" open_tunnel "$wport" "$(frontend_address "$ns")"
@@ -97,7 +97,7 @@ prove() {
   local status=$?
   # The stall ends inside the step (experiment_settings), so this waits on nothing; were the load to stop early,
   # it waits for ingest-queue to be started again rather than leave it stopped.
-  # A stall that never stopped ingest fails the step: it measured a hold, not a stall (results 20261130T095922Z).
+  # A stall that never stopped ingest fails the step: it measured a hold, not a stall (EVIDENCE.md, What changed because of a run).
   if [[ -n "${STALL_PID:-}" ]] && ! wait "$STALL_PID"; then
     warn "the stall did not stop ingest-queue: $(tail -1 "$work/stall.log")"
     status=1
@@ -119,12 +119,12 @@ stall_ingest() {
   replicas="$(kubectl -n "$ns" get "$deploy" -o jsonpath='{.spec.replicas}')" || { echo "$(date -u +%s) failed: could not read $deploy" >>"$log"; return 1; }
   # Started again by a call, not an EXIT trap: macOS's bash 3.2 never runs the EXIT trap of a function sent
   # to the background, so ingest-queue stayed stopped for the rest of the run and the 2-hour hold stored
-  # nothing (results 20261201T052410Z). The trap is kept for a stall stopped part way.
+  # nothing (EVIDENCE.md, An ingest stall). The trap is kept for a stall stopped part way.
   # shellcheck disable=SC2064  # every value expanded now
   trap "kubectl -n '$ns' scale '$deploy' --replicas='$replicas' >>'$log' 2>&1 && echo \"\$(date -u +%s) started\" >>'$log'; exit 1" INT TERM
   # Logged as stopped only once the scale is accepted, its refusal kept in the log: the operator could not
   # scale, the refusal went to /dev/null, and a stall that never stopped ingest was logged and read as one
-  # (results 20261130T095922Z).
+  # See EVIDENCE.md, What changed because of a run.
   kubectl -n "$ns" scale "$deploy" --replicas=0 >>"$log" 2>&1 || { echo "$(date -u +%s) failed: ingest-queue was not stopped" >>"$log"; return 1; }
   echo "$(date -u +%s) stopped" >>"$log"
   # Waited on, not slept in the foreground: bash runs a trap only once a foreground command ends, and a
@@ -185,7 +185,7 @@ run_experiment() {
     # box holding data the rerun will not, so keeping both would put two unequal copies in the report.
     rm -rf "${out:?}/$size"
     # A size stops only when its down, up or verify fails, and each size after it would fail the same
-    # way: magus, 2026-11-25, ran down and up for s, m and l against one timed-out sudo touch.
+    # way, for example if sudo is not available.
     experiment_size "$size" "$out/$size" "$name" "$steps" "$traffic" "$until" "$hold" ||
       fail "size $size stopped: its $(cat "$out/$size/stopped" 2>/dev/null || echo run) did not pass" "make $(experiment_setting "$out" EXPERIMENT) again continues from $size; the sizes that finished are kept."
   done
@@ -229,7 +229,7 @@ experiment_folder() {
   spec="$LITE/experiments/$want.yaml"
   [[ -e "$spec" ]] || fail "no experiment $want" "one of: $(experiment_names), each a file in experiments/."
   # Read and checked before the run's folder exists: made first, a definition that failed to read left an
-  # empty run the next command tried to continue (Robin's review, PR 591).
+  # empty run the next command tried to continue.
   local settings
   settings="$(experiment_settings "$want" "$spec")" || exit 1
   out="$RESULTS/$(date -u +%Y%m%dT%H%M%SZ)"
@@ -278,7 +278,7 @@ for n, step in enumerate(d["steps"], 1):
     whole = all(isinstance(step.get(k, 0), int) and not isinstance(step.get(k, 0), bool) for k in ("minutes", "stall_minutes"))
     if step["rate"] <= 0 or not whole or step["minutes"] <= 0 or step.get("stall_minutes", 0) < 0:
         # Whole minutes: 7.5 passed this check and stopped the run in shell arithmetic after the size had
-        # been reinstalled (the review of PR 591, by Robin).
+        # been reinstalled.
         sys.exit(f"  ERROR  {where}: step {n} needs a rate above 0 and whole minutes above 0")
     # The stall starts two minutes after the two-minute ramp (prove, stall_ingest).
     if step.get("stall_minutes", 0) and 4 + step["stall_minutes"] >= step["minutes"]:
@@ -312,14 +312,14 @@ experiment_size() {
   heading "experiment" "size $size"
   mkdir -p "$dir"
   # For this size's verbs only: exported from here it outlived the experiment and hid its own last next
-  # (Robin's review, PR 591).
+  #.
   local -x LITE_INNER=1
   # From no data on the same k3s: the box keeps k3s and every image it pulled, and each size costs one
   # root step, not a down and an up (two touches, k3s installed again and every image pulled again).
   # The size and the cap ride on this up alone, never saved: the size as -var lite=, the box's own lite
   # settings with the size replaced (Terraform reads them, so nothing else of the person's is lost), which
   # settings.py does not write to the tfvars (as box=<size> it was, and the next plain make up reinstalled
-  # the box as the experiment's last size; Robin's review, PR 591), so the next plain make up is the
+  # the box as the experiment's last size), so the next plain make up is the
   # person's own box.
   # Every size runs the versions the first one resolved, so the sizes differ in their size alone.
   # An experiment lasts hours, so its installs keep runs a day: retention sizes only the volumes, which
@@ -403,7 +403,7 @@ free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1
 
 # The ssh user's own kubeconfig from the install, with its server moved to the forwarded port. The
 # API's certificate names 127.0.0.1, so it verifies here as it does on the box. The install writes the
-# server quoted; a pattern without the quotes matched nothing and verify stopped here (magus, 2026-11-25).
+# server quoted; a pattern without the quotes matched nothing and verify stopped here.
 box_kubeconfig() {
   # shellcheck disable=SC2016  # expands on the box
   ssh "${SSH_OPTS[@]}" "$SSH_TARGET" 'cat "$HOME/.kube/langsmith-lite.yaml"' |
@@ -418,7 +418,7 @@ frontend_address() {
 # open_tunnel PORT TARGET: ssh forwards 127.0.0.1:PORT here to TARGET as the box sees it. ssh cannot pick
 # its own local port, so PORT is picked first; ExitOnForwardFailure ends ssh if another local user took
 # the port in between, and the listener must then be this ssh's, or the load test's login would go to
-# whoever holds it (security review, 2026-11-24).
+# whoever holds it.
 open_tunnel() {
   local pid deadline=$((SECONDS + 30))
   ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$1:$2" "$SSH_TARGET" &

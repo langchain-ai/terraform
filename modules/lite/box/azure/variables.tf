@@ -8,6 +8,7 @@ variable "request" {
     system_disk_gi       = number
     data_disk_gi         = number
     backup_snapshot_days = number
+    backup_soft_delete   = optional(string, "Off")
     subnet_id            = string
     admin_cidrs          = list(string)
     web_ports            = list(number)
@@ -20,5 +21,10 @@ variable "request" {
   validation {
     condition     = var.request.cloud == "azure" && contains(["amd64", "arm64"], var.request.arch)
     error_message = "this is the Azure host: request.cloud must be azure and request.arch amd64 or arm64."
+  }
+
+  validation {
+    condition     = contains(["Off", "On", "AlwaysOn"], var.request.backup_soft_delete)
+    error_message = "request.backup_soft_delete must be Off, On, or AlwaysOn."
   }
 }

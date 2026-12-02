@@ -80,7 +80,7 @@ def hops(results: dict[str, Any], series: Sequence[dict[str, Any]]) -> list[Hop]
 
 def _drained(pending: float | None, readable: bool | None) -> tuple[bool | None, str]:
     """The queue at the last reading. A task left there once every run sent is stored is not this run's:
-    after an upgrade (0.18.4 on magus, 2026-11-26) ingest-queue's backfill left one, and verify failed a
+    after an upgrade (0.18.4 on the bare-metal test box, 2026-11-26) ingest-queue's backfill left one, and verify failed a
     run that had lost nothing."""
     if pending is None:
         return None, "not read"
@@ -94,7 +94,7 @@ def _drained(pending: float | None, readable: bool | None) -> tuple[bool | None,
 # The share of the asked traces the test must send, and how late a start may be, for a run to judge the
 # install: one that falls behind measured the sender (one process, one tunnel) as the install's ceiling.
 # Short by fewer than SENT_SLACK_TRACES is a count's rounding: a coding agent's step is due 5.1 traces and
-# sends 4 or 5 (results 20261201T004609Z).
+# sends 4 or 5 (modules/lite/EVIDENCE.md, Coding traffic).
 SENT_MIN_SHARE = 0.95
 SENT_SLACK_TRACES = 2
 SCHEDULE_LAG_MAX_SECONDS = 1.0
@@ -176,7 +176,7 @@ LOG_SHOWN = 10
 def log_summary(text: str) -> list[str]:
     """A workload's recent log as what matters: its warnings and errors, each message once with how often
     it came. Forty raw JSON lines, each cut at 200 characters, said nothing about why traces stopped
-    (magus, 2026-11-26)."""
+   ."""
     counts: dict[tuple[str, str], int] = {}
     for line in text.splitlines():
         body = line.split("] ", 1)[-1] if line.startswith("[pod/") else line
@@ -248,7 +248,7 @@ def verify_main(argv: Sequence[str] | None = None) -> int:
         return 1
     # A hop between may go unread (no Prometheus), but end to end is said only when the last one was read:
     # a stored count that could not be read printed "traces flow end to end: None runs stored" and passed
-    # (Robin's review, PR 591).
+    #.
     if not verdicts.get("readable"):
         ui.error(f"could not confirm the traces are readable: {results['stored'].get('error') or 'the stored count was not read'}")
         return 1
@@ -270,7 +270,7 @@ def judge_main(argv: Sequence[str] | None = None) -> int:
     over = {v["item"].removeprefix("watch:") for v in crossed(verdicts)}
     rows, unread = watch_table(results.get("metrics", {}), watch_items(plan, _topology(series)), over)
     # The targets are the run summary's verdict table; repeated here, every soak printed them twice
-    # (magus, 2026-11-26). This is what the install showed while it held, or did not.
+    #. This is what the install showed while it held, or did not.
     if rows:
         ui.table(Table("Watched", ("item", "reading", "alarm at", ""), rows))
     if unread:

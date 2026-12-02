@@ -111,7 +111,7 @@ class ProjectsTest(unittest.TestCase):
 
 class ClusterRowsTest(unittest.TestCase):
     def test_a_workload_with_memory_and_no_cpu_reads_not_read(self) -> None:
-        # magus, 2026-11-25: a verify's 60 s window gave one workload a memory peak and no CPU rate,
+        # A verify's 60 s window gave one workload a memory peak and no CPU rate,
         # and formatting the None stopped the summary with a TypeError.
         rows = cluster_rows({"queue": {"cores_used": None, "memory_peak_mib": 412.4},
                              "backend": {"cores_used": 0.5, "runs_per_core": 20.0}})

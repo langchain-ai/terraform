@@ -47,9 +47,8 @@ locals {
   # Every namespace refuses traffic in but from where it is needed: LangSmith from itself, its
   # observability, the tunnel and the ingress controller; observability from itself; the tunnel from
   # nowhere (cloudflared only dials out). The stores' namespace has the datastores chart's own policies.
-  # Without these any pod on a shared cluster reached Prometheus, Grafana, Mission Control and LangSmith's
-  # services (security review, 2026-11-24). Egress stays open: the pods call the registries and the
-  # license server.
+  # Without these, any pod on a shared cluster can reach Prometheus, Grafana, Mission Control and
+  # LangSmith's services. Egress stays open for the registries and license server.
   allowed_in = {
     (local.ns.langsmith) = concat([local.ns.langsmith, local.ns.observe, local.ns.tunnel], var.platform.ingress.namespaces)
     (local.ns.observe)   = [local.ns.observe]

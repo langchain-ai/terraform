@@ -143,9 +143,8 @@ signals:
   # Lite's own, not one of the recommended alerts. SmithDB writes a small segment about every second and
   # merges a partition's into one L1 segment on a timer (smithdb_merge) or at 25,000 rows; every read scans
   # the segments still waiting in its partition, a project on a day. The pile is shown, not alerted: its
-  # size follows the projects written at once, and a level that meant slow reads on one project (420 and
-  # up, magus 2026-11-26) meant nothing over 20, where 450 to 955 waiting read every trace within 0.12 s at
-  # p99 at boxes m and l (results 20261130T014714Z).
+  # size follows the number of projects written at once. A read scans only the segments in its own
+  # partition (EVIDENCE.md, SmithDB's merges).
   - id: segments-waiting
     tab: Compaction
     title: Segments waiting for their L1 merge
@@ -156,11 +155,9 @@ signals:
     severity: non-urgent
     action: "Rises with the rate and the projects written at once, and falls at each merge. Read it beside segments-not-draining."
 
-  # Lite's own: merges falling behind show as the pile's low point, just after a merge, rising. At a
-  # steady rate it holds flat; when RustFS was failing at box l, 1x, it went from about 450 to 1,000,
-  # 1,600 and 2,300 in 45 minutes (results 20261130T095922Z). The lowest of the last 10 minutes against
-  # the lowest of the 10 minutes half an hour before: a step up in the rate moves it once, a backlog
-  # keeps it moving, which "for" tells apart.
+  # Lite's own: compare the lowest segment count of the last 10 minutes with the same window half an
+  # hour earlier. A step up in the write rate raises that low point once; merges that are falling behind
+  # keep raising it.
   - id: segments-not-draining
     tab: Compaction
     title: Segments waiting, rise of the low point in 30 minutes
@@ -173,11 +170,8 @@ signals:
     action: "Merges are not keeping up with ingest. Check the object store (RustFS: restarts, memory at its limit) and SmithDB's CPU; reads slow as the pile grows."
 
   # Lite's own: SmithDB refuses a query that would scan more than 10,000 partitions (HTTP 429), a limit that
-  # protects its memory. On magus 80 trace reads were refused in one step at box l, at 2x its design rate,
-  # with 445 segments waiting, and at box m, 1x, 108 to 127 feedback-stats queries a step that each asked
-  # across 20 projects (results 20261129T221406Z); each refusal clears at the next merge.
-  # None were refused in 34 steps once the load test asked per project (results 20261130T014714Z to
-  # 20261130T095922Z).
+  # protects its memory. Queries that span several projects can hit this limit even when queries for
+  # individual projects succeed (EVIDENCE.md, SmithDB's merges).
   - id: reads-refused
     tab: Compaction
     title: Reads refused for scan fanout

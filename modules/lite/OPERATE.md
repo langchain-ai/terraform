@@ -42,8 +42,8 @@ Each install keeps its settings in `box/installs/<name>/` and its Terraform stat
 same name, so boxes on bare metal, AWS and Azure live side by side. `NAME=<name>` on any one command acts
 on that install alone. Settings come from the install's `terraform.tfvars`, from `make up`'s questions,
 or from the command line (`make up size=m`); every one is in `box/variables.tf` and
-`install/variables.tf`, and `terraform.tfvars.example` explains each. `YES=1` asks nothing and fails on
-what is missing.
+`install/variables.tf`, and `terraform.tfvars.example` explains each. `YES=1` skips ordinary prompts
+and fails on missing settings; destructive changes still require name confirmation.
 
 `make up` sends one bundle over ssh and runs it as root, with sudo asked once: the checks again, the data
 disk, k3s at the pinned version, then each release in order through k3s's own helm-controller, the
@@ -53,17 +53,18 @@ stores first. A second `make up` changes only what differs.
 |:--|:--|:--|:--|
 | **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed [`box/aws/iam-policy.json`](box/aws/iam-policy.json); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) |
 | **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key |
-| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan, kept when the instance is replaced | Premium SSD at LUN 0, XFS, sized by the plan |
+| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD at LUN 0, XFS, sized by the plan |
 | **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) |
 | **ssh user** | `ssh_user` | `ubuntu` | `azureuser` |
 | **Asked** | `ssh_host`, `ssh_user` | `region` (us-east-1), `admin_cidrs` | `region` (eastus), `admin_cidrs` |
 | **Costs** | what the machine costs you | [SIZING.md, The cost](SIZING.md#the-cost): $439 to $4,984 a month | the same: $275 to $5,764 a month |
-| **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the install, the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group whole, backups included |
+| **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the install, the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group unless backup soft delete blocks removal |
 
 On AWS and Azure the machine is a Terraform of its own (`box/aws`, `box/azure`), planned and applied
 before the install's, and its login key is written to `box/installs/<name>/login_key` (mode 600), so no
 key is asked for. `admin_cidrs` are the addresses allowed ssh, never the whole internet; `access_cidrs`
-those allowed 443 (and 80 for `dns`) when LangSmith is served on the machine's address.
+those allowed on port 443 when LangSmith is served on the machine's address. With `access = "dns"`, port
+80 is public for Let's Encrypt's HTTP-01 challenge; port 443 stays restricted to `access_cidrs`.
 
 ### A box on bare metal
 
@@ -94,31 +95,39 @@ The operator's credentials need what [`box/aws/iam-policy.json`](box/aws/iam-pol
 
 | For | Allowed |
 |:--|:--|
-| the instance, its volume, address, network, security group and key pair | creating each only with the `langsmith-lite` tag, changing or deleting only what carries it; every `ec2:Describe*` |
-| the daily snapshots | Data Lifecycle Manager's policy actions; `ec2:DeleteSnapshot` on tagged snapshots |
+| the instance, its volume, address, network, security group and key pair | creating resources tagged with the install name and changing or deleting matching resources; EC2 discovery reads |
+| the daily snapshots | Data Lifecycle Manager's policy actions; `ec2:DeleteSnapshot` on snapshots tagged with the install name |
 | the snapshots' role | reading AWS's default DLM role and passing it to `dlm.amazonaws.com`; no role is made |
 
 ```bash
-aws iam create-policy --policy-name langsmith-lite --policy-document file://box/aws/iam-policy.json
-aws iam attach-user-policy --user-name <user> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite
+aws iam put-role-policy --role-name <role> --policy-name langsmith-lite --policy-document file://box/aws/iam-policy.json
+aws iam tag-role --role-name <role> --tags Key=langsmith-lite,Value=<install-name>
 aws dlm create-default-role --resource-type snapshot   # once an account, by an administrator
 ```
 
-The operator never makes an IAM role: a role it could make, it could make trust itself (David Cisneros,
-terraform#609). `backup_snapshot_days = 0` needs no role. In an account that refuses anything created
-untagged, `create-default-role` fails because it cannot tag; there an administrator creates
-`AWSDataLifecycleManagerDefaultRole` by hand, trusting `dlm.amazonaws.com`, with the account's required
-tags, and attaches `arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole`. The box takes
-the same required tags in `tags` (LangChain's `langchain-test` requires `owner`, `environment` and
-`product`). DLM's role reaches every volume in the account, so give each Lite an account of its own or
-narrow the role to the tag.
+Assume a separate IAM role for each install name. An administrator must set `langsmith-lite` on
+that identity to the exact install name and prevent operators from overriding it with session tags.
+The policy uses the identity's tag to scope resource changes. The operator does not create IAM roles.
+`backup_snapshot_days = 0` needs no snapshot role. If the account rejects untagged role creation,
+an administrator can create `AWSDataLifecycleManagerDefaultRole` with the required tags, trust
+`dlm.amazonaws.com`, and attach `arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole`.
+Pass any account-required resource tags in `tags`. The operator still has account-wide discovery
+reads and permissions to use an existing subnet. The default DLM role reaches every volume in the
+account; use an account per Lite or scope the role to the install's tag.
+
+Terraform pins the box and optional sender's SSH host keys before the first connection. The host
+private keys live in Terraform state and EC2 user data. A principal that can read the state or the
+instance's user data, including through `ec2:DescribeInstanceAttribute`, can impersonate the SSH host.
+Restrict access to the state and EC2 user data. These are host keys, not the key used to log in.
 
 ### A box on Azure
 
 `az login`, or a service principal's `ARM_*` environment, with Contributor on the subscription. With
 `backup_snapshot_days` above 0 the backup vault needs two role assignments, Disk Backup Reader on the
 data disk and Disk Snapshot Contributor on the resource group, so the person applying also needs Owner or
-User Access Administrator; or set it to 0.
+User Access Administrator; or set it to 0. `azure_backup_soft_delete` defaults to `Off`; use `On` or
+`AlwaysOn` if required by your subscription's policies. Soft-deleted backups can block vault or
+resource-group removal until their retention period ends. `AlwaysOn` cannot be reversed.
 
 ## A cluster
 
@@ -140,7 +149,7 @@ make status                # the node pools, and each tenant's pods
 | | EKS (`cloud = "aws"`) | AKS (`azure`) | GKE (`gcp`) | Yours (`existing`) |
 |:--|:--|:--|:--|:--|
 | **Needs** | rights to make EKS, a VPC with NAT, IAM roles, an OIDC provider, a KMS key, log groups; the `aws` CLI | `az login` with Contributor | `gcloud auth application-default login` and `gcloud auth login`; Compute and Kubernetes Engine APIs on; `gke-gcloud-auth-plugin`; `project` | `kubeconfig`, `kube_context`, a Retain `storage_class`, a `scratch_storage_class`, each dedicated tenant's `node` |
-| **Makes** | a VPC across three zones, one NAT gateway, flow logs; EKS with the VPC CNI enforcing network policy, audit logs, the EBS CSI driver | one resource group; AKS with Azure CNI overlay and Cilium enforcing network policy | a VPC with Cloud NAT and private nodes; GKE on the Regular channel, Dataplane V2 enforcing network policy, every node in the region's first zone | one Traefik (ingress class `lite`) and the tenants; it labels and taints each dedicated node |
+| **Makes** | a VPC across three zones, one NAT gateway, flow logs; EKS with the VPC CNI enforcing network policy, audit logs, the EBS CSI driver | one resource group; AKS with Azure CNI overlay, Cilium enforcing network policy, and Kubernetes audit logs | a VPC with Cloud NAT and private nodes; GKE on the Regular channel, Dataplane V2 enforcing network policy, every node in the region's first zone | one Traefik (ingress class `lite`) and the tenants; it labels and taints each dedicated node |
 | **System pool** | 2 `m7i.xlarge` | 2 to 3 `Standard_D4s_v5` | 2 to 3 `n2-standard-4` | yours |
 | **Dedicated tenant** | a node group of one, the size's `r7i` | a pool of one, the size's `Esv5` | a pool of one, the size's `n2-highmem` | the node you name |
 | **Shared pool** | fixed one-node `r7i.4xlarge` groups, as many as the requests fill | `Standard_E16s_v5`, autoscaled from what the requests fill to one more | `n2-highmem-16`, the same | yours |
@@ -157,10 +166,23 @@ load balancer and the tenants' disks; `make plan` prints no total for it. `make 
 one tenant (take it out of `tenants` and `make up` to drop its node pool); `make down` removes every
 tenant, the ingress, then the cluster.
 
+**Existing experimental clusters:** Do not apply the new tenant-release layout over an older install
+that uses the `lite-tenants` namespace. Do not delete that namespace or uninstall its old release to
+get past the guard: the release owns tenant resources. Back up and migrate data to a fresh cluster;
+there is no automatic in-place migration.
+
+Each EKS tenant and shared node group stays in one private subnet so its EBS volumes can reattach
+to replacement nodes in the same zone. Moving an existing group to a different subnet can replace
+the group and strand its volumes. Check existing PV zones before moving an EKS group or shrinking
+the shared pool.
+
+AKS sends `kube-audit` to the `AKSAudit` table in a 30-day, pay-as-you-go Log Analytics workspace. The generated AKS kubeconfig still holds a static
+admin credential, also stored in Terraform state. Restrict access to both files.
+
 **On your own cluster, Lite checks nothing the cluster must have.** Confirm a CNI that enforces network
 policy (without it tenants are not kept apart on the network), a load balancer service, port 80 open to
 the internet for Let's Encrypt, and the right to make namespaces, a ClusterRole (Traefik's) and node
-labels and taints.
+labels and taints. The operator also needs to list namespaces for the legacy-layout check.
 
 ## Reaching it
 
@@ -238,12 +260,18 @@ Change a setting in the install's `terraform.tfvars` or on the command line, the
 plan, asks, and reinstalls only the releases whose values changed. On AWS and Azure the data disk grows
 and never shrinks, and the plan refuses a size whose volumes it cannot hold.
 
-A patch inside a pinned chart line arrives with any `make up`. `make pins`, in `modules/lite`, shows what
-each line resolves to and what is newer. A new line (LangSmith 0.19, k3s 1.37) is an edit to
-[`install/pins.yaml`](install/pins.yaml): read the chart's changelog, run `make render`, then install it.
+Ordinary plans and applies reuse the last resolved remote chart versions. Use `make plan UPGRADE=1`
+to preview newer versions, then `make up UPGRADE=1` to plan again and apply them. A preview does not
+change the saved versions. `make pins`, in `modules/lite`, shows what each line resolves to. To move
+to another line, edit [`install/pins.yaml`](install/pins.yaml), read the chart's changelog, and run
+`make render UPGRADE=1` before installing it.
 Each changed release is upgraded, the stores first, and its migrations run as Jobs before the new pods.
 Migrations do not reverse, so take a snapshot first and go one line at a time. With many installs,
 upgrade one, watch its health dashboard, then the rest.
+
+Cloud plans list every deletion and replacement by Terraform address. If a plan removes a VM, data
+disk, AWS subnet, cluster, or node group or pool, `make up` also requires the install or cluster name
+to be typed (or supplied as `CONFIRM=<name>`). `YES=1` does not bypass that check.
 
 `FRESH=1 make up` empties a box and installs it again on the same k3s: its releases, namespaces and
 volumes go, k3s and its images stay. It asks for the install's name, or takes `CONFIRM=<name>`. It keeps
@@ -257,9 +285,10 @@ the data disk's filesystem; a disk formatted before Lite moved to XFS needs `mak
 | every credential | Terraform's state on the laptop | beside the backups |
 | the license key | `.secrets.env` on the laptop | where licenses live |
 
-A snapshot is crash-consistent: what a power cut would leave, which Postgres and SmithDB recover from. The
-data disk outlives the machine on AWS and Azure, but a new k3s names new volume folders, so a replaced
-machine's stores start empty until the old folders are moved into place. No restore command exists yet.
+A snapshot is crash-consistent: it captures what a power cut would leave, which Postgres and SmithDB
+can recover from. A cloud plan can replace both the VM and the data disk. Even if the disk survives,
+a new k3s instance starts with empty stores until you restore the old volume folders. Review the plan
+and back up data before replacing a box. Lite has no automated restore command.
 
 ## When it stops
 

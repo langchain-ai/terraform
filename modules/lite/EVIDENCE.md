@@ -219,7 +219,7 @@ held, 34,083 of 34,083 stored.
 
 ### On a cloud disk
 
-The first box on AWS, `s` on r7i.xlarge at its rating of 50 runs/s, fell behind where magus's NVMe never
+The first box on AWS, `s` on r7i.xlarge at its rating of 50 runs/s, fell behind where the local NVMe never
 had. Four soaks, each 15 minutes after a 2-minute ramp, changed one thing at a time (`make soak`, folders
 under `build/soak/`; the object store's figures from SmithDB's own timer, averaged over the middle 60%):
 
@@ -230,13 +230,13 @@ under `build/soak/`; the object store's figures from SmithDB's own timer, averag
 | gp3, ext4, 64 workers, 3 s flush (`20261202T024401Z`) | 154 | 20.7 | 14% | 13.1 / 29.0 / 46.7 s | all | fail |
 | io2, XFS, 64 workers, 3 s flush (`20261202T042004Z`) | 156 | 14.5 | 4% | 12.5 / 24.1 / 28.7 s | all | pass |
 
-On magus's NVMe the same writes took 2.8 to 4.9 ms, at up to 278 a second, in every step that held (`20261130T014714Z`). Nothing on the AWS
+On the local NVMe the same writes took 2.8 to 4.9 ms, at up to 278 a second, in every step that held (`20261130T014714Z`). Nothing on the AWS
 box was saturated: the machine's CPU about half used, no store throttled, EBS's own counters at 1.1 ms a
 write. Doubling the workers lowered the rate and raised each write's time, a queue in front of one serial
 step: ext4 commits its journal one transaction at a time and each of RustFS's fsyncs waits on one. A longer
 flush cut the writes a run needs, and io2 with XFS cut each write's time by 30% and the disk's busy time to
 4%, enough to pass with 1.3 s to spare at p99. The 14.5 ms left is not the disk, and is still three to
-five times magus's.
+five times the local NVMe disk.
 
 ## What changed because of a run
 

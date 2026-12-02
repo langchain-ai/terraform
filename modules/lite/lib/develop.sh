@@ -80,7 +80,7 @@ render_one() {
 }
 
 # The files git tracks, as CI sees them: -recursive also read a person's own terraform.tfvars, which
-# is gitignored, and failed check on a hand-typed box = "l" (magus, 2026-11-25).
+# is gitignored, and failed check on a hand-typed box = "l".
 check_fmt() {
   local files
   # Files as they are on disk: the index still lists a file moved or deleted until the change is committed.

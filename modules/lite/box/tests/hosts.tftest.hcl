@@ -33,7 +33,19 @@ run "azure_asks_for_the_vm_with_the_same_vcpus_and_memory" {
   }
 }
 
-# An account's policies may require tags (langchain-test refuses resources without product); they ride to the
+run "azure_passes_the_vault_soft_delete_setting_to_the_machine" {
+  command = plan
+  variables {
+    cloud                    = "azure"
+    azure_backup_soft_delete = "AlwaysOn"
+  }
+  assert {
+    condition     = output.host_request.backup_soft_delete == "AlwaysOn"
+    error_message = "The Azure host request must carry the configured backup vault soft-delete mode."
+  }
+}
+
+# An account's policies may require tags; they ride to the
 # machine's Terraform, which sets them beside langsmith-lite (box/aws/versions.tf, box/azure/main.tf).
 run "an_account_s_tags_reach_the_machine" {
   command = plan
@@ -203,7 +215,7 @@ run "the_web_ports_follow_the_access_mode" {
   }
   assert {
     condition     = jsonencode(output.host_request.web_ports) == jsonencode([80, 443]) && jsonencode(output.host_request.access_cidrs) == jsonencode(["0.0.0.0/0"])
-    error_message = "dns should ask for 80 (redirect and Let's Encrypt) and 443, open to access_cidrs."
+    error_message = "dns should request public port 80 for Let's Encrypt, with 443 limited by access_cidrs."
   }
 }
 
@@ -244,7 +256,7 @@ run "the_box_is_reached_as_its_host_says" {
   }
 }
 
-# A data disk the system's size keyed both disks the same and stopped every plan (Robin's review, PR 591).
+# A data disk the system's size keyed both disks the same and stopped every plan.
 run "a_data_disk_the_systems_size_still_plans" {
   command = plan
   variables {

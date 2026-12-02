@@ -161,7 +161,7 @@ check_firewall() {
   if systemctl is-active -q firewalld 2>/dev/null; then
     check warn firewall "firewalld is on: allow the 10.42.0.0/16 and 10.43.0.0/16 ranges into the trusted zone, or turn it off"
   # ufw.conf, not ufw status: status needs root, and read as the ssh user its error passed for off
-  # (magus, 2026-11-24, where the install then found it on).
+  #.
   elif grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
     check_ufw_rules
   else
@@ -187,14 +187,14 @@ check_docker() {
 
 # What the install downloads: k3s's installer and binary, the charts, the images, the dashboards. Never
 # get.k3s.io, which the install does not use: checking it failed an install on a host that reached
-# everything needed (magus, 2026-11-24).
+# everything needed.
 check_internet() {
   local unreachable="" url code
   for url in https://github.com https://registry-1.docker.io/v2/ https://quay.io \
     https://registry.k8s.io https://langchain-ai.github.io/helm/index.yaml https://raw.githubusercontent.com \
     https://prometheus-community.github.io/helm-charts/index.yaml https://grafana-community.github.io/helm-charts/index.yaml; do
     # Retried: one fetch of a GitHub Pages index that failed once stopped a whole experiment size on a
-    # box whose network was fine (magus, 2026-11-26).
+    # box whose network was fine.
     # A loop, not curl's --retry-all-errors, which curl before 7.71 (Ubuntu 20.04) refuses outright.
     for _ in 1 2 3; do
       code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$url" 2>/dev/null || true)"
@@ -209,7 +209,7 @@ check_internet() {
 
 check_sudo() {
   # Under the install this runs as root, where sudo -n always passes: it printed "passwordless" on a
-  # box that asks for a key's touch (magus, 2026-11-25). Only make preflight, as the ssh user, can tell.
+  # box that asks for a key's touch. Only make preflight, as the ssh user, can tell.
   ((EUID == 0)) && return 0
   if sudo -n true 2>/dev/null; then check ok sudo "passwordless"; else
     check ok sudo "asks for a password or a key's touch: make up asks once"; fi

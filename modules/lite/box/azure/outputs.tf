@@ -35,7 +35,7 @@ output "ssh_rules" {
 }
 
 output "web_rules" {
-  value       = keys(azurerm_network_security_rule.web)
+  value       = sort([for rule in azurerm_network_security_rule.web : "${rule.destination_port_range}-${rule.source_address_prefix}"])
   description = "Each <port>-<cidr> LangSmith is open on."
 }
 

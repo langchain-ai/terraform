@@ -36,6 +36,22 @@ run "an_unknown_size_is_refused" {
   expect_failures = [var.settings]
 }
 
+run "a_name_ending_in_a_hyphen_is_refused" {
+  command = plan
+  variables {
+    settings = { name = "acme-" }
+  }
+  expect_failures = [var.settings]
+}
+
+run "a_namespace_ending_in_a_hyphen_is_refused" {
+  command = plan
+  variables {
+    settings = { namespace = "acme-" }
+  }
+  expect_failures = [var.settings]
+}
+
 # A tenant on shared nodes: the cluster's storage classes and ingress, no observability or Mission Control
 # of its own, no k3s pods in its requests, nothing pinned.
 run "a_tenant_on_shared_nodes" {
@@ -54,6 +70,14 @@ run "a_tenant_on_shared_nodes" {
       !can(output.releases.each.langsmith.values.backend.deployment.nodeSelector)
     )
     error_message = "a tenant on shared nodes: its own namespaces, the cluster's storage class and ingress, no observability, no k3s pods, nothing pinned."
+  }
+  assert {
+    condition     = contains(output.setting_keys, "short_ttl_days") && contains(output.setting_keys, "namespace") && !contains(output.setting_keys, "short_ttl_day")
+    error_message = "settings keys should include omitted optional settings but not misspelled keys."
+  }
+  assert {
+    condition     = output.releases.each.datastores.values.rustfs.abortIncompleteUploadDays == 7
+    error_message = "Lite should opt in to aborting incomplete multipart uploads after seven days."
   }
   assert {
     condition     = contains([for o in output.objects : o.metadata.name if o.kind == "NetworkPolicy"], "langsmith-lite-ingress") && contains(flatten([for o in output.objects : [for r in try(o.spec.ingress, []) : [for f in r.from : f.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]]] if o.kind == "NetworkPolicy" && o.metadata.namespace == "acme"]), "lite-ingress")

@@ -58,7 +58,7 @@ locals {
 
   # The ssh user's access: a ServiceAccount allowed what make status, access, verify and soak use. It was
   # k3s's admin kubeconfig, which made the ssh user cluster-admin without sudo (a way around a sudo that
-  # needs a security key's touch) and which make verify copied to the laptop (security review, 2026-11-24).
+  # needs a security key's touch) and which make verify copied to the laptop.
   # nodes/proxy is left out: its GET opens a kubelet exec. The load test reads each pod's CPU as unread;
   # Prometheus has it.
   operator_name = "langsmith-lite-operator"
@@ -107,7 +107,7 @@ locals {
       },
       # In LangSmith's namespace: ingest-queue's replicas, nothing else, for the durability experiment's
       # stall and for starting it again (OPERATE.md). Without it the stall's scale to 0 was refused, unseen,
-      # and the stall ran with ingest never stopped (results 20261130T095922Z).
+      # and the stall ran with ingest never stopped (EVIDENCE.md, What changed because of a run).
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "Role", metadata = { name = "${local.operator_name}-stall", namespace = local.ns.langsmith, labels = local.label }
         rules      = [{ apiGroups = ["apps"], resources = ["deployments/scale"], resourceNames = ["langsmith-ingest-queue"], verbs = ["get", "patch", "update"] }]
@@ -146,7 +146,7 @@ locals {
             livenessProbe = { httpGet = { path = "/ready", port = 2000 }, initialDelaySeconds = 10, periodSeconds = 10 }
             # The restricted Pod Security profile its namespace enforces also requires every capability
             # dropped and the runtime's seccomp profile: without them admission refused the pod and the
-            # tunnel never came up (Robin's review, PR 591; the render tests run no admission).
+            # tunnel never came up (the render tests run no admission).
             securityContext = {
               allowPrivilegeEscalation = false, readOnlyRootFilesystem = true, runAsNonRoot = true, runAsUser = 65532
               capabilities             = { drop = ["ALL"] }, seccompProfile = { type = "RuntimeDefault" }
@@ -220,6 +220,10 @@ resource "terraform_data" "fit" {
   input = { requested = module.lite.plan.requested, allowed = module.lite.plan.allowed, volumes_gi = module.lite.plan.volumes_total_gi }
 
   lifecycle {
+    precondition {
+      condition     = length(setsubtract(keys(var.lite), module.lite.setting_keys)) == 0
+      error_message = "Unknown lite settings: ${join(", ", sort(tolist(setsubtract(keys(var.lite), module.lite.setting_keys))))}. See install/variables.tf."
+    }
     precondition {
       condition     = length(local.fit_problems) == 0
       error_message = "The box does not fit: ${join("; ", local.fit_problems)}. Use a bigger size, a lower runs_per_second, shorter TTLs, or a larger disk (SIZING.md)."

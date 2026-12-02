@@ -225,7 +225,7 @@ run "mission_control_is_strictly_read_only" {
 }
 
 # The durability experiment's stall scales ingest-queue as the operator; without this Role the scale was
-# refused unseen and the stall never stopped ingest (results 20261130T095922Z).
+# refused unseen and the stall never stopped ingest (EVIDENCE.md, What changed because of a run).
 run "the_operator_may_scale_ingest_queue_in_langsmiths_namespace" {
   command = plan
   assert {
@@ -234,7 +234,7 @@ run "the_operator_may_scale_ingest_queue_in_langsmiths_namespace" {
   }
 }
 
-# Security review, 2026-11-24: one install's namespaces refuse traffic but from that install and its
+# One install's namespaces refuse traffic but from that install and its
 # ingress; installs on one cluster never share a namespace or a priority class.
 run "each_namespace_refuses_traffic_from_other_installs" {
   command = plan
@@ -302,3 +302,11 @@ run "a_data_disk_gets_its_own_alert" {
   }
 }
 
+
+run "a_mistyped_lite_setting_fails" {
+  command = plan
+  variables {
+    lite = { size = "m", short_ttl_day = 90 }
+  }
+  expect_failures = [terraform_data.fit]
+}

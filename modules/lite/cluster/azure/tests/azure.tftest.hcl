@@ -13,6 +13,9 @@ mock_provider "azurerm" {
       kube_config_raw = "apiVersion: v1\nkind: Config\n"
     }
   }
+  mock_resource "azurerm_log_analytics_workspace" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.OperationalInsights/workspaces/lite-test-audit" }
+  }
   mock_resource "azurerm_kubernetes_cluster_node_pool" {
     defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/lite-test/providers/Microsoft.ContainerService/managedClusters/lite-test/agentPools/pool" }
   }
@@ -55,6 +58,16 @@ run "each_tenant_gets_a_pool_with_its_label_and_taint_and_a_short_name" {
   assert {
     condition     = length(output.cluster.tenant_pools["acme-prod"]) <= 12 && can(regex("^[a-z0-9]+$", output.cluster.tenant_pools["acme-prod"]))
     error_message = "a pool name should be lowercase alphanumeric, at most 12 characters."
+  }
+  assert {
+    condition = (
+      azurerm_monitor_diagnostic_setting.aks_audit.target_resource_id == azurerm_kubernetes_cluster.this.id
+      && azurerm_monitor_diagnostic_setting.aks_audit.log_analytics_workspace_id == azurerm_log_analytics_workspace.audit.id
+      && azurerm_monitor_diagnostic_setting.aks_audit.log_analytics_destination_type == "Dedicated"
+      && one(azurerm_monitor_diagnostic_setting.aks_audit.enabled_log).category == "kube-audit"
+      && azurerm_log_analytics_workspace.audit.retention_in_days == 30
+    )
+    error_message = "AKS audit logs must go to a dedicated table in the cluster's 30-day Log Analytics workspace."
   }
   assert {
     condition     = output.cluster.csi_provisioner == "disk.csi.azure.com" && output.cluster.name == "lite-test"

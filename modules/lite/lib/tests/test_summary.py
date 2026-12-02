@@ -24,7 +24,7 @@ def plan(cloud: str = "baremetal", set_by_person: bool = True, cost: bool = Fals
         "releases": ["datastores", "langsmith", "mission-control"],
         "cost_usd_a_month": {"total": 464, "instance_type": "r7i.2xlarge", "instance": 386.32, "disks": 50.4, "snapshots": 23.4, "address": 3.65} if cost else None,
     }
-    outputs = {"plan": {"value": p}, "instance": {"value": {"cloud": cloud}}, "ssh": {"value": {"host": "magus"}}, "url": {"value": "http://localhost:8080"}}
+    outputs = {"plan": {"value": p}, "instance": {"value": {"cloud": cloud}}, "ssh": {"value": {"host": "box.example.com"}}, "url": {"value": "http://localhost:8080"}}
     changes = [{"change": {"actions": ["create"]}}, {"change": {"actions": ["delete", "create"]}}, {"change": {"actions": ["no-op"]}}]
     output_changes = {"values": {"actions": ["update"]}, "url": {"actions": ["no-op"]}}
     return {"planned_values": {"outputs": outputs}, "resource_changes": changes, "output_changes": output_changes}
@@ -41,22 +41,47 @@ class Cluster(unittest.TestCase):
     def test_each_tenant_is_a_line_with_where_it_runs_and_answers(self) -> None:
         doc = {"planned_values": {"outputs": {"tenants": {"value": {"acme": {
             "size": "xs", "nodes": "dedicated", "url": "https://acme.example.com",
-            "requested": {"cpu_m": 1295, "mem_mi": 9320}, "volumes_gi": 60}}}}}}
+            "requested": {"cpu_m": 1295, "mem_mi": 9320}, "volumes_gi": 60,
+            "retention": {"short_days": 7, "long_days": 30, "extended_pct": 5, "metrics_days": 15, "set_by_person": False}}}}}}}
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), redirect_stdout(out):
             self.assertEqual(summary.cluster(), 0)
         self.assertIn("size xs, dedicated nodes: 1.3 vCPU, 9.1 GiB requested, 60 GiB of volumes; https://acme.example.com", out.getvalue())
+        self.assertIn("7 days, 30 for the 5% on extended retention; metrics 15 days (defaults)", out.getvalue())
 
     def test_a_plan_without_tenants_fails(self) -> None:
         with mock.patch.object(sys, "stdin", io.StringIO("{}")), redirect_stdout(io.StringIO()):
             self.assertEqual(summary.cluster(), 1)
 
 
+class Provider(unittest.TestCase):
+    def test_lists_every_removal_and_guards_data_bearing_replacements(self) -> None:
+        doc = {"resource_changes": [
+            {"address": 'module.eks.aws_eks_node_group.this[0]', "type": "aws_eks_node_group", "change": {"actions": ["create", "delete"]}},
+            {"address": 'aws_ebs_volume.data', "type": "aws_ebs_volume", "change": {"actions": ["delete", "create"]}},
+            {"address": 'aws_security_group_rule.old', "type": "aws_security_group_rule", "change": {"actions": ["delete"]}},
+            {"address": 'aws_instance.keep', "type": "aws_instance", "change": {"actions": ["update"]}},
+        ]}
+        out, details = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), mock.patch.object(sys, "stderr", details), redirect_stdout(out):
+            self.assertEqual(summary.provider(), 0)
+        self.assertEqual(out.getvalue().strip(), "1 6")
+        rows = [line.split()[:2] for line in details.getvalue().splitlines()]
+        self.assertEqual(rows, [["replace", "module.eks.aws_eks_node_group.this[0]"], ["replace", "aws_ebs_volume.data"], ["delete", "aws_security_group_rule.old"]])
+
+    def test_in_place_resize_does_not_require_confirmation(self) -> None:
+        doc = {"resource_changes": [{"address": "aws_instance.this", "type": "aws_instance", "change": {"actions": ["update"]}}]}
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), redirect_stdout(out):
+            self.assertEqual(summary.provider(), 0)
+        self.assertEqual(out.getvalue().strip(), "0 1")
+
+
 class Summary(unittest.TestCase):
     def test_a_box_shows_its_fit_its_disk_and_its_changes(self) -> None:
         code, text = printed(plan())
         self.assertEqual(code, 0)
-        for line in ("m: 8 vCPU, 64 GiB, on magus", "system's 640 GiB disk, 79% used", "not running", "code evaluators", "2 to add, 0 to change, 1 to destroy; 1 outputs change", "while make access runs",
+        for line in ("m: 8 vCPU, 64 GiB, on box.example.com", "system's 640 GiB disk, 79% used", "not running", "code evaluators", "2 to add, 0 to change, 1 to destroy; 1 outputs change", "while make access runs",
                      "runs a day of 40 KiB", "125 runs/s of application traffic at peak, 5 readers"):
             self.assertIn(line, text)
 

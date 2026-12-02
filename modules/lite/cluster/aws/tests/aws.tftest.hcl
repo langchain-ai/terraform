@@ -108,6 +108,30 @@ run "a_tenant_gets_a_node_group_of_its_own_tainted_and_one_node" {
   }
 }
 
+run "one_node_groups_use_one_private_subnet_by_name" {
+  command = plan
+
+  override_module {
+    target          = module.vpc
+    override_during = plan
+    outputs = {
+      vpc_id          = "vpc-0123456789abcdef0"
+      private_subnets = ["subnet-0000000000000000a", "subnet-0000000000000000b", "subnet-0000000000000000c"]
+    }
+  }
+
+  assert {
+    condition = (
+      tolist(output.node_groups["shared-0"].subnet_ids) == tolist(["subnet-0000000000000000c"])
+      && tolist(output.node_groups["shared-1"].subnet_ids) == tolist(["subnet-0000000000000000b"])
+      && tolist(output.node_groups["tenant-acme"].subnet_ids) == tolist(["subnet-0000000000000000c"])
+      && tolist(output.node_groups["tenant-beta"].subnet_ids) == tolist(["subnet-0000000000000000c"])
+      && !can(output.node_groups["system"].subnet_ids)
+    )
+    error_message = "Every one-node group must be pinned by name; the system group must inherit all cluster subnets."
+  }
+}
+
 run "no_shared_group_when_the_shared_pool_is_zero" {
   command = plan
   variables {

@@ -23,9 +23,9 @@ DATASTORES_CHART="$LITE/../baremetal/charts/datastores"
 # (terraform.tfvars), its secrets and the files make up writes for it; Terraform keeps its state as a
 # workspace of that name, in box/ and in box/<cloud>, and the name is the Lite's. make use NAME=<name>
 # selects the install every verb acts on; NAME=<name> on one command acts on that one alone. With one
-# folder for one install, a second box (magus, then AWS) meant a second checkout of the repository.
+# folder for one install, a second box meant a second checkout of the repository.
 INSTALLS="$LITE/box/installs"
-NAME_PATTERN='^[a-z][a-z0-9-]{0,40}$'
+NAME_PATTERN='^[a-z]([a-z0-9-]{0,39}[a-z0-9])?$'
 if [[ "$SHAPE" == box ]]; then
   INSTALL="${NAME:-$(cat "$INSTALLS/.selected" 2>/dev/null || true)}"
   INSTALL_DIR="$INSTALLS/$INSTALL"
@@ -65,7 +65,7 @@ need() {
   local tool line min probe have problems=()
   for tool in "$@"; do
     # A tool with no row (tar) is only checked for being installed: grep found no row for tar, and under
-    # set -e that ended make up in silence after the apply (magus, 2026-11-24).
+    # set -e that ended make up in silence after the apply.
     line="$(grep "^$tool " <<<"$TOOLS" || true)"
     min="$(awk '{print $2}' <<<"$line")"
     probe="$(cut -d' ' -f3- <<<"$line")"
@@ -129,7 +129,7 @@ install_tf() {
 need_install() {
   [[ "$SHAPE" != box || -n "$INSTALL" ]] || fail "no install selected" "make use NAME=<name> selects one, or makes it: make use lists those here."
   [[ "$SHAPE" != box ]] || [[ "$INSTALL" =~ $NAME_PATTERN ]] ||
-    fail "NAME=$INSTALL is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
+    fail "NAME=$INSTALL is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, ending with a letter or digit, at most 41 characters."
 }
 
 tf_output() {
@@ -150,6 +150,13 @@ confirm_delete() {
   typed="${CONFIRM:-}"
   [[ -n "$typed" ]] || read -r -p "  To go ahead, type the install's name ($name), or press Ctrl-C to stop: " typed
   [[ "$typed" == "$name" ]]
+}
+
+confirm_provider_change() {
+  [[ -n "$1" ]] || { rm -f "$PLAN_FILE" "$2"; fail "could not determine the install name: nothing changed"; }
+  confirm_delete "$1" "the cloud resources marked above; replacing infrastructure can lose stored traces" \
+    "check your backups before continuing; this command does not restore data" ||
+    { rm -f "$PLAN_FILE" "$2"; fail "nothing changed" "the name did not match; use CONFIRM=$1 to authorize the listed changes."; }
 }
 
 tf_eval() {
@@ -208,11 +215,11 @@ wait_for_ssh() {
 
 # A refused sudo -v ends the session: chained with && into COMMAND, a down whose touch timed out ran
 # the rest of its list, returned the last command's status, and reported every volume removed while
-# k3s still ran (magus, 2026-11-25).
+# k3s still ran.
 # ssh_root WHY COMMAND: root on the box, only to install, upgrade or remove k3s. -t and sudo -v ask once,
 # up front, so a password or a security key's touch works (a sudo that needed a touch failed without
 # them). It says why root is asked for, and that it was granted, so a long install after a touch is not
-# a silent wait (magus, 2026-11-24).
+# a silent wait.
 # -q: ssh's own "Connection to <host> closed." ended every root step. Exit 3 is a refused root, told
 # apart from a step that failed (the box says which) and a dropped connection (ssh's 255).
 ssh_root() {
@@ -237,7 +244,7 @@ root_failed() {
 
 # Defines k on the box: kubectl as the ssh user, with the kubeconfig the install gave it. k3s kubectl
 # reads root's /etc/rancher/k3s/config.yaml first and warned "permission denied" on every call as the
-# ssh user (magus, 2026-11-24); an empty K3S_CONFIG_FILE and the kubeconfig in KUBECONFIG silence it.
+# ssh user; an empty K3S_CONFIG_FILE and the kubeconfig in KUBECONFIG silence it.
 # shellcheck disable=SC2016  # expands on the box
 BOX_K='k() { K3S_CONFIG_FILE=/dev/null KUBECONFIG="$HOME/.kube/langsmith-lite.yaml" k3s kubectl "$@"; }
 if [ ! -r "$HOME/.kube/langsmith-lite.yaml" ]; then echo "no kubeconfig for $(id -un) on this box: run make up."; exit 1; fi'

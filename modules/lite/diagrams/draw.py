@@ -1018,7 +1018,7 @@ def disk() -> str:
     lag_max = math.ceil(max(s[2] for s in soaks) / 30) * 30
     h = top + row_h * len(soaks)
     o = [text(ax, 24, "Each object write, in ms", "cap"), text(bx, 24, "Lag p99, sent to readable, in s; red did not hold", "cap")]
-    # magus's NVMe, every step that held: the band each cloud disk is read against
+    # the local NVMe, every step that held: the band each cloud disk is read against
     o.append(rect(ax + lo / ms_max * aw, top - 10, (hi - lo) / ms_max * aw, h - top + 10, "", 0, "fill:var(--good);fill-opacity:0.18"))
     o.append(text(ax + hi / ms_max * aw + 8, h + 22, f"local NVMe, {lo:g} to {hi:g} ms", "mm"))
     target = 30

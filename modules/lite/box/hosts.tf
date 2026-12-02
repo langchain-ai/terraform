@@ -19,6 +19,7 @@ locals {
     data_disk_gi         = local.data_disk_gi
     data_disk_iops       = local.data_disk_iops
     backup_snapshot_days = var.backup_snapshot_days
+    backup_soft_delete   = var.cloud == "azure" ? var.azure_backup_soft_delete : null
     subnet_id            = var.subnet_id
     admin_cidrs          = var.admin_cidrs
     web_ports            = local.web_ports

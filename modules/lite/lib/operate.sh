@@ -12,7 +12,7 @@ cmd_use() {
   local dir name cloud size state mark
   if [[ -n "${NAME:-}" ]]; then
     [[ "$NAME" =~ $NAME_PATTERN ]] ||
-      fail "NAME=$NAME is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, at most 41 characters."
+      fail "NAME=$NAME is not an install's name" "lowercase letters, digits and hyphens, starting with a letter, ending with a letter or digit, at most 41 characters."
     mkdir -p "$INSTALLS/$NAME"
     printf '%s\n' "$NAME" >"$INSTALLS/.selected"
     heading "use" "$NAME: every verb in box/ acts on it until make use names another"

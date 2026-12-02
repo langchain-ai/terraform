@@ -1,4 +1,8 @@
-mock_provider "kubernetes" {}
+mock_provider "kubernetes" {
+  mock_data "kubernetes_resources" {
+    defaults = { objects = [] }
+  }
+}
 mock_provider "helm" {}
 mock_provider "random" {}
 

@@ -24,6 +24,7 @@ output "tenants" {
     namespaces = t.lite.namespaces
     requested  = t.plan.requested
     volumes_gi = t.plan.volumes_total_gi
+    retention  = t.plan.retention
     pool       = try(var.provider_cluster.tenant_pools[name], local.tenants[name].node)
   } }
   description = "Each tenant: its size, where its pods run, where it answers, its namespaces, what it requests and keeps."

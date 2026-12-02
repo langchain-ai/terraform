@@ -34,7 +34,7 @@ locals {
 
   # ponytail: x86_64 AL2023 only (the module's default ami_type), so Graviton types are refused at
   # apply; add an ami_type per pool in the request to lift it.
-  node_groups = merge(
+  node_group_specs = merge(
     {
       system = {
         name                     = "system"
@@ -50,7 +50,7 @@ locals {
     },
     # One group of one node for each node the shared tenants need. A managed node group never moves
     # between min and max without an autoscaler, and the eks module ignores a later desired_size, so one
-    # group of 1 to n stayed at one node however many tenants were added (Robin's review, PR 591).
+    # group of 1 to n stayed at one node however many tenants were added.
     { for i in range(var.request.shared_pool.nodes) : "shared-${i}" => {
       name                     = "shared-${i}"
       iam_role_name            = "${var.request.name}-shared-${i}"
@@ -67,7 +67,7 @@ locals {
       for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
         name = "tenant-${tenant}"
         # IAM role names are unique across the account: each carries its cluster's name, and a tenant's a hash
-        # of its own so the name stays inside IAM's 64 characters (Robin's review, PR 591).
+        # of its own so the name stays inside IAM's 64 characters.
         iam_role_name            = "${var.request.name}-t-${substr(sha1(tenant), 0, 12)}"
         use_name_prefix          = false
         iam_role_use_name_prefix = false
@@ -110,7 +110,13 @@ data "aws_availability_zones" "available" {
 }
 
 locals {
-  azs = slice(data.aws_availability_zones.available.names, 0, 3)
+  azs = slice(sort(data.aws_availability_zones.available.names), 0, 3)
+
+  # EBS volumes can only attach in their own AZ. Pin each one-node group to a private subnet by name,
+  # independent of instance size and other groups. The system group still spans the cluster subnets.
+  node_groups = { for name, group in local.node_group_specs : name => merge(group, name == "system" ? {} : {
+    subnet_ids = [module.vpc.private_subnets[parseint(substr(sha1(name), 0, 8), 16) % length(local.azs)]]
+  }) }
 }
 
 module "vpc" {
@@ -141,6 +147,9 @@ module "vpc" {
   flow_log_cloudwatch_log_group_retention_in_days = 30
 }
 
+# Nodes must pull images from external registries. The operator reaches the public API from admin_cidrs only.
+#trivy:ignore:AWS-0104
+#trivy:ignore:AWS-0040
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "21.24.0"

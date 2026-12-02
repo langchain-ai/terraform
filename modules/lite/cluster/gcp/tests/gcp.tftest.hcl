@@ -168,7 +168,7 @@ run "an_open_api_server_is_refused" {
   expect_failures = [var.request]
 }
 
-# A 29-character name cut to 30 with "-nodes" ended in a hyphen, which Google refuses (Robin's review, PR 611);
+# A 29-character name cut to 30 with "-nodes" ended in a hyphen, which Google refuses;
 # the account is named for the name's hash, so any name gives a valid ID.
 run "a_long_cluster_name_still_gives_a_valid_account_id" {
   command = plan

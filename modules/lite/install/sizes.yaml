@@ -8,8 +8,8 @@
 # work (per_unit), times headroom, never below min_cpu_m. Work is the rated rate in runs a second (offered:
 # what clients send; processed: what the workers drain), the readers at once, or nothing (fixed). Memory is
 # the measured peak times mem_headroom.
-# Source: application traffic on every size, 0.8 to 141 runs/s (results 20261130T184911Z) and xs from 1.8 to
-# 45 runs/s (20261201T172721Z), the traffic a size is rated in: least-squares fits of cores against runs a
+# Source: application traffic on every size, 0.8 to 141 runs/s and xs from 1.8 to 45 runs/s
+# (EVIDENCE.md, An xs ladder to its ceiling): least-squares fits of cores against runs a
 # second, each straight from the lowest rate to the highest; the flat ones their busiest step. The
 # reader-driven ones (frontend, backend) keep the bare-metal lab's model: the load test reads, but no
 # browser does, so their measured use says nothing about a person's. A workload marked go is a Go binary,
@@ -23,15 +23,15 @@ model:
   min_cpu_m: 50
   workloads:
     # Go services keep a 2-CPU limit: Go sets GOMAXPROCS to the limit, and at 1 CPU ingest-queue was
-    # throttled in 98% of periods at 4.3 traces/s (lab, 2026-10-22; terraform#513, Michael Frederick).
+    # throttled in 98% of periods at 4.3 traces/s (EVIDENCE.md, Where each number comes from).
     # An ingest-queue pod starts as many workers as its CPU limit allows, so its limit stays at 2 CPU
-    # however little it uses: a smaller limit backlogs with the CPU idle (Dzmitry Dubarau, 2026-10-12).
+    # however little it uses: a smaller limit backlogs with the CPU idle.
     # Measured 0.5 to 0.9 millicores a run/s (platform-backend) and 3.6 to 4.4 (ingest-queue) in application
     # traffic on every size; simple traces cost ingest-queue 6.9, and 4.5 and 35 were planned before.
     # Past 2 CPU of request a Go service's limit rises with it (sizing.tf), and ingest-queue's workers with that.
     # ingest-queue's memory follows its workers x the largest payloads they hold, not the rate: with 64
     # workers a coding agent's model calls (hundreds of KB to MB) took it to 1,500 of a 1,536 MiB limit at
-    # every size, and it restarted at m (results 20261201T004609Z); application traffic, 961 MiB. 1,280 x 1.2
+    # every size, and it restarted at m (EVIDENCE.md, Coding traffic); application traffic, 961 MiB. 1,280 x 1.2
     # asks 1.5 GiB and limits at 3 GiB.
     platformBackend: { work: offered, base: 0.006, per_unit: 0.0006, mem_mi: 256, lim_cpu_m: 2000, go: true }
     ingestQueue: { work: processed, base: 0.01, per_unit: 0.0045, mem_mi: 1280, lim_cpu_m: 2000, go: true }
@@ -57,10 +57,8 @@ model:
 # What a run costs the stores, and how long they keep it. The stores keep bytes in proportion to the bytes a
 # run sends (its inputs and outputs, settings.payload_kib_per_run), measured on Lite: SmithDB's bucket 0.85
 # and the blob bucket 0.37 of them in application traffic, every size, 1 to 3 times its first design rate
-# (results 20261130T184911Z, weighted by runs; the blob share 0.37 in coding traffic too, 20261201T004609Z).
-# A run waiting for ingest holds 0.15 of them in Redis: a 2-hour stall at l held 6.0 KB a run of 41 KiB sent
-# (results 20261201T052410Z). The calculator's small, medium and large mix planned 25.7 KB a run where
-# application traffic keeps about 50 (EVIDENCE.md).
+# (EVIDENCE.md, What each resource follows). A run waiting for ingest holds 0.15 of them in Redis
+# (EVIDENCE.md, An ingest stall).
 storage:
   per_kb_sent: { smithdb: 0.85, blob: 0.37, redis: 0.15 }
   # The rated rate is the busiest minute; storage fills at the average, the peak over this.
@@ -79,9 +77,8 @@ storage:
 # maxmemory = peak x (record_kb x expiry + the payloads' redis_kb x stall_hours) x headroom: the records for
 # the expiry, and a stalled ingest's payloads for stall_hours. Its limit adds a quarter for the fork of a
 # save, and its request equals its limit, so the memory is reserved.
-# record_kb: 1.56 to 1.73 KiB a run measured whatever the payload (34 to 97 KiB a run, the lab server, 2026-11-26),
-# 2.0 KB (1.9 to 2.2) at every rate from 0.8 to 141 runs/s on every size (results 20261130T184911Z,
-# 20261201T172721Z), about 2.5 KB in LangChain's 20k to 200k runs/s load test: the larger. stall_hours: an hour of the peak's
+# record_kb: about 2.0 KB measured across sizes (EVIDENCE.md, An xs ladder to its ceiling), or about
+# 2.5 KB in LangChain's 20k to 200k runs/s load test: use the larger. stall_hours: an hour of the peak's
 # payloads; the slowest drain measured was under a minute. The sizing calculator's redis.trimmed_kb_per_run
 # and redis.stall_hours.
 redis:
@@ -114,7 +111,7 @@ postgres:
 # 20 to 26 millicores a run/s, 50 to 60% of the cores pods may ask at the rating, which leaves 1.5x for a burst;
 # Redis, a 2.0 KB record a run for the run expiry; SmithDB, about 100 MiB of memory a run/s before its reads
 # slow; the disk, the rate x the TTL. xs carried 24x its first design rate, 45 runs/s, on 1.08 cores, and
-# filled its 256 MiB Redis in 18 minutes held there (results 20261201T172721Z); `make rated` proves each.
+# filled its 256 MiB Redis in 18 minutes held there (EVIDENCE.md, An xs ladder to its ceiling).
 #
 # machine is what a Lite of that size plans for, a box's machine or a cluster's dedicated node: 8 GiB a
 # vCPU at every size, as each run/s needs about 4.5 GiB of memory for every core of CPU it needs (Redis,
@@ -219,10 +216,10 @@ sender:
   runs_per_second: 600
 
 # The data disk on AWS: io2, not gp3. On gp3 each of SmithDB's object writes to RustFS took 21 to 37 ms,
-# against 2.8 to 4.9 on magus's NVMe at as many writes a second, with the machine's CPU half used, nothing
+# against 2.8 to 4.9 on local NVMe at as many writes a second, with the machine's CPU half used, nothing
 # throttled and the volume 14 to 27% busy: a write's time is a chain of syncs, each EBS's 1.1 ms (its own
 # counters), and SmithDB writes a flush's objects one after another, so ingest fell behind at s's rating
-# (box s, 2026-12-02). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about
+# (EVIDENCE.md, On a cloud disk). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about
 # three times the 7 a run/s measured, and never fewer than the 3,000 gp3 gave. io2 holds 64 TiB in one
 # volume.
 data_disk:

@@ -27,8 +27,7 @@ locals {
   # zonal persistent disks: with its nodes in one zone a pod rescheduled after a node is replaced finds
   # its disks, and a one-node pool is one node, where a pool across three zones is three. Every zone of
   # the region, whatever its status, and the cluster ignores a later change: read from the zones that were
-  # up, a zone down at a later make up moved every node, dedicated tenants' too, away from their disks
-  # (Robin's review, PR 611).
+  # up, a zone down at a later make up moved every node, dedicated tenants' too, away from their disks.
   zone = sort(data.google_compute_zones.region.names)[0]
 
   # The node's own disk holds the images of every tenant's pods, as on EKS; the 100 GB default is kept
@@ -99,7 +98,7 @@ resource "google_compute_router_nat" "this" {
 
 # Named for a hash of the cluster's name, as the pools are: an account ID ends in a letter or digit and is
 # at most 30 characters, and a long name cut to 30 could end in a hyphen or meet another cluster's in one
-# project (Robin's review, PR 611). The real name rides in the display name.
+# project. The real name rides in the display name.
 resource "google_service_account" "nodes" {
   account_id   = "lite-${substr(sha1(local.r.name), 0, 12)}-nodes"
   display_name = "LangSmith Lite nodes: ${local.r.name}"
