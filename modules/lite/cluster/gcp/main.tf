@@ -25,8 +25,11 @@ locals {
 
   # The control plane is regional; every node is in one zone, the region's first. A tenant's volumes are
   # zonal persistent disks: with its nodes in one zone a pod rescheduled after a node is replaced finds
-  # its disks, and a one-node pool is one node, where a pool across three zones is three.
-  zone = sort(data.google_compute_zones.up.names)[0]
+  # its disks, and a one-node pool is one node, where a pool across three zones is three. Every zone of
+  # the region, whatever its status, and the cluster ignores a later change: read from the zones that were
+  # up, a zone down at a later make up moved every node, dedicated tenants' too, away from their disks
+  # (Robin's review, PR 611).
+  zone = sort(data.google_compute_zones.region.names)[0]
 
   # The node's own disk holds the images of every tenant's pods, as on EKS; the 100 GB default is kept
   # and said.
@@ -41,9 +44,8 @@ locals {
   }
 }
 
-data "google_compute_zones" "up" {
+data "google_compute_zones" "region" {
   region = local.r.region
-  status = "UP"
 }
 
 #--- The network: private nodes, reaching the internet through Cloud NAT --------------------------------------
@@ -88,8 +90,11 @@ resource "google_compute_router_nat" "this" {
 
 #--- The nodes' identity: Google's least-privileged role for a GKE node, not the Compute default ----------------
 
+# Named for a hash of the cluster's name, as the pools are: an account ID ends in a letter or digit and is
+# at most 30 characters, and a long name cut to 30 could end in a hyphen or meet another cluster's in one
+# project (Robin's review, PR 611). The real name rides in the display name.
 resource "google_service_account" "nodes" {
-  account_id   = substr("${local.r.name}-nodes", 0, 30)
+  account_id   = "lite-${substr(sha1(local.r.name), 0, 12)}-nodes"
   display_name = "LangSmith Lite nodes: ${local.r.name}"
 }
 
@@ -147,6 +152,11 @@ resource "google_container_cluster" "this" {
     gce_persistent_disk_csi_driver_config {
       enabled = true
     }
+  }
+
+  # The zone is chosen once (local.zone): a cluster never moves its nodes away from its tenants' disks.
+  lifecycle {
+    ignore_changes = [node_locations]
   }
 
   depends_on = [google_compute_router_nat.this]

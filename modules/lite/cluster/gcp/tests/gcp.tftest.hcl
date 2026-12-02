@@ -52,6 +52,10 @@ run "the_cluster_is_the_version_and_region_asked_for_and_enforces_network_policy
     error_message = "every node should be in the region's first zone, where the tenants' disks are."
   }
   assert {
+    condition     = can(regex("^[a-z](?:[-a-z0-9]{4,28}[a-z0-9])$", google_service_account.nodes.account_id))
+    error_message = "the nodes' account ID should be one Google accepts."
+  }
+  assert {
     condition     = google_container_cluster.this.private_cluster_config[0].enable_private_nodes && !google_container_cluster.this.private_cluster_config[0].enable_private_endpoint && length(google_compute_router_nat.this.name) > 0
     error_message = "the nodes should be private, reaching out through Cloud NAT, with the API server's public endpoint kept."
   }
@@ -158,4 +162,23 @@ run "an_open_api_server_is_refused" {
     }
   }
   expect_failures = [var.request]
+}
+
+# A 29-character name cut to 30 with "-nodes" ended in a hyphen, which Google refuses (Robin's review, PR 611);
+# the account is named for the name's hash, so any name gives a valid ID.
+run "a_long_cluster_name_still_gives_a_valid_account_id" {
+  command = plan
+  variables {
+    request = {
+      cloud        = "gcp", name = "a-very-long-cluster-name-1234", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
+      admin_cidrs  = ["203.0.113.7/32"]
+      system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
+      shared_pool  = { instance_type = "n2-highmem-16", nodes = 0, min = 0, max = 0 }
+      tenant_pools = {}
+    }
+  }
+  assert {
+    condition     = can(regex("^[a-z](?:[-a-z0-9]{4,28}[a-z0-9])$", google_service_account.nodes.account_id))
+    error_message = "a 29-character cluster name should still give the nodes an account ID Google accepts."
+  }
 }
