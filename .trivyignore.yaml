@@ -293,6 +293,25 @@ misconfigurations:
       the same reason modules/azure keeps AKS public behind authorized_ip_ranges (AZU-0065).
     expired_at: 2027-01-01
 
+  - id: AWS-0178
+    paths:
+      - "modules/lite/box/aws/main.tf"
+    statement: |
+      The box's own VPC holds one instance, whose security group admits only admin_cidrs
+      and access_cidrs. Flow logs need an IAM role for CloudWatch or a bucket, and the
+      operator makes no IAM role by design (a role it can make, it can make trust itself;
+      terraform#609). A customer who needs flow logs sets subnet_id to a VPC that has them.
+    expired_at: 2027-01-01
+
+  - id: GCP-0051
+    paths:
+      - "modules/lite/cluster/gcp/main.tf"
+    statement: |
+      The cluster carries resource_labels = { "langsmith-lite" = <the install's name> }.
+      Trivy cannot resolve the name from the request variable and reads the labels as
+      empty; with a literal value in its place the check passes (read 2026-12-02).
+    expired_at: 2027-01-01
+
   - id: AWS-0027
     paths:
       - "modules/lite/box/aws/main.tf"

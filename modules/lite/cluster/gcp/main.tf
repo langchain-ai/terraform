@@ -70,6 +70,13 @@ resource "google_compute_subnetwork" "nodes" {
     range_name    = "services"
     ip_cidr_range = local.ranges.services
   }
+
+  # Flow logs as the GCP module keeps them (modules/gcp, networking).
+  log_config {
+    aggregation_interval = "INTERVAL_10_MIN"
+    flow_sampling        = 0.5
+    metadata             = "INCLUDE_ALL_METADATA"
+  }
 }
 
 # The nodes pull every image from public registries (Docker Hub, the chart's own) and Let's Encrypt is
@@ -122,6 +129,12 @@ resource "google_container_cluster" "this" {
 
   release_channel {
     channel = "REGULAR"
+  }
+
+  # Workload Identity, which GKE_METADATA on every pool needs: a pod reads its own identity from GKE's
+  # metadata server and never the node's service account (Trivy GCP-0057; modules/gcp does the same).
+  workload_identity_config {
+    workload_pool = "${local.r.project}.svc.id.goog"
   }
 
   # Tenants are isolated by NetworkPolicy, so it must be enforced: Dataplane V2 (Cilium) enforces it, with
@@ -187,7 +200,18 @@ resource "google_container_node_pool" "system" {
     disk_type       = local.node_config.disk_type
     service_account = local.node_config.service_account
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    image_type      = "COS_CONTAINERD"
     labels          = { "langsmith-lite/pool" = "system" }
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+  }
+
+  # The Regular channel upgrades nodes; a tenant's zonal disk follows its pod to the replacement node.
+  management {
+    auto_repair  = true
+    auto_upgrade = true
   }
 
   depends_on = [google_project_iam_member.nodes]
@@ -218,7 +242,18 @@ resource "google_container_node_pool" "shared" {
     disk_type       = local.node_config.disk_type
     service_account = local.node_config.service_account
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    image_type      = "COS_CONTAINERD"
     labels          = { "langsmith-lite/pool" = "shared" }
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+  }
+
+  # The Regular channel upgrades nodes; a tenant's zonal disk follows its pod to the replacement node.
+  management {
+    auto_repair  = true
+    auto_upgrade = true
   }
 
   depends_on = [google_project_iam_member.nodes]
@@ -238,13 +273,24 @@ resource "google_container_node_pool" "tenant" {
     disk_type       = local.node_config.disk_type
     service_account = local.node_config.service_account
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    image_type      = "COS_CONTAINERD"
     labels          = each.value.labels
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
 
     taint {
       key    = each.value.taint.key
       value  = each.value.taint.value
       effect = local.taint_effects[each.value.taint.effect]
     }
+  }
+
+  # The Regular channel upgrades nodes; a tenant's zonal disk follows its pod to the replacement node.
+  management {
+    auto_repair  = true
+    auto_upgrade = true
   }
 
   depends_on = [google_project_iam_member.nodes]

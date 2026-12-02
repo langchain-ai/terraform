@@ -95,6 +95,10 @@ run "each_tenant_gets_one_node_with_its_label_and_taint_and_a_short_name" {
     condition     = google_container_node_pool.system.node_config[0].service_account == "lite-test-nodes@lite-test-project.iam.gserviceaccount.com" && google_project_iam_member.nodes.role == "roles/container.defaultNodeServiceAccount"
     error_message = "the nodes should run as their own service account with GKE's least-privileged node role."
   }
+  assert {
+    condition     = google_container_node_pool.tenant["acme-prod"].node_config[0].workload_metadata_config[0].mode == "GKE_METADATA" && google_container_cluster.this.workload_identity_config[0].workload_pool == "lite-test-project.svc.id.goog" && google_container_node_pool.tenant["acme-prod"].management[0].auto_upgrade
+    error_message = "every pool should hide the node's metadata from pods behind Workload Identity, and be repaired and upgraded by GKE."
+  }
 }
 
 run "the_shared_pool_starts_at_the_nodes_its_tenants_need_and_scales_to_its_max" {
