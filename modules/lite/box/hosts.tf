@@ -32,6 +32,8 @@ locals {
     access_cidrs         = var.access_cidrs
     tags                 = var.tags
     sender_instance_type = var.sender ? try(local.sizes.sender[var.cloud], "") : ""
+    # The domain's A record, made at the machine's address with the machine (dns_zone).
+    dns = var.dns_zone == "" ? null : { zone = var.dns_zone, name = try(local.settings.domain, "") }
   }
 
   host = var.cloud == "baremetal" ? var.ssh_host : try(var.host.address, "")

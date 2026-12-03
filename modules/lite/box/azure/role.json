@@ -1,7 +1,7 @@
 {
   "Name": "LangSmith Lite box operator (Azure)",
   "IsCustom": true,
-  "Description": "Runs make up and make down for a LangSmith Lite box on Azure: one resource group with a network, public IP, security group, network interface, Linux VM, Premium SSD v2 data disk, and an Azure Backup vault with a daily disk policy. It cannot touch other providers, run a command on a VM or install a VM extension (CustomScript and VMAccess run as root), download a disk or snapshot, or grant a role. Assign it at the install's resource group (resource_group), so it reaches nothing else of the subscription. The backup vault's two role assignments come from Role Based Access Control Administrator, assigned beside this role with the condition in box/azure/role-assignment-condition.txt, which holds it to Disk Backup Reader and Disk Snapshot Contributor (OPERATE.md, Permissions). With backup_snapshot_days = 0 that second assignment is not needed.",
+  "Description": "Runs make up and make down for a LangSmith Lite box on Azure: one resource group with a network, public IP, security group, network interface, Linux VM, Premium SSD v2 data disk, and an Azure Backup vault with a daily disk policy. It cannot touch other providers, run a command on a VM or install a VM extension (CustomScript and VMAccess run as root), download a disk or snapshot, or grant a role. Assign it at the install's resource group (resource_group), so it reaches nothing else of the subscription, and with dns_zone also at that DNS zone, where it writes the domain's A record. The backup vault's two role assignments come from Role Based Access Control Administrator, assigned beside this role with the condition in box/azure/role-assignment-condition.txt, which holds it to Disk Backup Reader and Disk Snapshot Contributor (OPERATE.md, Permissions). With backup_snapshot_days = 0 that second assignment is not needed.",
   "Actions": [
     "Microsoft.Resources/subscriptions/read",
     "Microsoft.Resources/subscriptions/resourceGroups/read",
@@ -21,7 +21,11 @@
     "Microsoft.DataProtection/locations/*",
     "Microsoft.DataProtection/operationStatus/read",
     "Microsoft.Authorization/roleAssignments/read",
-    "Microsoft.Authorization/roleDefinitions/read"
+    "Microsoft.Authorization/roleDefinitions/read",
+    "Microsoft.Network/dnsZones/read",
+    "Microsoft.Network/dnsZones/A/read",
+    "Microsoft.Network/dnsZones/A/write",
+    "Microsoft.Network/dnsZones/A/delete"
   ],
   "NotActions": [
     "Microsoft.Compute/virtualMachines/runCommand/action",

@@ -275,3 +275,22 @@ variable "azure_resource_group" {
   default     = ""
   description = "cloud = azure: a resource group an administrator made, to make the box in, with the operator's roles assigned on it alone (OPERATE.md, Permissions). Empty: the box makes a group of its own, which needs the roles on the subscription."
 }
+
+variable "dns_zone" {
+  type        = string
+  default     = ""
+  description = "cloud = aws, azure or gcp with access = dns: the zone that holds lite.domain, in the box's own account, so make up writes the domain's A record at the box's address and moves it with a rebuilt box. aws: the Route 53 hosted zone's id; azure: <resource group>/<zone>; gcp: the Cloud DNS managed zone's name, in project. Empty: the record is yours, and make up waits for it before installing (OPERATE.md, Reaching it)."
+
+  validation {
+    condition = var.dns_zone == "" || (
+      var.cloud == "aws" ? can(regex("^Z[A-Z0-9]{1,31}$", var.dns_zone)) :
+      var.cloud == "azure" ? can(regex("^[A-Za-z0-9._()-]{1,90}/[a-z0-9.-]{1,253}$", var.dns_zone)) :
+      var.cloud == "gcp" ? can(regex("^[a-z][a-z0-9-]{0,62}$", var.dns_zone)) : false
+    )
+    error_message = "dns_zone is a Route 53 hosted zone id on aws (Z...), <resource group>/<zone> on azure, or a Cloud DNS managed zone's name on gcp; a box on bare metal has none."
+  }
+  validation {
+    condition     = var.dns_zone == "" || try(var.lite.access, "") == "dns"
+    error_message = "dns_zone writes the domain's record for access = dns: set lite.access = \"dns\" and lite.domain, or leave dns_zone empty."
+  }
+}

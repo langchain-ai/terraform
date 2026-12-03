@@ -336,3 +336,17 @@ resource "aws_eip" "sender" {
   tags       = { Name = "${var.request.name}-sender" }
   depends_on = [aws_internet_gateway.this, aws_route_table_association.this]
 }
+
+# The domain's A record at the box's address, made with the box and moved with a rebuilt one, so a rebuild never
+# leaves the domain on an address the box no longer holds (dns_zone; 2026-12-03, a record that still named the
+# released address sent Let's Encrypt's challenge there). allow_overwrite: a record made by hand before is taken
+# over, not refused.
+resource "aws_route53_record" "domain" {
+  count           = var.request.dns == null ? 0 : 1
+  zone_id         = var.request.dns.zone
+  name            = var.request.dns.name
+  type            = "A"
+  ttl             = 60
+  records         = [aws_eip.this.public_ip]
+  allow_overwrite = true
+}

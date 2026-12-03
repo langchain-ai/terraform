@@ -261,10 +261,12 @@ cmd_up() {
 # rebuilt by make down and make up has a new address, and its record still named the old one: the challenge went
 # there, and the box served Traefik's own certificate until the record moved and Traefik was restarted. On a
 # cloud the address is the box's own, so make up waits for the record, polling while it is changed, and installs
-# nothing until it points there; on bare metal the box may sit behind an address of another's, so it warns.
+# nothing until it points there; on bare metal the box may sit behind an address of another's, so it warns. With
+# dns_zone the record was just moved by the apply, and the wait is only for resolvers that cached the old one.
 dns_before_install() {
-  local domain address have status deadline=$((SECONDS + 900))
+  local domain address have status zone deadline=$((SECONDS + 900))
   domain="$(tf_eval local.settings.domain)"
+  zone="$(tf_eval var.dns_zone)"
   address="$(json_get host <<<"$(tf_output ssh)")"
   have="$(dns_points "$domain" "$address")" && { field "dns" "$domain -> $address"; return 0; }
   status=$?
@@ -273,8 +275,12 @@ dns_before_install() {
     return 0
   fi
   printf '\n'
-  warn "$domain resolves to ${have:-nothing}$([[ $status == 2 ]] && echo " yet"), not this box: Let's Encrypt would send its challenge elsewhere"
-  field "set" "an A record for $domain to $address; the install starts once it resolves there (15 minutes at most)"
+  if [[ -n "$zone" ]]; then
+    field "dns" "$domain -> $address in $zone, set by this apply; the install starts once resolvers see it"
+  else
+    warn "$domain resolves to ${have:-nothing}$([[ $status == 2 ]] && echo " yet"), not this box: Let's Encrypt would send its challenge elsewhere"
+    field "set" "an A record for $domain to $address, or dns_zone for Lite to keep it; the install starts once it resolves there (15 minutes at most)"
+  fi
   until have="$(dns_points "$domain" "$address")"; do
     ((SECONDS < deadline)) || fail "$domain still resolves to ${have:-nothing}, not $address: nothing was installed" \
       "point $domain at $address, then make up again."

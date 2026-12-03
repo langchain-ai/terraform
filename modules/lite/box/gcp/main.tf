@@ -371,3 +371,14 @@ resource "google_compute_instance" "sender" {
     ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"]]
   }
 }
+
+# The domain's A record at the box's address, made with the box and moved with a rebuilt one (dns_zone, as box/aws
+# makes its), in the project's Cloud DNS managed zone.
+resource "google_dns_record_set" "domain" {
+  count        = local.r.dns == null ? 0 : 1
+  managed_zone = local.r.dns.zone
+  name         = "${local.r.dns.name}."
+  type         = "A"
+  ttl          = 60
+  rrdatas      = [google_compute_address.this.address]
+}

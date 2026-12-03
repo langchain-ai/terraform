@@ -36,6 +36,7 @@ ssh_host = "lite.example.internal"
 # With lite.access = dns: the email Let's Encrypt registers the certificate to, and who may reach it.
 # acme_email   = "ops@example.com"
 # access_cidrs = ["0.0.0.0/0"] # HTTPS on AWS, Azure or Google Cloud with ip or dns; dns makes port 80 public
+# dns_zone     = "Z0123456789ABCDEFGHIJ" # aws, azure or gcp: the zone holding the domain, so the box keeps its own record; azure: <resource group>/<zone>
 # tags = { owner = "you", environment = "test", product = "langsmith" } # aws, azure or gcp (labels, lowercase): tags an account's policies require
 
 # The Lite on the box.

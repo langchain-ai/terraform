@@ -64,6 +64,9 @@ QUESTIONS = [
                   "no port open (OPERATE.md, Reaching it)"),
     Question("domain", "LangSmith's domain", when=lambda a: a.get("access") in ("dns", "tunnel"), lite=True),
     Question("acme_email", "email for Let's Encrypt", when=lambda a: a.get("access") == "dns"),
+    Question("dns_zone", "the zone holding the domain, for Lite to keep its record (Enter: you set the record)", "",
+             when=lambda a: a.get("access") == "dns" and a["cloud"] in PROVIDER, optional=True,
+             note="aws: the Route 53 hosted zone's id; azure: <resource group>/<zone>; gcp: the Cloud DNS zone's name"),
     Question("admin_email", "the first admin's login email", "admin@langsmith.lite", pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", lite=True),
 ]
 

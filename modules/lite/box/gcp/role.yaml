@@ -3,7 +3,7 @@
 # Update:  gcloud iam roles update langsmithLiteBoxOperator --project=<project> --file=box/gcp/role.yaml
 # Bind:    gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteBoxOperator
 title: LangSmith Lite box operator
-description: Makes and destroys a Lite box's instance, its data disk and snapshot schedule, its network, firewall rules and address, and reads the instance's serial console for its ssh host key. It grants no role and makes no service account; the instance runs with none.
+description: Makes and destroys a Lite box's instance, its data disk and snapshot schedule, its network, firewall rules and address, reads the instance's serial console for its ssh host key, and with dns_zone writes the domain's A record. It grants no role and makes no service account; the instance runs with none.
 stage: GA
 includedPermissions:
 # The network, its subnetwork (flow logs, Private Google Access) and the firewall rules, when subnet_id names
@@ -75,3 +75,12 @@ includedPermissions:
 - compute.regionOperations.get
 - compute.zoneOperations.get
 - resourcemanager.projects.get
+# With dns_zone, the domain's A record in the project's Cloud DNS managed zone, made with the instance.
+- dns.changes.create
+- dns.changes.get
+- dns.managedZones.get
+- dns.resourceRecordSets.create
+- dns.resourceRecordSets.delete
+- dns.resourceRecordSets.get
+- dns.resourceRecordSets.list
+- dns.resourceRecordSets.update

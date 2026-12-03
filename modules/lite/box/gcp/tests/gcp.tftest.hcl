@@ -293,3 +293,15 @@ run "no_sender_unless_asked_for" {
     error_message = "a plain install should make no sender."
   }
 }
+
+# The domain's A record, made with the machine at its address (dns_zone).
+run "the_domain_points_at_the_box_when_its_zone_is_named" {
+  command = plan
+  variables {
+    request = merge(var.request, { dns = { zone = "example-zone", name = "lite.example.com" } })
+  }
+  assert {
+    condition     = google_dns_record_set.domain[0].managed_zone == "example-zone" && google_dns_record_set.domain[0].name == "lite.example.com." && google_dns_record_set.domain[0].rrdatas == tolist(["198.51.100.4"])
+    error_message = "with a zone named, the box should own its domain's A record in it, at its address."
+  }
+}

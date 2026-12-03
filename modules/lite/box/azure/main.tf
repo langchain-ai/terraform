@@ -404,3 +404,27 @@ resource "azurerm_linux_virtual_machine" "sender" {
     ignore_changes = [source_image_reference]
   }
 }
+
+# The domain's A record at the box's address, made with the box and moved with a rebuilt one (dns_zone, as box/aws
+# makes its). The zone is <resource group>/<zone>; the record's name is the domain within it, @ at its apex.
+locals {
+  dns_zone_group = local.r.dns == null ? "" : split("/", local.r.dns.zone)[0]
+  dns_zone_name  = local.r.dns == null ? "" : split("/", local.r.dns.zone)[1]
+}
+
+resource "azurerm_dns_a_record" "domain" {
+  count               = local.r.dns == null ? 0 : 1
+  name                = local.r.dns.name == local.dns_zone_name ? "@" : trimsuffix(local.r.dns.name, ".${local.dns_zone_name}")
+  zone_name           = local.dns_zone_name
+  resource_group_name = local.dns_zone_group
+  ttl                 = 60
+  records             = [azurerm_public_ip.this.ip_address]
+  tags                = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = local.r.dns.name == local.dns_zone_name || endswith(local.r.dns.name, ".${local.dns_zone_name}")
+      error_message = "lite.domain ${local.r.dns.name} is not inside the dns_zone ${local.dns_zone_name}."
+    }
+  }
+}

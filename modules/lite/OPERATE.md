@@ -220,7 +220,9 @@ reaches every volume in the account: give each Lite an account of its own, or sc
 `backup_snapshot_days = 0` needs no role. The instance launches only with a network interface carrying the tag,
 which the box makes in a subnet and security group carrying it, so a launch cannot reach another network; with
 `subnet_id`, add a statement allowing `ec2:CreateNetworkInterface` on that subnet's ARN and
-`ec2:CreateSecurityGroup` on its VPC's.
+`ec2:CreateSecurityGroup` on its VPC's. With `dns_zone`, the box writes its domain's A record and no other:
+tag the identity `langsmith-lite-domain=<domain>` as well, which the record statement compares with the name it
+changes, since a hosted zone carries no tag a record write can be held to.
 
 **A cluster** runs on five IAM roles, one for each AWS service it hands work to: the control plane, the nodes,
 the EBS CSI driver (through EKS Pod Identity), AWS Backup and VPC Flow Logs, each named `<name>-<role>`,
@@ -275,7 +277,8 @@ subscription: fine for a subscription of the install's own, and wider than one i
 
 **A box** keeps everything in its group: its network, VM, data disk and backup vault. The vault takes Disk
 Backup Reader on the disk and Disk Snapshot Contributor on the group, the two roles its condition allows;
-`backup_snapshot_days = 0` needs neither, nor the second assignment. The role leaves out running commands on a
+`backup_snapshot_days = 0` needs neither, nor the second assignment. With `dns_zone`, assign the custom role on the DNS zone as well,
+which reaches every A record in that zone: give Lite a zone of its own, delegated from yours. The role leaves out running commands on a
 VM and downloading a disk or snapshot, which would read the box's data past its login.
 
 **A cluster** makes the AKS cluster and its pools, the audit log's workspace, and the tenants' backup: a
@@ -307,7 +310,8 @@ gcloud services enable compute.googleapis.com container.googleapis.com gkebackup
 network), a fixed address, the instance, its data disk and a snapshot schedule, and reads the instance's
 serial port for its host key (`compute.instances.getSerialPortOutput`). Every permission in the role is one
 Google allows in a custom role; `compute.addresses.setLabels` is marked testing. The snapshots kept after
-`make down` are deleted by hand (`compute.snapshots.delete`, not in the role).
+`make down` are deleted by hand (`compute.snapshots.delete`, not in the role). With `dns_zone`, the managed
+zone is in the same project, and `dns.googleapis.com` is enabled there too.
 
 **A cluster** makes its network, router, Cloud NAT, the GKE cluster and pools, a node service account, and a
 Backup for GKE plan a tenant. Binding the node account's one role (`roles/container.defaultNodeServiceAccount`)
@@ -333,7 +337,7 @@ again if it drops after it was up.
 |:--|:--|:--|
 | `localhost` (default) | http://localhost:8080, while `make access` runs | nothing |
 | `ip` | `https://<address>`, a self-signed certificate | `access_cidrs`, on a cloud |
-| `dns` | `https://<domain>`, Let's Encrypt | an A record for `domain` at the box's address, and port 80 open to the internet. On a cloud `make up` makes the machine, prints its address, and installs once the domain resolves there; a box rebuilt by `make down` and `make up` has a new address, so the record moves with it |
+| `dns` | `https://<domain>`, Let's Encrypt | port 80 open to the internet, and an A record for `domain` at the box's address. On a cloud, `dns_zone` names the zone that holds it and the box keeps the record itself, moving it when a rebuild changes the address and deleting it with `make down` (Permissions says what that needs); unset, `make up` makes the machine, prints its address, and installs once the domain resolves there |
 | `tunnel` | `https://<domain>` through a Cloudflare Tunnel | a tunnel with `domain` as its public hostname and `http://traefik.kube-system.svc.cluster.local:80` as its service; its token, which `make up` asks for |
 
 Grafana (http://localhost:3000) and Mission Control (http://localhost:3001) are reached only through `make

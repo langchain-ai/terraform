@@ -269,6 +269,26 @@
                     "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
                 }
             }
+        },
+        {
+            "Sid": "AwsRoute53Record",
+            "Effect": "Allow",
+            "Action": "route53:ChangeResourceRecordSets",
+            "Resource": "arn:aws:route53:::hostedzone/*",
+            "Condition": {
+                "ForAllValues:StringEquals": {
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${aws:PrincipalTag/langsmith-lite-domain}",
+                    "route53:ChangeResourceRecordSetsRecordTypes": "A",
+                    "route53:ChangeResourceRecordSetsActions": [
+                        "CREATE",
+                        "UPSERT",
+                        "DELETE"
+                    ]
+                },
+                "Null": {
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false"
+                }
+            }
         }
     ]
 }

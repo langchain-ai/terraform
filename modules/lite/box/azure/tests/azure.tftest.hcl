@@ -266,3 +266,34 @@ run "the_box_boots_with_trusted_launch" {
     error_message = "the box should boot with secure boot and a vTPM."
   }
 }
+
+# The domain's A record, made with the machine at its address (dns_zone).
+run "the_domain_points_at_the_box_when_its_zone_is_named" {
+  command = plan
+  variables {
+    request = merge(var.request, { dns = { zone = "dns-rg/example.com", name = "lite.example.com" } })
+  }
+  assert {
+    condition     = azurerm_dns_a_record.domain[0].name == "lite" && azurerm_dns_a_record.domain[0].zone_name == "example.com" && azurerm_dns_a_record.domain[0].resource_group_name == "dns-rg" && azurerm_dns_a_record.domain[0].records == toset(["198.51.100.4"])
+    error_message = "with a zone named, the box should own its domain's A record in it, at its public IP."
+  }
+}
+
+run "a_domain_at_the_zones_apex_is_its_at_record" {
+  command = plan
+  variables {
+    request = merge(var.request, { dns = { zone = "dns-rg/example.com", name = "example.com" } })
+  }
+  assert {
+    condition     = azurerm_dns_a_record.domain[0].name == "@"
+    error_message = "a domain that is the zone itself should be its @ record."
+  }
+}
+
+run "a_domain_outside_its_zone_is_refused" {
+  command = plan
+  variables {
+    request = merge(var.request, { dns = { zone = "dns-rg/example.com", name = "lite.example.org" } })
+  }
+  expect_failures = [azurerm_dns_a_record.domain[0]]
+}

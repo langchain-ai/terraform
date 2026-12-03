@@ -28,6 +28,9 @@
                 "ec2:DescribeVpcAttribute",
                 "ec2:DescribeVpcEndpoints",
                 "ec2:DescribeVpcs",
+                "route53:GetChange",
+                "route53:GetHostedZone",
+                "route53:ListResourceRecordSets",
                 "sts:GetCallerIdentity"
             ],
             "Resource": "*"

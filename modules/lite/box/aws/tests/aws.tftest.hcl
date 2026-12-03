@@ -265,3 +265,23 @@ run "the_box_launches_with_its_own_network_interface" {
     error_message = "the box should launch with its own network interface, in its own subnet."
   }
 }
+
+# The domain's A record, made with the machine at its address (dns_zone).
+run "the_domain_points_at_the_box_when_its_zone_is_named" {
+  command = plan
+  variables {
+    request = merge(var.request, { dns = { zone = "Z0303508EXAMPLE", name = "lite.example.com" } })
+  }
+  assert {
+    condition     = aws_route53_record.domain[0].zone_id == "Z0303508EXAMPLE" && aws_route53_record.domain[0].name == "lite.example.com" && aws_route53_record.domain[0].type == "A" && aws_route53_record.domain[0].allow_overwrite
+    error_message = "with a zone named, the box should own its domain's A record in it."
+  }
+}
+
+run "no_record_without_a_zone" {
+  command = plan
+  assert {
+    condition     = length(aws_route53_record.domain) == 0
+    error_message = "without dns_zone the record is the operator's."
+  }
+}

@@ -469,3 +469,44 @@ run "a_sender_on_bare_metal_is_refused" {
   }
   expect_failures = [terraform_data.host]
 }
+
+# dns_zone hands the machine root the domain's record to make at the box's address; without access = dns there
+# is no record to make, and the zone is refused.
+run "a_dns_zone_hands_the_machine_its_domains_record" {
+  command = plan
+  variables {
+    lite       = { size = "s", access = "dns", domain = "lite.example.com" }
+    acme_email = "ops@example.com"
+    dns_zone   = "Z0303508EXAMPLE"
+  }
+  assert {
+    condition     = output.host_request.dns == { zone = "Z0303508EXAMPLE", name = "lite.example.com" }
+    error_message = "the machine should be asked to make lite.example.com's A record in the zone named."
+  }
+}
+
+run "no_record_without_a_dns_zone" {
+  command = plan
+  assert {
+    condition     = output.host_request.dns == null
+    error_message = "without dns_zone the machine should make no record."
+  }
+}
+
+run "a_dns_zone_without_dns_access_is_refused" {
+  command = plan
+  variables {
+    dns_zone = "Z0303508EXAMPLE"
+  }
+  expect_failures = [var.dns_zone]
+}
+
+run "a_dns_zone_in_another_clouds_form_is_refused" {
+  command = plan
+  variables {
+    lite       = { size = "s", access = "dns", domain = "lite.example.com" }
+    acme_email = "ops@example.com"
+    dns_zone   = "dns-rg/example.com"
+  }
+  expect_failures = [var.dns_zone]
+}
