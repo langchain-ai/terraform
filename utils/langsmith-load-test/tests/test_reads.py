@@ -105,7 +105,7 @@ class ReaderTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_feedback_stats_reads_one_project_as_the_project_page_does(self) -> None:
         # Across all 20 projects with a feedback-key filter, SmithDB refused it at box m (results
-        # modules/lite/EVIDENCE.md): no page asks that, so the test must not either.
+        # modules/lite/SIZING.md): no page asks that, so the test must not either.
         client = RecordingClient()
         ids = tuple(uuid4() for _ in range(20))
         reader = Reader(client, Projects(tuple(f"p{i}" for i in range(20)), ids), "tid", NOW,  # type: ignore[arg-type]

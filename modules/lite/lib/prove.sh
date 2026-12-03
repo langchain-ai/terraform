@@ -74,7 +74,7 @@ prove() {
   # The load goes over ssh to the frontend's Service address on the box, which the box itself reaches
   # through the network policies (checked on the bare-metal test box, 2026-11-30). kubectl port-forward carried it before:
   # one connection's broken pipe ended the whole forward, "lost connection to pod", and with it the step,
-  # three times at box l (EVIDENCE.md, Where the lag steps). ssh carries each connection on a
+  # three times at box l (SIZING.md, What a run costs, layer by layer). ssh carries each connection on a
   # channel of its own, and the path is the same in every access mode and on every provider.
   wport="$(free_port)"
   run forward "a tunnel to LangSmith's frontend" open_tunnel "$wport" "$(frontend_address "$ns")"
@@ -97,7 +97,7 @@ prove() {
   local status=$?
   # The stall ends inside the step (experiment_settings), so this waits on nothing; were the load to stop early,
   # it waits for ingest-queue to be started again rather than leave it stopped.
-  # A stall that never stopped ingest fails the step: it measured a hold, not a stall (EVIDENCE.md, What changed because of a run).
+  # A stall that never stopped ingest fails the step: it measured a hold, not a stall.
   if [[ -n "${STALL_PID:-}" ]] && ! wait "$STALL_PID"; then
     warn "the stall did not stop ingest-queue: $(tail -1 "$work/stall.log")"
     status=1
@@ -119,12 +119,11 @@ stall_ingest() {
   replicas="$(kubectl -n "$ns" get "$deploy" -o jsonpath='{.spec.replicas}')" || { echo "$(date -u +%s) failed: could not read $deploy" >>"$log"; return 1; }
   # Started again by a call, not an EXIT trap: macOS's bash 3.2 never runs the EXIT trap of a function sent
   # to the background, so ingest-queue stayed stopped for the rest of the run and the 2-hour hold stored
-  # nothing (EVIDENCE.md, An ingest stall). The trap is kept for a stall stopped part way.
+  # nothing. The trap is kept for a stall stopped part way.
   # shellcheck disable=SC2064  # every value expanded now
   trap "kubectl -n '$ns' scale '$deploy' --replicas='$replicas' >>'$log' 2>&1 && echo \"\$(date -u +%s) started\" >>'$log'; exit 1" INT TERM
   # Logged as stopped only once the scale is accepted, its refusal kept in the log: the operator could not
   # scale, the refusal went to /dev/null, and a stall that never stopped ingest was logged and read as one
-  # See EVIDENCE.md, What changed because of a run.
   kubectl -n "$ns" scale "$deploy" --replicas=0 >>"$log" 2>&1 || { echo "$(date -u +%s) failed: ingest-queue was not stopped" >>"$log"; return 1; }
   echo "$(date -u +%s) stopped" >>"$log"
   # Waited on, not slept in the foreground: bash runs a trap only once a foreground command ends, and a

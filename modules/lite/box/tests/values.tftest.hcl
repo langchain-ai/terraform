@@ -227,7 +227,7 @@ run "mission_control_is_strictly_read_only" {
 }
 
 # The durability experiment's stall scales ingest-queue as the operator; without this Role the scale was
-# refused unseen and the stall never stopped ingest (EVIDENCE.md, What changed because of a run).
+# refused unseen and the stall never stopped ingest.
 run "the_operator_may_scale_ingest_queue_in_langsmiths_namespace" {
   command = plan
   assert {

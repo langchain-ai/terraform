@@ -179,7 +179,7 @@ resource "aws_eip" "this" {
   depends_on = [aws_internet_gateway.this, aws_route_table_association.this]
 }
 
-# The stores use a separate io2 volume for sync latency (EVIDENCE.md, On a cloud disk). Replacing
+# The stores use a separate io2 volume for sync latency (SIZING.md, The disk). Replacing
 # the instance is not a data recovery procedure; replacing the volume or running make down deletes it.
 resource "aws_ebs_volume" "data" {
   availability_zone = local.subnet.zone

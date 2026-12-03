@@ -593,8 +593,8 @@ def _mean_seconds(window: Sequence[Sample], family: str) -> dict[str, Any] | Non
 
 
 # A backlog this small is noise, not a queue falling behind: 2 tasks pending at the end, the oldest under a
-# second old, read as "fell behind" at size s (modules/lite/EVIDENCE.md, What the runs showed); the falls it exists for ended at
-# 554 to 3,928 (modules/lite/EVIDENCE.md, Where the lag steps).
+# second old, read as "fell behind" at size s; the falls it exists for ended at
+# 554 to 3,928 (modules/lite/SIZING.md, What a run costs, layer by layer).
 KEPT_UP_MIN_PENDING = 20
 
 
@@ -811,7 +811,7 @@ def _oom(samples: Sequence[Sample], window: Sequence[Sample], workload: str) -> 
 def _restarted(samples: Sequence[Sample]) -> list[dict[str, Any]]:
     """Each container that restarted during the run, with why it last stopped. A count alone left a restart
     at size m unexplained: ingest-queue at 1,500 of its 1,536 MiB restarted, not as OOMKilled, and the pod
-    was gone before anyone read it (modules/lite/EVIDENCE.md, Coding traffic)."""
+    was gone before anyone read it."""
     read = [s["terminated"] for s in samples if "terminated" in s]
     if len(read) < 2:
         return []

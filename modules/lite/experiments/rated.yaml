@@ -1,5 +1,5 @@
 # An experiment: make rated in box/ (a box on bare metal). What it answers and its last run:
-# EVIDENCE.md, The experiments. Steps are multiples of each size's rated rate, in minutes. The stall step
+# OPERATE.md, Proving it works. Steps are multiples of each size's rated rate, in minutes. The stall step
 # misses its lag target by design: it measures whether Redis holds an hour of a stalled ingest under 80%
 # and how long the backlog takes to clear.
 about: whether each size holds its rating past one run expiry, a 1.5x burst, and an hour's stalled ingest (about 5 hours a size)

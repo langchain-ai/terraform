@@ -1,18 +1,27 @@
 # LangSmith Lite
 
-> **Status:** Example · **Last verified:** 2026-12-02
+[![Checks](https://github.com/langchain-ai/terraform/actions/workflows/checks.yaml/badge.svg)](https://github.com/langchain-ai/terraform/actions/workflows/checks.yaml)
+![Status: Preview](https://img.shields.io/badge/status-preview-blue)
+![Terraform >= 1.11](https://img.shields.io/badge/terraform-%3E%3D1.11-844FBA?logo=terraform&logoColor=white)
+![Kubernetes 1.36](https://img.shields.io/badge/kubernetes-1.36-326CE5?logo=kubernetes&logoColor=white)
+![LangSmith chart 0.18](https://img.shields.io/badge/langsmith%20chart-0.18-1C3C3C)
+![Clouds](https://img.shields.io/badge/runs%20on-bare%20metal%20%7C%20AWS%20%7C%20Azure%20%7C%20Google%20Cloud-2b2b2b)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-green)](../../LICENSE)
 
-Lite is a self-hosted LangSmith for one tenant, tracing only. Each install has its own LangSmith,
-Postgres, Redis, object store, disk and credentials, sized for the load you name and the retention you
-keep. It runs on one machine, a **box**, or as one of many **tenants** on a Kubernetes cluster. The same
-Terraform describes both, so size `s` means the same pods on a box and on a tenant's node.
+> **Status:** current · **Last verified:** 2026-12-03
+
+Lite is a self-hosted LangSmith for one tenant, tracing only. Each install has its own LangSmith, Postgres,
+Redis, object store, disk and credentials, sized for the load you name and the retention you keep. It runs
+on one machine, a **box**, or as one of many **tenants** on a Kubernetes cluster, and the same Terraform
+describes both: size `s` is the same pods and volumes on a box and on a tenant's node.
 
 <img alt="Two panels. A full deployment: four tenants, each an organization in one LangSmith install whose services scale out over managed Postgres, Redis and object storage shared by all of them; separation is logical. LangSmith Lite: four tenants, each with its own install, its own LangSmith, Postgres, Redis and RustFS, its own disk and its own keys; separation is physical, each install one failure domain." src="diagrams/standard-vs-lite.png">
 
-A full deployment keeps every tenant in one install, with their rows side by side in shared stores. Lite
-gives each tenant its own application processes, datastores, and datastore credentials. A box has its
-own machine. Cluster tenants share the Kubernetes control plane, ingress, license key, and Terraform
-state, even when they use dedicated nodes. What it gives up is in [What Lite is not](#what-lite-is-not).
+A full deployment keeps every tenant in one install, their rows side by side in shared, managed stores: right
+for most installs, and the one that scales out and stays up. Lite answers two needs a full deployment does not:
+a small, complete LangSmith on one machine, and tenants whose data, credentials and ingress are physically
+apart. It installs the LangSmith chart and images LangChain publishes, and changes only what runs, where, and
+at what size.
 
 ## Where it runs
 
@@ -21,9 +30,10 @@ state, even when they use dedicated nodes. What it gives up is in [What Lite is 
 | **Box**, `box/` | a Linux machine you have | an EC2 instance Lite makes | a VM Lite makes | a Compute Engine instance Lite makes |
 | **Cluster**, `cluster/` | a cluster you run (`existing`) | EKS, which Lite makes | AKS, which Lite makes | GKE, which Lite makes |
 
-A box is for one team or one customer that wants its own LangSmith on one machine, or anyone who needs
-one to test against. A cluster is for many isolated tenants operated together: each gets its own
-namespaces, stores, credentials and domain, on a node of its own or a shared pool.
+A **box** is for one team or customer that wants its own LangSmith on one machine, or anyone who needs one to
+test against: one failure domain, backed up by daily snapshots. A **cluster** is for many isolated tenants
+operated together: each gets its own namespaces, stores, credentials, ingress and domain, on a node of its own
+or a shared pool, and Lite can make the cluster or install tenants into one you run.
 
 ## Sizes
 
@@ -43,26 +53,23 @@ size   = the smallest whose rating >= runs/s
 disk   = what that rate keeps for your TTLs                 # make plan prints it; the cost follows the disk
 ```
 
-- **Rated** means every run stored and readable within 30 s, with a trace opening within 5 s, held for
-  hours, through a burst of 1.5 times the rating and an hour of stalled ingest. `make rated` runs exactly
-  that on your install.
+- **Rated** means every run stored and readable within 30 s, a trace opening within 5 s, held for hours,
+  through a burst of 1.5 times the rating and an hour of stalled ingest. `make rated` runs exactly that.
 - **A trace is not a run.** A trace is one request to your application; a run is each step inside it.
-  LangSmith's work is per run, so the ratings are in runs and the traces beside them assume 10 runs a
-  trace and 40 KiB a run ([SIZING.md, Traces and runs](SIZING.md#traces-and-runs)).
-- **The month** is on-demand list price at the default 7-day retention: instance, disks, a week of
-  snapshots and a public address. On AWS the data disk is io2 and costs more than the instance at every
-  size; on gp3, `s` fell behind at its rating ([EVIDENCE.md, On a cloud disk](EVIDENCE.md#on-a-cloud-disk)).
-- **Retention moves the disk more than anything else.** At `s`, the object store is 936 GiB at the
-  default 7 days and 1,471 GiB at 14 ([SIZING.md, The retention](SIZING.md#the-retention)).
-
-How every pod and volume follows from the rating, and what each layer costs a run:
-[SIZING.md](SIZING.md).
+  LangSmith's work is per run, so the ratings are in runs, and the traces beside them assume 10 runs a trace
+  and 40 KiB a run ([SIZING.md, Traces and runs](SIZING.md#traces-and-runs)).
+- **The month** is on-demand list price at the default retention (7 days, 30 for extended traces): the
+  machine, its disks, a week of snapshots and an address. On every cloud the data disk is one whose IOPS are
+  provisioned, because on a network disk without them SmithDB's writes queued ([SIZING.md, The
+  disk](SIZING.md#the-disk)).
+- **Retention moves the disk more than anything else.** At `s`, the object store is 936 GiB at the default
+  and 1,471 GiB at 14 days ([SIZING.md, The retention](SIZING.md#the-retention)).
 
 ## Run a box
 
-You need a LangSmith license key from your LangChain account team, and one of: a Linux machine your
-laptop reaches by ssh as a user with sudo, AWS credentials, Azure credentials, or Google Cloud credentials
-([OPERATE.md](OPERATE.md) lists the tools and the permissions each cloud needs).
+You need a LangSmith license key from your LangChain account team, and a Linux machine your laptop reaches by
+ssh as a user with sudo, or credentials for AWS, Azure or Google Cloud ([OPERATE.md](OPERATE.md) lists the
+tools and each cloud's permissions).
 
 ```bash
 git clone https://github.com/langchain-ai/terraform && cd terraform/modules/lite/box
@@ -72,15 +79,14 @@ make access          # every login, and tunnels to LangSmith, Grafana and Missio
 make verify          # ten traces in and back out, hop by hop (2 minutes)
 ```
 
-The first `make up` asks where the machine comes from, the size, the two TTLs, how LangSmith is reached
-and the first admin's email, and saves the answers in `box/installs/acme/terraform.tfvars`. To decide them
-up front, copy `terraform.tfvars.example` there and edit it; `make up` then asks only for what is
-missing. On AWS, Azure and Google Cloud it makes the machine, its network and its login key itself.
+The first `make up` asks where the machine comes from, the size, the two TTLs, how LangSmith is reached and
+the first admin's email, and saves the answers in `box/installs/acme/terraform.tfvars`. On a cloud it makes the
+machine, its network and its login key itself.
 
 ## Run a cluster
 
-Copy `cluster/terraform.tfvars.example` to `cluster/terraform.tfvars`, choose the cloud, and list the
-tenants, each with its size, its domain, and whether it gets a node of its own or shares a pool.
+Copy `cluster/terraform.tfvars.example` to `cluster/terraform.tfvars`, choose the cloud, and list the tenants,
+each with its size, its domain, and whether it gets a node of its own or shares a pool.
 
 ```bash
 cd terraform/modules/lite/cluster
@@ -98,40 +104,76 @@ make verify TENANT=acme    # traces into one tenant and back, through its own do
 | `make rated` | Does the size hold its rating for hours, through a burst and a stall? | 5 hours a size |
 | `make ceiling` | Where does the size stop above its rating? | 2 to 4 hours a size |
 
-Each command makes an API key for the run and revokes it after, and reports one verdict a promise:
-readable in time, traces load in time, nothing lost, ingestion kept up. `make` in `box/` or `cluster/`
-lists every verb; [OPERATE.md](OPERATE.md) is the runbook for each cloud.
+Each makes an API key for the run, revokes it after, and reports one verdict a promise: readable in time,
+traces load in time, nothing lost, ingestion kept up.
+
+## Questions people ask
+
+**Is it a new chart or new images?** No. Lite installs the LangSmith chart from `langchain-ai/helm` and the images
+it names, at the line in [`install/pins.yaml`](install/pins.yaml), with tracing on and every other product off.
+What it changes is placement and size.
+
+**How does it compare to a full deployment?** A full deployment ([scaling
+guide](https://docs.langchain.com/langsmith/self-host-scale)) scales each service out over managed stores and
+runs every product; Lite runs one replica a service, sized for a named load, beside its own stores. Past 500
+runs/s, or for availability or another product, use a full deployment
+([ARCHITECTURE.md, Beside the other modules](ARCHITECTURE.md#beside-the-other-modules)).
+
+**Box or cluster?** A box for one tenant on one machine, with nothing shared and nothing to operate but the
+machine. A cluster for many tenants run together: each on its own nodes or a shared pool, with its own ingress,
+and Lite makes the cluster or installs into yours, such as an AKS cluster with a namespace a customer.
+
+**Who runs Prometheus and Grafana?** On a box Lite installs and configures them from their community charts,
+with LangSmith's own dashboard and recommended SmithDB alerts; on a cluster it installs none, and the cluster's
+own monitoring scrapes each tenant ([ARCHITECTURE.md, Observability](ARCHITECTURE.md#observability-comes-from-upstream-at-the-installed-release)).
+
+**Can Postgres and the object store be outside?** Not in Lite today: each install keeps its stores beside it.
+LangSmith itself reaches an external Postgres and S3, which is the path for a tenant that needs managed stores.
+
+**Air-gapped?** No: an install pulls k3s, the charts and the images from the internet.
+
+**What does a tenant share on a cluster?** The Kubernetes control plane, the cluster network, the
+administrators, the license key and one Terraform state; never its processes, stores, credentials or ingress
+([ARCHITECTURE.md, Every tenant is held apart](ARCHITECTURE.md#every-tenant-is-held-apart)).
 
 ## What Lite is not
 
 - **Not highly available.** A box is one machine and one failure domain; its data survives through daily
   snapshots, not replicas.
-- **Not production stores.** Postgres, Redis and the object store run beside LangSmith on the same disk.
-  LangChain's docs call one in-cluster object store on one volume fit for proof and test ([Configure
-  blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)).
-- **Not every product.** Tracing only: no playground, Insights, Polly, Fleet or LangGraph deployments.
-  Custom code evaluators run with `code_evaluators = true`.
-- **Not past `xl`.** Above 500 runs/s, or for any of the above, use a full deployment:
-  [`../aws`](../aws), [`../gcp`](../gcp), [`../azure`](../azure) or [`../baremetal`](../baremetal). A
-  Lite's data does not move to one in place.
-- **Not supported by LangChain as an installer.** LangChain supports the LangSmith application under
-  your agreement; the machines, their backups and their upgrades are yours.
+- **Not production stores.** Postgres, Redis and the object store run beside LangSmith on the same disk;
+  LangChain's docs call one in-cluster object store on one volume fit for proof and test ([Configure blob
+  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)).
+- **Not every product.** Tracing only: no playground, Insights, Polly, Fleet or LangGraph deployments. Custom
+  code evaluators run with `code_evaluators = true`.
+- **Not past `xl`.** Above 500 runs/s use a full deployment: [`../aws`](../aws), [`../gcp`](../gcp),
+  [`../azure`](../azure) or [`../baremetal`](../baremetal). A Lite's data does not move to one in place.
+- **Not supported by LangChain as infrastructure.** LangChain supports the LangSmith application under your
+  agreement; the machines, their backups and their upgrades are yours.
 
 ## Read next
 
 | Document | Read it for |
 |:--|:--|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | how an install happens, how a trace moves through it, what runs and why, security, a cluster |
-| [SIZING.md](SIZING.md) | what a run costs each layer, how the sizes follow, the two ceilings, disks, retention, cost |
-| [OPERATE.md](OPERATE.md) | each cloud's needs, what it makes and how it comes down; reaching, watching, upgrading, backing up, fixing |
-| [PERMISSIONS.md](PERMISSIONS.md) | the least privilege each shape and cloud's identity needs, and how to create it |
-| [EVIDENCE.md](EVIDENCE.md) | the runs behind every number, and what changed because of them |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | how an install happens, a trace's path, where each piece comes from, tenant isolation, observability, security |
+| [OPERATE.md](OPERATE.md) | each cloud's needs, what it makes and how it comes down; permissions; reaching, proving, watching, upgrading, backing up, fixing |
+| [SIZING.md](SIZING.md) | what each size carries and costs, why, and the measurements behind every number |
 
 | Path | Holds |
 |:--|:--|
-| `install/` | one Lite as data: its settings, `sizes.yaml` and `sizing.tf`, its releases and values, its alerts, its pins |
+| `install/` | one Lite as data: its settings, `sizes.yaml` and `sizing.tf`, its releases and values, its health signals, its pins |
 | `box/` | a box: its Terraform, `aws/`, `azure/` and `gcp/` (the machine, applied first), `machine/` (what runs on it) |
 | `cluster/` | a cluster: its Terraform, `aws/`, `azure/` and `gcp/` (the cluster, applied first), `tenant/` |
 | `lib/`, `bin/lite` | what every `make` verb runs |
 | `experiments/`, `diagrams/` | `make rated` and `make ceiling` as data; the figures and `draw.py`, which draws them from the docs' own tables |
 | [`../../utils/langsmith-load-test`](../../utils/langsmith-load-test) | the load test behind `verify`, `soak` and the experiments |
+
+## Credits
+
+- **Dzmitry Dubarau** ([@ddzmitry](https://github.com/ddzmitry)): the datastores chart every Lite's stores run
+  on, the trace payload measurements, and the first Azure box run, which found the disk and trace-opening fixes.
+- **David Cisneros** ([@DavoCoder](https://github.com/DavoCoder)): the GKE cluster and the Google Cloud box,
+  whose soak moved Google Cloud to Hyperdisk, and the snapshot-role and shared-pool fixes.
+- **Steffen Hausmann**: LangSmith's recommended SmithDB alerts, which the health dashboard and its alerts follow.
+- **Michael Frederick**: terraform#513, the Go services' 2-CPU limit.
+- **Ben Nagengast**: the load test's run metadata shape.
+- **Robin**: the measurement of LangChain's production coding agents behind the coding traffic.

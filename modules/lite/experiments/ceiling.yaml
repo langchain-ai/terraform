@@ -1,5 +1,5 @@
 # An experiment: make ceiling in box/ (a box on bare metal). What it answers and its last run:
-# EVIDENCE.md, The experiments. Steps are multiples of each size's rated rate, in minutes; the hold runs
+# OPERATE.md, Proving it works. Steps are multiples of each size's rated rate, in minutes; the hold runs
 # past one run expiry, so Redis reaches the level it keeps.
 about: where each size stops above its rating, and how long it holds its peak (2 to 4 hours a size)
 label: ceiling, application traffic

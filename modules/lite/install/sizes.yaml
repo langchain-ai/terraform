@@ -9,7 +9,7 @@
 # what clients send; processed: what the workers drain), the readers at once, or nothing (fixed). Memory is
 # the measured peak times mem_headroom.
 # Source: application traffic on every size, 0.8 to 141 runs/s and xs from 1.8 to 45 runs/s
-# (EVIDENCE.md, An xs ladder to its ceiling): least-squares fits of cores against runs a
+# (SIZING.md, What a run costs, layer by layer): least-squares fits of cores against runs a
 # second, each straight from the lowest rate to the highest; the flat ones their busiest step. The
 # reader-driven ones (frontend, backend) keep the bare-metal lab's model: the load test reads, but no
 # browser does, so their measured use says nothing about a person's. A workload marked go is a Go binary,
@@ -23,7 +23,7 @@ model:
   min_cpu_m: 50
   workloads:
     # Go services keep a 2-CPU limit: Go sets GOMAXPROCS to the limit, and at 1 CPU ingest-queue was
-    # throttled in 98% of periods at 4.3 traces/s (Michael Frederick, terraform#513; EVIDENCE.md, Where each
+    # throttled in 98% of periods at 4.3 traces/s (Michael Frederick, terraform#513; SIZING.md, Where each
     # number comes from).
     # An ingest-queue pod starts as many workers as its CPU limit allows, so its limit stays at 2 CPU
     # however little it uses: a smaller limit backlogs with the CPU idle (Dzmitry Dubarau).
@@ -32,7 +32,7 @@ model:
     # Past 2 CPU of request a Go service's limit rises with it (sizing.tf), and ingest-queue's workers with that.
     # ingest-queue's memory follows its workers x the largest payloads they hold, not the rate: with 64
     # workers a coding agent's model calls (hundreds of KB to MB) took it to 1,500 of a 1,536 MiB limit at
-    # every size, and it restarted at m (EVIDENCE.md, Coding traffic); application traffic, 961 MiB. 1,280 x 1.2
+    # every size, and it restarted at m (SIZING.md, What a run costs, layer by layer); application traffic, 961 MiB. 1,280 x 1.2
     # asks 1.5 GiB and limits at 3 GiB.
     platformBackend: { work: offered, base: 0.006, per_unit: 0.0006, mem_mi: 256, lim_cpu_m: 2000, go: true }
     ingestQueue: { work: processed, base: 0.01, per_unit: 0.0045, mem_mi: 1280, lim_cpu_m: 2000, go: true }
@@ -58,8 +58,8 @@ model:
 # What a run costs the stores, and how long they keep it. The stores keep bytes in proportion to the bytes a
 # run sends (its inputs and outputs, settings.payload_kib_per_run), measured on Lite: SmithDB's bucket 0.85
 # and the blob bucket 0.37 of them in application traffic, every size, 1 to 3 times its first design rate
-# (EVIDENCE.md, What each resource follows). A run waiting for ingest holds 0.15 of them in Redis
-# (EVIDENCE.md, An ingest stall).
+# (SIZING.md, What a run costs, layer by layer). A run waiting for ingest holds 0.15 of them in Redis
+# (SIZING.md, Each store).
 storage:
   per_kb_sent: { smithdb: 0.85, blob: 0.37, redis: 0.15 }
   # The rated rate is the busiest minute; storage fills at the average, the peak over this.
@@ -78,7 +78,7 @@ storage:
 # maxmemory = peak x (record_kb x expiry + the payloads' redis_kb x stall_hours) x headroom: the records for
 # the expiry, and a stalled ingest's payloads for stall_hours. Its limit adds a quarter for the fork of a
 # save, and its request equals its limit, so the memory is reserved.
-# record_kb: about 2.0 KB measured across sizes (EVIDENCE.md, An xs ladder to its ceiling), or about
+# record_kb: about 2.0 KB measured across sizes (SIZING.md, What a run costs, layer by layer), or about
 # 2.5 KB in LangChain's 20k to 200k runs/s load test: use the larger. stall_hours: an hour of the peak's
 # payloads; the slowest drain measured was under a minute. The sizing calculator's redis.trimmed_kb_per_run
 # and redis.stall_hours.
@@ -112,7 +112,7 @@ postgres:
 # 20 to 26 millicores a run/s, 50 to 60% of the cores pods may ask at the rating, which leaves 1.5x for a burst;
 # Redis, a 2.0 KB record a run for the run expiry; SmithDB, about 100 MiB of memory a run/s before its reads
 # slow; the disk, the rate x the TTL. xs carried 24x its first design rate, 45 runs/s, on 1.08 cores, and
-# filled its 256 MiB Redis in 18 minutes held there (EVIDENCE.md, An xs ladder to its ceiling).
+# filled its 256 MiB Redis in 18 minutes held there (SIZING.md, Two ceilings).
 #
 # machine is what a Lite of that size plans for, a box's machine or a cluster's dedicated node: 8 GiB a
 # vCPU at every size, as each run/s needs about 4.5 GiB of memory for every core of CPU it needs (Redis,
@@ -220,13 +220,13 @@ sender:
 # against 2.8 to 4.9 on local NVMe at as many writes a second, with the machine's CPU half used, nothing
 # throttled and the volume 14 to 27% busy: a write's time is a chain of syncs, each EBS's 1.1 ms (its own
 # counters), and SmithDB writes a flush's objects one after another, so ingest fell behind at s's rating
-# (EVIDENCE.md, On a cloud disk). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about
+# (SIZING.md, The disk). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about
 # three times the 7 a run/s measured, and never fewer than the 3,000 gp3 gave. io2 holds 64 TiB in one
 # volume.
 # On Azure, Premium SSD v2 for the same reason: Premium SSD (v1), the gp3 of Azure, wrote at about 2.9 ms a
 # write, and box s on it ingested about 22 runs/s against its 50 (Dzmitry Dubarau, terraform#591). Its IOPS as
 # io2's, and its MB/s provisioned too: 0.75 a rated run/s, three times the 0.24 MiB/s a run/s written at l
-# (EVIDENCE.md, What each resource follows), never under the free 125. 64 TiB in one disk, zonal, no host cache.
+# (SIZING.md, What a run costs, layer by layer), never under the free 125. 64 TiB in one disk, zonal, no host cache.
 # On Google Cloud, Hyperdisk Balanced on N4 for the same reason: on SSD persistent disk (pd-ssd), whose IOPS
 # follow its size, box s stored 25,283 of 50,118 runs at its rating, each object write taking 33 ms with the
 # disk 6% busy (David Cisneros, terraform#615). Hyperdisk Balanced is provisioned as Premium SSD v2 is, the

@@ -95,7 +95,7 @@ def _drained(pending: float | None, readable: bool | None) -> tuple[bool | None,
 # The share of the asked traces the test must send, and how late a start may be, for a run to judge the
 # install: one that falls behind measured the sender (one process, one tunnel) as the install's ceiling.
 # Short by fewer than SENT_SLACK_TRACES is a count's rounding: a coding agent's step is due 5.1 traces and
-# sends 4 or 5 (modules/lite/EVIDENCE.md, Coding traffic).
+# sends 4 or 5.
 SENT_MIN_SHARE = 0.95
 SENT_SLACK_TRACES = 2
 SCHEDULE_LAG_MAX_SECONDS = 1.0

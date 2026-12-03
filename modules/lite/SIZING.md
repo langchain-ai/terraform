@@ -1,15 +1,14 @@
 # Sizing
 
-> **Status:** current · **Last verified:** 2026-12-02
+> **Status:** current · **Last verified:** 2026-12-03
 
-What each size carries, why, and how every pod and volume follows from its rating and the retention you
-name. A size is rated by what its machine carries: the costs of a run were measured layer by layer, each
-size's machine was chosen for the shape of those costs, and its rating is the rate at which every layer
-stays inside its share of the machine for as long as the load lasts. The data is
-[`install/sizes.yaml`](install/sizes.yaml), the arithmetic [`install/sizing.tf`](install/sizing.tf), whose
-blocks follow [The computation](#the-computation) in order and by name. `make plan` prints the result and
-refuses a machine that cannot hold it, before any machine exists; `make rated` proves it on the machine.
-How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md).
+What each size carries, why, what it costs, and the measurements behind every number. A size is rated by
+what its machine carries: the cost of a run was measured layer by layer, each size's machine chosen for the
+shape of those costs, and its rating is the rate at which every layer stays inside its share of the machine
+for as long as the load lasts. The data is [`install/sizes.yaml`](install/sizes.yaml), the arithmetic
+[`install/sizing.tf`](install/sizing.tf), whose blocks follow [The computation](#the-computation). `make plan`
+prints the result and refuses a machine that cannot hold it, before any machine exists; `make rated` proves
+it on the machine.
 
 ## What each size carries
 
@@ -21,186 +20,124 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
 | `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $2,496 | about $1,777 | about $1,725 |
 | `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $4,984 | about $3,560 | about $3,464 |
 
-- **Rated** is the peak a size is sized for and stands behind, in application traffic ([Traces and
-  runs](#traces-and-runs)): every run stored and readable within 30 s, a trace opened within 5 s, held past
-  one run expiry, through a burst of 1.5 times it and an hour with ingest stopped. `make rated` runs those
-  three on the install ([EVIDENCE.md, The experiments](EVIDENCE.md#the-experiments)). The plan refuses a
-  `runs_per_second` above a size's rating; past `xl`'s it points at a full deployment
-  ([`../aws`](../aws), [`../gcp`](../gcp), [`../azure`](../azure), [`../baremetal`](../baremetal)).
+- **Rated** is the peak a size is sized for and stands behind, in application traffic: every run stored and
+  readable within 30 s, a trace opened within 5 s, held past one run expiry, through a burst of 1.5 times it
+  and an hour with ingest stopped ([How a size is rated](#how-a-size-is-rated)). The plan refuses a `runs_per_second` above a size's rating, and past
+  `xl`'s points at a full deployment ([`../aws`](../aws), [`../gcp`](../gcp), [`../azure`](../azure),
+  [`../baremetal`](../baremetal)).
 - **Kept a day** is a third of the peak, all day: storage fills at the average, so a day at the peak takes
-  three days of the disk's room. The retention moves the disk more than anything else, and it is yours to
-  set ([The retention](#the-retention)).
-- **The machine** is 8 GiB a vCPU at every size, memory optimized: r7i on AWS, Esv5 on Azure, n4-highmem on Google Cloud, any machine
-  with at least the same on bare metal. The disk is the plan's: the volumes at the rating for the
-  retention, at most 80% full ([The sizes](#the-sizes)).
-- **A month** is the instance, the disks, a week of snapshots and an address at on-demand list prices
-  ([The cost](#the-cost)). On AWS the data disk is io2, more than half of each month's bill
-  ([The disk](#the-disk)).
+  three days of the disk's room. The retention moves the disk more than anything else ([The
+  retention](#the-retention)).
+- **The machine** is 8 GiB a vCPU at every size, memory optimized: r7i on AWS, Esv5 on Azure, n4-highmem on
+  Google Cloud, or a machine of at least that on bare metal. The disk is the plan's: the volumes at the
+  rating for the retention, at most 80% full.
+- **A month** is the machine, its disks, a week of snapshots and an address at on-demand list prices ([The
+  cost](#the-cost)). On every cloud the data disk is a provisioned one ([The disk](#the-disk)).
 
 To pick a size, convert your load to runs a second at your own runs a trace and KiB a run, and take the
-smallest size rated above your busiest minute. A load test of your own traffic against it is `make soak`.
-
-## What a run costs, layer by layer
-
-These are the costs a size's rating is built from. They were measured on Lite, one replica of each
-workload on one machine, but each is a property of the component, not of the box: LangSmith 0.18 with
-ClickHouse off costs the same per run on a cloud module's install or on bare metal, summed over its
-replicas. Every one was measured in application traffic, on every size from 0.8 to 141 runs/s and on `xs`
-from 1.8 to 45 runs/s ([EVIDENCE.md, What the runs showed](EVIDENCE.md#what-the-runs-showed)).
-
-<img alt="Two charts from xs's ladder of application traffic, 1.8 to 45.4 runs a second. Left: the cores each layer used against runs a second, each a straight line: SmithDB rising to 0.55 cores, ingest-queue to 0.19, RustFS to 0.11, all of LangSmith and the stores together to 1.08. Right: the bytes Redis keeps for each run, flat near 2.0 KB at every rate." src="diagrams/costs.png">
-
-| Layer | What it costs | Measured | So it follows |
-|:--|:--|:--|:--|
-| CPU, every pod | 0.2 cores, plus 20 to 26 millicores a run/s | straight from 0.8 to 153 runs/s on every size (R² 0.97); 40 to 50 runs/s a core | the rate: a burst ceiling |
-| SmithDB's CPU | 9 to 15 millicores a run/s; 12 planned | the largest part of the per-run cost at every size | the rate |
-| ingest-queue's CPU | 3.6 to 4.4 millicores a run/s | every size | the rate |
-| RustFS's CPU | 2.1 to 2.7 millicores a run/s | every size | the rate |
-| platform-backend, Redis's CPU | 0.5 to 0.9 and 0.4 millicores a run/s | every size | the rate |
-| queue, Postgres | 0.13 and 0.03 cores; 30 of 200 connections | flat at every rate and size | nothing on the tracing path |
-| Redis's memory | 2.0 KB a run (1.9 to 2.2) for the run expiry | flat from 0.8 to 141 runs/s, every size | the rate x the expiry: a sustained ceiling |
-| SmithDB's memory | grows toward its limit by design; reads slow once it is there | `xs`'s 4 GiB full from 30 runs/s, trace reads 0.05 s at 1.8 runs/s, 1.21 s at 45; `l` at 140 runs/s used 9.3 of 24 GiB, reads 0.13 s | about 100 MiB a run/s before reads slow |
-| ingest-queue's memory | 200 MiB below 15 runs/s, up to 960 MiB | `xs` at 45 and `l` at 95 to 140 runs/s alike | the payloads in flight, not the rate |
-| The object store | 0.85 of the bytes a run sends in SmithDB's bucket, 0.37 in the blob bucket | every size, weighted by runs | bytes x the retention |
-| Lag, sent to readable | p99 about 5 s below 15 runs/s, 11 to 17 s above 20 | at the same rate on machines of 2 to 16 cores | a constant of ingest's, not a resource ([EVIDENCE.md](EVIDENCE.md#where-the-lag-steps)) |
-
-Two things follow for any install. A capacity is three numbers, not one: runs a second (Redis, ingest),
-bytes a second (CPU, SmithDB, the disk) and the largest payload in flight (ingest-queue's memory). And
-every run a second needs about 4.5 GiB of memory for each core of CPU it needs, counting Redis at a 2-hour
-expiry, SmithDB's working set and the services' buffers: a machine with less memory a core than that runs
-out of memory with CPU to spare. On 4 GiB a vCPU, `l` carried 253 runs/s by memory with 70 more of CPU idle;
-every size is on 8 GiB a vCPU for that reason.
-
-## Two ceilings
-
-A size has a ceiling for minutes and one for hours, and they are set by different layers. CPU answers a
-rate at once, so a short step finds the burst ceiling: `xs` carried 24 times its first design rate, 45.4
-runs/s, for ten minutes on 1.08 of its 1.36 allowed cores, every run stored. Redis fills over a whole run
-expiry before it levels, so only a hold finds the sustained one. Held at 45.4 runs/s, `xs`'s Redis passed
-80% of its 256 MiB at minute 7.5 and filled at minute 18 (see [An xs ladder to its ceiling](EVIDENCE.md#an-xs-ladder-to-its-ceiling)).
-
-<img alt="xs held at 45.4 runs a second for two hours. Top: Redis's memory climbing from 194 MiB to its 256 MiB maxmemory by minute 20 and flat there after. Bottom: SmithDB's rows flushed a second, 53 to 77 while Redis filled, then zero from minute 25 to the end, while platform-backend's CPU rose tenfold and the queue pod restarted 13 times." src="diagrams/hold.png">
-
-What happened next is why the ceiling matters more than its number. Redis evicts nothing, so once full it
-refused writes, and ingest stopped altogether: SmithDB flushed no rows for 90 minutes, while every queue
-backlog read 0, platform-backend's CPU rose tenfold, and the queue pod exited and restarted every 7
-minutes. Nothing was killed for memory and no gauge of a backlog showed it. The load test now reads Redis
-every 15 seconds and stops the load at 80%, so a step past the sustained ceiling ends there with the
-reason, instead of reading as healthy ([the load test's README](../../utils/langsmith-load-test/README.md)).
-
-The arithmetic of the sustained ceiling is the run expiry's:
-
-```
-Redis = runs/s x 2.0 KB x run expiry           # plus an hour of a stalled ingest's payloads
-at 6 hours, 256 MiB holds 80% at 5 runs/s      # xs, its first plan: 2.5 times its first design rate
-at 2 hours, the same Redis holds 3 times that
-```
-
-At the chart's 6 hours, Redis as it was planned would have capped every size's sustained rate near 1.9
-times its first design rate, whatever its CPU allowed: `xs` showed it. Lite keeps a run's record for 2 hours (`redis_runs_expiry_hours`) and sizes Redis
-for the rating at that expiry, which costs about 66 MiB of memory a run/s of the rating. The expiry is also
-the longest a run may take to end, or its feedback to arrive, after it starts: later than that, ingest
-skips it as expired. An application whose runs or feedback span hours sets it longer, and the plan sizes
-Redis for it.
-
-## The disk
-
-A disk is sized by space, and on a cloud it is also chosen for latency. SmithDB writes each flush's
-objects to RustFS one after another, and RustFS syncs each to disk, so a write's time is a chain of the
-disk's round trips. On local NVMe a round trip is a fraction of a millisecond; on a network disk it is
-about a millisecond, and the chain shows. Box `s` on AWS, at its rating:
-
-| Data disk | Load | Object writes/s | ms each | Disk busy | Lag p99 | Held |
-|:--|:--|--:|--:|--:|--:|:--|
-| local NVMe, ext4 | `xs` to `l` on bare metal, every step that held | 5 to 278 | 2.8 to 4.9 | | 4.5 to 11.7 s | yes |
-| gp3, ext4 | `s` on AWS, 50 runs/s, 3 s flush | 154 | 20.7 | 14% | 46.7 s | no |
-| io2, XFS | `s` on AWS, 50 runs/s, 3 s flush | 156 | 14.5 | 4% | 28.7 s | yes |
-
-<img alt="Box s on AWS at 50 runs a second, four soaks. Left, each object write in milliseconds against a band for local NVMe at 2.8 to 4.9: gp3 and ext4 at a 1 s flush 26.1, with 128 workers 37, at a 3 s flush 20.7; io2 and XFS at a 3 s flush 14.5. Right, lag p99 against the 30 s promise: 126.3, 86 and 46.7 s for the three gp3 soaks, which did not hold, and 28.7 s for io2, which held." src="diagrams/disk.png">
-
-Nothing on the AWS box was saturated: CPU half used, no pod throttled, the volume at most 27% busy.
-The writes queued behind the disk's latency, and more ingest workers only lengthened the queue
-([EVIDENCE.md, On a cloud disk](EVIDENCE.md#on-a-cloud-disk)). So Lite chooses each disk for it:
-
-| Where | Data disk |
-|:--|:--|
-| a box on bare metal | yours: local NVMe is the disk every size's costs come from. A cloud VM run as bare metal needs a disk of the same latency: provisioned IOPS, as io2, Premium SSD v2 and Hyperdisk Balanced on AWS, Azure and Google Cloud |
-| a box on AWS | io2, its IOPS 20 a rated run/s and at least 3,000; XFS |
-| a box on Azure | Premium SSD v2 in one zone (`azure_zone`), its IOPS as io2's and its MB/s 0.75 a rated run/s, at least 125; XFS |
-| a box on Google Cloud | Hyperdisk Balanced on N4, its IOPS as io2's and its MiB/s 0.75 a rated run/s, at least 140; XFS. On SSD persistent disk (pd-ssd) box s stored half its runs at its rating |
-| a cluster's tenants | the box's disk on its cloud, a storage class a size: io2 (EKS), Premium SSD v2 (AKS) and Hyperdisk Balanced (GKE) at the size's IOPS and MB/s; XFS |
-
-XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. io2 costs three
-to four times gp3 ([The cost](#the-cost)) and holds 64 TiB in one volume, so `xl`'s 16,860 GiB at the
-default retention fits one disk. The 14.5 ms left on io2 is still three to five times NVMe's with the disk
-4% busy, so the rest is RustFS's own work a write. Both AWS rows ran SmithDB's flush every 3 s
-(`smithdb_merge`), which cuts the writes a second by about a third; on gp3 at the default 1 s the backlog grew without
-end.
+smallest size rated above your busiest minute; then soak it in your own traffic (`make soak`).
 
 ## Traces and runs
 
 A **trace** is one request to an application: a user's question, an agent's task. A **run** is each step
-inside it: the chain, each model call, each tool call. People count traces; what a LangSmith install does
-is per run (each is written, queued, stored and indexed) and per byte (each run's inputs and outputs).
-Mixing the two units is the most common sizing mistake, so this page states a load in traces a second and
-says the runs beside it.
+inside it: the chain, each model call, each tool call. People count traces; what LangSmith does is per run
+(each is written, queued, stored and indexed) and per byte. Mixing the two units is the most common sizing
+mistake, so these pages state a load in traces a second and say the runs beside it.
 
-Lite's numbers are for **application traffic**, the load test's model of an application built on a chat
-model and tools: **10 runs a trace on average** (median 4, p99 69) and **40 KiB a run** (median 17, p95
-148), calibrated to LangSmith's sampled traces and a customer's production week ([EVIDENCE.md, The
-traffic](EVIDENCE.md#the-traffic)). So here **1 trace/s is 10 runs/s and 0.4 MiB/s.** To convert your own:
+The ratings are for **application traffic**, the load test's model of an application built on a chat model
+and tools: **10 runs a trace on average** (median 4, p99 69) and **40 KiB a run** (median 17, p95 148),
+calibrated to LangSmith's sampled production traces. So
+**1 trace/s is 10 runs/s and 0.4 MiB/s.** To convert your own:
 
 ```
 your runs/s  = your traces/s x your runs a trace          # a trace's run count is in LangSmith's trace view
 your MiB/s   = your runs/s x your KiB a run / 1,024       # set payload_kib_per_run; the disk follows it
 ```
 
-A coding agent's trace is the other extreme: about 1,300 runs, most of them tiny, so one of its traces is
-130 of an application's in runs but about 36 in bytes (11 KiB a run, not 40) ([EVIDENCE.md, Coding
-traffic](EVIDENCE.md#coding-traffic)). Size by runs a second, then check the disk by bytes.
+A coding agent's trace is the other extreme: about 1,300 runs, most of them tiny, so one of its traces is 130
+of an application's in runs but about 36 in bytes. Size by runs a second, then check the disk by bytes.
 
-## The computation
+## What a run costs, layer by layer
+
+A rating is built from what a run costs each layer of LangSmith. Each cost is a property of the component, not
+of the box: LangSmith 0.18 with ClickHouse off costs the same per run on a cloud module's install, summed over
+its replicas.
+
+| Layer | What it costs | So it follows |
+|:--|:--|:--|
+| CPU, every pod | 0.2 cores, plus 20 to 26 millicores a run/s | the rate: a burst ceiling |
+| SmithDB's CPU | 9 to 15 millicores a run/s; 12 planned | the rate |
+| ingest-queue's CPU | 3.6 to 4.4 millicores a run/s | the rate |
+| RustFS's CPU | 2.1 to 2.7 millicores a run/s | the rate |
+| platform-backend, Redis's CPU | 0.5 to 0.9 and 0.4 millicores a run/s | the rate |
+| queue, Postgres | 0.13 and 0.03 cores, flat at every rate | nothing on the tracing path |
+| Redis's memory | about 2.0 KB a run, held for the run expiry | the rate x the expiry: a sustained ceiling |
+| SmithDB's memory | grows toward its limit by design; reads slow once it is there | about 100 MiB a run/s before reads slow |
+| ingest-queue's memory | 200 MiB to 1 GiB in application traffic, 1.5 GiB in coding traffic | the payloads in flight, not the rate |
+| The object store | 0.85 of the bytes a run sends in SmithDB's bucket, 0.37 in the blob bucket | bytes x the retention |
+| Lag, sent to readable | about 5 s at p99 below 15 runs/s, 11 to 17 s above 20, on any machine | a constant of ingest's, well inside 30 s |
+
+So a capacity is three numbers, not one: runs a second (Redis, ingest), bytes a second (CPU, SmithDB, the
+disk) and the largest payload in flight (ingest-queue's memory). And every run a second needs about 4.5 GiB of
+memory for each core of CPU it needs, counting Redis and SmithDB's working set: on 4 GiB a vCPU a machine runs
+out of memory with CPU to spare, which is why every size is on 8.
+
+## Two ceilings
+
+A size has a ceiling for minutes and one for hours, set by different layers. CPU answers a rate at once, so a
+short burst finds the first: `xs` carries well past its rating for minutes. Redis fills over a whole run expiry
+before it levels, so only a hold finds the second, and it matters more than its number: Redis evicts nothing,
+so once full it refuses writes and ingest stops, while every queue backlog reads 0 and nothing is killed. No
+backlog gauge shows it; Redis's memory does, and the health dashboard and the load test watch it (the load
+test stops the load at 80%).
 
 ```
-inputs   peak runs/s (the rating unless set), readers, short and long TTL, extended %,
-         payload_kib_per_run, attachments, the run expiry, the machine
-
-# pods: from the measured cost of a run (What a run costs), at the peak
-for each LangSmith service s, and SmithDB's and RustFS's CPU:  # ace-backend only with code_evaluators
-    s.cpu = max(50m, (s.idle + s.per_run x the peak) x 1.25)    # or x readers, or fixed
-    s.mem = s.measured_peak x 1.2                               # limit: 2x, at least 256 MiB above
-    GOMEMLIMIT = 0.9 x s.limit, for the Go services             # platform-backend, ingest-queue
-SmithDB's memory = per size, request = limit                    # it divides its limit among its parts
-Postgres, RustFS's memory = per size                            # Redis below; observability fixed
-
-# what a run costs (decimal KB), in proportion to what it sends (measured, EVIDENCE.md)
-kb_sent = payload_kib_per_run x 1.024                       # 40 KiB: application traffic
-kb = { smithdb: 0.85 x kb_sent, blob: 0.37 x kb_sent + attachments, redis: 0.15 x kb_sent }
-
-# the volumes: storage fills at the average, and keeps each run its TTL
-runs_a_day      = peak / 3 x 86,400
-smithdb_days    = 95% x (short + 5) + 5% x (long + 5)       # SmithDB deletes about 5 days after the TTL
-blob_days       = 95% x short + 5% x long                   # extended_retention_pct = 5
-object_store    = runs_a_day x (kb.smithdb x smithdb_days + kb.blob x blob_days) x 1.2
-smithdb_cache   = max(10 GiB, runs_a_day x kb.smithdb x query_hot_days x 1.2)
-redis.maxmemory = max(256 MiB, peak x (2.5 KB x run expiry + kb.redis x 1 h) x 1.3)
-                                                            # a record a run for the expiry, and an hour of
-                                                            # a stalled ingest's payloads ([Each store](#each-store))
-redis.memory    = maxmemory / 0.75                          # request = limit: reserved
-postgres.max_connections = round up to 50 of (2 API pods x 50 + 2 workers x 3 + 20) / 0.8, at least 100
-
-# the fit
-allowed   = (machine - reserved for k3s) x 0.85             # CPU and memory
-requested = every pod's request                            <= allowed
-volumes   = object_store + cache + Redis + Postgres + Prometheus
-          <= 80% of the data disk, or volumes + 40 GiB system <= 80% of the one disk
-                                                            # k3s evicts under 15% free, cleans images at 80%
-data disk <= the provider's largest: 65,536 GiB on AWS (io2), Azure (Premium SSD v2) and Google Cloud (Hyperdisk Balanced)
-peak      <= the size's rating                              # past xl's: a full deployment
+Redis = runs/s x 2.0 KB x run expiry           # plus an hour of a stalled ingest's payloads
+at 6 hours, 256 MiB holds 80% at 5 runs/s
+at 2 hours, the same Redis holds 3 times that
 ```
 
-A request is the measured use at the peak x 1.25, and the rating leaves its own room: at its rating each
-size's measured CPU is 50 to 60% of what its pods may ask, so a burst of 1.5 times it still fits.
+At the chart's 6 hours, Redis would cap every size's sustained rate whatever its CPU allowed. Lite keeps a run's
+record for 2 hours (`redis_runs_expiry_hours`) and sizes Redis for the rating at that expiry, about 66 MiB of
+memory a run/s. The expiry is also the longest a run may take to end, or its feedback to arrive: later, ingest
+skips it as expired. An application whose runs or feedback span hours sets it longer, and the plan sizes Redis
+for it.
+
+## The disk
+
+<img alt="Box s at its rating of 50 runs a second on each cloud's disk. Left, each object write in milliseconds where it was read, against local NVMe's 2.8 to 4.9: gp3 at 26.1, 37 and 20.7, io2 at 14.5, pd-ssd at 33. Right, the share of runs stored of those sent: every run on NVMe, on gp3 in two of its three runs and on io2; 70% on gp3 with more workers, 50% on pd-ssd, 23% on Premium SSD v1. Only NVMe and io2 held." src="diagrams/disk.png">
+
+A disk is sized by space, and on a cloud it is also chosen for latency. SmithDB writes each flush's objects to
+RustFS one after another, and RustFS syncs each to disk, so a write's time is a chain of the disk's round trips.
+On local NVMe a round trip is a fraction of a millisecond; on a network disk it is about one, and the chain
+shows. Box `s` at its rating of 50 runs/s:
+
+| Data disk | Load | Object writes/s | ms each | Disk busy | Lag p99 | Stored | Held |
+|:--|:--|--:|--:|--:|--:|:--|:--|
+| local NVMe, ext4 | `xs` to `l` on bare metal | 5 to 278 | 2.8 to 4.9 | | 4.5 to 11.7 s | all | yes |
+| gp3, ext4, 1 s flush | AWS, r7i.xlarge | 219 | 26.1 | 25% | 126.3 s | all | no |
+| gp3, ext4, 1 s flush, 128 workers | AWS, r7i.xlarge | 173 | 37.0 | 27% | 86.0 s | 35,126 of 50,118 | no |
+| gp3, ext4, 3 s flush | AWS, r7i.xlarge | 154 | 20.7 | 14% | 46.7 s | all | no |
+| io2, XFS, 3 s flush | AWS, r7i.xlarge | 156 | 14.5 | 4% | 28.7 s | all | yes |
+| Premium SSD (v1), XFS, 1 s flush | Azure, E4s_v3 (terraform#591) | | | 16% | 138 s | 11,424 of 50,118 | no |
+| SSD persistent disk (pd-ssd), XFS | Google Cloud, n2-highmem-4 (terraform#615) | | 33 | 6% | | 25,283 of 50,118 | no |
+
+Nothing on those machines was saturated: CPU about half used, the disk at most 27% busy. The writes queued
+behind the disk's latency, and more ingest workers only lengthened the queue. io2 with XFS cut each write's time
+and the disk's busy time enough to hold. So every cloud's box, and every tenant's volumes, get a disk whose IOPS
+are provisioned:
+
+| Where | Data disk |
+|:--|:--|
+| a box on bare metal | yours: local NVMe is the disk the costs come from. A cloud VM run as bare metal needs provisioned IOPS too |
+| a box on AWS | io2, 20 IOPS a rated run/s and at least 3,000; XFS |
+| a box on Azure | Premium SSD v2 in one zone (`azure_zone`), its IOPS as io2's and 0.75 MB/s a rated run/s, at least 125; XFS |
+| a box on Google Cloud | Hyperdisk Balanced on N4, its IOPS as io2's and 0.75 MiB/s a rated run/s, at least 140; XFS |
+| a cluster's tenants | the box's disk on its cloud, a storage class a size at the size's IOPS and MB/s; XFS |
+
+XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. Each disk holds 64 TiB,
+so `xl` at the default retention fits one. SmithDB's flush (`smithdb_merge`) every 3 s, not the default 1, cuts
+the writes a second by about a third where a disk is slow.
 
 ## The sizes
 
@@ -216,39 +153,35 @@ At the default TTLs (7 days, 30 extended), each size at its rating, on bare meta
 | `l` | 16 vCPU, 128 GiB, 10,000 GiB | 250 (25 traces/s) | 7,200,000 | 7.96 of 12.75 vCPU, 50.9 of 106.2 GiB | 6,743 GiB | 4,678 GiB | 12.1 GiB |
 | `xl` | 32 vCPU, 256 GiB, 20,000 GiB | 500 (50 traces/s) | 14,400,000 | 14.86 of 25.93 vCPU, 94.1 of 214.2 GiB | 13,484 GiB | 9,356 GiB | 24.3 GiB |
 
-LangSmith's services ask their measured memory peak x 1.2 and their CPU x 1.25, and the box lets requests
-reach 85% of what k3s leaves allocatable. `xs` runs no observability stack or Mission Control of its own,
-which is what fits it in 2 vCPU: its metrics are for a Prometheus you run to scrape. Memory has room at
-every size past `xs` by design: SmithDB's grows toward its limit, and Redis's follows the run expiry you
-set.
+A request is the measured use at the peak x 1.25, and the box lets requests reach 85% of what k3s leaves
+allocatable; at its rating each size's measured CPU is 50 to 60% of what its pods may ask, so a burst of 1.5
+times it still fits. `xs` runs no observability stack or Mission Control of its own, which is what fits it in
+2 vCPU. Memory has room past `xs` by design: SmithDB's grows toward its limit, and Redis's follows the run
+expiry you set.
 
 ## A cluster's sizes
 
-A tenant is sized exactly as a box of its size is: the same pods, requests, volumes and retention, from the
-same computation. Where it runs decides the rest:
+A tenant is sized exactly as a box of its size: the same pods, requests, volumes and retention. Where it runs
+decides the rest:
 
-- **Its disks** are the box's: each of its volumes is made from its size's storage class, the box's data disk
-  type at the box's IOPS and MB/s (`lite-retain-<size>`, `lite-scratch-<size>`). A box keeps every store on
-  one disk and a tenant has a volume a store, so on AWS, where io2 bills each volume's IOPS, a tenant's four
-  volumes cost about $195 a month each at the 3,000 floor, against one for a box; on AKS the 3,000 IOPS and
-  125 MB/s a Premium SSD v2 volume needs at most sizes are free.
-- **On nodes of its own** (`nodes = "dedicated"`) its node is one of its size's machine, the same instance
-  type or VM size a box gets, and its pods are fitted to it with the same reservation and request ratio,
-  so a size that fits a box fits its node. AKS reserves more of a node than k3s does; a tenant that fits
-  with little room on a box should be planned against the provider's allocatable before it is relied on.
-- **On shared nodes** the pool is as many of its machine (size `l`'s, or `shared_instance_type`, another
-  size's) as the shared tenants' requests fill, CPU or memory, at the same reservation and 85% as a box:
-  four `l` tenants take their own nodes' worth, not one. EKS makes them fixed one-node groups, since
-  Lite runs no autoscaler there; on AKS it is the pool's minimum, one more its maximum. A pod larger
-  than one node is refused at plan time. The sum is not a packing: the scheduler places the pods, and a
-  pool sized this way can still leave one unplaced.
-- **The cluster's own pieces** (its system pool, two to three 4-vCPU, 16-GiB machines for the add-ons and
-  nothing of a tenant's) are not part of any tenant's size; a tenant's Traefik asks 100m and 128 MiB beside it.
+- **Its disks** are the box's: each volume comes from its size's storage class, the box's disk type at the
+  box's IOPS and MB/s, never smaller than that disk can make at them (6 GiB at 3,000 IOPS on io2 and Hyperdisk
+  Balanced). A box keeps every store on one disk and a tenant has a volume a store, so on AWS, where io2 bills
+  each volume's IOPS, a tenant's four volumes cost about $195 a month each at the 3,000 floor; on AKS and GKE
+  the first 3,000 IOPS are free.
+- **On nodes of its own** its node is one of its size's machine, fitted with the same reservation and request
+  ratio, so a size that fits a box fits its node. AKS reserves more of a node than k3s does; plan a tenant that
+  fits with little room against the provider's allocatable.
+- **On shared nodes** the pool is as many of size `l`'s machine (or `shared_instance_type`) as the shared
+  tenants' requests fill, at the same reservation and 85%: four `l` tenants take four nodes' worth. EKS makes
+  fixed one-node groups, since Lite runs no autoscaler there; on AKS and GKE that count is the pool's minimum,
+  one more its maximum. A pod larger than one node is refused at plan time.
+- **The cluster's own pieces**, a system pool of two to three 4-vCPU, 16-GiB machines and a Traefik a tenant
+  (100m, 128 MiB), are not part of any tenant's size.
 
 ## The cost
 
-On AWS, Azure and Google Cloud, at on-demand list prices (`install/sizes.yaml`: AWS us-east-1; Azure eastus from its
-Retail Prices API, 2026-11-30 and 2026-12-01), a month of 730 hours. On AWS:
+At on-demand list prices (`install/sizes.yaml`), a month of 730 hours. On AWS, in us-east-1:
 
 ```
 instance  = the size's type, hourly x 730               # or hourly_usd, a negotiated price
@@ -267,13 +200,15 @@ address   = $0.005 x 730                                # the instance's fixed p
 | `l` | r7i.4xlarge | $772.63 | $1,381.95 | $337.15 | $3.65 | about $2,496 |
 | `xl` | r7i.8xlarge | $1,545.26 | $2,760.70 | $674.20 | $3.65 | about $4,984 |
 
-The data disk is io2 ([The disk](#the-disk)), more than the instance at every size.
+On AWS the data disk costs more than the instance at every size: io2 bills every IOPS, where Azure's and Google
+Cloud's provisioned disks give the first 3,000 free.
 
-On Azure, the VM with the same vCPUs and memory, the system disk a Premium SSD billed by its tier (P6, 64
-GiB), and the data disk Premium SSD v2 billed by what is provisioned:
+On Azure, in eastus (the Retail Prices API, 2026-11-30 and 2026-12-01), the VM with the same vCPUs and memory,
+the system disk a Premium SSD billed by its tier (P6, 64 GiB), and the data disk Premium SSD v2 billed by what
+is provisioned:
 
 ```
-data disk = its GiB x $0.0803                          # Premium SSD v2, eastus, Retail Prices API
+data disk = its GiB x $0.0803
           + its IOPS past 3,000 x $0.00511             # 20 a rated run/s, at least 3,000
           + its MB/s past 125 x $0.04015               # 0.75 a rated run/s, at least 125
 ```
@@ -286,16 +221,14 @@ data disk = its GiB x $0.0803                          # Premium SSD v2, eastus,
 | `l` | Standard_E16s_v5 | $735.84 | $699.89 (5,000 IOPS, 188 MB/s) | $337.15 | $3.65 | about $1,777 |
 | `xl` | Standard_E32s_v5 | $1,471.68 | $1,409.87 (10,000 IOPS, 375 MB/s) | $674.20 | $3.65 | about $3,560 |
 
-The disk is most of the cost past `s`, and it is the retention's. Azure's snapshots are priced
-at AWS's $0.05 a GB: the price list has several snapshot meters and a vaulted backup's $10 a disk, and which
-apply to Azure Backup's operational tier is not settled. Read your own quote before relying on that column.
+Azure's snapshots are priced at AWS's $0.05 a GB: the price list has several snapshot meters, and which apply to
+Azure Backup's operational tier is not settled. Read your own quote before relying on that column.
 
-On Google Cloud, in us-central1, the N4 machine with the same vCPUs and memory, and both disks Hyperdisk
-Balanced, billed by what is provisioned: the system disk at the free 3,000 IOPS and 140 MiB/s, the data disk at
-the size's IOPS and MiB/s:
+On Google Cloud, in us-central1 (the Cloud Billing Catalog API's Compute Engine SKUs, 2026-12-03), the N4 machine
+with the same vCPUs and memory, and both disks Hyperdisk Balanced, billed by what is provisioned:
 
 ```
-instance  = n4-highmem, N4's $0.03119 a vCPU-hour + $0.00354 a GiB-hour, x 730
+instance  = n4-highmem, $0.03119 a vCPU-hour + $0.00354 a GiB-hour, x 730
 disks     = (40 GiB system + data disk) x $0.08
           + IOPS past 3,000 x $0.005 + MiB/s past 140 x $0.04     # l and xl only
 snapshots = the volumes x $0.05                         # standard snapshots, in the region
@@ -310,14 +243,10 @@ address   = $0.005 x 730
 | `l` | n4-highmem-16 | $695.11 | $689.52 | $337.15 | $3.65 | about $1,725 |
 | `xl` | n4-highmem-32 | $1,390.14 | $1,396.40 | $674.20 | $3.65 | about $3,464 |
 
-Every price is from the Cloud Billing Catalog API's Compute Engine SKUs for us-central1 (2026-12-03).
-
-`make plan` prints the same for the box it plans, rounded up to the dollar. A machine of your own costs
-what you pay for it.
+`make plan` prints the same for the box it plans, rounded up to the dollar. A machine of your own costs what you
+pay for it.
 
 ## What runs on box `s`
-
-<img alt="Box s to scale, at its rating of 50 runs a second and 7 and 30 days of retention. Memory: 16.7 of its 32 GiB requested, against 25.9 GiB allowed; SmithDB's reserved 6 GiB is the largest request, then Redis's 3.2 GiB, ingest-queue, queue and backend. CPU: 2.45 of its 4 vCPU requested, against 2.98 allowed; SmithDB's is the largest, then Mission Control's and ingest-queue's. Disk: 1,392 of its 2,000 GiB, the system's 40, the object store's 936 for SmithDB's segments and the payloads, and 416 for the other volumes, against the 1,600 GiB the plan fills to. Colours mark the namespace: LangSmith's, the stores', observability's and k3s's own." src="diagrams/the-box.png">
 
 | Pod | What it does | CPU | Memory (limit) |
 |:--|:--|--:|--:|
@@ -336,16 +265,15 @@ what you pay for it.
 | **Total** | | **2.45 vCPU** | **16.7 GiB** |
 | ace-backend | custom code evaluators | off: `code_evaluators = true` runs it | |
 
-The other sizes scale the same rows; `make plan` lists every pod. Two are set by what was measured, not
-by the rate ([EVIDENCE.md, What changed because of a run](EVIDENCE.md#what-changed-because-of-a-run)):
+The other sizes scale the same rows; `make plan` lists every pod. Two are set by what was measured, not by the
+rate:
 
-- **ingest-queue's workers.** It keeps a 2-CPU limit until its request passes it, and runs 32 workers a CPU
-  of its limit (`ingest_workers_per_cpu`), 64 at the sizes up to `l`. Each waits about a second on
-  SmithDB's flush, so their count, not CPU, sets how fast ingest drains; smith-go's default of 8 a CPU,
-  capped at the machine's, fell behind from 78 runs/s.
-- **ingest-queue's memory.** Each worker holds its task's payload while it waits, so memory follows the
-  workers and the largest payloads in flight, not the rate: 1.5 GiB requested, 3 GiB limit, and Go told to
-  collect at 90% of it (`GOMEMLIMIT`).
+- **ingest-queue's workers.** It keeps a 2-CPU limit until its request passes it, and runs 32 workers a CPU of
+  its limit (`ingest_workers_per_cpu`), 64 up to `l`. Each waits about a second on SmithDB's flush, so their
+  count, not CPU, sets how fast ingest drains; smith-go's default of 8 a CPU fell behind from 78 runs/s.
+- **ingest-queue's memory.** Each worker holds its task's payload while it waits, so memory follows the workers
+  and the largest payloads in flight: 1.5 GiB requested, 3 GiB limit, and Go told to collect at 90% of it
+  (`GOMEMLIMIT`).
 
 ## What the chart runs, and what Lite keeps
 
@@ -353,32 +281,27 @@ At chart 0.18, the chart's defaults against what Lite renders (`make render`; th
 
 | Chart default | Lite | Why |
 |:--|:--|:--|
-| platform-backend x3, ingest-queue x3, backend x2, frontend, queue | one each, sized from the rate or the readers | the tracing path; one box has no second node to spread onto |
+| platform-backend x3, ingest-queue x3, backend x2, frontend, queue | one each, sized from the rate or the readers | the tracing path; one box has no second node |
 | ClickHouse | off | SmithDB is the trace store at 0.18 |
-| SmithDB as separate services (ingestion, query, compaction and its workers, a cluster manager, and stats-query, mutations and run rules where enabled) at the `small` tier | one unified pod, below that tier, merging every minute | one process for one machine's load ([EVIDENCE.md, SmithDB's merges](EVIDENCE.md#smithdbs-merges)) |
+| SmithDB as separate services at the `small` tier | one unified pod, below that tier, merging every minute | one process for one machine's load ([SmithDB's merges](#smithdbs-merges)) |
 | a run's record in Redis for 6 hours | 2 hours, Redis sized for it | Redis's memory is the rate x the expiry ([Two ceilings](#two-ceilings)) |
 | Insights and Polly, each with its own Postgres and Redis | off | products beyond tracing |
 | playground | 0 replicas, always | prompts against model providers, not tracing |
-| ace-backend | 0 replicas; `code_evaluators = true` runs it | runs custom code evaluators only; nothing on the tracing path calls it |
+| ace-backend | 0 replicas; `code_evaluators = true` runs it | custom code evaluators only |
 | the operator, Fleet's tool and trigger servers | off | LangGraph deployments and Fleet |
-| the chart's e2e test pod | off | the chart's own CI |
 | migrations, auth bootstrap, backfill check (Jobs) | kept | they set up the database and the first admin |
 
-SmithDB takes any of its settings as an environment variable (`SMITHDB_INGESTION__...`), and Lite sets
-its merge timing that way (`smithdb_merge`). Others that shape a box, such as the memory shares of one
-pod and the row count that triggers a merge, are left at SmithDB's own until a run shows one is a limit.
+SmithDB takes any setting as an environment variable (`SMITHDB_INGESTION__...`), and Lite sets its merge timing
+that way (`smithdb_merge`); the rest stays at SmithDB's own until a run shows one is a limit.
 
 Kept, in order of what they would save on box `s`:
 
-- **Mission Control** (350m, 384 MiB, about 14% of `s`'s CPU requests): strictly read-only, a health
-  view and a diagnostics bundle. `mission_control = false` drops it; the health dashboard covers the same
-  signals.
-- **queue** (163m, 1.3 GiB): LangSmith's Python background worker, measured at 0.13 cores and 1.0 GiB
-  at every rate from 1 to 150 runs/s. The chart has no switch for it.
-- **The observability stack** (190m, 880 MiB): what makes the alerts. `observability = false` drops it, as
-  `xs` and a cluster's tenants do, where a Prometheus of your own scrapes the pods instead.
-- **SmithDB's query cache**: `query_hot_days` (7) sizes it; 3 days halves it where traces are read soon
-  after they arrive.
+- **Mission Control** (350m, 384 MiB): read-only, a health view and a diagnostics bundle. `mission_control = false`
+  drops it; the health dashboard covers the same signals.
+- **queue** (163m, 1.3 GiB): LangSmith's background worker, flat at every rate. The chart has no switch for it.
+- **The observability stack** (190m, 880 MiB): what makes the alerts. `observability = false` drops it, as `xs`
+  and a cluster's tenants do.
+- **SmithDB's query cache**: `query_hot_days` (7) sizes it; 3 halves it where traces are read soon after they arrive.
 
 ## Each store
 
@@ -391,38 +314,32 @@ Kept, in order of what they would save on box `s`:
 | Postgres | orgs, projects, keys; SmithDB's segment metadata | use; the rate x the retention | compaction removes expired metadata | per size: 10, 10, 20, 50, 100 GiB |
 | Prometheus | metrics | `prometheus_retention_days` | `retentionSize`, four fifths of its volume | per size: none, 10, 20, 40, 80 GiB |
 
-Every volume is a folder on the data disk (k3s's local-path), not a quota; the plan keeps their sum
-within 80% of the disk, and the health dashboard turns orange at 80% of each disk and alerts at 90%
-([OPERATE.md, Watching it](OPERATE.md#watching-it)).
+On a box every volume is a folder on the data disk, not a quota; the plan keeps their sum within 80% of the
+disk, and the health dashboard turns orange at 80% of each disk and alerts at 90%.
 
-**Redis.** From chart 0.18, with ClickHouse off as Lite runs it, ingest deletes a run's payload once the
-run is stored and keeps a small record of it until the run expiry, so late feedback can still find its run.
-That record measured 2.0 KB a run (1.9 to 2.2) at every rate and size; LangChain's own load test at 20,000
-to 200,000 runs a second measured about 2.5 KB, and Lite plans the larger. On top it plans an hour of the
-peak's payloads for an ingest that stops (a SmithDB restart, an object store outage): a stalled ingest
-held 6.0 KB a run in Redis. Redis evicts nothing: full, it refuses writes and ingest stops ([Two
-ceilings](#two-ceilings)). The run expiry is also the longest stall that loses
-nothing, since a run waiting longer is skipped.
+**Redis.** From chart 0.18, with ClickHouse off, ingest deletes a run's payload once the run is stored and keeps
+a small record of it until the run expiry, so late feedback can still find its run. That record measured 2.0 KB
+a run at every rate and size; LangChain's own load test at 20,000 to 200,000 runs a second measured about 2.5
+KB, and Lite plans the larger. On top it plans an hour of the peak's payloads for an ingest that stops (a
+SmithDB restart, an object store outage): a stalled ingest held 6.0 KB a run. The run expiry is also the longest
+stall that loses nothing, since a run waiting longer is skipped.
 
-**SmithDB's memory.** One SmithDB pod divides its memory limit among its parts: 40% the query pool, 25%
-compaction, 20% ingest, 10% the query cache, the rest for the runtime. It grows toward that limit as its
-caches fill, so the limit is the size, and the plan reserves it: about 100 MiB a run/s of the rating, never
-under 4 GiB.
+**SmithDB's memory.** One SmithDB pod divides its limit among its parts: 40% the query pool, 25% compaction, 20%
+ingest, 10% the query cache, the rest for the runtime. It grows toward that limit as its caches fill, so the plan
+reserves it: about 100 MiB a run/s of the rating, never under 4 GiB.
 
 ## The retention
 
-The TTLs size the disk more than anything else, so `make up` asks for them, and a plan made without them
-says so on every run. The object store at box `s` (box `m` is 2.5 times each, `l` 5, `xl` 10):
-
-<img alt="The object store at box s's rating for each pair of TTLs, short and extended: 872 GiB at 7 and 14 days, 936 GiB at the default 7 and 30, 1,471 GiB at 14 and 30, 1,712 GiB at 14 and 90, 2,935 GiB at 30 and 90, 2,959 GiB at 14 and 400, 8,765 GiB at 90 and 400: ten times from the shortest to the longest." src="diagrams/retention.png">
+The TTLs size the disk more than anything else, so `make up` asks for them, and a plan made without them says so
+on every run. The object store at box `s` (`m` is 2.5 times each, `l` 5, `xl` 10):
 
 | TTLs, days (short / extended) | 7 / 14 | 7 / 30 | 14 / 30 | 14 / 90 | 30 / 90 | 14 / 400 | 90 / 400 |
 |:--|--:|--:|--:|--:|--:|--:|--:|
 | Object store | 872 GiB | 936 GiB | 1,471 GiB | 1,712 GiB | 2,935 GiB | 2,959 GiB | 8,765 GiB |
 
 Every number assumes 5% of traces on extended retention (`extended_retention_pct`) and 40 KiB a run
-(`payload_kib_per_run`); the object store follows both in proportion. The chart refuses a long TTL under
-14 days, and so does the plan.
+(`payload_kib_per_run`); the object store follows both in proportion. The chart refuses a long TTL under 14 days,
+and so does the plan.
 
 ## Settings
 
@@ -434,13 +351,77 @@ Every number assumes 5% of traces on extended retention (`extended_retention_pct
 | `extended_retention_pct` | 5 | the share of traces kept for the long TTL |
 | `payload_kib_per_run`, `attachment_kib_per_run` | 40, 0 | what a run costs each store |
 | `query_hot_days` | 7 | SmithDB's query cache |
-| `smithdb_merge` | 1,000 ms, 1 minute, 10 s | how often SmithDB writes a small segment, and merges a partition's ([EVIDENCE.md, SmithDB's merges](EVIDENCE.md#smithdbs-merges)) |
+| `smithdb_merge` | 1,000 ms, 1 minute, 10 s | how often SmithDB writes a small segment, and merges a partition's |
 | `ingest_workers_per_cpu` | 32 | ingest-queue's workers, 64 on its 2-CPU limit |
-| `redis_runs_expiry_hours` | 2 | how long a run's record is kept, for its late updates and feedback, and how long a run waits for ingest; Redis's memory |
+| `redis_runs_expiry_hours` | 2 | how long a run's record is kept for late updates and feedback; Redis's memory |
 | `postgres_max_connections` | derived (200) | Postgres's connection limit |
 | `max_payload_mb`, `blob_min_kb` | 25, 20 | the largest request; the size a payload goes to RustFS at |
 | `prometheus_retention_days` | 15 | days of metrics |
 | `observability`, `mission_control` | on, but off at `xs` and for a cluster's tenants | the stack on the box |
 | `code_evaluators` | off | ace-backend, for custom code evaluators |
-| `resources`, `volumes` | none | a measured size in place of a computed one |
-| `emulate_machine` (a box's own, beside `lite`) | off | bare metal: every pod together held to the size's machine less its reservation, to measure a smaller size on a larger box (an experiment sets it for its own installs) |
+| `resources`, `volumes` | none | a measured size in place of a computed one; a key that names no pod is refused |
+| `emulate_machine` (a box's own, beside `lite`) | off | bare metal: every pod together held to the size's machine, to measure a smaller size on a larger box |
+
+## The computation
+
+```
+inputs   peak runs/s (the rating unless set), readers, short and long TTL, extended %,
+         payload_kib_per_run, attachments, the run expiry, the machine
+
+# pods: from the measured cost of a run, at the peak
+for each LangSmith service s, and SmithDB's and RustFS's CPU:  # ace-backend only with code_evaluators
+    s.cpu = max(50m, (s.idle + s.per_run x the peak) x 1.25)    # or x readers, or fixed
+    s.mem = s.measured_peak x 1.2                               # limit: 2x, at least 256 MiB above
+    GOMEMLIMIT = 0.9 x s.limit, for the Go services             # platform-backend, ingest-queue
+SmithDB's memory = per size, request = limit                    # it divides its limit among its parts
+Postgres, RustFS's memory = per size                            # Redis below; observability fixed
+
+# what a run costs (decimal KB), in proportion to what it sends
+kb_sent = payload_kib_per_run x 1.024                       # 40 KiB: application traffic
+kb = { smithdb: 0.85 x kb_sent, blob: 0.37 x kb_sent + attachments, redis: 0.15 x kb_sent }
+
+# the volumes: storage fills at the average, and keeps each run its TTL
+runs_a_day      = peak / 3 x 86,400
+smithdb_days    = 95% x (short + 5) + 5% x (long + 5)       # SmithDB deletes about 5 days after the TTL
+blob_days       = 95% x short + 5% x long                   # extended_retention_pct = 5
+object_store    = runs_a_day x (kb.smithdb x smithdb_days + kb.blob x blob_days) x 1.2
+smithdb_cache   = max(10 GiB, runs_a_day x kb.smithdb x query_hot_days x 1.2)
+redis.maxmemory = max(256 MiB, peak x (2.5 KB x run expiry + kb.redis x 1 h) x 1.3)
+redis.memory    = maxmemory / 0.75                          # request = limit: reserved
+postgres.max_connections = round up to 50 of (2 API pods x 50 + 2 workers x 3 + 20) / 0.8, at least 100
+
+# the fit
+allowed   = (machine - reserved for k3s) x 0.85             # CPU and memory
+requested = every pod's request                            <= allowed
+volumes   = object_store + cache + Redis + Postgres + Prometheus
+          <= 80% of the data disk, or volumes + 40 GiB system <= 80% of the one disk
+                                                            # k3s evicts under 15% free, cleans images at 80%
+data disk <= 65,536 GiB, the provider's largest             # io2, Premium SSD v2, Hyperdisk Balanced
+peak      <= the size's rating                              # past xl's: a full deployment
+on a cluster: each volume >= max(min_gi, IOPS past the free / 500 a GiB)   # the disk's own limit
+```
+
+## SmithDB's merges
+
+SmithDB writes what it ingests as small segments, about one a second for each partition (a project on a day),
+and merges a partition's segments into one on a timer or at 25,000 rows. Until then every read of that
+partition scans every small segment, so a read's cost follows how many wait. On SmithDB's own 10-minute timer
+hundreds wait at a box's rates and opening a trace slows to seconds; Lite merges every minute (`smithdb_merge`),
+which keeps trace reads well under a second while compaction keeps up. A query that would scan more than 10,000
+partitions is refused (HTTP 429); only a stats query across many projects at once sends one.
+
+## How a size is rated
+
+A size's rating comes from the costs above: the rate at which every layer stays inside its share of the size's
+machine, CPU at 50 to 60% of what its pods may ask, Redis under 80% of its maxmemory for a whole run expiry, and
+SmithDB's memory under the point its reads slow. Each cost was measured on one machine, each size installed from
+no data and held to its machine, in the load test's application traffic: an application built on a chat model and
+tools, calibrated to LangSmith's sampled production traces (median 4 runs a trace, mean 10, p99 69; 40 KiB a run
+on average). `make rated` checks a rating on your own install: the rating past one run expiry, 1.5 times it for
+half an hour, and an hour with ingest stopped ([OPERATE.md, Proving it works](OPERATE.md#proving-it-works)).
+
+Where each kind of number comes from: the services' costs from Lite's own measurements; the Go services' 2-CPU
+limit from terraform#513 (Michael Frederick); peak factor 3, headroom 1.2 and the connection budget from
+LangChain's sizing calculator ([`utils/langsmith-sizing`](../../utils/langsmith-sizing)); SmithDB's memory shares
+and merge settings from its source; Redis's record a run from Lite's runs and LangChain's own load test at 20,000
+to 200,000 runs a second; each cloud's prices from `install/sizes.yaml`, each with its source and date.

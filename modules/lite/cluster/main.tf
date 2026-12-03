@@ -43,7 +43,7 @@ locals {
   # A tenant's volumes are the box's data disk, size for size (install/sizes.yaml, data_disk): io2 on EKS,
   # Premium SSD v2 on AKS and Hyperdisk Balanced on GKE, their IOPS and MB/s from the size's rating, XFS as
   # RustFS asks. On gp3 and ext4 a box at s's rating fell behind, on Premium SSD it ingested 22 runs/s of 50,
-  # and on pd-ssd it stored half its runs (EVIDENCE.md, On a cloud disk; terraform#615). A class a size, since
+  # and on pd-ssd it stored half its runs (SIZING.md, The disk; terraform#615). A class a size, since
   # a class sets one IOPS for every volume it makes; each of a tenant's volumes carries its size's, as the
   # box's one disk does for all of them.
   sizes_used = toset([for t in values(local.tenants) : t.size])

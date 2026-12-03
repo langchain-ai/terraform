@@ -311,7 +311,7 @@ def stored_of(stats: dict[str, Any]) -> str:
 
 def run_ticks(runs: Sequence[Run]) -> list[tuple[float, list[str]]]:
     """Each run under its bar: its group and step, then its rate, short enough not to collide: a rate of
-    0.904545 runs/s and a stored count under each of 16 runs overlapped into one line (modules/lite/EVIDENCE.md, What the runs showed)."""
+    0.904545 runs/s and a stored count under each of 16 runs overlapped into one line."""
     return [(i + 0.5, [f"{r.group} {r.step.split('-', 1)[-1]}", f"{r.rate:.3g}"]) for i, r in enumerate(runs)]
 
 

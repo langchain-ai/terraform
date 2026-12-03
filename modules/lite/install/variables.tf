@@ -76,17 +76,16 @@ variable "settings" {
     ingest_workers_per_cpu    Ingest tasks ingest-queue runs at once a CPU of its limit (GO_INGESTION_CONCURRENCY_PER_CPU).
                               SmithDB answers an ingest call only once the session's segment is flushed (smithdb-ingestion
                               ingestion_grpc_service.rs), so a worker spends most of a task waiting and their count, not
-                              CPU, sets how fast ingest drains. Lite defaults to 32 workers per CPU of its limit
-                              (EVIDENCE.md, What changed because of a run).
+                              CPU, sets how fast ingest drains. Lite defaults to 32 workers per CPU of its limit.
     smithdb_merge             How SmithDB batches what it ingests (SIZING.md, SmithDB's merges): a small segment a
                               partition at most every l0_flush_ms; a partition's merged into one L1 segment every
                               l1_timeout_minutes (plus up to l1_jitter_seconds and the 30-second check) or at 25,000 rows.
                               A shorter merge interval reduces the number of segments each query has to scan
-                              (EVIDENCE.md, SmithDB's merges).
+                              (SIZING.md, SmithDB's merges).
     redis_runs_expiry_hours   Hours Redis keeps a run's record, for its late updates and feedback, and a run waits for the
                               ingest workers before it is dropped (1 or more). Redis holds about 2 KB a run for it, so its
                               memory for records is the run rate multiplied by the record size and expiry window
-                              (EVIDENCE.md, An xs ladder to its ceiling). Unset: 2. A run that ends, or feedback that
+                              (SIZING.md, Two ceilings). Unset: 2. A run that ends, or feedback that
                               arrives, later than this after the run starts is skipped as expired.
     prometheus_retention_days Days of metrics its own Prometheus keeps.
     access                    How LangSmith is reached. localhost: not served on the box's addresses, make access

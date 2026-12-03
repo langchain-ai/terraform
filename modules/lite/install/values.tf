@@ -21,8 +21,8 @@ locals {
   services = ["platformBackend", "ingestQueue", "queue", "playground", "aceBackend"]
 
   # Every LangSmith and SmithDB pod waits until Postgres accepts connections. A new pod can be refused
-  # before k3s's network policy admits its IP, and some callers give up on the first refusal
-  # (EVIDENCE.md, What changed because of a run). Postgres is installed by the datastores release.
+  # before k3s's network policy admits its IP, and some callers give up on the first refusal.
+  # Postgres is installed by the datastores release.
   wait_for_postgres = [{
     name    = "wait-for-postgres"
     image   = local.pins.images.postgres

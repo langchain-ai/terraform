@@ -97,7 +97,7 @@ def cluster_options(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 # The fewest traces a rate-mode run follows until readable, whatever --lag-sample says. At 30 a step's p99
-# was its slowest trace, and one slow trace during a restart failed size m (modules/lite/EVIDENCE.md, Coding traffic).
+# was its slowest trace, and one slow trace during a restart failed size m.
 LAG_TRACES = 200
 
 
