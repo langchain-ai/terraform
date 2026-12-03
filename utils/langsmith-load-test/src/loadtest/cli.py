@@ -276,7 +276,8 @@ def _collector(watch: dict[str, Any], results_path: Path | None) -> cluster.Coll
         series.unlink(missing_ok=True)
     kube = cluster.kubectl(watch["kube_context"], timeout_seconds=max(10.0, watch["sample_seconds"]))
     ui.note(f"reading the install's metrics in namespace {watch['namespace']} every {watch['sample_seconds']:g} s" + (f" into {series}" if series else ""))
-    return cluster.Collector(kube, watch["namespace"], watch["release"], watch["sample_seconds"], series, data_namespace=watch["data_namespace"], prometheus=watch["prometheus"])
+    return cluster.Collector(kube, watch["namespace"], watch["release"], watch["sample_seconds"], series, data_namespace=watch["data_namespace"],
+                             prometheus=watch["prometheus"], follow=cluster.kubectl_follow(watch["kube_context"]))
 
 
 def _cluster(samples: list[dict[str, Any]], watch: dict[str, Any], outcome: Any, settings: LoadSettings, profile: Profile) -> tuple[dict[str, Any], dict[str, Any]]:

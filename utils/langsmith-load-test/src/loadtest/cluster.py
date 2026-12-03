@@ -33,6 +33,8 @@ from urllib.parse import urlencode
 from langsmith_sizing import params as sizing_params
 
 Kube = Callable[[Sequence[str]], str | None]
+# Follows a kubectl command into a file until the returned stop is called; stop says whether it ran cleanly.
+Follow = Callable[[Sequence[str], Path], Callable[[], bool]]
 Sample = dict[str, Any]
 
 COMPONENT = "app.kubernetes.io/component"
@@ -91,6 +93,21 @@ def kubectl(context: str | None, timeout_seconds: float) -> Kube:
             return None
         return done.stdout if done.returncode == 0 else None
     return run
+
+
+def kubectl_follow(context: str | None) -> Follow:
+    def follow(args: Sequence[str], path: Path) -> Callable[[], bool]:
+        with open(path, "ab") as out:
+            proc = subprocess.Popen(["kubectl", *(["--context", context] if context else []), *args], stdout=out, stderr=subprocess.DEVNULL)
+
+        def stop() -> bool:
+            running = proc.poll() is None
+            if running:
+                proc.terminate()
+            proc.wait()
+            return running or proc.returncode == 0
+        return stop
+    return follow
 
 
 def parse_prometheus(text: str, families: Iterable[str]) -> list[tuple[str, dict[str, str], float]]:
@@ -250,8 +267,15 @@ class Collector:
     """Samples the install on a thread until stopped; each sample is also appended to series_path."""
 
     def __init__(self, kube: Kube, namespace: str, release: str, interval_seconds: float, series_path: Path | None = None,
-                 clock: Callable[[], float] = time.time, data_namespace: str | None = None, prometheus: str | None = None) -> None:
+                 clock: Callable[[], float] = time.time, data_namespace: str | None = None, prometheus: str | None = None,
+                 follow: Follow | None = None) -> None:
         self.kube, self.ns, self.release, self.prometheus = kube, namespace, release, prometheus
+        # Each watched pod's log, followed from the first reading that saw the pod into <results>.logs/<pod>.log.
+        # Read once at the end, a log held only what the kubelet had not yet rotated away (10 MiB by default):
+        # the aws-s soak of 2026-12-03 kept ingest-queue's last 3 minutes of 20, and not the stall.
+        self.follow = follow if series_path is not None else None
+        self.logs = series_path.with_name(series_path.name.removesuffix(".metrics.jsonl") + ".logs") if series_path else None
+        self._followed: dict[str, Callable[[], bool]] = {}
         # The metrics API's cores, integrated into CPU-seconds a container, as cAdvisor's counter reads:
         # {pod/container: (time read, seconds so far)}.
         self._integrated: dict[str, tuple[float, float]] = {}
@@ -338,6 +362,7 @@ class Collector:
                 component = watched(item)
                 if not component:
                     continue
+                self._follow_log(ns, item["metadata"]["name"], sample["t"])
                 statuses = item.get("status", {}).get("containerStatuses", [])
                 restarts += sum(c.get("restartCount", 0) for c in statuses)
                 oom += sum(c.get("lastState", {}).get("terminated", {}).get("reason") == "OOMKilled" for c in statuses)
@@ -406,40 +431,32 @@ class Collector:
         else:
             sample["unread"].append("postgres connections")
 
+    def _follow_log(self, ns: str, pod: str, since: float) -> None:
+        """Follow a pod's log from the reading that first saw it.
+        ponytail: a container that restarts ends its follow, and its new log is not kept; follow again on a restart
+        when one needs reading."""
+        if self.follow is None or self.logs is None or pod in self._followed:
+            return
+        if not self._followed:
+            shutil.rmtree(self.logs, ignore_errors=True)
+            self.logs.mkdir(parents=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since))
+        self._followed[pod] = self.follow(["logs", "-f", "-n", ns, pod, "--all-containers", "--prefix", "--timestamps", f"--since-time={stamp}"], self.logs / f"{pod}.log")
+
+    def _followed_count(self, workloads: Sequence[str], line: str) -> int:
+        assert self.logs is not None
+        prefixes = tuple(f"{self.release}-{w}-" for w in workloads)
+        return sum(p.read_text(errors="replace").count(line) for p in self.logs.glob("*.log") if p.name.startswith(prefixes))
+
     def log_lines(self, workloads: Sequence[str], line: str, since_seconds: float) -> int | None:
-        """How often these workloads' pods logged the line over the run; None when unread.
-        ponytail: one log read of every such pod at the end; at hundreds of pods read the line from a
-        log store instead."""
+        """How often these workloads' pods logged the line over the run; None when unread. Read from the followed
+        logs when there are any; else one read at the end, which holds only what the kubelet has not rotated.
+        ponytail: at hundreds of pods read the line from a log store instead."""
+        if self._followed:
+            return self._followed_count(workloads, line)
         selector = f"{COMPONENT} in ({','.join(f'{self.release}-{w}' for w in workloads)})"
         text = self.kube(["logs", "-n", self.ns, "-l", selector, f"--since={max(1, int(since_seconds))}s", "--tail=-1", "--max-log-requests=1000"])
         return None if text is None else text.count(line)
-
-    def save_logs(self, since_seconds: float) -> list[str]:
-        """Every watched pod's log over the run, timestamped, into one file a workload in <results>.logs/ beside
-        the samples; returns the pods whose log could not be read. A soak that failed kept only its counters, and
-        what the workers were waiting on during a stall was gone with the box (aws-s, 2026-12-03)."""
-        if self.series_path is None:
-            return []
-        folder = self.series_path.with_name(self.series_path.name.removesuffix(".metrics.jsonl") + ".logs")
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
-        unread = []
-        for ns in dict.fromkeys((self.ns, self.data_ns)):
-            doc = self._json("get", "pods", "-n", ns, "-o", "json")
-            for item in (doc or {}).get("items", []):
-                component = watched(item)
-                if not component:
-                    continue
-                pod = item["metadata"]["name"]
-                text = self.kube(["logs", "-n", ns, pod, "--all-containers", "--prefix", "--timestamps", f"--since={max(1, int(since_seconds))}s", "--tail=-1"])
-                if text is None:
-                    unread.append(pod)
-                    continue
-                with open(folder / f"{self.workload(component)}.log", "a") as f:
-                    f.write(text)
-            if doc is None:
-                unread.append(f"pods in {ns}")
-        return unread
 
     def _autoscalers(self, sample: Sample) -> None:
         doc = self._json("get", "hpa", "-n", self.ns, "-o", "json")
@@ -544,6 +561,7 @@ class Collector:
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
+        broken = [pod for pod, stop in self._followed.items() if not stop()]
         if self.samples:
             last = self.samples[-1]
             since = self.clock() - self.samples[0]["t"] + self.interval
@@ -553,7 +571,7 @@ class Collector:
                     last["unread"].append(f"{workloads[0]} logs")
                 else:
                     last[key] = count
-            last["unread"].extend(f"{pod} log" for pod in self.save_logs(since))
+            last["unread"].extend(f"{pod} log" for pod in broken)
         return self.samples
 
 

@@ -238,22 +238,30 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(metrics["index-failures"], {"during_run": 1, "unit": "segments whose indexes failed"})
 
 
-    def test_every_watched_pod_s_log_over_the_run_is_kept_beside_the_samples(self) -> None:
-        fake = FakeCluster(unreadable=(f"logs -n {NS} langsmith-redis-0",))
+    def test_every_watched_pod_s_log_is_followed_from_the_run_s_start_and_counted_from_there(self) -> None:
+        fake = FakeCluster()
+        followed: list[list[str]] = []
+
+        def follow(args, path):
+            followed.append(list(args))
+            pod = args[args.index("-n") + 2]
+            path.write_text("x Skipping run as it has expired\n" * 3 if "ingest-queue" in pod else "ok\n")
+            return lambda: "redis" not in pod
+
         with tempfile.TemporaryDirectory() as work:
             series = Path(work, "soak.metrics.jsonl")
-            collector = cluster.Collector(fake, NS, RELEASE, STEP_SECONDS, series, clock=lambda: fake.t)
+            collector = cluster.Collector(fake, NS, RELEASE, STEP_SECONDS, series, clock=lambda: fake.t, follow=follow)
             collector.samples = [collector.sample()]
             fake.step()
+            collector.samples.append(collector.sample())
             last = collector.stop()[-1]
-            folder = Path(work, "soak.logs")
-            self.assertIn("ingest-queue.log", {p.name for p in folder.iterdir()})
-            self.assertIn("expired", (folder / "ingest-queue.log").read_text())
-            self.assertNotIn("redis.log", {p.name for p in folder.iterdir()})
-            self.assertIn("langsmith-redis-0 log", last["unread"])
-            logs = next(c for c in fake.calls if c[:3] == ["logs", "-n", NS] and c[3].startswith("langsmith-ingest-queue"))
-            self.assertIn("--timestamps", logs)
-            self.assertIn("--since=30s", logs)
+            names = {p.name for p in Path(work, "soak.logs").iterdir()}
+        self.assertIn("langsmith-ingest-queue-a.log", names)
+        self.assertEqual(len(followed), len(names), "each pod should be followed once, not once a reading")
+        self.assertTrue(all("-f" in a and "--timestamps" in a and any(x.startswith("--since-time=") for x in a) for a in followed))
+        self.assertEqual(last["expired_runs"], 3, "the count should come from the followed logs, not a read of what the kubelet kept")
+        self.assertIn("langsmith-redis-0 log", last["unread"])
+        self.assertFalse(any(c[0] == "logs" for c in fake.calls), "nothing should read logs at the end once they are followed")
 
 
 if __name__ == "__main__":
