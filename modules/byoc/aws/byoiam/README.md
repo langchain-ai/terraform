@@ -48,6 +48,10 @@ At time of data plane creation, toggle off IAM role creation.
 Engine: the shared workload role includes native Bedrock inference and Mantle
 access, and trusts Engine service accounts. Engine remains opt-in per data plane.
 
+Bulk export: the shared workload role may assume roles tagged
+`LangSmithBulkExport=true` that require `sts:ExternalId`. LangSmith sends the
+workspace ID as the external ID.
+
 The outputs expose the shared role names and ARNs, Karpenter instance profile
 name, and Karpenter controller policy ARN.
 
