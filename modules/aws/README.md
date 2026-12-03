@@ -1173,6 +1173,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `langsmith_engine_usage_signing_secret` | `""` | no | Engine usage signing secret, at least 32 characters. Set by `setup-env.sh` |
 | `owner` | `""` | no | Owner tag applied to all resources |
 | `cost_center` | `""` | no | Cost center tag for billing |
+| `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
 | `tags` | `{}` | no | Additional tags applied to all resources |
 
 ---
