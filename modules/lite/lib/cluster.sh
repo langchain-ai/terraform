@@ -175,7 +175,7 @@ cmd_cluster_down() {
     # The tenants' volumes are Retain, made by the cluster's CSI driver and never in Terraform's state: they
     # may outlive the cluster, in the account, until deleted by hand.
     confirm_delete "$CLUSTER_NAME" "every tenant, and the $CLOUD cluster with its node pools" \
-      "the tenants' volumes (Retain), which may remain in the account: OPERATE.md, A cluster, says how to find them" || fail "nothing deleted" "the name did not match."
+      "the tenants' volumes (Retain), and on Azure the backup snapshots in a snapshot group you gave, which may remain in the account: OPERATE.md, A cluster, says how to find them" || fail "nothing deleted" "the name did not match."
   fi
   printf '\n'
   run destroy "remove every tenant and its ingress" tf destroy -input=false -auto-approve

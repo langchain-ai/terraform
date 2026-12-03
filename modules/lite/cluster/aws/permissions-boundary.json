@@ -55,14 +55,8 @@
         "ecr:Get*",
         "ecr:List*",
         "eks-auth:AssumeRoleForPodIdentity",
-        "eks:AssociateAccessPolicy",
-        "eks:CreateAccessEntry",
-        "eks:CreateAddon",
-        "eks:CreatePodIdentityAssociation",
         "eks:Describe*",
-        "eks:DisassociateAccessPolicy",
         "eks:List*",
-        "eks:TagResource",
         "elasticloadbalancing:AddTags",
         "elasticloadbalancing:ApplySecurityGroupsToLoadBalancer",
         "elasticloadbalancing:AttachLoadBalancerToSubnets",
@@ -109,10 +103,31 @@
       "Resource": "*"
     },
     {
-      "Sid": "PassRolesOnlyToEksAndAwsBackup",
+      "Sid": "EksOnlyOnThisInstallsCluster",
+      "Effect": "Allow",
+      "Action": [
+        "eks:AssociateAccessPolicy",
+        "eks:CreateAccessEntry",
+        "eks:CreateAddon",
+        "eks:CreatePodIdentityAssociation",
+        "eks:DisassociateAccessPolicy",
+        "eks:TagResource"
+      ],
+      "Resource": [
+        "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+        "arn:aws:eks:*:*:access-entry/${aws:PrincipalTag/langsmith-lite}/*",
+        "arn:aws:eks:*:*:addon/${aws:PrincipalTag/langsmith-lite}/*",
+        "arn:aws:eks:*:*:podidentityassociation/${aws:PrincipalTag/langsmith-lite}/*"
+      ]
+    },
+    {
+      "Sid": "PassOnlyThisInstallsRolesToEksAndAwsBackup",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "*",
+      "Resource": [
+        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-*",
+        "arn:aws:iam::*:role/AmazonEKSTFEBSCSIRole-${aws:PrincipalTag/langsmith-lite}"
+      ],
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": [

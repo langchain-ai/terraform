@@ -62,9 +62,18 @@ locals {
   # nodes/proxy is left out: its GET opens a kubelet exec. The load test reads each pod's CPU as unread;
   # Prometheus has it.
   operator_name = "langsmith-lite-operator"
+  # A sender's run holds a token of this account, which expires: the operator's rights without the right to
+  # mint a token. Minted for the operator's own account, the token could mint itself another, and its expiry
+  # bounded nothing (Robin, @robin-agent, terraform#591).
+  sender_name = "langsmith-lite-sender"
+  operator_subjects = [
+    { kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" },
+    { kind = "ServiceAccount", name = local.sender_name, namespace = "kube-system" },
+  ]
   operator = concat(
     [
       { apiVersion = "v1", kind = "ServiceAccount", metadata = { name = local.operator_name, namespace = "kube-system", labels = local.label } },
+      { apiVersion = "v1", kind = "ServiceAccount", metadata = { name = local.sender_name, namespace = "kube-system", labels = local.label } },
       {
         apiVersion = "v1", kind = "Secret", type = "kubernetes.io/service-account-token"
         metadata   = { name = local.operator_name, namespace = "kube-system", labels = local.label, annotations = { "kubernetes.io/service-account.name" = local.operator_name } }
@@ -84,7 +93,7 @@ locals {
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "ClusterRoleBinding", metadata = { name = "${local.operator_name}-read", labels = local.label }
         roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "ClusterRole", name = "${local.operator_name}-read" }
-        subjects   = [{ kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" }]
+        subjects   = local.operator_subjects
       },
       # In the install's own namespaces: logs, tunnels, the services' proxy, and exec (the load test reads
       # Redis INFO and Postgres's connections in their pods).
@@ -98,16 +107,21 @@ locals {
       # In kube-system: a tunnel to Traefik, nothing more.
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "Role", metadata = { name = "${local.operator_name}-forward", namespace = "kube-system", labels = local.label }
-        # And a token for itself, which expires, for a sender's run (lib/sender.sh): the operator's own token
-        # never does, and a sender held it.
-        rules = [
-          { apiGroups = [""], resources = ["pods/portforward"], verbs = ["create", "get"] },
-          { apiGroups = [""], resources = ["serviceaccounts/token"], resourceNames = [local.operator_name], verbs = ["create"] },
-        ]
+        rules      = [{ apiGroups = [""], resources = ["pods/portforward"], verbs = ["create", "get"] }]
       },
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-forward", namespace = "kube-system", labels = local.label }
         roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "Role", name = "${local.operator_name}-forward" }
+        subjects   = local.operator_subjects
+      },
+      # The operator mints a sender's token, which expires, for one run (lib/sender.sh): its own never does.
+      {
+        apiVersion = "rbac.authorization.k8s.io/v1", kind = "Role", metadata = { name = "${local.operator_name}-mint", namespace = "kube-system", labels = local.label }
+        rules      = [{ apiGroups = [""], resources = ["serviceaccounts/token"], resourceNames = [local.sender_name], verbs = ["create"] }]
+      },
+      {
+        apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-mint", namespace = "kube-system", labels = local.label }
+        roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "Role", name = "${local.operator_name}-mint" }
         subjects   = [{ kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" }]
       },
       # In LangSmith's namespace: ingest-queue's replicas, nothing else, for the durability experiment's
@@ -120,13 +134,13 @@ locals {
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-stall", namespace = local.ns.langsmith, labels = local.label }
         roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "Role", name = "${local.operator_name}-stall" }
-        subjects   = [{ kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" }]
+        subjects   = local.operator_subjects
       },
     ],
     [for n in [for o in module.lite.objects : o.metadata if o.kind == "Namespace"] : {
       apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-operate", namespace = n.name, labels = local.label }
       roleRef    = { apiGroup = "rbac.authorization.k8s.io", kind = "ClusterRole", name = "${local.operator_name}-operate" }
-      subjects   = [{ kind = "ServiceAccount", name = local.operator_name, namespace = "kube-system" }]
+      subjects   = local.operator_subjects
     } if n.name != local.ns.tunnel],
   )
 

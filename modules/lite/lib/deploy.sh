@@ -323,6 +323,11 @@ cmd_down() {
     confirm_delete "$name" "the instance, its data volume with every trace, and the generated credentials" \
       "the snapshots already taken, as the last copy of the data (make down prints how to delete them)" ||
       fail "nothing deleted" "the name did not match."
+  elif [[ "$cloud" == azure && -n "$(tf_eval var.azure_resource_group)" ]]; then
+    # A group an administrator made is not Lite's to delete, and the backups Azure wrote into it stay there.
+    confirm_delete "$name" "the VM, its data disk with every trace, its backup vault, and the generated credentials" \
+      "the resource group you gave, and the snapshots Azure Backup wrote into it (make down prints how to delete them)" ||
+      fail "nothing deleted" "the name did not match."
   elif [[ "$cloud" == azure ]]; then
     confirm_delete "$name" "the VM, its data disk with every trace, its backups, its resource group, and the generated credentials" \
       "Azure soft-deleted backups if the vault has soft delete enabled" ||
@@ -356,8 +361,9 @@ cmd_down() {
       || { status=$?; ((status == 1)) || root_failed "$status" down; fail "the uninstall on $SSH_TARGET failed: the Terraform state is kept" "make down again once the box's reason is fixed."; }
     printf '  %-18s %sk3s and every volume removed from %s%s %sok%s\n' uninstall "$DIM" "$SSH_TARGET" "$OFF" "$GREEN" "$OFF"
   fi
-  local volume="" disk="" project=""
+  local volume="" disk="" project="" group=""
   [[ "$cloud" == aws ]] && volume="$(host_tf output -raw data_volume_id 2>/dev/null || true)"
+  [[ "$cloud" == azure ]] && group="$(tf_eval var.azure_resource_group)"
   if [[ "$cloud" == gcp ]]; then
     disk="$(host_tf output -raw data_disk 2>/dev/null || true)"
     project="$(tf_eval var.project)"
@@ -382,6 +388,13 @@ cmd_down() {
     warn "the data disk's snapshots are kept, the last copy of every trace, and billed until deleted:"
     field "list them" "gcloud compute snapshots list --project $project --filter='sourceDisk~/disks/$disk\$' --format='value(name)'"
     field "delete each" "gcloud compute snapshots delete <name> --project $project"
+  fi
+  # In a resource group of its own the snapshots went with it; in one given, they stay (OPERATE.md, A box).
+  if [[ -n "$group" ]]; then
+    printf '\n'
+    warn "the data disk's snapshots in $group are kept, the last copy of every trace, and billed until deleted:"
+    field "list them" "az snapshot list -g $group --query \"[?contains(creationData.sourceResourceId, '/disks/$name-data')].name\" -o tsv"
+    field "delete each" "az snapshot delete -g $group -n <name>"
   fi
   printf '\n'
 }

@@ -57,7 +57,7 @@ that one. Settings come from the tfvars file, from `make up`'s questions, or fro
 | **ssh user** | `ssh_user` | `ubuntu` | `azureuser` | `ubuntu` |
 | **Asked** | `ssh_host`, `ssh_user` | `region` (us-east-1), `admin_cidrs` | `region` (eastus), `admin_cidrs` | `project`, `region` (us-central1), `admin_cidrs` |
 | **Costs a month** | what the machine costs you | $439 to $4,984 ([SIZING.md, The cost](SIZING.md#the-cost)) | $208 to $3,560 | $196 to $3,464 |
-| **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group, unless backup soft delete blocks it | destroys the instance, its disks, its network and its snapshot schedule; keeps the snapshots taken and prints how to delete them |
+| **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group with its backups, unless backup soft delete blocks it; in a group you gave (`azure_resource_group`), destroys what it made, keeps the snapshots taken and prints how to delete them | destroys the instance, its disks, its network and its snapshot schedule; keeps the snapshots taken and prints how to delete them |
 
 On a cloud the machine is a Terraform of its own (`box/aws`, `box/azure`, `box/gcp`), applied before the
 install's, and its login key is written to `box/installs/<name>/login_key` (mode 600). The machine makes
@@ -133,7 +133,7 @@ make status                # the node pools, and each tenant's pods
 | **Point each domain at** | its ingress's load balancer name (CNAME) | its ingress's address (A) | its ingress's address (A) | its ingress's load balancer, or your controller's |
 | **Backups** | AWS Backup for EKS, daily at 03:00 UTC, kept `backup_snapshot_days` (7); a tenant restores alone | Azure Backup for AKS, a backup instance a tenant, the same | Backup for GKE, a plan a tenant, the same | yours: the cluster's backup service, or Velero with `--include-namespaces` |
 | **Checked at plan** | 30 node groups (a raisable quota) | 100 node pools | | |
-| **Left after `make down`** | Retain volumes, tagged with the cluster's name; the backup vault `<name>-tenants`, until its backups expire | Retain disks; the backups go with the resource group | Retain disks; each tenant's backup plan and backups, until they expire | Retain volumes |
+| **Left after `make down`** | Retain volumes, tagged with the cluster's name; the backup vault `<name>-tenants`, until its backups expire | Retain disks; the backups go with the snapshots' resource group when the cluster made it, and stay in one you gave until deleted | Retain disks; each tenant's backup plan and backups, until they expire | Retain volumes |
 
 Every storage class is Retain and XFS, and every volume carries the cluster's tags; a volume a removed tenant
 left is found by them (`aws ec2 describe-volumes --filters Name=tag:langsmith-lite,Values=<name>
@@ -229,8 +229,10 @@ EC2, the flow-log role only to VPC Flow Logs and the backup role only to AWS Bac
 it: a policy named for the cluster could say anything, and a role trusting the operator could carry it. So
 every role it makes must carry the permissions boundary `LangSmithLiteBoundary`, which an administrator makes
 once an account from [`cluster/aws/permissions-boundary.json`](cluster/aws/permissions-boundary.json): the
-actions of the managed policies those roles take and nothing else, with no instance launch and no role passed
-but to EKS and AWS Backup. A role cannot be made without it, nor have it removed or replaced, which is AWS's
+actions of the managed policies those roles take and nothing else, with no instance launch, EKS changed only
+on the install's own cluster, and only the install's own roles passed, to EKS and AWS Backup alone. Every
+role the cluster makes carries the install's `langsmith-lite` tag, and the boundary reads it, so one policy
+serves every install in the account and none reaches another's. A role cannot be made without it, nor have it removed or replaced, which is AWS's
 way to delegate role creation ([Permissions boundaries for IAM
 entities](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)). Set
 `aws_permissions_boundary` to its ARN; the EKS, VPC and EBS CSI modules put it on every role they make.

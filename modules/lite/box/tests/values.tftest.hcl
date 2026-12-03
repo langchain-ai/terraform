@@ -236,6 +236,21 @@ run "the_operator_may_scale_ingest_queue_in_langsmiths_namespace" {
   }
 }
 
+# A sender's run holds a token of its own account, which the operator mints and which mints nothing: minted
+# for the operator's account, the token could renew itself, and its expiry bounded nothing.
+run "only_the_operator_mints_and_only_the_senders_tokens" {
+  command = plan
+  assert {
+    condition = (
+      contains(output.box.objects, "ServiceAccount/kube-system/langsmith-lite-sender") &&
+      [for o in local.operator : o.rules if o.kind == "Role" && o.metadata.name == "langsmith-lite-operator-mint"][0] == [{ apiGroups = [""], resources = ["serviceaccounts/token"], resourceNames = ["langsmith-lite-sender"], verbs = ["create"] }] &&
+      [for o in local.operator : o.subjects if o.kind == "RoleBinding" && o.metadata.name == "langsmith-lite-operator-mint"][0] == [{ kind = "ServiceAccount", name = "langsmith-lite-operator", namespace = "kube-system" }] &&
+      length([for o in local.operator : o if contains(["Role", "ClusterRole"], o.kind) && o.metadata.name != "langsmith-lite-operator-mint" && strcontains(jsonencode(try(o.rules, [])), "serviceaccounts/token")]) == 0
+    )
+    error_message = "only the operator should mint tokens, and only the sender's; no other Role should grant serviceaccounts/token."
+  }
+}
+
 # One install's namespaces refuse traffic but from that install and its
 # ingress; installs on one cluster never share a namespace or a priority class.
 run "each_namespace_refuses_traffic_from_other_installs" {

@@ -22,6 +22,27 @@ class Creds(unittest.TestCase):
         self.assertEqual(out.split("\n", 1), [login["user"], login["password"]])
 
 
+def box_sender(sender: str) -> subprocess.CompletedProcess[str]:
+    # tf stands in for terraform console, which prints jsonencode(...) as an HCL string; host_tf for the cloud root.
+    script = f"""source ui.sh; source common.sh; source sender.sh
+tf() {{ case "$(cat)" in *var.cloud*) echo '"\\"aws\\""' ;; *var.sender*) echo '"{sender}"' ;; esac; }}
+host_tf() {{ echo '{{"address": "198.51.100.7"}}'; }}
+box_sender"""
+    return subprocess.run(["bash", "-c", script], cwd=LIB, capture_output=True, text=True)
+
+
+class BoxSender(unittest.TestCase):
+    def test_sender_true_reads_as_true(self) -> None:
+        # Terraform's true printed as Python's True, and a box asked for a sender never used it.
+        out = box_sender("true")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("198.51.100.7", out.stdout)
+
+    def test_no_sender_unless_asked_for(self) -> None:
+        out = box_sender("false")
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+
 class RunScript(unittest.TestCase):
     def test_its_header_says_how_it_is_called(self) -> None:
         out = subprocess.run(["bash", str(LIB / "sender_run.sh"), "-h"], capture_output=True, text=True, check=True).stdout

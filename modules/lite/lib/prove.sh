@@ -81,7 +81,8 @@ prove() {
   # With a sender (sender = true) the load goes from it to the box, and the laptop keeps only its tunnel to the
   # API, for the stall; without one, over ssh from here.
   local sender
-  sender="$(box_sender)"
+  # A failure inside the substitution ends only its subshell; returning here keeps it from reading as no sender.
+  sender="$(box_sender)" || return 1
   if [[ -z "$sender" ]]; then
     wport="$(free_port)"
     run forward "a tunnel to LangSmith's frontend" open_tunnel "$wport" "$(frontend_address "$ns")"

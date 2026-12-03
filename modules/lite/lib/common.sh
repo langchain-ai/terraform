@@ -189,10 +189,13 @@ confirm_destructive() {
   CONFIRMED="$GUARDED"
 }
 
+# A Terraform expression's value as the shell compares it: a string as itself, a bool as Terraform spells it.
+# Python printed a bool as True, a bool being an int, and sender = true never read as true (Robin, @robin-agent,
+# terraform#591).
 tf_eval() {
   tf console <<<"jsonencode($1)" 2>/dev/null | python3 -c 'import json,sys
 v = json.loads(json.loads(sys.stdin.read()))
-print("" if v is None else v if isinstance(v, (str, int, float)) else json.dumps(v))'
+print("" if v is None else json.dumps(v) if isinstance(v, bool) else v if isinstance(v, (str, int, float)) else json.dumps(v))'
 }
 
 json_get() {

@@ -35,7 +35,8 @@ quoted() { printf '%q ' "$@"; }
 
 # The sender's {address, user, id, box_address}, or nothing on a box that asks for none. CLOUD is the box's own
 # here: verify and soak never set it, and the lookup read as no sender, so a run with sender = true sent from
-# the laptop. One that asks for a sender and has none fails rather than send from here.
+# the laptop. One that asks for a sender and has none fails rather than send from here; it runs in a command
+# substitution, so its caller returns on the failure.
 box_sender() {
   local CLOUD s
   CLOUD="$(tf_eval var.cloud)"
@@ -58,12 +59,13 @@ sender_host_key() {
   printf '%s\n' "$key"
 }
 
-# The operator's kubeconfig as the sender gets it: pointed at its end of the tunnel, and holding a token minted
-# for this run that expires, not the operator's own, which does not. $1 the file, $2 its port.
+# The operator's kubeconfig as the sender gets it: pointed at its end of the tunnel, and holding a token of the
+# sender's account minted for this run, which expires and cannot mint another, not the operator's own, which
+# does not expire. $1 the file, $2 its port.
 sender_kubeconfig() {
   local token user
   box_kubeconfig "$1" "$2" || return 1
-  token="$(kubectl -n kube-system create token langsmith-lite-operator --duration=12h)" || { echo "a token for the run could not be made"; return 1; }
+  token="$(kubectl -n kube-system create token langsmith-lite-sender --duration=12h)" || { echo "a token for the run could not be made"; return 1; }
   user="$(kubectl --kubeconfig "$1" config view -o jsonpath='{.contexts[0].context.user}')"
   kubectl --kubeconfig "$1" config set-credentials "$user" --token="$token" >/dev/null
 }
@@ -110,7 +112,9 @@ sender_ship() {
 }
 
 sender_stop() {
-  "${SENDER_SSH[@]}" 'pkill -INT -f lite-run/prove.py; sleep 5; pkill -f lite-run/sender_run.sh; rm -rf lite-run' >/dev/null 2>&1 || true
+  # The brackets keep each pattern from matching the shell that runs it: pkill -f lite-run/sender_run.sh killed
+  # that shell first, and rm never ran, leaving the login and the token on the sender (Robin, terraform#591).
+  "${SENDER_SSH[@]}" "pkill -INT -f '[l]ite-run/prove.py'; sleep 5; pkill -f '[l]ite-run/sender_run.sh'; rm -rf lite-run" >/dev/null 2>&1 || true
   rm -rf "${SENDER_STAGE:-}"
 }
 
@@ -119,7 +123,12 @@ sender_stop() {
 sender_stall_when_started() {
   ((${#STALL_ARGS[@]})) || return 0
   (
-    until "${SENDER_SSH[@]}" 'test -f lite-run/started' 2>/dev/null; do sleep 5; done
+    # The run's folder goes when its run ends, begun or not: one that failed before it began (a tool not fetched,
+    # no ssh to the box) left this waiting for ever, and the step with it (Robin, @robin-agent, terraform#591).
+    until "${SENDER_SSH[@]}" 'test -f lite-run/started' 2>/dev/null; do
+      "${SENDER_SSH[@]}" 'test -d lite-run' 2>/dev/null || { echo "the run on the sender ended before its load began" >"${STALL_ARGS[3]}"; exit 1; }
+      sleep 5
+    done
     stall_ingest "${STALL_ARGS[@]}"
   ) &
   # shellcheck disable=SC2034  # read by prove(), which waits on it and stops it at exit
@@ -180,9 +189,10 @@ sender_pod_ship() {
   tar -C "$1" -czf - . | kube -n "$2" exec -i "$3" -c "$3" -- sh -c 'mkdir -p /tmp/lite-run && tar -C /tmp/lite-run -xzf -'
 }
 
-# The pod's prove.py interrupted, so it revokes its key, then the pod deleted. Its image has no pkill.
+# The pod's prove.py interrupted, so it revokes its key, then the pod deleted. Its image has no pkill; the
+# brackets keep the pattern from matching this shell's own command line, which holds it.
 sender_pod_stop() {
   # shellcheck disable=SC2016  # expanded by the pod's shell
-  kube -n "$1" exec "$2" -c "$2" -- sh -c 'for p in /proc/[0-9]*; do grep -q lite-run/prove.py "$p/cmdline" 2>/dev/null && kill -INT "${p#/proc/}"; done; sleep 5' >/dev/null 2>&1 || true
+  kube -n "$1" exec "$2" -c "$2" -- sh -c 'for p in /proc/[0-9]*; do grep -q "[l]ite-run/prove.py" "$p/cmdline" 2>/dev/null && kill -INT "${p#/proc/}"; done; sleep 5' >/dev/null 2>&1 || true
   kube -n "$1" delete pod "$2" --wait=false >/dev/null 2>&1 || true
 }
