@@ -268,41 +268,53 @@ run "the_cluster_is_backed_up_daily_by_aws_backup" {
     condition = (
       aws_backup_plan.tenants[0].rule[*].schedule == tolist(["cron(0 3 * * ? *)"]) &&
       one(one(aws_backup_plan.tenants[0].rule[*].lifecycle)).delete_after == 7 &&
-      aws_iam_role.backup[0].name == "lite-test-backup" &&
-      length(aws_iam_role_policy_attachment.backup) == 2
+      aws_backup_selection.cluster[0].iam_role_arn == module.roles[0].arns.backup
     )
-    error_message = "the cluster should be backed up daily at 03:00 UTC, kept 7 days, by a role named for it with AWS Backup's two service policies."
+    error_message = "the cluster should be backed up daily at 03:00 UTC, kept 7 days, by the cluster's backup role."
   }
 }
 
 run "no_backup_at_zero_days" {
   command = plan
   assert {
-    condition     = length(aws_backup_plan.tenants) == 0 && length(aws_backup_selection.cluster) == 0 && length(aws_iam_role.backup) == 0
+    condition     = length(aws_backup_plan.tenants) == 0 && length(aws_backup_selection.cluster) == 0
     error_message = "backup.days = 0 should make no backup."
   }
 }
 
-# With the boundary an administrator made, the roles the operator makes carry it (permissions-boundary.json),
-# so none can do more than EKS, its nodes and AWS Backup need. The eks, vpc and irsa modules' roles take the
-# same local.boundary through their own inputs; their resources are inside the modules, where a test cannot
-# read them, so the backup role stands for all of them here.
-run "the_roles_carry_the_permissions_boundary_when_one_is_given" {
+# The cluster's roles come from ./roles: made here when the identity running make up may, or made by an
+# administrator and used by name, with no role, policy or OIDC provider made by the operator.
+run "the_cluster_makes_its_roles_when_it_may" {
+  command = plan
+  assert {
+    condition = (
+      length(module.roles) == 1 &&
+      local.role_arns.nodes == module.roles[0].arns.nodes &&
+      alltrue([for g in values(output.node_groups) : !g.create_iam_role && g.iam_role_arn == local.role_arns.nodes]) &&
+      one(aws_eks_addon.ebs_csi.pod_identity_association).role_arn == local.role_arns.ebs-csi &&
+      one(aws_eks_addon.ebs_csi.pod_identity_association).service_account == "ebs-csi-controller-sa"
+    )
+    error_message = "the cluster should make its roles with ./roles, give every node group the nodes role, and the EBS CSI driver its role through Pod Identity."
+  }
+}
+
+run "an_administrators_roles_are_used_by_name_and_none_is_made" {
   command = plan
   variables {
-    request = {
-      cloud                = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
-      admin_cidrs          = ["203.0.113.7/32"]
-      permissions_boundary = "arn:aws:iam::123456789012:policy/LangSmithLiteBoundary"
-      system_pool          = { instance_type = "m7i.large", min = 2, max = 3 }
-      shared_pool          = { instance_type = "m7i.xlarge", nodes = 1, min = 1, max = 2 }
-      tenant_pools         = {}
-      backup               = { days = 7, namespaces = {} }
-    }
+    request = merge(var.request, { roles_made = true })
   }
   assert {
-    condition     = aws_iam_role.backup[0].permissions_boundary == "arn:aws:iam::123456789012:policy/LangSmithLiteBoundary"
-    error_message = "the roles the operator makes should carry the boundary it was given."
+    condition = (
+      length(module.roles) == 0 &&
+      local.role_arns == {
+        cluster    = "arn:aws:iam::123456789012:role/lite-test-cluster"
+        nodes      = "arn:aws:iam::123456789012:role/lite-test-nodes"
+        "ebs-csi"  = "arn:aws:iam::123456789012:role/lite-test-ebs-csi"
+        backup     = "arn:aws:iam::123456789012:role/lite-test-backup"
+        "flow-log" = "arn:aws:iam::123456789012:role/lite-test-flow-log"
+      }
+    )
+    error_message = "with roles_made, the cluster should use <name>-cluster and the rest by name and make no role."
   }
 }
 

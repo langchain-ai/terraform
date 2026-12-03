@@ -4,12 +4,27 @@
 # tenant that asked for its own node. The cluster root installs Lite onto it.
 #
 # Why not ../../aws's modules: they install their own ingress, gateway and add-ons (a load balancer
-# controller, an autoscaler, Karpenter), none of which Lite runs; Lite installs one shared Traefik itself.
+# controller, an autoscaler, Karpenter), none of which Lite runs; Lite installs a Traefik a tenant itself.
 # This root takes the same two registry modules at the same pins and nothing above them.
 #------------------------------------------------------------------------------
 
+# The cluster's roles: made here by ./roles when the identity running make up may make roles, or made once by
+# an administrator with that same module and used here by name (roles_made), so the operator makes none.
+module "roles" {
+  count  = var.request.roles_made ? 0 : 1
+  source = "./roles"
+  name   = var.request.name
+}
+
+data "aws_caller_identity" "this" {}
+data "aws_partition" "this" {}
+
 locals {
   tenant_pools = var.request.tenant_pools
+  role_arns = var.request.roles_made ? {
+    for role in ["cluster", "nodes", "ebs-csi", "backup", "flow-log"] :
+    role => "arn:${data.aws_partition.this.partition}:iam::${data.aws_caller_identity.this.account_id}:role/${var.request.name}-${role}"
+  } : module.roles[0].arns
 
   # EKS's API spells a taint effect in capitals; Kubernetes spells it NoSchedule.
   taint_effects = {
@@ -41,48 +56,43 @@ locals {
   node_group_specs = merge(
     {
       system = {
-        name                          = "system"
-        iam_role_name                 = "${var.request.name}-system"
-        use_name_prefix               = true
-        iam_role_use_name_prefix      = false
-        iam_role_permissions_boundary = local.boundary
-        instance_types                = [var.request.system_pool.instance_type]
-        min_size                      = var.request.system_pool.min
-        max_size                      = var.request.system_pool.max
-        desired_size                  = var.request.system_pool.min
-        block_device_mappings         = local.root_disk
+        name                  = "system"
+        use_name_prefix       = true
+        create_iam_role       = false
+        iam_role_arn          = local.role_arns.nodes
+        instance_types        = [var.request.system_pool.instance_type]
+        min_size              = var.request.system_pool.min
+        max_size              = var.request.system_pool.max
+        desired_size          = var.request.system_pool.min
+        block_device_mappings = local.root_disk
       }
     },
     # One group of one node for each node the shared tenants need. A managed node group never moves
     # between min and max without an autoscaler, and the eks module ignores a later desired_size, so one
     # group of 1 to n stayed at one node however many tenants were added.
     { for i in range(var.request.shared_pool.nodes) : "shared-${i}" => {
-      name                          = "shared-${i}"
-      iam_role_name                 = "${var.request.name}-shared-${i}"
-      use_name_prefix               = true
-      iam_role_use_name_prefix      = false
-      iam_role_permissions_boundary = local.boundary
-      instance_types                = [var.request.shared_pool.instance_type]
-      min_size                      = 1
-      max_size                      = 1
-      desired_size                  = 1
-      labels                        = { "langsmith-lite/pool" = "shared" }
-      block_device_mappings         = local.root_disk
+      name                  = "shared-${i}"
+      use_name_prefix       = true
+      create_iam_role       = false
+      iam_role_arn          = local.role_arns.nodes
+      instance_types        = [var.request.shared_pool.instance_type]
+      min_size              = 1
+      max_size              = 1
+      desired_size          = 1
+      labels                = { "langsmith-lite/pool" = "shared" }
+      block_device_mappings = local.root_disk
     } },
     {
       for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
-        name = substr("tenant-${tenant}", 0, 36)
-        # IAM role names are unique across the account: each carries its cluster's name, and a tenant's a hash
-        # of its own so the name stays inside IAM's 64 characters.
-        iam_role_name                 = "${var.request.name}-t-${substr(sha1(tenant), 0, 12)}"
-        use_name_prefix               = true
-        iam_role_use_name_prefix      = false
-        iam_role_permissions_boundary = local.boundary
-        instance_types                = [pool.instance_type]
-        min_size                      = 1
-        max_size                      = 1
-        desired_size                  = 1
-        labels                        = pool.labels
+        name            = substr("tenant-${tenant}", 0, 36)
+        use_name_prefix = true
+        create_iam_role = false
+        iam_role_arn    = local.role_arns.nodes
+        instance_types  = [pool.instance_type]
+        min_size        = 1
+        max_size        = 1
+        desired_size    = 1
+        labels          = pool.labels
         taints = {
           tenant = {
             key    = pool.taint.key
@@ -153,8 +163,8 @@ module "vpc" {
   # traffic reaching another's is answered from.
   enable_flow_log                                 = true
   create_flow_log_cloudwatch_log_group            = true
-  create_flow_log_cloudwatch_iam_role             = true
-  vpc_flow_log_permissions_boundary               = local.boundary
+  create_flow_log_cloudwatch_iam_role             = false
+  flow_log_cloudwatch_iam_role_arn                = local.role_arns.flow-log
   flow_log_cloudwatch_log_group_retention_in_days = 30
 }
 
@@ -170,10 +180,11 @@ module "eks" {
 
   name               = var.request.name
   kubernetes_version = var.request.kubernetes_version
-  # Every role the module makes carries the boundary, so a role the operator makes can do no more than EKS and
-  # its nodes need: without it, a policy the operator wrote, on a role it made to trust itself, was account
-  # admin (permissions-boundary.json).
-  iam_role_permissions_boundary = local.boundary
+  # The roles are ./roles' (local.role_arns): the module makes none, and no OIDC provider, since the EBS CSI
+  # driver signs in through EKS Pod Identity.
+  create_iam_role = false
+  iam_role_arn    = local.role_arns.cluster
+  enable_irsa     = false
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.private_subnets
@@ -207,32 +218,21 @@ module "eks" {
     }
     kube-proxy = { before_compute = true }
     coredns    = {}
+    # The agent the EBS CSI driver's role reaches its pods through.
+    eks-pod-identity-agent = { before_compute = true }
   }
 
   eks_managed_node_groups = local.node_groups
 }
 
-data "aws_iam_policy" "ebs_csi" {
-  arn = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
-}
-
-# The driver's role, as ../../aws's eks module makes it (IRSA).
-module "irsa_ebs_csi" {
-  source  = "terraform-aws-modules/iam/aws//modules/iam-assumable-role-with-oidc"
-  version = "4.24.1"
-
-  create_role                   = true
-  role_permissions_boundary_arn = local.boundary
-  role_name                     = "AmazonEKSTFEBSCSIRole-${module.eks.cluster_name}"
-  provider_url                  = module.eks.oidc_provider
-  role_policy_arns              = [data.aws_iam_policy.ebs_csi.arn]
-  oidc_fully_qualified_subjects = ["system:serviceaccount:kube-system:ebs-csi-controller-sa"]
-}
-
 resource "aws_eks_addon" "ebs_csi" {
-  cluster_name             = module.eks.cluster_name
-  addon_name               = "aws-ebs-csi-driver"
-  service_account_role_arn = module.irsa_ebs_csi.iam_role_arn
+  cluster_name = module.eks.cluster_name
+  addon_name   = "aws-ebs-csi-driver"
+
+  pod_identity_association {
+    role_arn        = local.role_arns.ebs-csi
+    service_account = "ebs-csi-controller-sa"
+  }
 
   depends_on = [module.eks]
 }
@@ -243,29 +243,12 @@ resource "aws_eks_addon" "ebs_csi" {
 # Backup makes (API_AND_CONFIG_MAP, the eks module's default). AWS Backup must be opted in to Amazon EKS once a
 # Region, an account's setting this root leaves alone (OPERATE.md, A cluster).
 locals {
-  backup   = var.request.backup.days > 0
-  boundary = var.request.permissions_boundary == "" ? null : var.request.permissions_boundary
+  backup = var.request.backup.days > 0
 }
 
 resource "aws_backup_vault" "tenants" {
   count = local.backup ? 1 : 0
   name  = "${var.request.name}-tenants"
-}
-
-resource "aws_iam_role" "backup" {
-  count                = local.backup ? 1 : 0
-  name                 = "${var.request.name}-backup"
-  permissions_boundary = local.boundary
-  assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Principal = { Service = "backup.amazonaws.com" }, Action = "sts:AssumeRole" }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "backup" {
-  for_each   = local.backup ? toset(["AWSBackupServiceRolePolicyForBackup", "AWSBackupServiceRolePolicyForRestores"]) : toset([])
-  role       = aws_iam_role.backup[0].name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/${each.key}"
 }
 
 resource "aws_backup_plan" "tenants" {
@@ -286,6 +269,6 @@ resource "aws_backup_selection" "cluster" {
   count        = local.backup ? 1 : 0
   name         = "${var.request.name}-cluster"
   plan_id      = aws_backup_plan.tenants[0].id
-  iam_role_arn = aws_iam_role.backup[0].arn
+  iam_role_arn = local.role_arns.backup
   resources    = [module.eks.cluster_arn]
 }

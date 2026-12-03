@@ -374,6 +374,11 @@ cmd_down() {
   run destroy "terraform destroy" tf destroy -input=false -auto-approve
   # The machine after the install: its state holds the host key the install's ssh trusted.
   if [[ "$cloud" != baremetal ]]; then
+    # The machine's request, from the settings: the file make up wrote can be gone, and the destroy then
+    # stopped on the missing variable with the install removed and the machine still running.
+    mkdir -p "$INSTALL_DIR/$cloud"
+    tf_eval local.host_request | python3 -c 'import json,sys; json.dump({"request": json.load(sys.stdin)}, open(sys.argv[1], "w"), indent=2)' "$INSTALL_DIR/$cloud/request.auto.tfvars.json" ||
+      fail "the machine's request could not be read from the settings" "check $INSTALL_DIR/terraform.tfvars."
     run host-destroy "destroy the $cloud machine" host_tf destroy -input=false -auto-approve
     rm -f "$INSTALL_DIR/$cloud/request.auto.tfvars.json" "$INSTALL_DIR/host.auto.tfvars.json" "$INSTALL_DIR/login_key"
   fi

@@ -1,15 +1,15 @@
 variable "request" {
   type = object({
-    cloud                = string
-    name                 = string
-    region               = string
-    kubernetes_version   = string
-    admin_cidrs          = list(string)
-    tags                 = optional(map(string), {})
-    permissions_boundary = optional(string, "")
-    backup               = optional(object({ days = number, namespaces = map(list(string)), soft_delete = optional(string, "Off") }), { days = 0, namespaces = {} })
-    system_pool          = object({ instance_type = string, min = number, max = number })
-    shared_pool          = object({ instance_type = string, nodes = number, min = number, max = number })
+    cloud              = string
+    name               = string
+    region             = string
+    kubernetes_version = string
+    admin_cidrs        = list(string)
+    tags               = optional(map(string), {})
+    roles_made         = optional(bool, false)
+    backup             = optional(object({ days = number, namespaces = map(list(string)), soft_delete = optional(string, "Off") }), { days = 0, namespaces = {} })
+    system_pool        = object({ instance_type = string, min = number, max = number })
+    shared_pool        = object({ instance_type = string, nodes = number, min = number, max = number })
     tenant_pools = map(object({
       instance_type = string
       labels        = map(string)

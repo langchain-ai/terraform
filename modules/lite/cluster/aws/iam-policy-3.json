@@ -27,147 +27,6 @@
       }
     },
     {
-      "Sid": "AwsIamRole",
-      "Effect": "Allow",
-      "Action": [
-        "iam:DeleteRole",
-        "iam:UpdateRole",
-        "iam:UpdateAssumeRolePolicy",
-        "iam:DetachRolePolicy",
-        "iam:TagRole",
-        "iam:UntagRole"
-      ],
-      "Resource": [
-        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:role/AmazonEKSTFEBSCSIRole-${aws:PrincipalTag/langsmith-lite}",
-        "arn:aws:iam::*:role/vpc-flow-log-role-*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-        },
-        "ForAllValues:StringNotEqualsIgnoreCase": {
-          "aws:TagKeys": "langsmith-lite"
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamRoleCreate",
-      "Effect": "Allow",
-      "Action": "iam:CreateRole",
-      "Resource": [
-        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:role/AmazonEKSTFEBSCSIRole-${aws:PrincipalTag/langsmith-lite}",
-        "arn:aws:iam::*:role/vpc-flow-log-role-*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
-          "iam:PermissionsBoundary": "arn:aws:iam::${aws:PrincipalAccount}:policy/LangSmithLiteBoundary"
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamRolePolicyAttachment",
-      "Effect": "Allow",
-      "Action": "iam:AttachRolePolicy",
-      "Resource": [
-        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:role/AmazonEKSTFEBSCSIRole-${aws:PrincipalTag/langsmith-lite}",
-        "arn:aws:iam::*:role/vpc-flow-log-role-*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
-          "iam:PermissionsBoundary": "arn:aws:iam::${aws:PrincipalAccount}:policy/LangSmithLiteBoundary"
-        },
-        "ArnLike": {
-          "iam:PolicyARN": [
-            "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy",
-            "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController",
-            "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
-            "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
-            "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly",
-            "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
-            "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy",
-            "arn:aws:iam::*:policy/${aws:PrincipalTag/langsmith-lite}-*",
-            "arn:aws:iam::*:policy/vpc-flow-log-to-cloudwatch-*",
-            "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup",
-            "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores"
-          ]
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamPolicy",
-      "Effect": "Allow",
-      "Action": [
-        "iam:DeletePolicy",
-        "iam:CreatePolicyVersion",
-        "iam:DeletePolicyVersion",
-        "iam:TagPolicy",
-        "iam:UntagPolicy"
-      ],
-      "Resource": [
-        "arn:aws:iam::*:policy/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:policy/vpc-flow-log-to-cloudwatch-*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-        },
-        "ForAllValues:StringNotEqualsIgnoreCase": {
-          "aws:TagKeys": "langsmith-lite"
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamPolicyCreate",
-      "Effect": "Allow",
-      "Action": "iam:CreatePolicy",
-      "Resource": [
-        "arn:aws:iam::*:policy/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:policy/vpc-flow-log-to-cloudwatch-*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamOpenidConnectProvider",
-      "Effect": "Allow",
-      "Action": [
-        "iam:DeleteOpenIDConnectProvider",
-        "iam:TagOpenIDConnectProvider",
-        "iam:UntagOpenIDConnectProvider",
-        "iam:UpdateOpenIDConnectProviderThumbprint",
-        "iam:AddClientIDToOpenIDConnectProvider",
-        "iam:RemoveClientIDFromOpenIDConnectProvider"
-      ],
-      "Resource": "arn:aws:iam::*:oidc-provider/oidc.eks.*.amazonaws.com/id/*",
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-        },
-        "ForAllValues:StringNotEqualsIgnoreCase": {
-          "aws:TagKeys": "langsmith-lite"
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamOpenidConnectProviderCreate",
-      "Effect": "Allow",
-      "Action": "iam:CreateOpenIDConnectProvider",
-      "Resource": "arn:aws:iam::*:oidc-provider/oidc.eks.*.amazonaws.com/id/*",
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-        }
-      }
-    },
-    {
       "Sid": "AwsIamServiceLinkedRole",
       "Effect": "Allow",
       "Action": "iam:CreateServiceLinkedRole",
@@ -186,8 +45,8 @@
       "Effect": "Allow",
       "Action": "iam:PassRole",
       "Resource": [
-        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:role/AmazonEKSTFEBSCSIRole-${aws:PrincipalTag/langsmith-lite}"
+        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-cluster",
+        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-nodes"
       ],
       "Condition": {
         "StringEquals": {
@@ -199,13 +58,46 @@
       }
     },
     {
+      "Sid": "PassTheEbsDriverRoleToPodIdentityOnly",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-ebs-csi",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "pods.eks.amazonaws.com"
+        }
+      }
+    },
+    {
       "Sid": "PassTheFlowLogRoleToVpcFlowLogsOnly",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::*:role/vpc-flow-log-role-*",
+      "Resource": "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-flow-log",
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "vpc-flow-logs.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassTheBackupRoleToBackupOnly",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-backup",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "backup.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEksPodIdentityAssociationIn",
+      "Effect": "Allow",
+      "Action": "eks:CreatePodIdentityAssociation",
+      "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
         }
       }
     }

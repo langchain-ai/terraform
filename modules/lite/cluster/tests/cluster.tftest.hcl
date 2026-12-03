@@ -487,17 +487,6 @@ run "a_given_azure_resource_group_with_backups_needs_a_snapshot_group" {
   expect_failures = [var.azure_snapshot_resource_group]
 }
 
-run "an_aws_permissions_boundary_must_be_a_policy_arn" {
-  command = plan
-  variables {
-    cloud                    = "aws"
-    admin_cidrs              = ["203.0.113.7/32"]
-    aws_permissions_boundary = "LangSmithLiteBoundary"
-    provider_cluster         = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = {} }
-  }
-  expect_failures = [var.aws_permissions_boundary]
-}
-
 run "an_existing_cluster_needs_its_context_named" {
   command = plan
   variables {

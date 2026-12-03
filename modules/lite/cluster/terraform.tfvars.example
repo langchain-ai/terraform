@@ -10,6 +10,7 @@ cloud       = "azure"
 region      = "eastus"
 admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your address
 # tags     = { owner = "you", environment = "test" } # any tags your account requires; on every resource and volume
+# aws_roles_made = true                             # AWS: an administrator made the cluster's roles (OPERATE.md, Permissions)
 # azure_zone = "1"                                   # Azure: the zone of the tenants' pools and their disks
 # backup_snapshot_days = 7                          # each tenant's daily backup, by the cloud's own service; 0 turns it off
 # existing_cloud       = "azure"                    # existing: make each size's storage classes on that cloud's CSI driver

@@ -174,17 +174,17 @@ get past it, since the release owns tenant resources: back up each tenant and re
 
 The identity that runs `make up` and `make down` needs, for each cloud and shape, the least privilege in a
 file beside its root. A box on bare metal needs only ssh and sudo on its machine, and a cluster of your own
-only what its kubeconfig grants. No operator can raise its own access: a role an EKS cluster makes carries a
-permissions boundary an administrator wrote, and where a root assigns a role (the backups' identities on Azure,
-the node account on GKE), a built-in role does it, held by a condition to the roles named and, on Azure, to
-service principals in the install's own resource groups. Each cloud's boundary for one install is different:
+only what its kubeconfig grants. No operator can raise its own access: an EKS cluster's roles are made by an
+administrator, and where a root assigns a role (the backups' identities on Azure, the node account on GKE), a
+built-in role does it, held by a condition to the roles named and, on Azure, to service principals in the
+install's own resource groups other than the operator. Each cloud's boundary for one install is different:
 on AWS the identity's tag, on Azure the resource groups an administrator made, on Google Cloud the project. A
 denial during `make up` names the action and the resource it needs.
 
 | | Files | Scoped by |
 |:--|:--|:--|
 | A box on AWS | `box/aws/iam-policy-1.json`, `-2.json` | the `langsmith-lite` tag the identity carries, equal to the install's name |
-| A cluster on EKS | `cluster/aws/iam-policy-1.json` to `-4.json`, [`permissions-boundary.json`](cluster/aws/permissions-boundary.json) | the same tag, equal to the cluster's name; IAM by the cluster's name, every role it makes inside the boundary |
+| A cluster on EKS | `cluster/aws/iam-policy-1.json` to `-4.json`, [`roles/`](cluster/aws/roles/main.tf) | the same tag, equal to the cluster's name; the cluster's five roles made by an administrator, each passed only to its own service |
 | A box on Azure | [`box/azure/role.json`](box/azure/role.json), [`role-assignment-condition.txt`](box/azure/role-assignment-condition.txt) | the resource group an administrator made for it; its backup's assignments held to two roles and to service principals |
 | A cluster on AKS | [`cluster/azure/role.json`](cluster/azure/role.json), [`role-assignment-condition.txt`](cluster/azure/role-assignment-condition.txt) | the cluster's and the snapshots' resource groups an administrator made; its backup's assignments held to six roles and to service principals |
 | A box on Google Cloud | [`box/gcp/role.yaml`](box/gcp/role.yaml) | a project of the install's own; no role granted, no service account made |
@@ -222,24 +222,20 @@ which the box makes in a subnet and security group carrying it, so a launch cann
 `subnet_id`, add a statement allowing `ec2:CreateNetworkInterface` on that subnet's ARN and
 `ec2:CreateSecurityGroup` on its VPC's.
 
-**A cluster** runs the `terraform-aws-modules` EKS and VPC modules, which make IAM roles and an OIDC
-provider, so creating a role is inherent. The policy holds it to roles named for the cluster (`<name>-*`, the
-EBS CSI driver's `AmazonEKSTFEBSCSIRole-<name>`, the VPC module's flow-log role), attaches only the managed
-policies EKS, its nodes, the CNI, the EBS CSI driver and AWS Backup take, and passes the roles only to EKS and
-EC2, the flow-log role only to VPC Flow Logs and the backup role only to AWS Backup. Names alone would not hold
-it: a policy named for the cluster could say anything, and a role trusting the operator could carry it. So
-every role it makes must carry the permissions boundary `LangSmithLiteBoundary`, which an administrator makes
-once an account from [`cluster/aws/permissions-boundary.json`](cluster/aws/permissions-boundary.json): the
-actions of the managed policies those roles take and nothing else, with no instance launch, EKS changed only
-on the install's own cluster, and only the install's own roles passed, to EKS and AWS Backup alone. Every
-role the cluster makes carries the install's `langsmith-lite` tag, and the boundary reads it, so one policy
-serves every install in the account and none reaches another's. A role cannot be made without it, nor have it removed or replaced, which is AWS's
-way to delegate role creation ([Permissions boundaries for IAM
-entities](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)). Set
-`aws_permissions_boundary` to its ARN; the EKS, VPC and EBS CSI modules put it on every role they make.
+**A cluster** runs on five IAM roles, one for each AWS service it hands work to: the control plane, the nodes,
+the EBS CSI driver (through EKS Pod Identity), AWS Backup and VPC Flow Logs, each named `<name>-<role>`,
+trusting that service alone and carrying only AWS's managed policies for it
+([`cluster/aws/roles`](cluster/aws/roles/main.tf)). An administrator applies that module once a cluster, and
+the operator sets `aws_roles_made = true`: its policy then makes no role, writes no policy and makes no OIDC
+provider, and passes each of the five only to its own service. An operator that could make roles and write
+their policies could make one its own pods, or itself, could take on, and reach past the install; a
+permissions boundary limited that only as far as its list of actions on every resource (Robin, terraform#591).
+Left `false`, `make up` makes the roles itself with the same module, which the identity running it must be
+allowed to do.
 
 ```bash
-aws iam create-policy --policy-name LangSmithLiteBoundary --policy-document file://cluster/aws/permissions-boundary.json   # once an account, by an administrator
+cd modules/lite
+terraform -chdir=cluster/aws/roles init && AWS_REGION=<region> terraform -chdir=cluster/aws/roles apply -var name=<cluster-name> -var 'tags={owner="<you>"}'   # once a cluster, by an administrator, with the tags the account requires
 for i in 1 2 3 4; do aws iam create-policy --policy-name langsmith-lite-cluster-$i --policy-document file://cluster/aws/iam-policy-$i.json; done
 for i in 1 2 3 4; do aws iam attach-role-policy --role-name <role> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite-cluster-$i; done
 aws iam tag-role --role-name <role> --tags Key=langsmith-lite,Value=<cluster-name>

@@ -106,9 +106,9 @@ locals {
     region             = local.region
     kubernetes_version = local.pins.cluster_kubernetes
     admin_cidrs        = var.admin_cidrs
-    # EKS: the boundary every role the cluster's Terraform makes carries (aws/permissions-boundary.json).
-    permissions_boundary = var.cloud == "aws" ? var.aws_permissions_boundary : ""
-    tags                 = var.tags
+    # EKS: whether an administrator made the cluster's roles (aws/roles), so the operator makes none.
+    roles_made = var.cloud == "aws" ? var.aws_roles_made : false
+    tags       = var.tags
     # Each tenant's namespaces, for the backups that select them (AKS, GKE; EKS backs up the cluster and
     # restores a namespace).
     backup = {

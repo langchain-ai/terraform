@@ -227,15 +227,10 @@ variable "sender" {
   description = "A throwaway node the load test runs from (make soak, the experiments): on aws, azure and gcp a pool of one of install/sizes.yaml's sender machine, labelled and tainted for it alone; on existing, the pod runs on any node. sender = false removes it."
 }
 
-variable "aws_permissions_boundary" {
-  type        = string
-  default     = ""
-  description = "cloud = aws: the ARN of the permissions boundary every IAM role the cluster makes carries, made once by an administrator from aws/permissions-boundary.json as LangSmithLiteBoundary. The operator policy (aws/iam-policy-*.json) lets a role be made only with it. Empty: no boundary, for an identity that is not held to that policy."
-
-  validation {
-    condition     = var.aws_permissions_boundary == "" || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/", var.aws_permissions_boundary))
-    error_message = "aws_permissions_boundary must be an IAM policy ARN, such as arn:aws:iam::123456789012:policy/LangSmithLiteBoundary."
-  }
+variable "aws_roles_made" {
+  type        = bool
+  default     = false
+  description = "cloud = aws: an administrator has made the cluster's IAM roles with aws/roles (OPERATE.md, Permissions), and make up uses them by name, <name>-cluster and the rest, making none. False: make up makes them itself, which the identity running it must be allowed to do."
 }
 
 variable "azure_resource_group" {

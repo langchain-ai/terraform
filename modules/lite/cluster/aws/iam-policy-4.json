@@ -123,33 +123,6 @@
           "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
         }
       }
-    },
-    {
-      "Sid": "PassTheBackupRoleToBackupOnly",
-      "Effect": "Allow",
-      "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-backup",
-      "Condition": {
-        "StringEquals": {
-          "iam:PassedToService": "backup.amazonaws.com"
-        }
-      }
-    },
-    {
-      "Sid": "AwsIamRoleBoundaryStaysLiteBoundary",
-      "Effect": "Allow",
-      "Action": "iam:PutRolePermissionsBoundary",
-      "Resource": [
-        "arn:aws:iam::*:role/${aws:PrincipalTag/langsmith-lite}-*",
-        "arn:aws:iam::*:role/AmazonEKSTFEBSCSIRole-${aws:PrincipalTag/langsmith-lite}",
-        "arn:aws:iam::*:role/vpc-flow-log-role-*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
-          "iam:PermissionsBoundary": "arn:aws:iam::${aws:PrincipalAccount}:policy/LangSmithLiteBoundary"
-        }
-      }
     }
   ]
 }
