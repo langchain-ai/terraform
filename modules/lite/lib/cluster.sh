@@ -123,7 +123,10 @@ cmd_cluster_up() {
   [[ "$CLOUD" == existing ]] || apply_provider
   # The tenants are planned again against the cluster as it now is: on a first up they were not planned at
   # all, and a cluster made or changed hands back new facts.
-  if ((TENANTS_PLANNED == 0 || PROVIDER_CHANGES > 0)); then plan_tenants && confirm_destructive "$CLUSTER_NAME"; fi
+  if ((TENANTS_PLANNED == 0 || PROVIDER_CHANGES > 0)); then
+    plan_tenants
+    confirm_destructive "$CLUSTER_NAME"
+  fi
   begin_upgrade
   ((PLAN_CHANGES == 0)) || run apply "install every tenant and its ingress" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
