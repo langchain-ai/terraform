@@ -127,6 +127,18 @@ variable "backup_snapshot_days" {
   }
 }
 
+variable "azure_zone" {
+  type        = string
+  default     = "1"
+  nullable    = false
+  description = "cloud = azure: the availability zone of the VM and its data disk. Premium SSD v2 attaches only to a VM in a zone; pick one that offers the size's VM in your region."
+
+  validation {
+    condition     = contains(["1", "2", "3"], var.azure_zone)
+    error_message = "azure_zone must be 1, 2 or 3."
+  }
+}
+
 variable "azure_backup_soft_delete" {
   type        = string
   default     = "Off"

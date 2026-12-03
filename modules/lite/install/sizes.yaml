@@ -223,8 +223,13 @@ sender:
 # (EVIDENCE.md, On a cloud disk). io2 is rated under 0.5 ms an I/O. Its IOPS are provisioned: 20 a rated run/s, about
 # three times the 7 a run/s measured, and never fewer than the 3,000 gp3 gave. io2 holds 64 TiB in one
 # volume.
+# On Azure, Premium SSD v2 for the same reason: Premium SSD (v1), the gp3 of Azure, wrote at about 2.9 ms a
+# write, and box s on it ingested about 22 runs/s against its 50 (Dzmitry Dubarau, terraform#591). Its IOPS as
+# io2's, and its MB/s provisioned too: 0.75 a rated run/s, three times the 0.24 MiB/s a run/s written at l
+# (EVIDENCE.md, What each resource follows), never under the free 125. 64 TiB in one disk, zonal, no host cache.
 data_disk:
   aws: { type: io2, iops_per_run: 20, iops_min: 3000, max_gi: 65536 }
+  azure: { type: PremiumV2_LRS, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 125, max_gi: 65536 }
 
 # Disk beyond the volumes: the operating system, images and logs. On AWS and Azure, the system disk's size.
 system_disk_gi: 40
@@ -263,6 +268,9 @@ prices:
     # GiB and price a month, Premium SSD LRS: P6, P10, P15, P20, P30, P40, P50, P60, P70, P80 (32 TiB, the
     # largest managed disk).
     premium_ssd_tiers: [[64, 10.207], [128, 19.71], [256, 38.012], [512, 73.22], [1024, 135.17], [2048, 259.046], [4096, 495.566], [8192, 946.08], [16384, 1802.06], [32767, 3604.11]]
+    # The data disk, Premium SSD v2 LRS, billed by what is provisioned (Retail Prices API, eastus, 2026-12-02,
+    # hourly x 730): a GiB, and each IOPS past the free 3,000 and MB/s past the free 125.
+    premium_ssd_v2: { gib_month_usd: 0.0803, iops_month_usd: 0.00511, iops_free: 3000, mbps_month_usd: 0.04015, mbps_free: 125 }
     # Incremental snapshots at AWS's rate: the price list has several snapshot meters and a vaulted backup's
     # $10 a disk, and which apply to Azure Backup's operational tier was not settled (2026-11-30).
     snapshot_gb_month_usd: 0.05

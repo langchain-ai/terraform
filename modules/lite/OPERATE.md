@@ -53,11 +53,11 @@ stores first. A second `make up` changes only what differs.
 |:--|:--|:--|:--|
 | **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed [`box/aws/iam-policy.json`](box/aws/iam-policy.json); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) |
 | **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key |
-| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD at LUN 0, XFS, sized by the plan |
+| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan |
 | **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) |
 | **ssh user** | `ssh_user` | `ubuntu` | `azureuser` |
 | **Asked** | `ssh_host`, `ssh_user` | `region` (us-east-1), `admin_cidrs` | `region` (eastus), `admin_cidrs` |
-| **Costs** | what the machine costs you | [SIZING.md, The cost](SIZING.md#the-cost): $439 to $4,984 a month | the same: $275 to $5,764 a month |
+| **Costs** | what the machine costs you | [SIZING.md, The cost](SIZING.md#the-cost): $439 to $4,984 a month | the same: $208 to $3,560 a month |
 | **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the install, the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group unless backup soft delete blocks removal |
 
 On AWS and Azure the machine is a Terraform of its own (`box/aws`, `box/azure`), planned and applied
@@ -135,6 +135,12 @@ User Access Administrator; or set it to 0. `azure_backup_soft_delete` defaults t
 `AlwaysOn` if required by your subscription's policies. Soft-deleted backups can block vault or
 resource-group removal until their retention period ends. `AlwaysOn` cannot be reversed.
 
+The data disk is Premium SSD v2, which attaches only to a VM in its zone, so the VM and the disk are made in
+`azure_zone` (1). Before a plan makes the VM, `make up` reads with `az` whether the size is offered in that
+zone and whether the subscription's quota for its family and the region holds its vCPUs, and stops with what
+to change if not: a new subscription often has none of E-series v5's. With another `instance_type`, set
+`hourly_usd`, or the plan says the machine is unpriced.
+
 ## A cluster
 
 Many Lites on one Kubernetes cluster, each a tenant with its own namespaces, data, credentials and domain
@@ -193,7 +199,8 @@ labels and taints. The operator also needs to list namespaces for the legacy-lay
 ## Reaching it
 
 A box's `access` says how LangSmith is reached. `make access` prints every login and holds one ssh
-session open that forwards what is not public.
+session open that forwards what is not public: it says the tunnels are open once each listens on the box, and
+opens the session again if it drops after it was up.
 
 | `access` | LangSmith at | Before `make up` |
 |:--|:--|:--|

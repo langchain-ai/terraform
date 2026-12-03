@@ -15,11 +15,11 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
 
 | `size` | Machine | Rated, the busiest minute | Kept a day, at the 7-day TTL | AWS, a month | Azure, a month |
 |:--|:--|:--|:--|--:|--:|
-| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | 72,000 traces (720,000 runs) | about $439 | about $275 |
-| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | 144,000 traces (1.44M runs) | about $674 | about $525 |
-| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | 360,000 traces (3.6M runs) | about $1,283 | about $1,497 |
-| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $2,496 | about $2,889 |
-| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $4,984 | about $5,764 |
+| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | 72,000 traces (720,000 runs) | about $439 | about $208 |
+| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | 144,000 traces (1.44M runs) | about $674 | about $402 |
+| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | 360,000 traces (3.6M runs) | about $1,283 | about $889 |
+| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $2,496 | about $1,777 |
+| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $4,984 | about $3,560 |
 
 - **Rated** is the peak a size is sized for and stands behind, in application traffic ([Traces and
   runs](#traces-and-runs)): every run stored and readable within 30 s, a trace opened within 5 s, held past
@@ -126,7 +126,7 @@ The writes queued behind the disk's latency, and more ingest workers only length
 |:--|:--|
 | a box on bare metal | yours: local NVMe is the disk every size's costs come from |
 | a box on AWS | io2, its IOPS 20 a rated run/s and at least 3,000; XFS |
-| a box on Azure | Premium SSD; XFS |
+| a box on Azure | Premium SSD v2 in one zone (`azure_zone`), its IOPS as io2's and its MB/s 0.75 a rated run/s, at least 125; XFS |
 | a cluster's tenants | gp3 (EKS), Premium SSD (AKS), balanced persistent disk (GKE); XFS |
 
 XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. io2 costs three
@@ -263,19 +263,24 @@ address   = $0.005 x 730                                # the instance's fixed p
 
 The data disk is io2 ([The disk](#the-disk)), more than the instance at every size.
 
-On Azure, the VM with the same vCPUs and memory, and each disk a Premium SSD billed by the smallest tier
-that holds it (P6 64 GiB for the system; the data disk's P30 to P80):
+On Azure, the VM with the same vCPUs and memory, the system disk a Premium SSD billed by its tier (P6, 64
+GiB), and the data disk Premium SSD v2 billed by what is provisioned:
+
+```
+data disk = its GiB x $0.0803                          # Premium SSD v2, eastus, Retail Prices API
+          + its IOPS past 3,000 x $0.00511             # 20 a rated run/s, at least 3,000
+          + its MB/s past 125 x $0.04015               # 0.75 a rated run/s, at least 125
+```
 
 | `size` | VM size | VM | Disks | Snapshots | Address | Total |
 |:--|:--|--:|--:|--:|--:|--:|
-| `xs` | Standard_E2s_v5 | $91.98 | $145.38 (P6, P30) | $33.85 | $3.65 | about $275 |
-| `s` | Standard_E4s_v5 | $183.96 | $269.25 (P6, P40) | $67.60 | $3.65 | about $525 |
-| `m` | Standard_E8s_v5 | $367.92 | $956.29 (P6, P60) | $168.35 | $3.65 | about $1,497 |
-| `l` | Standard_E16s_v5 | $735.84 | $1,812.27 (P6, P70) | $337.15 | $3.65 | about $2,889 |
-| `xl` | Standard_E32s_v5 | $1,471.68 | $3,614.32 (P6, P80) | $674.20 | $3.65 | about $5,764 |
+| `xs` | Standard_E2s_v5 | $91.98 | $78.46 | $33.85 | $3.65 | about $208 |
+| `s` | Standard_E4s_v5 | $183.96 | $145.91 | $67.60 | $3.65 | about $402 |
+| `m` | Standard_E8s_v5 | $367.92 | $348.27 | $168.35 | $3.65 | about $889 |
+| `l` | Standard_E16s_v5 | $735.84 | $699.89 (5,000 IOPS, 188 MB/s) | $337.15 | $3.65 | about $1,777 |
+| `xl` | Standard_E32s_v5 | $1,471.68 | $1,409.87 (10,000 IOPS, 375 MB/s) | $674.20 | $3.65 | about $3,560 |
 
-The disk is most of the cost past `s`, and it is the retention's. Azure bills a disk by its tier, so a disk
-just past a tier pays for the next: `m`'s 4,210 GiB is billed as P60's 8 TiB. Azure's snapshots are priced
+The disk is most of the cost past `s`, and it is the retention's. Azure's snapshots are priced
 at AWS's $0.05 a GB: the price list has several snapshot meters and a vaulted backup's $10 a disk, and which
 apply to Azure Backup's operational tier is not settled. Read your own quote before relying on that column.
 

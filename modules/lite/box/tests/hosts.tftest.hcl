@@ -160,16 +160,34 @@ run "the_aws_cost_is_the_instance_the_disks_the_snapshots_and_the_address" {
   }
 }
 
-# Standard_E4s_v5 at $0.252 x 730 h ($184), a P6 system disk ($10.21) and a P40 data disk ($259.05, the tier
-# for 1,690 GiB), snapshots of 1,352 GiB at $0.05 ($68), an address ($4): about $525.
-run "the_azure_cost_prices_each_disk_by_its_tier" {
+# Standard_E4s_v5 at $0.252 x 730 h ($184), a P6 system disk ($10.21) and 1,690 GiB of Premium SSD v2 at
+# $0.0803 ($135.71, its IOPS and MB/s inside the free 3,000 and 125), snapshots of 1,352 GiB at $0.05 ($68),
+# an address ($4): about $402.
+run "the_azure_cost_prices_the_system_disk_by_its_tier_and_the_data_disk_by_what_is_provisioned" {
   command = plan
   variables {
     cloud = "azure"
   }
   assert {
-    condition     = output.plan.cost_usd_a_month.total >= 515 && output.plan.cost_usd_a_month.total <= 535 && output.plan.cost_usd_a_month.disks > 269.2 && output.plan.cost_usd_a_month.disks < 269.3
-    error_message = "box s on Azure should cost about $525 a month, $269.25 of it the two disks' tiers; got ${output.plan.cost_usd_a_month.total}."
+    condition     = output.plan.cost_usd_a_month.total >= 395 && output.plan.cost_usd_a_month.total <= 410 && output.plan.cost_usd_a_month.disks > 145.9 && output.plan.cost_usd_a_month.disks < 146.0
+    error_message = "box s on Azure should cost about $402 a month, $145.91 of it the disks; got ${output.plan.cost_usd_a_month.total}."
+  }
+  assert {
+    condition     = output.host_request.data_disk_iops == 3000 && output.host_request.data_disk_mbps == 125 && output.host_request.zone == "1"
+    error_message = "box s on Azure should ask for the free 3,000 IOPS and 125 MB/s, in zone 1."
+  }
+}
+
+# l's rating asks past the free baseline, and pays for it: 5,000 IOPS and 188 MB/s.
+run "an_azure_data_disk_past_the_free_baseline_pays_for_its_iops_and_mbps" {
+  command = plan
+  variables {
+    cloud = "azure"
+    lite  = { size = "l" }
+  }
+  assert {
+    condition     = output.host_request.data_disk_iops == 5000 && output.host_request.data_disk_mbps == 188 && output.plan.cost_usd_a_month.disks > 699.8 && output.plan.cost_usd_a_month.disks < 700.0
+    error_message = "box l on Azure should ask for 5,000 IOPS and 188 MB/s, its disks about $699.89; got ${output.plan.cost_usd_a_month.disks}."
   }
 }
 
@@ -267,7 +285,7 @@ run "the_box_is_reached_as_its_host_says" {
   }
 }
 
-# A data disk the system's size keyed both disks the same and stopped every plan.
+# A data disk the system's size keyed both disks the same and stopped every plan, when both were priced by tier.
 run "a_data_disk_the_systems_size_still_plans" {
   command = plan
   variables {
@@ -276,8 +294,8 @@ run "a_data_disk_the_systems_size_still_plans" {
     lite         = { size = "xs", runs_per_second = 1, short_ttl_days = 1, long_ttl_days = 14 }
   }
   assert {
-    condition     = output.plan.cost_usd_a_month.disks > 20.4 && output.plan.cost_usd_a_month.disks < 20.5
-    error_message = "two 40 GiB Premium SSDs should cost two P6 tiers, $20.41; got ${output.plan.cost_usd_a_month.disks}."
+    condition     = output.plan.cost_usd_a_month.disks > 13.41 && output.plan.cost_usd_a_month.disks < 13.43
+    error_message = "a P6 system disk and 40 GiB of Premium SSD v2 should cost $13.42; got ${output.plan.cost_usd_a_month.disks}."
   }
 }
 

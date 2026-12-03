@@ -123,10 +123,33 @@ r = json.load(sys.stdin)["planned_values"]["outputs"]["host_request"]["value"]
 json.dump({"request": r}, open(sys.argv[1], "w"), indent=2)' "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json" <<<"$1" ||
     fail "the plan has no host_request" "make plan VERBOSE=1 shows the plan."
   run host "plan the $CLOUD machine" host_tf plan -input=false -out="$HOST_PLAN_FILE"
-  local json
   json="$(host_tf show -json "$HOST_PLAN_FILE")"
   plan_changes HOST_CHANGES <<<"$json"
   field "machine" "box/$CLOUD: $( ((HOST_CHANGES)) && echo "$HOST_CHANGES to make or change" || echo "as it is")"
+  [[ "$CLOUD" != azure ]] || ! makes_vm <<<"$json" || azure_capacity "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json"
+}
+
+# Whether the machine's plan creates or replaces the VM: an existing VM is already inside its own quota.
+makes_vm() {
+  python3 -c 'import json,sys
+sys.exit(0 if any(c["type"] == "azurerm_linux_virtual_machine" and "create" in c["change"]["actions"] for c in json.load(sys.stdin).get("resource_changes", [])) else 1)'
+}
+
+# The VM size's offer, zone and quota, read with az before the VM is made (lib/azure_capacity.py).
+azure_capacity() {
+  local region size zone skus usage
+  command -v az >/dev/null || { warn "az is not installed: the VM size's quota and zone were not checked"; return 0; }
+  read -r region size zone < <(python3 -c 'import json,sys; r = json.load(open(sys.argv[1]))["request"]; print(r["region"], r["instance_type"], r["zone"])' "$1")
+  mkdir -p "$BUILD"
+  mkdir -p "$BUILD"
+  skus="$BUILD/azure-skus.json" usage="$BUILD/azure-usage.json"
+  az vm list-skus --location "$region" --size "$size" --resource-type virtualMachines --only-show-errors -o json >"$skus" ||
+    fail "could not read $size's offer in $region" "az login, or set azure_zone and instance_type by hand."
+  az vm list-usage --location "$region" --only-show-errors -o json >"$usage" ||
+    fail "could not read the subscription's quota in $region" "az login with a role that reads Microsoft.Compute usages."
+  local found
+  found="$(python3 "$LITE/lib/azure_capacity.py" "$size" "$zone" "$region" "$skus" "$usage")" || fail "$found" "nothing was made."
+  field "capacity" "$found"
 }
 
 # The machine first, then what it made into the install's var.host. A host that changed (a new machine, a

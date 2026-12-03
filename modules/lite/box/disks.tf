@@ -29,11 +29,14 @@ locals {
     ) : (
     local.volumes + local.sizes.system_disk_gi <= local.machine.disk_gi * local.fill ? "" : "the volumes and the system need ${local.volumes + local.sizes.system_disk_gi} GiB, which may fill the disk to ${local.fill * 100}%: it needs ${ceil((local.volumes + local.sizes.system_disk_gi) / local.fill)} GiB, and has ${local.machine.disk_gi} (the object store alone ${local.plan.volumes_gi.object_store} GiB for ${local.plan.data.runs_a_day} runs a day kept ${local.plan.retention.short_days} days)"
   )
-  # The data disk's provisioned IOPS on AWS, from the size's rating (sizes.yaml, data_disk).
-  data_disk_iops = var.cloud == "aws" ? max(local.sizes.data_disk.aws.iops_min, ceil(local.plan.rated.runs_per_second * local.sizes.data_disk.aws.iops_per_run)) : 0
-  # The largest single disk each provider makes: io2 64 TiB; Azure's P80, 32 TiB. Past it the apply would
-  # fail after the machine was made.
-  disk_max_gi      = { aws = local.sizes.data_disk.aws.max_gi, azure = 32767 }
+  # The data disk's provisioned IOPS (io2, Premium SSD v2) and MB/s (Premium SSD v2), from the size's rating
+  # (sizes.yaml, data_disk).
+  data_disk_spec = try(local.sizes.data_disk[var.cloud], null)
+  data_disk_iops = local.data_disk_spec == null ? 0 : max(local.data_disk_spec.iops_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.iops_per_run))
+  data_disk_mbps = try(max(local.data_disk_spec.mbps_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.mbps_per_run)), 0)
+  # The largest single disk each provider makes: io2 and Premium SSD v2, 64 TiB. Past it the apply would fail
+  # after the machine was made.
+  disk_max_gi      = { aws = local.sizes.data_disk.aws.max_gi, azure = local.sizes.data_disk.azure.max_gi }
   disk_max_problem = local.provider_machine && local.data_disk_gi > local.disk_max_gi[var.cloud] ? "the data disk needs ${local.data_disk_gi} GiB, past ${var.cloud}'s largest single disk (${local.disk_max_gi[var.cloud]} GiB): shorten short_ttl_days or query_hot_days, or use a smaller size" : ""
   fit_problems     = compact(concat(local.plan.fit_problems, [local.disk_problem, local.disk_max_problem]))
 }
@@ -46,14 +49,18 @@ locals {
   # No list price (an instance_type sizes.yaml does not price) is unknown, not free: read as 0, the estimate
   # silently dropped the machine, $341 a month against about $525 for an Azure box on E4s_v3.
   hourly = try(coalesce(var.hourly_usd, local.price.instance_hourly_usd[local.instance_type]), null)
-  # Azure bills a Premium SSD by the smallest tier at least its size. A disk past the largest tier has no
-  # price: the plan fails here rather than read it as free.
-  # Keyed by role, not size: a data disk the system's size made both the same key and stopped every plan.
-  azure_disk_usd = { for role, gi in { system = local.sizes.system_disk_gi, data = local.data_disk_gi } : role => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
+  # Azure bills the system disk, a Premium SSD, by the smallest tier at least its size; the data disk, Premium
+  # SSD v2, by what is provisioned: GiB, and IOPS and MB/s past what is free.
+  azure_system_disk_usd = var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= local.sizes.system_disk_gi][0]
+  azure_data_disk_usd = var.cloud != "azure" ? 0 : (
+    local.data_disk_gi * local.price.premium_ssd_v2.gib_month_usd
+    + max(0, local.data_disk_iops - local.price.premium_ssd_v2.iops_free) * local.price.premium_ssd_v2.iops_month_usd
+    + max(0, local.data_disk_mbps - local.price.premium_ssd_v2.mbps_free) * local.price.premium_ssd_v2.mbps_month_usd
+  )
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly == null ? null : local.hourly * local.hours
     disks = var.cloud == "aws" ? local.sizes.system_disk_gi * local.price.gp3_gb_month_usd + local.data_disk_gi * local.price.io2_gb_month_usd + local.data_disk_iops * local.price.io2_iops_month_usd : (
-      local.azure_disk_usd.system + local.azure_disk_usd.data
+      local.azure_system_disk_usd + local.azure_data_disk_usd
     )
     # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'
     # planned size is the bound.

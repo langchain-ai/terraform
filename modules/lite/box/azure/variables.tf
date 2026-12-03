@@ -7,6 +7,9 @@ variable "request" {
     arch                 = string
     system_disk_gi       = number
     data_disk_gi         = number
+    data_disk_iops       = optional(number, 3000)
+    data_disk_mbps       = optional(number, 125)
+    zone                 = optional(string, "1")
     backup_snapshot_days = number
     backup_soft_delete   = optional(string, "Off")
     subnet_id            = string

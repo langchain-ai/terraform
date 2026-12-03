@@ -25,6 +25,7 @@ ssh_host = "lite.example.internal"
 # data_disk_gi         = 200 # the data disk; unset, the plan's volumes plus a fifth
 # backup_snapshot_days = 7   # daily snapshots of the data disk kept; 0 for none
 # azure_backup_soft_delete = "On" # Azure only, if required by policy; defaults to Off
+# azure_zone = "2"               # Azure only: the VM and its Premium SSD v2 disk; defaults to 1
 
 # Or a data disk of its own on a machine you ssh to: its mount point and its size.
 # data_path = "/srv/langsmith"

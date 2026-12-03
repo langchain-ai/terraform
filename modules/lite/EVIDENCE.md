@@ -252,6 +252,7 @@ five times the local NVMe disk.
 | every size on 8 GiB a vCPU, `l` on 128 GiB, and `xl` | on 64 GiB, `l` runs out of memory at 253 runs/s with 70 more of CPU idle, by the measured costs | `20261201T172721Z` |
 | a run's record kept 2 hours, and Redis sized for the rating at that expiry | at 6 hours and 256 MiB, `xs` held at 45 runs/s filled Redis in 18 minutes, then ingested nothing for 90 | `20261201T172721Z` |
 | the load test stops the load when Redis passes 80% | judged only once a step ended, a 2-hour hold ran on 90 minutes after Redis filled, every backlog at 0 | `20261201T172721Z` |
+| on an Azure box the data disk is Premium SSD v2, its IOPS and MB/s from the rating | on Premium SSD, `s` at its rating stored 11,424 of 50,118 runs, each write about 2.9 ms and SmithDB's ingest calls timing out; on an E4s_v3, whose older CPU was not ruled out (Dzmitry Dubarau, terraform#591) | terraform#591 |
 | on an AWS box the data disk is io2, and every data disk Lite formats is XFS | on gp3 and ext4, `s` at its rating stored every run but lag p99 was 46.7 s even with a 3 s flush; at 1 s the backlog grew without end ([On a cloud disk](#on-a-cloud-disk)) | `20261202T024401Z`, `20261202T042004Z` |
 | every pod waits for Postgres | a pod started before Postgres admitted it gave up on its first refusal | `20261129T221406Z` |
 

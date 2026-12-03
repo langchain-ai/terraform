@@ -136,6 +136,7 @@ resource "azurerm_linux_virtual_machine" "this" {
   admin_username                  = local.user
   disable_password_authentication = true
   network_interface_ids           = [azurerm_network_interface.this.id]
+  zone                            = local.r.zone
   tags                            = local.tags
 
   admin_ssh_key {
@@ -170,24 +171,29 @@ resource "azurerm_linux_virtual_machine" "this" {
 }
 
 # The stores use a separate managed disk. Replacing the VM is not a data recovery procedure;
-# replacing the disk or running make down deletes it.
+# replacing the disk or running make down deletes it. Premium SSD v2, not Premium SSD: on Premium SSD each
+# write took about 2.9 ms and box s ingested 22 runs/s against its 50 (install/sizes.yaml, data_disk). Its
+# IOPS and MB/s are provisioned from the rating, and it attaches only to a VM in the same zone.
 resource "azurerm_managed_disk" "data" {
   name                 = "${local.r.name}-data"
   location             = azurerm_resource_group.this.location
   resource_group_name  = azurerm_resource_group.this.name
-  storage_account_type = "Premium_LRS"
+  storage_account_type = "PremiumV2_LRS"
+  zone                 = local.r.zone
   create_option        = "Empty"
   disk_size_gb         = local.r.data_disk_gi
+  disk_iops_read_write = local.r.data_disk_iops
+  disk_mbps_read_write = local.r.data_disk_mbps
   tags                 = merge(local.tags, { "langsmith-lite-data" = local.r.name })
 }
 
-# LUN 0: the install finds the disk by it (outputs.tf). Read caching only, so a write is on the disk
-# when Postgres or RustFS is told it is.
+# LUN 0: the install finds the disk by it (outputs.tf). No host caching: Premium SSD v2 has none, and a write
+# is on the disk when Postgres or RustFS is told it is.
 resource "azurerm_virtual_machine_data_disk_attachment" "data" {
   managed_disk_id    = azurerm_managed_disk.data.id
   virtual_machine_id = azurerm_linux_virtual_machine.this.id
   lun                = 0
-  caching            = "ReadOnly"
+  caching            = "None"
 }
 
 # Daily snapshots of the data disk through Azure Backup: crash-consistent copies Postgres and RustFS

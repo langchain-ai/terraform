@@ -59,11 +59,26 @@ run "the_vm_is_the_size_asked_for_reached_as_azureuser" {
   }
 }
 
-run "the_data_disk_is_its_own_premium_ssd_at_lun_0_backed_up_daily" {
+run "the_data_disk_is_its_own_premium_ssd_v2_at_lun_0_backed_up_daily" {
   command = plan
+  variables {
+    request = {
+      cloud                = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E16s_v5", arch = "amd64"
+      system_disk_gi       = 40, data_disk_gi = 8430, data_disk_iops = 5000, data_disk_mbps = 188, zone = "2"
+      backup_snapshot_days = 7, subnet_id = "", admin_cidrs = ["203.0.113.7/32"], web_ports = [], access_cidrs = ["0.0.0.0/0"]
+    }
+  }
   assert {
-    condition     = azurerm_managed_disk.data.disk_size_gb == 130 && azurerm_managed_disk.data.storage_account_type == "Premium_LRS" && azurerm_virtual_machine_data_disk_attachment.data.lun == 0
-    error_message = "the data disk should be a 130 GiB Premium SSD at LUN 0."
+    condition = (
+      azurerm_managed_disk.data.disk_size_gb == 8430 && azurerm_managed_disk.data.storage_account_type == "PremiumV2_LRS" &&
+      azurerm_managed_disk.data.disk_iops_read_write == 5000 && azurerm_managed_disk.data.disk_mbps_read_write == 188 &&
+      azurerm_virtual_machine_data_disk_attachment.data.lun == 0 && azurerm_virtual_machine_data_disk_attachment.data.caching == "None"
+    )
+    error_message = "the data disk should be Premium SSD v2 at the IOPS and MB/s asked for, at LUN 0, with no host caching."
+  }
+  assert {
+    condition     = azurerm_managed_disk.data.zone == "2" && azurerm_linux_virtual_machine.this.zone == "2"
+    error_message = "Premium SSD v2 attaches only to a VM in its zone: the VM and the disk should both be in the zone asked for."
   }
   assert {
     condition     = azurerm_data_protection_backup_policy_disk.daily[0].default_retention_duration == "P7D" && length(azurerm_role_assignment.backup_reads_disk) == 1

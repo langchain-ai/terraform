@@ -73,7 +73,7 @@ cmd_preflight() {
 # and ssh forwards those ports here.
 cmd_access() {
   need terraform python3 ssh
-  local url logins ns forwards remote
+  local url logins ns forwards ports remote
   ssh_from_outputs
   url="$(tf_output url | json_get)"
   logins="$(tf_output logins)"
@@ -86,7 +86,7 @@ for name, l in json.load(sys.stdin).items():
     print("  %s%-16s%s %-34s %-26s %s" % (dim, name.replace("_", " "), off, l["url"], l["user"], l["password"]))
 ' "$DIM" "$OFF" <<<"$logins"
   # One tunnel a UI that runs: Grafana and Mission Control are off on some boxes (xs).
-  forwards=()
+  forwards=() ports=()
   # A session closed with Ctrl-C leaves the box's shell without a hangup (it has no terminal), so its trap
   # never ran and its port-forwards kept 13000 and 13001: the next make access could not bind them
   # (EC2, 2026-12-02). Each session first ends whatever of this user's still listens on them, found by port:
@@ -94,21 +94,43 @@ for name, l in json.load(sys.stdin).items():
   # shellcheck disable=SC2016  # expands on the box
   remote="$BOX_K"$'\n''for p in 13000 13001 18080; do ss -ltnpH "sport = :$p" | grep -o "pid=[0-9]*" | cut -d= -f2 | sort -u | xargs -r kill 2>/dev/null; done; sleep 1'
   if json_get grafana <<<"$logins" >/dev/null 2>&1; then
-    forwards+=(-L 3000:127.0.0.1:13000)
+    forwards+=(-L 3000:127.0.0.1:13000) ports+=(13000)
     remote+=$'\n'"k -n $(json_get observe <<<"$ns") port-forward svc/grafana 13000:80 >/dev/null &"
   fi
   if json_get mission_control <<<"$logins" >/dev/null 2>&1; then
-    forwards+=(-L 3001:127.0.0.1:13001)
+    forwards+=(-L 3001:127.0.0.1:13001) ports+=(13001)
     remote+=$'\n'"k -n $(json_get langsmith <<<"$ns") port-forward svc/mission-control-frontend 13001:3000 >/dev/null &"
   fi
   if [[ "$url" == http://localhost:8080 ]]; then
-    forwards+=(-L 8080:127.0.0.1:18080)
+    forwards+=(-L 8080:127.0.0.1:18080) ports+=(18080)
     remote+=$'\n''k -n kube-system port-forward svc/traefik 18080:80 >/dev/null &'
   fi
   ((${#forwards[@]})) || { printf '\n'; return 0; }
-  remote+=$'\n''trap "kill 0" EXIT'$'\n''wait'
-  printf '\n  %stunnels open to %s; Ctrl-C closes them%s\n\n' "$DIM" "$SSH_TARGET" "$OFF"
-  ssh "${SSH_OPTS[@]}" -o ExitOnForwardFailure=yes "${forwards[@]}" "$SSH_TARGET" "$remote"
+  # Said open only once every port-forward on the box listens: said at once, the first requests met
+  # "channel N: open failed: connect failed: Connection refused" while kubectl was still starting.
+  # shellcheck disable=SC2016  # expands on the box
+  remote+=$'\n''trap "kill 0" EXIT'$'\n'"for p in ${ports[*]}; do"' i=0; until ss -ltnH "sport = :$p" | grep -q . || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 0.5; done; done'
+  remote+=$'\n'"echo; echo '  tunnels open to $SSH_TARGET; Ctrl-C closes them'; echo; wait"
+  access_session "$remote" "${forwards[@]}"
+}
+
+# One ssh session holding the tunnels, opened again when it drops after it was up: ServerAliveCountMax ends a
+# session that hears nothing for 2 minutes, right for a box that vanished and wrong for a network blip, and the
+# tunnels went with it (Dzmitry Dubarau, terraform#591). A session that fails in its first 30 s (a local port
+# in use, a box not reachable) ends the command, and Ctrl-C ends it however long it has run.
+access_session() {
+  local remote="$1" started status
+  trap 'printf "\n"; exit 0' INT
+  while :; do
+    started=$SECONDS
+    status=0
+    ssh "${SSH_OPTS[@]}" -o ExitOnForwardFailure=yes "${@:2}" "$SSH_TARGET" "$remote" || status=$?
+    ((status == 255 && SECONDS - started >= 30)) || break
+    warn "the ssh session to $SSH_TARGET dropped after $((SECONDS - started)) s: opening it again (Ctrl-C stops)"
+    sleep 3
+  done
+  trap - INT
+  return "$status"
 }
 
 cmd_status() {
