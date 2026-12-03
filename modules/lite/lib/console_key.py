@@ -6,11 +6,14 @@ reached anyone allowed to describe the instance (AmazonEC2ReadOnlyAccess grants 
 pass for the box to the first ssh, which carries every credential.
 
 python3 console_key.py < console: prints "ssh-ed25519 AAAA..." and exits 0, or exits 1 while the block has not
-been printed yet.
+been printed yet. A console given as one JSON string is decoded first: az vm boot-diagnostics get-boot-log
+returns the log that way, its newlines as \n, so no line ended in the block's markers and make up gave up on
+an Azure box whose key was there (Dzmitry Dubarau, @ddzmitry, terraform#591).
 """
 
 from __future__ import annotations
 
+import json
 import sys
 
 BEGIN, END = "-----BEGIN SSH HOST KEY KEYS-----", "-----END SSH HOST KEY KEYS-----"
@@ -36,8 +39,17 @@ def host_key(console: str) -> str | None:
     return found
 
 
+def console_text(raw: str) -> str:
+    """The console as text: decoded when it is one JSON string, as az gives it; else as given."""
+    try:
+        decoded = json.loads(raw)
+    except ValueError:
+        return raw
+    return decoded if isinstance(decoded, str) else raw
+
+
 def main() -> int:
-    key = host_key(sys.stdin.read())
+    key = host_key(console_text(sys.stdin.read()))
     if key is None:
         return 1
     print(key)

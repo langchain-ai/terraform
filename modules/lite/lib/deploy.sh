@@ -175,7 +175,8 @@ console_host_key() {
     elif [[ "$CLOUD" == gcp ]]; then
       out="$(gcp_serial_output "$id" 2>/dev/null || true)"
     else
-      out="$(az vm boot-diagnostics get-boot-log --ids "$id" --only-show-errors 2>/dev/null || true)"
+      # As JSON, whatever the az version's default: console_key.py decodes the one string it is.
+      out="$(az vm boot-diagnostics get-boot-log --ids "$id" --only-show-errors -o json 2>/dev/null || true)"
     fi
     python3 "$LITE/lib/console_key.py" <<<"$out" && return 0
     sleep 10

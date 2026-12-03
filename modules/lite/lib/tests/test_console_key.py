@@ -31,6 +31,11 @@ class ConsoleKey(unittest.TestCase):
     def test_the_ed25519_key_is_read_from_azure_s_serial_log(self) -> None:
         self.assertEqual(console_key.host_key(AZURE), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAzure")
 
+    def test_azure_s_log_as_az_returns_it_one_json_string_is_read(self) -> None:
+        self.assertEqual(console_key.host_key(console_key.console_text(json.dumps(AZURE))), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAzure")
+        self.assertEqual(console_key.console_text(EC2), EC2)
+        self.assertEqual(console_key.console_text("[1, 2]"), "[1, 2]")
+
     def test_a_console_before_the_block_has_no_key_yet(self) -> None:
         self.assertIsNone(console_key.host_key("[   3.2] booting\nGenerating public/private ed25519 key pair.\n"))
         self.assertIsNone(console_key.host_key("ssh-ed25519 AAAAoutsidetheblock root@x\n"))
