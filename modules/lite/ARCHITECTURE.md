@@ -68,7 +68,7 @@ Lite writes down only what it decides.
 
 | Piece | From | What Lite sets |
 |:--|:--|:--|
-| LangSmith | the `langsmith` chart, from `langchain-ai/helm` | tracing only, one replica a service sized from the rate or the readers, SmithDB as one unified pod merging every minute, a run's record kept 2 hours ([SIZING.md, What the chart runs](SIZING.md#what-the-chart-runs-and-what-lite-keeps)) |
+| LangSmith | the `langsmith` chart, from `langchain-ai/helm` | tracing only, one replica a service sized from the rate or the readers, SmithDB as one unified pod merging every minute, a run's record kept 2 hours ([README.md, What Lite changes in the chart](README.md#what-lite-changes-in-the-chart)) |
 | Postgres, Redis, RustFS | the bare-metal module's `charts/datastores` (Dzmitry Dubarau, [@ddzmitry](https://github.com/ddzmitry)), shared, not copied | each store's size from the plan, RustFS's image (1.0.6; 1.0.1 kept its memory until killed), abandoned uploads aborted after 7 days |
 | One Postgres | the datastores chart | LangSmith's database and SmithDB's metastore as two databases on one instance |
 | Prometheus, kube-state-metrics, node-exporter | `prometheus-community/prometheus` | retention by days and by size, node-exporter off the host's network, no lifecycle API, no Alertmanager or Pushgateway |

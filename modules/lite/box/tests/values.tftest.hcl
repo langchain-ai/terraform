@@ -327,3 +327,22 @@ run "a_mistyped_lite_setting_fails" {
   }
   expect_failures = [terraform_data.fit]
 }
+
+# Every default Lite changes in the chart (README.md, What Lite changes in the chart), the same on a box and on
+# a cluster's tenant: both render their values from install/, and this pins the table in each shape.
+run "a_box_changes_the_charts_defaults_as_readme_says" {
+  command = plan
+  assert {
+    condition = (
+      output.values.langsmith.values.config.ttl.ttl_period_seconds == { longlived = "2592000", shortlived = "604800" } &&
+      output.values.langsmith.values.config.settings.redisRunsExpirySeconds == "7200" &&
+      output.values.langsmith.values.smithdb.enabled && output.values.langsmith.values.smithdb.topology == "unified" && !output.values.langsmith.values.clickhouse.enabled &&
+      length([for e in output.values.langsmith.values.smithdb.unified.deployment.extraEnv : e if e.name == "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT" && e.value == "1m"]) == 1 &&
+      !output.values.langsmith.values.insights.enabled && !output.values.langsmith.values.polly.enabled && !output.values.langsmith.values.operator.enabled && !output.values.langsmith.values.fleetToolServer.enabled && !output.values.langsmith.values.fleetTriggerServer.enabled &&
+      output.values.langsmith.values.playground.deployment.replicas == 0 && output.values.langsmith.values.aceBackend.deployment.replicas == 0 &&
+      output.values.langsmith.values.platformBackend.deployment.replicas == 1 && output.values.langsmith.values.ingestQueue.deployment.replicas == 1 && output.values.langsmith.values.backend.deployment.replicas == 1 &&
+      output.values.langsmith.values.config.basicAuth.enabled && output.values.langsmith.values.frontend.service.type == "ClusterIP"
+    )
+    error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, tracing only, one replica each, basic auth, a ClusterIP frontend."
+  }
+}

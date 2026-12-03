@@ -279,20 +279,10 @@ rate:
 
 ## What the chart runs, and what Lite keeps
 
-At chart 0.18, the chart's defaults against what Lite renders (`make render`; the plan lists the sizes):
-
-| Chart default | Lite | Why |
-|:--|:--|:--|
-| platform-backend x3, ingest-queue x3, backend x2, frontend, queue | one each, sized from the rate or the readers | the tracing path; one box has no second node |
-| ClickHouse | off | SmithDB is the trace store at 0.18 |
-| SmithDB as separate services at the `small` tier | one unified pod, below that tier, merging every minute | one process for one machine's load ([SmithDB's merges](#smithdbs-merges)) |
-| a run's record in Redis for 6 hours | 2 hours, Redis sized for it | Redis's memory is the rate x the expiry ([Two ceilings](#two-ceilings)) |
-| Insights and Polly, each with its own Postgres and Redis | off | products beyond tracing |
-| playground | 0 replicas, always | prompts against model providers, not tracing |
-| ace-backend | 0 replicas; `code_evaluators = true` runs it | custom code evaluators only |
-| the operator, Fleet's tool and trigger servers | off | LangGraph deployments and Fleet |
-| migrations, auth bootstrap, backfill check (Jobs) | kept | they set up the database and the first admin |
-| RustFS 1.0.1, from the datastores chart | 1.0.6 (`install/pins.yaml`) | on one drive 1.0.1 keeps the memory its writes and deletes take, SmithDB writes and deletes all the time, and RustFS was killed for memory; 1.0.5 carries the fix (rustfs#9145) |
+Every default Lite changes in the chart, with the chart's value, Lite's and why, is one table in
+[README.md, What Lite changes in the chart](README.md#what-lite-changes-in-the-chart); `make render` prints
+what a given install hands each chart. The migrations, auth bootstrap and backfill check Jobs are kept: they set
+up the database and the first admin.
 
 SmithDB takes any setting as an environment variable (`SMITHDB_INGESTION__...`), and Lite sets its merge timing
 that way (`smithdb_merge`); the rest stays at SmithDB's own until a run shows one is a limit.

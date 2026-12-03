@@ -35,6 +35,32 @@ test against: one failure domain, backed up by daily snapshots on a cloud and by
 operated together: each gets its own namespaces, stores, credentials, ingress and domain, on a node of its own
 or a shared pool, and Lite can make the cluster or install tenants into one you run.
 
+## What Lite changes in the chart
+
+Lite installs the official `langsmith` chart (0.18, `install/pins.yaml`) and changes these of its defaults, the
+same on every box and every cluster tenant on every cloud: both shapes render their values from one module,
+`install/`. Each change is deliberate, made for one tenant's tracing on one machine's worth of nodes, and each
+with a setting can be set back.
+
+| | The chart's default | Lite | Why | Setting |
+|:--|:--|:--|:--|:--|
+| Trace retention | 14 days | 7 days | the largest lever on the disk, sized from it | `short_ttl_days` |
+| Extended retention | 400 days | 30 days | SmithDB's long retention and the blob bucket's expiry follow it | `long_ttl_days` |
+| A run's record in Redis | 6 hours | 2 hours | Redis holds the rate times this window: at 6 hours, `xs` at 45 runs/s filled Redis in 18 minutes and ingested nothing for 90 ([SIZING.md](SIZING.md#two-ceilings)) | `redis_runs_expiry_hours` |
+| Trace store | ClickHouse; SmithDB off | SmithDB, one unified pod; ClickHouse off | one process for one machine's load | |
+| SmithDB's merge of small segments | every 10 minutes | every minute, checked every 30 s | at 10 minutes hundreds of segments waited and opening a trace took 17.8 s at p99 ([SIZING.md](SIZING.md#smithdbs-merges)) | `smithdb_merge` |
+| Replicas | platform-backend 3, ingest-queue 3, backend 2 | one each, sized from the rate and the readers | one machine's worth of work; ingest-queue's 2-CPU limit stays | |
+| ingest-queue's workers | 16 at its 2-CPU limit, the service's own | 32 a CPU of its limit, 64 | 16 waiting on SmithDB's flush capped ingest at 78 runs/s on a third of a core | `ingest_workers_per_cpu` |
+| Insights, Polly, the operator, Fleet's tool and trigger servers | on | off | products beyond tracing | |
+| Playground, ace-backend | 1 replica each | 0; `code_evaluators = true` runs ace-backend | prompts against model providers and custom code evaluators, not tracing | `code_evaluators` |
+| Postgres, Redis, object store | the chart's own Postgres and Redis | the bare-metal module's datastores chart beside it: Postgres, Redis (`noeviction`, RDB), RustFS 1.0.6 | stores on the tenant's own Retain volumes, sized from the plan; RustFS 1.0.1 kept its writes' memory until killed | |
+| Sign-in | basic auth off | basic auth on, a generated first admin's login (`make access`) | a login from the first apply, with no identity provider to set up | `admin_email` |
+| The frontend's Service | LoadBalancer | ClusterIP | reached through Lite's Traefik, `make access`, or the tenant's ingress | `access` |
+
+Lite also adds what the chart leaves out: every pod waits for Postgres before it starts, the stores run at a
+priority above the services, each Lite's namespaces admit only their own traffic and never the metadata
+service, and Prometheus and Grafana carry a health dashboard and LangSmith's recommended SmithDB alerts.
+
 ## Sizes
 
 | Size | Machine | Rated, busiest minute | AWS, a month | Azure, a month | Google Cloud, a month |

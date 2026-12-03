@@ -494,3 +494,22 @@ run "an_existing_cluster_needs_its_context_named" {
   }
   expect_failures = [var.kube_context]
 }
+
+# Every default Lite changes in the chart (README.md, What Lite changes in the chart), the same on a box and on
+# a cluster's tenant: both render their values from install/, and this pins the table in each shape.
+run "a_tenant_changes_the_charts_defaults_as_a_box_does" {
+  command = plan
+  assert {
+    condition = (
+      output.values.globex.langsmith.values.config.ttl.ttl_period_seconds == { longlived = "2592000", shortlived = "604800" } &&
+      output.values.globex.langsmith.values.config.settings.redisRunsExpirySeconds == "7200" &&
+      output.values.globex.langsmith.values.smithdb.enabled && output.values.globex.langsmith.values.smithdb.topology == "unified" && !output.values.globex.langsmith.values.clickhouse.enabled &&
+      length([for e in output.values.globex.langsmith.values.smithdb.unified.deployment.extraEnv : e if e.name == "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT" && e.value == "1m"]) == 1 &&
+      !output.values.globex.langsmith.values.insights.enabled && !output.values.globex.langsmith.values.polly.enabled && !output.values.globex.langsmith.values.operator.enabled && !output.values.globex.langsmith.values.fleetToolServer.enabled && !output.values.globex.langsmith.values.fleetTriggerServer.enabled &&
+      output.values.globex.langsmith.values.playground.deployment.replicas == 0 && output.values.globex.langsmith.values.aceBackend.deployment.replicas == 0 &&
+      output.values.globex.langsmith.values.platformBackend.deployment.replicas == 1 && output.values.globex.langsmith.values.ingestQueue.deployment.replicas == 1 && output.values.globex.langsmith.values.backend.deployment.replicas == 1 &&
+      output.values.globex.langsmith.values.config.basicAuth.enabled && output.values.globex.langsmith.values.frontend.service.type == "ClusterIP"
+    )
+    error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, tracing only, one replica each, basic auth, a ClusterIP frontend."
+  }
+}
