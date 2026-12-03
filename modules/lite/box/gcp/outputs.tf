@@ -1,15 +1,16 @@
 # What make up writes into the install's var.host (../variables.tf).
 output "host" {
   value = {
-    address  = google_compute_address.this.address
-    user     = local.user
-    host_key = local.host_public
+    address = google_compute_address.this.address
+    user    = local.user
+    # The instance whose serial console holds its host key: make up reads the key once a new instance is made.
+    id = google_compute_instance.this.id
     # The guest's udev rules link a disk by the name it was attached under, on SCSI and NVMe machines.
     data_devices = ["/dev/disk/by-id/google-${google_compute_attached_disk.data.device_name}"]
     # The disk as it is: the next plan never asks for less (../disks.tf).
     data_disk_gi = google_compute_disk.data.size
   }
-  description = "The instance as the install reaches it: its fixed address, ssh user and host key, where its data disk appears, and its size."
+  description = "The instance as the install reaches it: its fixed address, ssh user and id, where its data disk appears, and its size."
 }
 
 output "login_key" {

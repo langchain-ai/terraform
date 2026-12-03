@@ -168,10 +168,12 @@ print(before.get("host_key", "") if same else "")' "$1" "$2"
 console_host_key() {
   local id="$1" region out i
   region="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"]["region"])' "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json")"
-  need "$([[ "$CLOUD" == aws ]] && echo aws || echo az)"
+  case "$CLOUD" in aws) need aws ;; azure) need az ;; gcp) need gcloud curl ;; esac
   for ((i = 0; i < 60; i++)); do
     if [[ "$CLOUD" == aws ]]; then
       out="$(aws ec2 get-console-output --region "$region" --instance-id "$id" --latest --query Output --output text 2>/dev/null || true)"
+    elif [[ "$CLOUD" == gcp ]]; then
+      out="$(gcp_serial_output "$id" 2>/dev/null || true)"
     else
       out="$(az vm boot-diagnostics get-boot-log --ids "$id" --only-show-errors 2>/dev/null || true)"
     fi
@@ -179,6 +181,17 @@ console_host_key() {
     sleep 10
   done
   fail "the machine's console never showed its ssh host key" "make up again once it has booted; nothing was sent to it."
+}
+
+# A Compute Engine instance's serial port 1, where cloud-init prints its host keys, read through Compute Engine's
+# API with the credentials Terraform uses (application default credentials), not gcloud's own login. $1 is the
+# instance's id, projects/<project>/zones/<zone>/instances/<name>. The token reaches curl on stdin, never in
+# its arguments.
+gcp_serial_output() {
+  local token
+  token="$(gcloud auth application-default print-access-token 2>/dev/null)" || return 1
+  curl -fsS --max-time 30 -H @- "https://compute.googleapis.com/compute/v1/$1/serialPort?port=1" <<<"Authorization: Bearer $token" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("contents", ""))'
 }
 
 # The machine first, then what it made into the install's var.host. A host that changed (a new machine, a

@@ -1,7 +1,7 @@
 # The Google Cloud host from the install's host_request: the machine type it asks for in its zone, a data
-# disk of its own attached by name and snapshotted daily, ssh from the operator only, the web ports only for
-# the access modes that serve LangSmith on the address, no service account, and a network of its own outside
-# k3s's ranges. No Google credentials: every call is mocked.
+# disk of its own attached by name and snapshotted daily, no host key of Terraform's making, ssh from the
+# operator only, the web ports only for the access modes that serve LangSmith on the address, no service
+# account, and a network of its own outside k3s's ranges. No Google credentials: every call is mocked.
 
 mock_provider "google" {
   mock_data "google_compute_zones" {
@@ -45,8 +45,8 @@ variables {
 run "the_instance_is_the_type_asked_for_in_the_first_zone_reached_as_ubuntu" {
   command = apply
   assert {
-    condition     = output.machine_type == "n2-highmem-4" && output.instance.zone == "us-central1-a" && output.host.user == "ubuntu" && output.host.address == "198.51.100.4" && startswith(output.host.host_key, "ssh-ed25519 ") && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
-    error_message = "the instance should be the type asked for, in the region's first zone, at its fixed address, reached as ubuntu with its generated host key."
+    condition     = output.machine_type == "n2-highmem-4" && output.instance.zone == "us-central1-a" && output.host.user == "ubuntu" && output.host.address == "198.51.100.4" && output.host.id == "projects/lite-test-project/zones/us-central1-a/instances/lite-test" && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
+    error_message = "the instance should be the type asked for, in the region's first zone, at its fixed address, reached as ubuntu, named by the id make up reads its host key with."
   }
   assert {
     condition     = output.host.data_devices == ["/dev/disk/by-id/google-lite-data"] && output.host.data_disk_gi == 130
@@ -58,15 +58,15 @@ run "the_instance_is_the_type_asked_for_in_the_first_zone_reached_as_ubuntu" {
   }
 }
 
-run "nothing_on_the_box_holds_a_google_token_and_the_pods_never_reach_the_metadata_server" {
+run "no_secret_or_token_is_on_the_metadata_server_and_the_pods_never_reach_its_api" {
   command = plan
   assert {
     condition     = length(google_compute_instance.this.service_account) == 0
     error_message = "the instance should run with no service account: nothing on it calls a Google API."
   }
   assert {
-    condition     = strcontains(google_compute_instance.this.metadata["user-data"], "-s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP") && strcontains(google_compute_instance.this.metadata["user-data"], "set_host_keys = false")
-    error_message = "the pods should be kept from the metadata server's API, which holds the host key, but not its DNS, which CoreDNS forwards to; and the guest agent from replacing that key."
+    condition     = strcontains(google_compute_instance.this.metadata["user-data"], "-s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP") && !strcontains(google_compute_instance.this.metadata["user-data"], "PRIVATE KEY")
+    error_message = "no private key should be in the instance's metadata: the instance makes its own host key. The pods should be kept from the metadata server's API but not its DNS, which CoreDNS forwards to."
   }
   assert {
     condition     = google_compute_instance.this.shielded_instance_config[0].enable_secure_boot && google_compute_instance.this.boot_disk[0].initialize_params[0].size == 40

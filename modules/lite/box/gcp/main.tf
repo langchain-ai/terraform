@@ -108,33 +108,21 @@ resource "google_compute_address" "this" {
 
 #--- The instance --------------------------------------------------------------------------------------------
 
-# The instance's ssh host key, made here and given to it at boot, so the first ssh, which carries every
-# credential, checks the key it is shown. The private key is readable in Terraform state and in the
-# instance's metadata, which the pods are kept from (below).
-resource "tls_private_key" "host" {
-  algorithm = "ED25519"
-}
-
-# The login key for the ssh user, made here (../aws/main.tf says why).
+# The login key for the ssh user, made here (../aws/main.tf says why). No host key is made here: the instance
+# makes its own at first boot and cloud-init prints the public half on its serial console, where make up reads
+# it (lib/deploy.sh, console_host_key), as on AWS and Azure. Ubuntu's image already tells Google's guest agent
+# to leave the host keys to cloud-init (set_host_keys = false).
 resource "tls_private_key" "login" {
   algorithm = "ED25519"
 }
 
 locals {
-  host_public = trimspace(tls_private_key.host.public_key_openssh)
-
-  # The guest agent makes host keys of its own on an instance's first boot, which would replace the key
-  # above: told not to, and should it have run first, the key is put back at the end of the boot.
-  # The pods (k3s's 10.42.0.0/16) are kept from the metadata server's API, which holds this file and so the
-  # host key's private half: dropped in the raw table, before k3s's or kube-router's own rules, on every boot.
-  # Its DNS (53) stays open: the same address is the VM's resolver, and CoreDNS forwards to it. Dropping
-  # everything left the cluster resolving nothing, and the first install failed pulling its charts.
+  # The pods (k3s's 10.42.0.0/16) are kept from the metadata server's API: dropped in the raw table, before
+  # k3s's or kube-router's own rules, on every boot. Its DNS (53) stays open: the same address is the VM's
+  # resolver, and CoreDNS forwards to it. Dropping everything left the cluster resolving nothing, and the first
+  # install failed pulling its charts.
   cloud_config = "#cloud-config\n${yamlencode({
-    ssh_deletekeys  = true
-    ssh_genkeytypes = []
-    ssh_keys        = { ed25519_private = tls_private_key.host.private_key_openssh, ed25519_public = local.host_public }
     write_files = [
-      { path = "/etc/default/instance_configs.cfg", permissions = "0644", content = "[InstanceSetup]\nset_host_keys = false\n" },
       {
         path        = "/etc/systemd/system/langsmith-lite-metadata.service"
         permissions = "0644"
@@ -156,7 +144,6 @@ locals {
     ]
     runcmd = [
       ["systemctl", "enable", "--now", "langsmith-lite-metadata.service"],
-      ["sh", "-c", "[ \"$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)\" = '${local.host_public}' ] || { cloud-init single --name ssh --frequency always && systemctl restart ssh; }"],
     ]
   })}"
 }
@@ -186,7 +173,7 @@ resource "google_compute_instance" "this" {
   }
 
   # No service account: nothing on the box calls a Google API, so a pod that reached the metadata server
-  # would find no token there.
+  # would find no token there. Nothing secret is in the metadata: the boot script and a public login key.
   metadata = {
     user-data = local.cloud_config
     # The login key is the instance's alone: the project's keys and OS Login, which would replace them,
@@ -202,7 +189,8 @@ resource "google_compute_instance" "this" {
     enable_integrity_monitoring = true
   }
 
-  # A newer image or a changed boot script would replace the instance; the data disk is attached apart.
+  # A newer image or a changed boot script would replace the instance; the data disk is attached apart. An
+  # instance made with a host key in its boot script keeps the key it booted with.
   lifecycle {
     ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"], attached_disk]
   }

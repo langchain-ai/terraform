@@ -17,7 +17,7 @@ own (`check`, `render`, `pins`, `report`) in `modules/lite`. Each prints one lin
 | `kubectl` | 1.28 or later | `status`, `access`, `verify` and `soak` |
 | `python3`, `uv` | 3.9, 0.13.4 or later | the settings questions, the plan summary, the load test |
 | `ssh`, `curl`, `tar`, `lsof` | any | reaching a box and sending it the bundle |
-| `aws`, `az` | any | a box on AWS or Azure: its host key from the console; on Azure, its VM size's quota |
+| `aws`, `az`, `gcloud` | any | a box on AWS, Azure or Google Cloud: its host key from the console; on Azure, its VM size's quota |
 
 Each verb checks for what it uses. `make plan` also needs the network: it resolves each chart line to an
 exact version against the live Helm repositories.
@@ -150,11 +150,13 @@ provider reads no gcloud configuration, so `project` is always said, never taken
 The instance runs with no service account: nothing on the box calls a Google API. Its login key is the one
 `make up` made, given in the instance's `ssh-keys` metadata with the project's own keys and OS Login turned
 off for it; an organization policy that requires OS Login (`constraints/compute.requireOsLogin`) refuses the
-instance. Terraform makes the ssh host key and gives it to the instance at boot in its `user-data` metadata,
-as on AWS, so the private key is in Terraform's state and in the metadata: whoever can read the instance's
-metadata can impersonate the box to an ssh client. The pods cannot: the box drops their traffic to the
-metadata server's API (169.254.169.254, every TCP port but 53) before k3s's own rules; its DNS stays open, since
-the same address is the VM's resolver and CoreDNS forwards to it.
+instance. The instance makes its own ssh host key at first boot (cloud-init; Ubuntu's image keeps Google's
+guest agent from replacing it), and `make up` reads the public key from its serial console through Compute
+Engine's API (`compute.instances.getSerialPortOutput`), with the application default credentials Terraform
+uses and `gcloud` only to print their token, and checks it from the first ssh. No private host key is in
+Terraform's state or the instance's metadata. The pods are also kept from the metadata server's API
+(169.254.169.254, every TCP port but 53), dropped before k3s's own rules; its DNS stays open, since the same
+address is the VM's resolver and CoreDNS forwards to it.
 
 The data disk is an SSD persistent disk (pd-ssd), zonal, made in `gcp_zone` with the instance (the region's
 first zone unless set; set one that offers the machine type if that one does not). Its IOPS follow its size;
