@@ -124,7 +124,26 @@ cmd_check() {
   # is stale, and the docs would show the old number.
   run figures "the docs' figures match their sources" uv run --quiet --project "$LITE/../../utils/langsmith-sizing" python "$LITE/diagrams/draw.py" --check
   run experiments "OPERATE.md lists every experiment in experiments/" check_experiments_listed
+  run params "the sizing package's decisions Lite carries are the package's" check_sizing_params
   printf '\n'
+}
+
+# The install cannot read utils/langsmith-sizing at plan time (every root reaches ../install alone, and the
+# module is hashed into each deployment), so a decision of the package's it applies is carried in sizes.yaml
+# and held to the package's value here: a copy left to itself drifts.
+check_sizing_params() {
+  uv run --quiet --project "$LITE/../../utils/langsmith-sizing" python - "$LITE/install/sizes.yaml" <<'PY'
+import sys
+import yaml
+from langsmith_sizing import params
+
+carried = {"queue_priorities": "configure.queue_priorities"}
+sizes = yaml.safe_load(open(sys.argv[1]))
+package = params.values(params.load())
+bad = [f"sizes.yaml {mine} is {sizes.get(mine)!r}, the package's {theirs} {package[theirs]!r}" for mine, theirs in carried.items() if sizes.get(mine) != package[theirs]]
+print("\n".join(bad) or "every carried decision matches the sizing package")
+sys.exit(1 if bad else 0)
+PY
 }
 
 

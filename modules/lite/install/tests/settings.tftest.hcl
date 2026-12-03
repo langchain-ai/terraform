@@ -30,7 +30,7 @@ run "localhost_access_still_names_the_frontend" {
   assert {
     condition = (
       output.releases.each.langsmith.values.config.hostname == "" &&
-      jsonencode(output.releases.each.langsmith.values.commonEnv) == jsonencode([{ name = "LANGSMITH_URL", value = "localhost:8080" }])
+      [for e in output.releases.each.langsmith.values.commonEnv : e.value if e.name == "LANGSMITH_URL"] == ["localhost:8080"]
     )
     error_message = "access = localhost: hostname stays empty for the Ingress, and LANGSMITH_URL is localhost:8080 through commonEnv."
   }
@@ -43,7 +43,7 @@ run "dns_access_leaves_langsmith_url_to_the_chart" {
     settings = { access = "dns", domain = "acme.langsmith.example.com" }
   }
   assert {
-    condition     = output.releases.each.langsmith.values.config.hostname == "https://acme.langsmith.example.com" && length(output.releases.each.langsmith.values.commonEnv) == 0
+    condition     = output.releases.each.langsmith.values.config.hostname == "https://acme.langsmith.example.com" && length([for e in output.releases.each.langsmith.values.commonEnv : e if e.name == "LANGSMITH_URL"]) == 0
     error_message = "access = dns: hostname is the domain and commonEnv adds no LANGSMITH_URL."
   }
 }
@@ -200,5 +200,18 @@ run "a_tenant_on_its_own_nodes_has_every_pod_pinned" {
   assert {
     condition     = length(output.plan.fit_problems) == 0
     error_message = "size xs should fit its own node."
+  }
+}
+
+# ingest-queue takes runs before feedback on every Lite (sizes.yaml, queue_priorities): at LangSmith's equal
+# weights a backlog of retried feedback held box s's runs behind it.
+run "runs_are_taken_before_feedback" {
+  command = plan
+  assert {
+    condition = (
+      contains([for e in output.releases.each.langsmith.values.commonEnv : "${e.name}=${e.value}"], "GO_INGESTION_QUEUE_PRIORITY=6") &&
+      contains([for e in output.releases.each.langsmith.values.commonEnv : "${e.name}=${e.value}"], "GO_FEEDBACK_QUEUE_PRIORITY=1")
+    )
+    error_message = "every Lite should weigh ingestion 6 to feedback's 1."
   }
 }

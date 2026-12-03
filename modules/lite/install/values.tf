@@ -54,7 +54,11 @@ locals {
       # frontendHostname alone): unset, platform-backend refused to open any run (GET /api/v2/runs/{id}, 400,
       # "cannot render share_url", chart 0.18.10; Dzmitry Dubarau, @ddzmitry). Given here without its scheme, as the chart
       # gives it.
-      commonEnv            = local.public_url == "" ? [{ name = "LANGSMITH_URL", value = replace(local.url, "/^https?:\\/\\//", "") }] : []
+      commonEnv = concat(
+        local.public_url == "" ? [{ name = "LANGSMITH_URL", value = replace(local.url, "/^https?:\\/\\//", "") }] : [],
+        # Runs before feedback (sizes.yaml, queue_priorities).
+        [for k, v in local.sizes.queue_priorities : { name = k, value = tostring(v) }],
+      )
       commonInitContainers = local.wait_for_postgres
       # A hash of LangSmith's Secrets on every pod, so a changed Secret rolls them: the pods read the
       # license key and credentials at start. A hash of random secrets, never the secrets.
