@@ -117,12 +117,6 @@ resource "azurerm_network_interface_security_group_association" "this" {
   network_security_group_id = azurerm_network_security_group.this.id
 }
 
-# The VM's ssh host key, made here and given to it at boot, so the first ssh, which carries every
-# credential, checks the key it is shown. The private key lives in Terraform state and VM custom data.
-resource "tls_private_key" "host" {
-  algorithm = "ED25519"
-}
-
 # The login key for the ssh user, made here (box/aws/main.tf says why).
 resource "tls_private_key" "login" {
   algorithm = "ED25519"
@@ -158,13 +152,12 @@ resource "azurerm_linux_virtual_machine" "this" {
     version   = "latest"
   }
 
-  custom_data = base64encode("#cloud-config\n${yamlencode({
-    ssh_deletekeys  = true
-    ssh_genkeytypes = []
-    ssh_keys        = { ed25519_private = tls_private_key.host.private_key_openssh, ed25519_public = trimspace(tls_private_key.host.public_key_openssh) }
-  })}")
+  # No custom data: the VM makes its own ssh host keys at first boot, and make up reads the public one from its
+  # serial log through boot diagnostics, in storage Azure manages (lib/console_key.py). A key made here and
+  # sent in custom data sat beside the VM's other settings, for whoever could read them to pass for the box.
+  boot_diagnostics {}
 
-  # A newer image or a changed boot script would replace the VM.
+  # A newer image would replace the VM; a VM made with a key in custom data keeps the key it booted with.
   lifecycle {
     ignore_changes = [source_image_reference, custom_data]
   }

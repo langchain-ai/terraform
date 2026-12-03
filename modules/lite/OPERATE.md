@@ -17,6 +17,7 @@ own (`check`, `render`, `pins`, `report`) in `modules/lite`. Each prints one lin
 | `kubectl` | 1.28 or later | `status`, `access`, `verify` and `soak` |
 | `python3`, `uv` | 3.9, 0.13.4 or later | the settings questions, the plan summary, the load test |
 | `ssh`, `curl`, `tar`, `lsof` | any | reaching a box and sending it the bundle |
+| `aws`, `az` | any | a box on AWS or Azure: its host key from the console; on Azure, its VM size's quota |
 
 Each verb checks for what it uses. `make plan` also needs the network: it resolves each chart line to an
 exact version against the live Helm repositories.
@@ -119,12 +120,10 @@ adds a statement allowing `ec2:RunInstances` on the subnet's ARN and `ec2:Create
 VPC's ARN. The default DLM role reaches every volume in the account; use an account per Lite or scope the
 role to the install's tag.
 
-Terraform makes the box's ssh host key, and the sender's, and gives each to its instance at boot in its user
-data, so the first ssh checks the key it is shown. The private key is therefore in Terraform's state and in
-the user data. The policy lets only the install's own identity read the user data
-(`ec2:DescribeInstanceAttribute` on its tagged instance), and that identity holds the state anyway; pods on
-the box cannot reach the instance metadata (IMDSv2, one hop). Whoever else can read the state or describe
-the instance can impersonate the box to an ssh client. It is the host's key, not the login key.
+The instance makes its own ssh host key at first boot; `make up` reads the public key from its console
+output with the `aws` CLI (`ec2:GetConsoleOutput`, on its tagged instance only) and checks it from the first
+ssh. No private host key is in Terraform's state or the user data, where `ec2:Describe*`, which read-only
+roles hold, would reach it. A box made before this keeps the key it booted with, already pinned.
 
 ### A box on Azure
 
@@ -165,7 +164,7 @@ make status                # the node pools, and each tenant's pods
 | **System pool** | 2 `m7i.xlarge` | 2 to 3 `Standard_D4s_v5` | 2 to 3 `n2-standard-4` | yours |
 | **Dedicated tenant** | a node group of one, the size's `r7i` | a pool of one, the size's `Esv5` | a pool of one, the size's `n2-highmem` | the node you name |
 | **Shared pool** | fixed one-node `r7i.4xlarge` groups, as many as the requests fill | `Standard_E16s_v5`, autoscaled from what the requests fill to one more | `n2-highmem-16`, the same | yours |
-| **Storage** | gp3, XFS, Retain | Premium SSD, XFS, Retain | balanced persistent disk, XFS, Retain | your classes |
+| **Storage** | io2 at each size's IOPS, XFS, Retain, a class a size | Premium SSD v2 at each size's IOPS and MB/s, no caching, XFS, Retain, a class a size, the tenants' pools in `azure_zone` (1) | SSD persistent disk, XFS, Retain, a class a size | your classes |
 | **Point each domain at** | the load balancer's name (CNAME) | its address (A) | its address (A) | your load balancer |
 | **Limit checked at plan** | 30 node groups (a raisable quota) | 100 node pools | none | none |
 | **Left after `make down`** | Retain volumes: `aws ec2 describe-volumes --filters Name=status,Values=available` | Retain disks in `MC_*`: `az disk list --query "[?diskState=='Unattached']"` | Retain disks: `gcloud compute disks list --filter="-users:*"` | Retain volumes and nothing else |

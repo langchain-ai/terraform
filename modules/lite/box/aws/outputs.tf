@@ -1,16 +1,17 @@
 # What make up writes into the install's var.host (infra/variables.tf).
 output "host" {
   value = {
-    address  = aws_eip.this.public_ip
-    user     = "ubuntu"
-    host_key = trimspace(tls_private_key.host.public_key_openssh)
+    address = aws_eip.this.public_ip
+    user    = "ubuntu"
+    # The instance whose console holds its host key: make up reads the key once a new instance is made.
+    id = aws_instance.this.id
     # Nitro names NVMe devices in attach order, not by the name asked for: the volume's id is in the
     # device's by-id link.
     data_devices = ["/dev/disk/by-id/*${replace(aws_ebs_volume.data.id, "-", "")}*"]
     # The volume as it is: the next plan never asks for less (box/disks.tf).
     data_disk_gi = aws_ebs_volume.data.size
   }
-  description = "The instance as the install reaches it: its fixed address, ssh user and host key, where its data volume appears, and its size."
+  description = "The instance as the install reaches it: its fixed address, ssh user and id, where its data volume appears, and its size."
 }
 
 # The experiment's sender, while one is asked for: reached as the box is, and reaching the box on its
@@ -19,7 +20,7 @@ output "sender" {
   value = var.request.sender_instance_type == "" ? null : {
     address     = aws_instance.sender[0].public_ip
     user        = "ubuntu"
-    host_key    = trimspace(tls_private_key.sender_host[0].public_key_openssh)
+    id          = aws_instance.sender[0].id
     box_address = aws_instance.this.private_ip
   }
   description = "The sender machine an experiment sends from, and the box's address as it sees it; null without one."

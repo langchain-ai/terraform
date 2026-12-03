@@ -137,13 +137,6 @@ resource "aws_vpc_security_group_egress_rule" "all" {
   ip_protocol       = "-1"
 }
 
-# The instance's ssh host key, made here and given to it at boot, so the first ssh, which carries every
-# credential, checks the key it is shown. The private key is readable in Terraform state and EC2
-# user data (OPERATE.md, A box on AWS).
-resource "tls_private_key" "host" {
-  algorithm = "ED25519"
-}
-
 resource "aws_instance" "this" {
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.request.instance_type
@@ -159,13 +152,10 @@ resource "aws_instance" "this" {
     tags                  = { Name = "${var.request.name}-system" }
   }
 
-  user_data = "#cloud-config\n${yamlencode({
-    ssh_deletekeys  = true
-    ssh_genkeytypes = []
-    ssh_keys        = { ed25519_private = tls_private_key.host.private_key_openssh, ed25519_public = trimspace(tls_private_key.host.public_key_openssh) }
-  })}"
-
-  # Instance metadata only from the instance itself: one hop, so no pod reaches it (and the host key above).
+  # No user data: the instance makes its own ssh host keys at first boot, and make up reads the public one from
+  # its console (lib/console_key.py). A key made here and sent in user data reached anyone allowed to describe
+  # the instance, AmazonEC2ReadOnlyAccess included, who could pass for the box to the first ssh.
+  # Instance metadata only from the instance itself: one hop, so no pod reaches it.
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
@@ -173,8 +163,10 @@ resource "aws_instance" "this" {
 
   tags = { Name = var.request.name }
 
+  # user_data: an instance made with a key in it keeps the key it booted with, pinned in make up's record,
+  # rather than being stopped to drop it.
   lifecycle {
-    ignore_changes = [ami]
+    ignore_changes = [ami, user_data]
   }
 }
 
@@ -249,11 +241,6 @@ resource "aws_dlm_lifecycle_policy" "snapshots" {
 # (sender_instance_type); it reaches the box on its private address, and only on ssh.
 #------------------------------------------------------------------------------
 
-resource "tls_private_key" "sender_host" {
-  count     = var.request.sender_instance_type != "" ? 1 : 0
-  algorithm = "ED25519"
-}
-
 resource "aws_security_group" "sender" {
   count       = var.request.sender_instance_type != "" ? 1 : 0
   name        = "${var.request.name}-sender"
@@ -309,12 +296,6 @@ resource "aws_instance" "sender" {
     tags                  = { Name = "${var.request.name}-sender" }
   }
 
-  user_data = "#cloud-config\n${yamlencode({
-    ssh_deletekeys  = true
-    ssh_genkeytypes = []
-    ssh_keys        = { ed25519_private = tls_private_key.sender_host[0].private_key_openssh, ed25519_public = trimspace(tls_private_key.sender_host[0].public_key_openssh) }
-  })}"
-
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
@@ -323,6 +304,6 @@ resource "aws_instance" "sender" {
   tags = { Name = "${var.request.name}-sender" }
 
   lifecycle {
-    ignore_changes = [ami]
+    ignore_changes = [ami, user_data]
   }
 }

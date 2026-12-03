@@ -8,7 +8,7 @@
 
 locals {
   r    = var.request
-  tags = { "langsmith-lite" = local.r.name }
+  tags = merge(local.r.tags, { "langsmith-lite" = local.r.name })
 
   # A Linux user pool name is lowercase alphanumeric, at most 12 characters, so a tenant's name cannot be
   # its pool's: "t" and the first 11 hex characters of its sha1. The real name rides in the pool's label.
@@ -102,12 +102,17 @@ resource "azurerm_monitor_diagnostic_setting" "aks_audit" {
   }
 }
 
+# The tenants' pools are in one zone: their Premium SSD v2 volumes attach only there, and a node replaced in
+# another zone could not reach its tenant's disks (EKS pins a subnet, GKE a zone, for the same reason). Each
+# node's disk 100 GB, as EKS's and GKE's.
 # Tenants on shared nodes. max = 0 means none: every tenant has a pool of its own.
 resource "azurerm_kubernetes_cluster_node_pool" "shared" {
   count                 = local.r.shared_pool.max > 0 ? 1 : 0
   name                  = "shared"
   kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
   vm_size               = local.r.shared_pool.instance_type
+  zones                 = [local.r.zone]
+  os_disk_size_gb       = 100
   auto_scaling_enabled  = true
   min_count             = local.r.shared_pool.min
   max_count             = local.r.shared_pool.max
@@ -121,6 +126,8 @@ resource "azurerm_kubernetes_cluster_node_pool" "tenant" {
   name                  = local.pool_names[each.key]
   kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
   vm_size               = each.value.instance_type
+  zones                 = [local.r.zone]
+  os_disk_size_gb       = 100
   node_count            = 1
   node_labels           = each.value.labels
   node_taints           = ["${each.value.taint.key}=${each.value.taint.value}:${each.value.taint.effect}"]

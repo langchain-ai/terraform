@@ -5,6 +5,7 @@ variable "request" {
     region             = string
     kubernetes_version = string
     admin_cidrs        = list(string)
+    tags               = optional(map(string), {})
     system_pool        = object({ instance_type = string, min = number, max = number })
     shared_pool        = object({ instance_type = string, nodes = number, min = number, max = number })
     tenant_pools = map(object({

@@ -46,6 +46,29 @@ variable "region" {
   description = "cloud = aws, azure or gcp: the region. Unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud."
 }
 
+variable "tags" {
+  type        = map(string)
+  default     = {}
+  description = "cloud = aws, azure or gcp: tags (labels on Google Cloud) on everything the cluster's Terraform makes, beside langsmith-lite, which Lite sets and these cannot replace. Use this for any tags your account requires, as a box's tags."
+
+  validation {
+    condition     = !contains(keys(var.tags), "langsmith-lite")
+    error_message = "tags may not set langsmith-lite: Lite sets it to the cluster's name."
+  }
+}
+
+variable "azure_zone" {
+  type        = string
+  default     = "1"
+  nullable    = false
+  description = "cloud = azure: the availability zone of the tenants' node pools. Their Premium SSD v2 volumes attach only in their zone, as an Azure box's VM and disk share one; pick one that offers the sizes' VMs."
+
+  validation {
+    condition     = contains(["1", "2", "3"], var.azure_zone)
+    error_message = "azure_zone must be 1, 2 or 3."
+  }
+}
+
 variable "project" {
   type        = string
   default     = null

@@ -38,8 +38,12 @@ variables {
 run "the_instance_is_the_one_asked_for_and_reached_as_ubuntu" {
   command = apply
   assert {
-    condition     = output.instance_type == "r7i.xlarge" && output.host.user == "ubuntu" && startswith(output.host.host_key, "ssh-ed25519 ") && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
-    error_message = "the instance should be the type asked for, reached as ubuntu with its generated host key."
+    condition     = output.instance_type == "r7i.xlarge" && output.host.user == "ubuntu" && output.host.id == output.instance_id && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
+    error_message = "the instance should be the type asked for, reached as ubuntu, named by its id for make up to read its host key."
+  }
+  assert {
+    condition     = aws_instance.this.user_data == null && !can(output.host.host_key)
+    error_message = "no host key is made here or sent in user data: the instance makes its own, and make up reads it from the console."
   }
   assert {
     condition     = output.host.data_devices == ["/dev/disk/by-id/*vol0123456789abcdef0*"]

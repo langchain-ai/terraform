@@ -9,6 +9,8 @@ acme_email = "ops@example.com"
 cloud       = "azure"
 region      = "eastus"
 admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your address
+# tags     = { owner = "you", environment = "test" } # any tags your account requires; on every resource and volume
+# azure_zone = "1"                                   # Azure: the zone of the tenants' pools and their disks
 
 # On Google Cloud, the project too.
 # cloud   = "gcp"

@@ -56,6 +56,10 @@ run "each_tenant_gets_a_pool_with_its_label_and_taint_and_a_short_name" {
     error_message = "a tenant's pool should be one node with its label and a NoSchedule taint."
   }
   assert {
+    condition     = azurerm_kubernetes_cluster_node_pool.tenant["acme-prod"].zones == toset(["1"]) && azurerm_kubernetes_cluster_node_pool.shared[0].zones == toset(["1"]) && azurerm_kubernetes_cluster_node_pool.tenant["acme-prod"].os_disk_size_gb == 100
+    error_message = "the tenants' pools should be in one zone, where their Premium SSD v2 volumes attach, each node's disk 100 GB."
+  }
+  assert {
     condition     = length(output.cluster.tenant_pools["acme-prod"]) <= 12 && can(regex("^[a-z0-9]+$", output.cluster.tenant_pools["acme-prod"]))
     error_message = "a pool name should be lowercase alphanumeric, at most 12 characters."
   }

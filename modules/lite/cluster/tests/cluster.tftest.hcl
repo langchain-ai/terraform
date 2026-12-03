@@ -97,8 +97,50 @@ run "aws_is_asked_for_a_pool_for_each_dedicated_tenant" {
     error_message = "size xs's dedicated pool should be r7i.large, tainted for its tenant; the shared tenant should go on the shared pool."
   }
   assert {
-    condition     = kubernetes_storage_class_v1.retain[0].reclaim_policy == "Retain" && kubernetes_storage_class_v1.retain[0].storage_provisioner == "ebs.csi.aws.com" && output.values.acme.datastores.values.storageClass == "lite-retain"
-    error_message = "on a provider Lite should make a Retain class from its CSI driver and put the stores on it."
+    condition     = kubernetes_storage_class_v1.retain["xs"].reclaim_policy == "Retain" && kubernetes_storage_class_v1.retain["xs"].storage_provisioner == "ebs.csi.aws.com" && output.values.acme.datastores.values.storageClass == "lite-retain-xs" && output.values.globex.datastores.values.storageClass == "lite-retain-s"
+    error_message = "on a provider Lite should make a Retain class a size from its CSI driver and put each tenant's stores on its size's."
+  }
+  assert {
+    condition = (
+      kubernetes_storage_class_v1.retain["xs"].parameters.type == "io2" && kubernetes_storage_class_v1.retain["xs"].parameters.iops == "3000" &&
+      kubernetes_storage_class_v1.retain["xs"].parameters["csi.storage.k8s.io/fstype"] == "xfs" && kubernetes_storage_class_v1.scratch["s"].parameters.type == "io2" &&
+      !contains(keys(kubernetes_storage_class_v1.retain), "m")
+    )
+    error_message = "on EKS a tenant's volumes should be the box's data disk, io2 at its size's IOPS, XFS, and only for the sizes in use."
+  }
+}
+
+# An account that requires tags gets them on the cluster and on every tenant volume, as on a box.
+run "the_account_s_tags_reach_the_cluster_and_every_volume" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    tags             = { owner = "ps", environment = "test" }
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition = (
+      output.cluster_request.tags.owner == "ps" && output.cluster_request.tags.environment == "test" &&
+      contains(values(kubernetes_storage_class_v1.retain["xs"].parameters), "langsmith-lite=langsmith-lite") &&
+      contains(values(kubernetes_storage_class_v1.retain["xs"].parameters), "owner=ps")
+    )
+    error_message = "the cluster's request should carry the account's tags, and each tenant volume's class should tag its volumes with them and with langsmith-lite."
+  }
+}
+
+# l's rating asks past io2's floor and Premium SSD v2's free baseline, as a box of l's does.
+run "a_tenant_s_disk_carries_its_size_s_iops_as_a_box_s" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = {} }
+    tenants          = { big = { size = "l", domain = "big.langsmith.example.com" } }
+  }
+  assert {
+    condition     = kubernetes_storage_class_v1.retain["l"].parameters.iops == "5000"
+    error_message = "size l's class should provision 5,000 IOPS, 20 a rated run/s, as box l's data disk does."
   }
 }
 
@@ -112,6 +154,14 @@ run "azure_pools_are_the_sizes_vms" {
   assert {
     condition     = output.cluster_request.tenant_pools.acme.instance_type == "Standard_E2s_v5" && output.cluster_request.region == "eastus" && output.tenants.acme.pool == "t1234567890a"
     error_message = "size xs's dedicated pool on Azure should be Standard_E2s_v5, in eastus by default."
+  }
+  assert {
+    condition = (
+      kubernetes_storage_class_v1.retain["s"].parameters.skuName == "PremiumV2_LRS" && kubernetes_storage_class_v1.retain["s"].parameters.cachingMode == "None" &&
+      kubernetes_storage_class_v1.retain["s"].parameters.DiskIOPSReadWrite == "3000" && kubernetes_storage_class_v1.retain["s"].parameters.DiskMBpsReadWrite == "125" &&
+      output.cluster_request.zone == "1"
+    )
+    error_message = "on AKS a tenant's volumes should be Premium SSD v2 at its size's IOPS and MB/s with no caching, its pools in zone 1, as an Azure box."
   }
 }
 
@@ -128,8 +178,8 @@ run "gcp_pools_are_the_sizes_machines_in_the_project_asked_for" {
     error_message = "size xs's dedicated pool on Google Cloud should be n2-highmem-2, in us-central1 by default, in the project asked for."
   }
   assert {
-    condition     = kubernetes_storage_class_v1.retain[0].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain[0].parameters.type == "pd-balanced" && kubernetes_storage_class_v1.retain[0].parameters["csi.storage.k8s.io/fstype"] == "xfs" && kubernetes_storage_class_v1.retain[0].reclaim_policy == "Retain"
-    error_message = "on GKE the Retain class should be a balanced persistent disk from GKE's CSI driver, formatted XFS."
+    condition     = kubernetes_storage_class_v1.retain["xs"].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain["xs"].parameters.type == "pd-ssd" && kubernetes_storage_class_v1.retain["xs"].parameters["csi.storage.k8s.io/fstype"] == "xfs" && kubernetes_storage_class_v1.retain["xs"].reclaim_policy == "Retain"
+    error_message = "on GKE the Retain class should be an SSD persistent disk from GKE's CSI driver, formatted XFS."
   }
 }
 

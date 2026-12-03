@@ -24,6 +24,6 @@ provider "aws" {
   region = var.request.region
 
   default_tags {
-    tags = { "langsmith-lite" = var.request.name }
+    tags = merge(var.request.tags, { "langsmith-lite" = var.request.name })
   }
 }

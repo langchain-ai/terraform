@@ -1,16 +1,17 @@
 # What make up writes into the install's var.host (infra/variables.tf).
 output "host" {
   value = {
-    address  = azurerm_public_ip.this.ip_address
-    user     = local.user
-    host_key = trimspace(tls_private_key.host.public_key_openssh)
+    address = azurerm_public_ip.this.ip_address
+    user    = local.user
+    # The VM whose serial log holds its host key: make up reads the key once a new VM is made.
+    id = azurerm_linux_virtual_machine.this.id
     # The data disk at LUN 0: SCSI sizes link it under scsi1 (the Azure Linux agent's udev rules), NVMe
     # sizes under data/by-lun (azure-vm-utils); the install mounts the first that exists.
     data_devices = ["/dev/disk/azure/scsi1/lun0", "/dev/disk/azure/data/by-lun/0"]
     # The disk as it is: the next plan never asks for less (box/disks.tf).
     data_disk_gi = azurerm_managed_disk.data.disk_size_gb
   }
-  description = "The VM as the install reaches it: its fixed address, ssh user and host key, where its data disk appears, and its size."
+  description = "The VM as the install reaches it: its fixed address, ssh user and id, where its data disk appears, and its size."
 }
 
 output "login_key" {
