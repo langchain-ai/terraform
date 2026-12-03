@@ -318,7 +318,7 @@ on the chart's [OIDC SSO](https://docs.langchain.com/langsmith/self-host-sso). I
 | Command | Answers | Where |
 |:--|:--|:--|
 | `make verify` | Do traces flow? Ten traces followed hop by hop: accepted, Redis drained, SmithDB flushed, readable, each opened as the UI opens it. Where they stop, that workload's last log lines | box; cluster with `TENANT=` |
-| `make soak` | Does it hold its rated load, with readers, for 15 minutes after a 2-minute ramp? `RATE=` sets another rate in runs/s, `DURATION=` the seconds | box; cluster with `TENANT=` |
+| `make soak` | Does it hold its rated load, with readers, for 15 minutes after a 2-minute ramp? `RATE=` sets another rate in runs/s, `DURATION=` the seconds; from the sender when there is one ([Sending from a sender](#sending-from-a-sender)) | box; cluster with `TENANT=` |
 | `STEP=1 make soak` | What does it hold? 0.5, 1, 1.5, 2, 3 and 4 times the rating, until a step does not | box |
 | `make rated` | Does each size hold its rating past one run expiry, a burst of 1.5 times it and an hour's stalled ingest? About five hours a size | box: on bare metal every size, each held to its machine; on a cloud the installed size |
 | `make ceiling` | Where does each size stop above its rating? Steps of 1 to 4 times it until one does not hold, then the highest for 150 minutes; two to four hours a size | the same |
@@ -328,6 +328,25 @@ README](../../utils/langsmith-load-test/README.md#does-it-work-and-what-does-it-
 readable within 30 s, a trace opened within 5 s, ingestion keeping up. Each logs in as the first admin, makes
 an API key for the run and revokes it after. An experiment deletes the box's data for each size, so it asks
 for the install's name (or takes `CONFIRM=<name>`); stopped part way it continues, and `NEW=1` starts again. Each experiment is a file in [`experiments/`](experiments) and a `make` target of its name in `box/`; its report is written under `results/`, which stays on your machine.
+
+### Sending from a sender
+
+From a laptop the load test's traffic crosses your upload and an ssh tunnel to the install's region: enough for
+`make verify`, and for `make soak` at the smaller sizes, but not for a large size's rating and its steps (`xs` to
+`xl` at their ratings send about 300 Mbit/s). `sender = true` gives the install a throwaway machine to send from,
+inside its own network, and `make soak` and the experiments then run the load test there; the commands, the
+judge and the report are the same, and the results come back to `build/` or `results/` on the laptop.
+
+| | A box (`box/`, on AWS, Azure or Google Cloud) | A cluster (`cluster/`) |
+|:--|:--|:--|
+| **The sender** | a VM beside the box, in its network: `c7i.xlarge`, `Standard_F4s_v2` or `n4-standard-4` | a pool of one such node, labelled and tainted for the load test alone; on a cluster of your own, any node |
+| **Reaches the install** | over ssh to the box's private address, the box admitting the sender's ssh alone, carrying its API and LangSmith's frontend | LangSmith through the tenant's own domain and ingress; the API from inside the cluster, as the `lite-sender` ServiceAccount |
+| **Holds** | for the run only: the load test, the operator's kubeconfig and the first admin's login, removed after; the login key never, since your ssh agent is forwarded | the same, in a pod deleted after the run; the ServiceAccount's Roles reach each tenant's two namespaces (read, logs, exec, ingest-queue's replicas) and nothing else |
+| **Reached** | by ssh from `admin_cidrs` alone, its host key read from its console as the box's is | through `kubectl`, as the cluster's operator |
+
+Turn it on for the runs that need it, and off after: set `sender = true` in the install's `terraform.tfvars` (or
+the cluster's) and `make up`; `sender = false` and `make up`, or `make down`, removes it. It costs its machine's
+price while it exists. On bare metal there is no sender to make: send from a machine on the same network as the box.
 
 ## Watching it
 

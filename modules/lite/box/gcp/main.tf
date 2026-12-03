@@ -288,3 +288,86 @@ resource "google_compute_disk_resource_policy_attachment" "snapshots" {
   disk  = google_compute_disk.data.name
   zone  = google_compute_disk.data.zone
 }
+
+#------------------------------------------------------------------------------
+# The sender (sender = true): a throwaway instance in the box's network that make soak and the experiments send
+# their load from, so a laptop's upload never caps a run. It reaches the box on its private address, over ssh,
+# as the laptop would, and nothing else of the box; only ssh from the operator reaches it. No service account,
+# the same login key, and its host key written to its serial port as the box's is, where make up reads it.
+#------------------------------------------------------------------------------
+
+locals {
+  sender     = local.r.sender_instance_type != ""
+  sender_tag = "${local.tag}-sender"
+}
+
+resource "google_compute_firewall" "sender_ssh" {
+  count         = local.sender ? 1 : 0
+  name          = "${local.r.name}-sender-ssh"
+  network       = local.subnet.network
+  description   = "LangSmith Lite sender: ssh from the operator"
+  direction     = "INGRESS"
+  source_ranges = local.r.admin_cidrs
+  target_tags   = [local.sender_tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+resource "google_compute_firewall" "box_from_sender" {
+  count       = local.sender ? 1 : 0
+  name        = "${local.r.name}-from-sender"
+  network     = local.subnet.network
+  description = "LangSmith Lite: ssh from the sender, which carries the load test's tunnels"
+  direction   = "INGRESS"
+  source_tags = [local.sender_tag]
+  target_tags = [local.tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+resource "google_compute_instance" "sender" {
+  count        = local.sender ? 1 : 0
+  name         = "${local.r.name}-sender"
+  machine_type = local.r.sender_instance_type
+  zone         = google_compute_instance.this.zone
+  tags         = [local.sender_tag]
+
+  boot_disk {
+    auto_delete = true
+    initialize_params {
+      image                  = data.google_compute_image.ubuntu.self_link
+      size                   = 20
+      type                   = "hyperdisk-balanced"
+      provisioned_iops       = 3000
+      provisioned_throughput = 140
+    }
+  }
+
+  network_interface {
+    subnetwork = local.subnet.id
+    access_config {}
+  }
+
+  metadata = {
+    user-data              = "#cloud-config\n${yamlencode({ runcmd = [["sh", "-c", local.key_to_console], ["sh", "-c", "(sleep 30; ${local.key_to_console}) >/dev/null 2>&1 &"]] })}"
+    ssh-keys               = "${local.user}:${trimspace(tls_private_key.login.public_key_openssh)}"
+    block-project-ssh-keys = "TRUE"
+    enable-oslogin         = "FALSE"
+  }
+
+  shielded_instance_config {
+    enable_secure_boot          = true
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+
+  lifecycle {
+    ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"]]
+  }
+}

@@ -370,6 +370,23 @@ misconfigurations:
       admin_cidrs and access_cidrs.
     expired_at: 2027-01-01
 
+  - id: GCP-0071
+    paths:
+      - "modules/lite/box/gcp/main.tf"
+    statement: |
+      The box's rule for its sender admits ssh from instances carrying the sender's network tag
+      and nothing else: it names source_tags and no source_ranges, which Trivy reads as the
+      internet. Adding a range would widen it, since Google admits sources matching either.
+    expired_at: 2027-01-01
+
+  - id: GCP-0073
+    paths:
+      - "modules/lite/box/gcp/main.tf"
+    statement: |
+      The same rule, read the same way: it is not a default rule, and admits only the sender's
+      network tag, on ssh.
+    expired_at: 2027-01-01
+
   - id: GCP-0031
     paths:
       - "modules/lite/box/gcp/main.tf"

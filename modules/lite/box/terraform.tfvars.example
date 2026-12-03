@@ -64,3 +64,7 @@ lite = {
 
   admin_email = "admin@example.com"
 }
+
+# A throwaway machine beside the box that make soak and the experiments send from, for a large size's rating
+# past what a laptop's upload carries (aws, azure, gcp; OPERATE.md, Sending from a sender). Off after the run.
+# sender = true

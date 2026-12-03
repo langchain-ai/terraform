@@ -40,11 +40,10 @@ resource "terraform_data" "host" {
   input = local.host
 
   lifecycle {
-    # ponytail: AWS only; Azure's box makes no sender machine yet. The upgrade path is box/azure's VM, NIC
-    # and address again, with a rule letting it reach the box's ssh.
+    # A sender is a cloud machine beside the box; on bare metal the laptop, or a machine of your own, sends.
     precondition {
-      condition     = !var.sender || var.cloud == "aws"
-      error_message = "an experiment's sender machine is made on AWS only: on ${var.cloud} the load comes from the laptop."
+      condition     = !var.sender || var.cloud != "baremetal"
+      error_message = "sender = true makes a machine beside the box on aws, azure or gcp; on bare metal the load comes from the laptop."
     }
     # The install's name is its folder's (make use); a name in its settings that differs would be ignored.
     precondition {

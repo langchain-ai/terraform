@@ -222,7 +222,7 @@ variable "access_cidrs" {
 variable "sender" {
   type        = bool
   default     = false
-  description = "cloud = aws: a machine beside the box to send an experiment's load from (install/sizes.yaml, sender). An experiment sets it for its own install; a plain make up leaves it off, and removes one an experiment made."
+  description = "cloud = aws, azure or gcp: a throwaway machine beside the box, in its network, that make soak and the experiments send their load from (install/sizes.yaml, sender). sender = false, or make down, removes it."
 }
 
 variable "tags" {

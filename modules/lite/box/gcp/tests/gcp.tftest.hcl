@@ -261,3 +261,35 @@ run "a_made_box_keeps_its_zone_when_the_first_offering_zone_changes" {
     error_message = "a box already made should stay in its zone when the zones offering its machine change: moving it would replace its data disk."
   }
 }
+
+# The sender: a throwaway instance in the box's network and zone, ssh from the operator alone, and the box
+# admitting the sender's ssh and nothing else of it.
+run "a_sender_sits_beside_the_box_and_reaches_it_on_ssh_alone" {
+  command   = plan
+  state_key = "sender"
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = [], sender_instance_type = "n4-standard-4"
+    }
+  }
+  assert {
+    condition     = google_compute_instance.sender[0].machine_type == "n4-standard-4" && google_compute_instance.sender[0].zone == google_compute_instance.this.zone && length(google_compute_instance.sender[0].service_account) == 0
+    error_message = "the sender should be its own instance of the sender's type, in the box's zone, with no service account."
+  }
+  assert {
+    condition     = google_compute_firewall.sender_ssh[0].source_ranges == toset(["203.0.113.7/32"]) && google_compute_firewall.box_from_sender[0].source_tags == toset(["langsmith-lite-lite-test-sender"]) && google_compute_firewall.box_from_sender[0].target_tags == toset(["langsmith-lite-lite-test"]) && tolist(one(google_compute_firewall.box_from_sender[0].allow).ports) == tolist(["22"])
+    error_message = "only the operator's ssh should reach the sender, and the box should admit the sender on ssh alone."
+  }
+}
+
+run "no_sender_unless_asked_for" {
+  command   = plan
+  state_key = "no-sender"
+  assert {
+    condition     = length(google_compute_instance.sender) == 0 && length(google_compute_firewall.box_from_sender) == 0 && output.sender == null
+    error_message = "a plain install should make no sender."
+  }
+}

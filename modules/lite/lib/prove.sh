@@ -76,9 +76,17 @@ prove() {
   # one connection's broken pipe ended the whole forward, "lost connection to pod", and with it the step,
   # three times at box l (SIZING.md, What a run costs, layer by layer). ssh carries each connection on a
   # channel of its own, and the path is the same in every access mode and on every provider.
-  wport="$(free_port)"
-  run forward "a tunnel to LangSmith's frontend" open_tunnel "$wport" "$(frontend_address "$ns")"
-  run frontend "LangSmith answers through it" wait_for curl -sf -o /dev/null "http://127.0.0.1:$wport/api/v1/info"
+  # With a sender (sender = true) the load goes from it to the box, and the laptop keeps only its tunnel to the
+  # API, for the stall; without one, over ssh from here.
+  local sender
+  sender="$(box_sender)"
+  if [[ -z "$sender" ]]; then
+    wport="$(free_port)"
+    run forward "a tunnel to LangSmith's frontend" open_tunnel "$wport" "$(frontend_address "$ns")"
+    run frontend "LangSmith answers through it" wait_for curl -sf -o /dev/null "http://127.0.0.1:$wport/api/v1/info"
+  else
+    field "sender" "$(json_get address <<<"$sender"), beside the box"
+  fi
   if [[ -n "${STALL_SECONDS:-}" ]]; then
     field "stall" "ingest-queue stopped for $(minutes "$STALL_SECONDS") from $(minutes $((${RAMP:-120} + 120))) in"
     stall_ingest "$(json_get langsmith <<<"$ns")" "$((${RAMP:-120} + 120))" "$STALL_SECONDS" "$work/stall.log" &
@@ -90,11 +98,16 @@ prove() {
   local prometheus=()
   [[ "$(tf_output plan | json_get features observability)" == True ]] &&
     prometheus=(--prometheus "$(json_get observe <<<"$ns")/prometheus-server:80")
-  LITE_ADMIN_EMAIL="$(json_get langsmith user <<<"$logins")" LITE_ADMIN_PASSWORD="$(json_get langsmith password <<<"$logins")" \
-    python3 "$LITE/lib/prove.py" "$mode" --endpoint "http://127.0.0.1:$wport" \
-    --namespace "$(json_get langsmith <<<"$ns")" --data-namespace "$(json_get data <<<"$ns")" ${prometheus[@]+"${prometheus[@]}"} \
-    --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" "$@"
-  local status=$?
+  local status=0
+  if [[ -n "$sender" ]]; then
+    box_sender_prove "$sender" "$work" "$mode" "$(json_get langsmith <<<"$logins")" "$(frontend_address "$ns")" -- \
+      --namespace "$(json_get langsmith <<<"$ns")" --data-namespace "$(json_get data <<<"$ns")" ${prometheus[@]+"${prometheus[@]}"} "$@" || status=$?
+  else
+    LITE_ADMIN_EMAIL="$(json_get langsmith user <<<"$logins")" LITE_ADMIN_PASSWORD="$(json_get langsmith password <<<"$logins")" \
+      python3 "$LITE/lib/prove.py" "$mode" --endpoint "http://127.0.0.1:$wport" \
+      --namespace "$(json_get langsmith <<<"$ns")" --data-namespace "$(json_get data <<<"$ns")" ${prometheus[@]+"${prometheus[@]}"} \
+      --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" "$@" || status=$?
+  fi
   # The stall ends inside the step (experiment_settings), so this waits on nothing; were the load to stop early,
   # it waits for ingest-queue to be started again rather than leave it stopped.
   # A stall that never stopped ingest fails the step: it measured a hold, not a stall.

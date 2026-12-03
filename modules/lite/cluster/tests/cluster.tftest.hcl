@@ -379,3 +379,49 @@ run "a_cluster_of_your_own_needs_its_storage_classes" {
   }
   expect_failures = [terraform_data.tenants]
 }
+
+# The sender: a pool of one of the sender machine, labelled and tainted for it alone, and a ServiceAccount whose
+# Roles reach each tenant's two namespaces and nothing else.
+run "a_sender_is_a_pool_of_its_own_and_reaches_each_tenant_alone" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    sender           = true
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme", sender = "sender" } }
+  }
+  assert {
+    condition     = output.cluster_request.tenant_pools.sender.instance_type == yamldecode(file("../install/sizes.yaml")).sender.aws && output.cluster_request.tenant_pools.sender.taint.key == "langsmith-lite/sender" && output.cluster_request.tenant_pools.sender.labels["langsmith-lite/sender"] == "true"
+    error_message = "the sender should be a pool of one of install/sizes.yaml's sender machine, labelled and tainted for it alone."
+  }
+  assert {
+    condition     = toset(keys(kubernetes_role_binding_v1.sender)) == toset(["acme", "acme-data", "globex", "globex-data"]) && alltrue([for b in values(kubernetes_role_binding_v1.sender) : b.subject[0].name == "lite-sender" && b.subject[0].namespace == "lite-sender"])
+    error_message = "the sender's ServiceAccount should be bound in each tenant's two namespaces and nowhere else."
+  }
+  assert {
+    condition     = alltrue([for r in values(kubernetes_role_v1.sender) : alltrue([for rule in r.rule : !contains(rule.verbs, "delete") && (contains(rule.resources, "pods/exec") || contains(rule.resources, "deployments/scale") || !contains(rule.verbs, "create"))])])
+    error_message = "the sender's Roles should read, exec and scale ingest-queue, and never delete or create anything else."
+  }
+  assert {
+    condition     = output.sender.namespace == "lite-sender" && output.sender.pinned
+    error_message = "the sender should run in its own namespace, pinned to its own node on a cluster Lite made."
+  }
+}
+
+run "no_sender_unless_asked_for" {
+  command = plan
+  assert {
+    condition     = output.sender == null && length(kubernetes_role_binding_v1.sender) == 0
+    error_message = "a cluster without sender = true should make no sender."
+  }
+}
+
+run "a_tenant_named_sender_is_refused" {
+  command = plan
+  variables {
+    tenants = {
+      sender = { domain = "sender.langsmith.example.com" }
+    }
+  }
+  expect_failures = [terraform_data.tenants]
+}

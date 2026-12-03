@@ -105,7 +105,9 @@ make verify TENANT=acme    # traces into one tenant and back, through its own do
 | `make ceiling` | Where does the size stop above its rating? | 2 to 4 hours a size |
 
 Each makes an API key for the run, revokes it after, and reports one verdict a promise: readable in time,
-traces load in time, nothing lost, ingestion kept up.
+traces load in time, nothing lost, ingestion kept up. For a large size's rating, past what a laptop's upload
+carries, `sender = true` sends from a throwaway machine beside the box or a node in the cluster
+([OPERATE.md, Sending from a sender](OPERATE.md#sending-from-a-sender)).
 
 ## Questions people ask
 

@@ -13,6 +13,17 @@ output "host" {
   description = "The instance as the install reaches it: its fixed address, ssh user and id, where its data disk appears, and its size."
 }
 
+# The sender, while one is asked for: reached as the box is, and reaching the box on its private address.
+output "sender" {
+  value = local.sender ? {
+    address     = google_compute_instance.sender[0].network_interface[0].access_config[0].nat_ip
+    user        = local.user
+    id          = google_compute_instance.sender[0].id
+    box_address = google_compute_instance.this.network_interface[0].network_ip
+  } : null
+  description = "The sender machine the load test sends from, and the box's address as it sees it; null without one."
+}
+
 output "login_key" {
   value       = tls_private_key.login.private_key_openssh
   sensitive   = true

@@ -213,3 +213,9 @@ variable "langsmith_license_key" {
   sensitive   = true
   description = "The LangSmith license key every tenant runs with. make up asks for it once and keeps it in cluster/.secrets.env."
 }
+
+variable "sender" {
+  type        = bool
+  default     = false
+  description = "A throwaway node the load test runs from (make soak, the experiments): on aws, azure and gcp a pool of one of install/sizes.yaml's sender machine, labelled and tainted for it alone; on existing, the pod runs on any node. sender = false removes it."
+}

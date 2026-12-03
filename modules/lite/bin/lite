@@ -26,6 +26,8 @@ source "$here/lib/deploy.sh"
 source "$here/lib/operate.sh"
 # shellcheck source=lib/prove.sh
 source "$here/lib/prove.sh"
+# shellcheck source=lib/sender.sh
+source "$here/lib/sender.sh"
 # shellcheck source=lib/develop.sh
 source "$here/lib/develop.sh"
 # shellcheck source=lib/cluster.sh

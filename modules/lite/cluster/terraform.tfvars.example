@@ -29,6 +29,10 @@ admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your 
 # ingress_namespace     = "ingress-nginx" # where it runs, which each tenant's network policy admits
 # ingress_annotations   = { "cert-manager.io/cluster-issuer" = "letsencrypt" }
 
+# A throwaway node the load test runs from (make soak TENANT=, the experiments), in a pool of its own
+# (OPERATE.md, Sending from a sender). Off after the run.
+# sender = true
+
 # Each tenant: a Lite of its own, on its own domain and its own ingress (an A record to that ingress's load
 # balancer, which make up prints). nodes = "dedicated" puts it on a node pool of its size's machine, tainted for it alone; on an
 # existing cluster name the node: node = "worker-7".

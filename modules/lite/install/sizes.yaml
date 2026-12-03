@@ -207,13 +207,16 @@ fixed:
   k3s-coredns: { cpu_m: 100, mem_mi: 70, lim_cpu_m: 0, lim_mem_mi: 170, feature: k3s }
   k3s-metrics-server: { cpu_m: 100, mem_mi: 70, lim_cpu_m: 0, lim_mem_mi: 0, feature: k3s }
 
-# The machine an experiment on AWS sends its load from, beside the box: a laptop's upload, through ssh to
-# a region, cannot carry a size's rating and its steps (xs to xl at their ratings is about 300 Mbit/s).
-# runs_per_second: what one load-test process sends, about 600 runs/s (LangChain's 200k runs/s test put one
-# SDK process at about 600 on 1.2 CPU); an experiment that needs more is refused until several processes
-# send. An xlarge leaves a core for the process, a core for its threads, and memory for the payloads.
+# The sender (sender = true): a throwaway machine the load test sends from, beside a box in its network or a
+# one-node pool in a cluster, so a laptop's upload, through ssh to a region, never caps a run (xs to xl at
+# their ratings is about 300 Mbit/s). 4 vCPU and 8 to 16 GiB, compute optimized: a core for the load test's
+# process, a core for its threads, memory for the payloads. runs_per_second: what one load-test process
+# sends, about 600 runs/s (LangChain's 200k runs/s test put one SDK process at about 600 on 1.2 CPU); a run
+# that needs more is refused until several processes send.
 sender:
   aws: c7i.xlarge
+  azure: Standard_F4s_v2
+  gcp: n4-standard-4
   runs_per_second: 600
 
 # The data disk on AWS: io2, not gp3. On gp3 each of SmithDB's object writes to RustFS took 21 to 37 ms,

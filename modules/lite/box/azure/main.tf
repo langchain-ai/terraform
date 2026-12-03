@@ -242,3 +242,106 @@ resource "azurerm_data_protection_backup_instance_disk" "data" {
   backup_policy_id             = azurerm_data_protection_backup_policy_disk.daily[0].id
   depends_on                   = [azurerm_role_assignment.backup_reads_disk, azurerm_role_assignment.backup_writes_snapshots]
 }
+
+#------------------------------------------------------------------------------
+# The sender (sender = true): a throwaway VM in the box's network that make soak and the experiments send their
+# load from, so a laptop's upload never caps a run. It reaches the box on its private address, over ssh, as the
+# laptop would; Azure's default rule admits traffic within the virtual network, so the box's security group
+# needs no rule of its own for it. Only ssh from the operator reaches the sender. Its host key is read from its
+# boot diagnostics, as the box's is (lib/console_key.py).
+#------------------------------------------------------------------------------
+
+locals {
+  sender = local.r.sender_instance_type != ""
+}
+
+resource "azurerm_public_ip" "sender" {
+  count               = local.sender ? 1 : 0
+  name                = "${local.r.name}-sender"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  allocation_method   = "Static"
+  sku                 = "Standard"
+  tags                = local.tags
+}
+
+resource "azurerm_network_security_group" "sender" {
+  count               = local.sender ? 1 : 0
+  name                = "${local.r.name}-sender"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  tags                = local.tags
+}
+
+resource "azurerm_network_security_rule" "sender_ssh" {
+  count                       = local.sender ? 1 : 0
+  name                        = "ssh"
+  priority                    = 150
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "22"
+  source_address_prefixes     = local.r.admin_cidrs
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.this.name
+  network_security_group_name = azurerm_network_security_group.sender[0].name
+}
+
+resource "azurerm_network_interface" "sender" {
+  count               = local.sender ? 1 : 0
+  name                = "${local.r.name}-sender"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  tags                = local.tags
+
+  ip_configuration {
+    name                          = "primary"
+    subnet_id                     = local.subnet_id
+    private_ip_address_allocation = "Dynamic"
+    public_ip_address_id          = azurerm_public_ip.sender[0].id
+  }
+}
+
+resource "azurerm_network_interface_security_group_association" "sender" {
+  count                     = local.sender ? 1 : 0
+  network_interface_id      = azurerm_network_interface.sender[0].id
+  network_security_group_id = azurerm_network_security_group.sender[0].id
+}
+
+resource "azurerm_linux_virtual_machine" "sender" {
+  count                           = local.sender ? 1 : 0
+  name                            = "${local.r.name}-sender"
+  location                        = azurerm_resource_group.this.location
+  resource_group_name             = azurerm_resource_group.this.name
+  size                            = local.r.sender_instance_type
+  admin_username                  = local.user
+  disable_password_authentication = true
+  network_interface_ids           = [azurerm_network_interface.sender[0].id]
+  tags                            = local.tags
+
+  admin_ssh_key {
+    username   = local.user
+    public_key = trimspace(tls_private_key.login.public_key_openssh)
+  }
+
+  os_disk {
+    name                 = "${local.r.name}-sender"
+    caching              = "ReadWrite"
+    storage_account_type = "StandardSSD_LRS"
+    disk_size_gb         = 30
+  }
+
+  source_image_reference {
+    publisher = "Canonical"
+    offer     = "ubuntu-24_04-lts"
+    sku       = "server"
+    version   = "latest"
+  }
+
+  boot_diagnostics {}
+
+  lifecycle {
+    ignore_changes = [source_image_reference]
+  }
+}

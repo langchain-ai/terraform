@@ -210,3 +210,32 @@ run "adding_a_cidr_changes_no_rule_name_or_priority" {
     error_message = "every CIDR should reach its port through the one rule."
   }
 }
+
+# The sender: a throwaway VM in the box's network, ssh from the operator alone, the same login key.
+run "a_sender_sits_in_the_box_s_network_and_only_the_operator_reaches_it" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [], access_cidrs = [], sender_instance_type = "Standard_F4s_v2"
+    }
+  }
+  assert {
+    condition     = azurerm_linux_virtual_machine.sender[0].size == "Standard_F4s_v2" && azurerm_linux_virtual_machine.sender[0].admin_ssh_key == azurerm_linux_virtual_machine.this.admin_ssh_key
+    error_message = "the sender should be its own VM of the sender's size, reached with the box's login key."
+  }
+  assert {
+    condition     = toset(azurerm_network_security_rule.sender_ssh[0].source_address_prefixes) == toset(["203.0.113.7/32"]) && azurerm_network_security_rule.sender_ssh[0].destination_port_range == "22"
+    error_message = "only ssh from the operator should reach the sender."
+  }
+}
+
+run "no_sender_unless_asked_for" {
+  command = plan
+  assert {
+    condition     = length(azurerm_linux_virtual_machine.sender) == 0 && length(azurerm_public_ip.sender) == 0 && output.sender == null
+    error_message = "a plain install should make no sender."
+  }
+}

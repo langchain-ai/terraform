@@ -31,6 +31,7 @@ locals {
   } }
 
   provider_made = var.cloud != "existing"
+  sender_key    = "langsmith-lite/sender"
   # The cloud a tenant's disks come from: the cluster's, or, on a cluster of your own, the one existing_cloud
   # names, so Lite makes the box's disk there too. Without it a cluster of your own names its classes.
   disk_cloud    = local.provider_made ? var.cloud : var.existing_cloud
@@ -118,11 +119,16 @@ locals {
       min           = local.shared_nodes
       max           = length(local.shared) > 0 ? local.shared_nodes + 1 : 0
     }
-    tenant_pools = { for name, t in local.dedicated : name => {
+    # The sender (sender = true) is one more pool of one, labelled and tainted for the load test alone.
+    tenant_pools = merge({ for name, t in local.dedicated : name => {
       instance_type = local.sizes.sizes[t.size][var.cloud]
       labels        = { (local.tenant_key) = name }
       taint         = { key = local.tenant_key, value = name, effect = "NoSchedule" }
-    } }
+      } }, var.sender ? { sender = {
+      instance_type = local.sizes.sender[var.cloud]
+      labels        = { (local.sender_key) = "true" }
+      taint         = { key = local.sender_key, value = "true", effect = "NoSchedule" }
+    } } : {})
   }, var.cloud == "gcp" ? { project = var.project } : {}, var.cloud == "azure" ? { zone = var.azure_zone } : {})
 }
 
@@ -252,6 +258,11 @@ resource "terraform_data" "tenants" {
       condition     = alltrue([for t in module.tenant : length(t.plan.unknown_overrides) == 0])
       error_message = "A tenant's resources names pods Lite does not run: ${join(", ", flatten([for name, t in module.tenant : [for p in t.plan.unknown_overrides : "${name}.${p}"]]))}. The plan output's pods lists the names."
     }
+    # The sender's pool is named sender beside the tenants' pools, so no tenant may take the name.
+    precondition {
+      condition     = !contains(keys(local.tenants), "sender")
+      error_message = "sender is the load test's pool (sender = true): give the tenant another name."
+    }
     precondition {
       condition     = length(local.unknown_tenant_settings) == 0
       error_message = "Unknown tenant settings: ${join(", ", local.unknown_tenant_settings)}. See install/variables.tf for the supported settings."
@@ -315,5 +326,98 @@ resource "terraform_data" "tenants" {
       condition     = length(flatten([for t in module.tenant : t.plan.fit_problems])) == 0
       error_message = "A dedicated tenant does not fit its node: ${join("; ", flatten([for n, t in module.tenant : [for p in t.plan.fit_problems : "${n}: ${p}"]]))}."
     }
+  }
+}
+
+#------------------------------------------------------------------------------
+# The sender (sender = true): make soak and the experiments run the load test in a pod on the sender's own
+# node (on a cluster of your own, any node), under a ServiceAccount whose Roles reach each tenant's two
+# namespaces and nothing else: what the load test reads while it runs (pods, their logs, the services'
+# metrics, Redis and Postgres through exec), and ingest-queue's replicas for a stall. The load itself goes
+# to the tenant's own domain, through its ingress, as its users' traffic does.
+#------------------------------------------------------------------------------
+
+locals {
+  sender_namespace = "lite-sender"
+  sender_scopes = !var.sender ? {} : merge([for name, t in module.tenant : {
+    for ns in [t.lite.namespaces.langsmith, t.lite.namespaces.data] : ns => name
+  }]...)
+}
+
+resource "kubernetes_namespace_v1" "sender" {
+  count = var.sender ? 1 : 0
+  metadata {
+    name   = local.sender_namespace
+    labels = { "pod-security.kubernetes.io/enforce" = "restricted", (local.sender_key) = "true" }
+  }
+}
+
+resource "kubernetes_service_account_v1" "sender" {
+  count = var.sender ? 1 : 0
+  metadata {
+    name      = "lite-sender"
+    namespace = kubernetes_namespace_v1.sender[0].metadata[0].name
+  }
+}
+
+resource "kubernetes_role_v1" "sender" {
+  for_each = local.sender_scopes
+  metadata {
+    name      = "lite-sender"
+    namespace = each.key
+  }
+  rule {
+    api_groups = [""]
+    resources  = ["pods", "services", "events"]
+    verbs      = ["get", "list", "watch"]
+  }
+  rule {
+    api_groups = [""]
+    resources  = ["pods/log", "services/proxy", "pods/proxy"]
+    verbs      = ["get"]
+  }
+  rule {
+    api_groups = [""]
+    resources  = ["pods/exec"]
+    verbs      = ["create", "get"]
+  }
+  rule {
+    api_groups = ["apps"]
+    resources  = ["deployments", "statefulsets"]
+    verbs      = ["get", "list"]
+  }
+  rule {
+    api_groups = ["autoscaling"]
+    resources  = ["horizontalpodautoscalers"]
+    verbs      = ["get", "list"]
+  }
+  rule {
+    api_groups = ["metrics.k8s.io"]
+    resources  = ["pods"]
+    verbs      = ["get", "list"]
+  }
+  rule {
+    api_groups     = ["apps"]
+    resources      = ["deployments/scale"]
+    resource_names = ["langsmith-ingest-queue"]
+    verbs          = ["get", "patch", "update"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "sender" {
+  for_each = local.sender_scopes
+  metadata {
+    name      = "lite-sender"
+    namespace = each.key
+  }
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.sender[each.key].metadata[0].name
+  }
+  subject {
+    kind      = "ServiceAccount"
+    name      = kubernetes_service_account_v1.sender[0].metadata[0].name
+    namespace = local.sender_namespace
   }
 }

@@ -141,15 +141,6 @@ run "a_plain_install_asks_for_no_sender" {
   }
 }
 
-run "azure_has_no_sender_yet" {
-  command = plan
-  variables {
-    cloud  = "azure"
-    sender = true
-  }
-  expect_failures = [terraform_data.host]
-}
-
 run "bare_metal_asks_for_no_machine" {
   command = plan
   variables {
@@ -433,4 +424,40 @@ run "a_host_key_with_a_comment_or_two_keys_is_refused" {
     ssh_host_key = "ssh-ed25519 AAAAkey\nssh-rsa AAAAother"
   }
   expect_failures = [var.ssh_host_key]
+}
+
+# The sender: each cloud's machine from install/sizes.yaml, beside the box; on bare metal there is none to make.
+run "a_sender_is_each_cloud_s_sender_machine" {
+  command = plan
+  variables {
+    cloud   = "gcp"
+    project = "lite-test-project"
+    sender  = true
+  }
+  assert {
+    condition     = output.host_request.sender_instance_type == "n4-standard-4"
+    error_message = "sender = true should ask Google Cloud for its sender machine (install/sizes.yaml, sender)."
+  }
+}
+
+run "an_azure_sender_is_its_sender_machine" {
+  command = plan
+  variables {
+    cloud  = "azure"
+    sender = true
+  }
+  assert {
+    condition     = output.host_request.sender_instance_type == "Standard_F4s_v2"
+    error_message = "sender = true should ask Azure for its sender machine."
+  }
+}
+
+run "a_sender_on_bare_metal_is_refused" {
+  command = plan
+  variables {
+    cloud    = "baremetal"
+    ssh_host = "box.example"
+    sender   = true
+  }
+  expect_failures = [terraform_data.host]
 }

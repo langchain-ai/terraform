@@ -242,11 +242,20 @@ cluster_prove() {
   # The load test reads the tenant's pods as kube() does: without the context it read whichever cluster was
   # current, on a kubeconfig holding several (Robin, terraform#591).
   [[ -z "$KUBE_CONTEXT" ]] || context=(--kube-context "$KUBE_CONTEXT")
-  LITE_ADMIN_EMAIL="$(json_get user <<<"$logins")" LITE_ADMIN_PASSWORD="$(json_get password <<<"$logins")" \
-    python3 "$LITE/lib/prove.py" "$mode" --endpoint "$(json_get url <<<"$t")" \
-    --namespace "$(json_get namespaces langsmith <<<"$t")" --data-namespace "$(json_get namespaces data <<<"$t")" \
-    --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" ${context[@]+"${context[@]}"} "$@"
-  local status=$?
+  # With a sender (sender = true) the load test runs in a pod on the sender's node, reading the cluster as the
+  # sender's ServiceAccount; without one, from here.
+  local sender status=0
+  sender="$(tf output -json sender 2>/dev/null || echo null)"
+  if [[ -n "$sender" && "$sender" != null ]]; then
+    field "sender" "a pod on the cluster's sender node"
+    cluster_sender_prove "$sender" "$work" "$mode" "$logins" "$(json_get url <<<"$t")" -- \
+      --namespace "$(json_get namespaces langsmith <<<"$t")" --data-namespace "$(json_get namespaces data <<<"$t")" "$@" || status=$?
+  else
+    LITE_ADMIN_EMAIL="$(json_get user <<<"$logins")" LITE_ADMIN_PASSWORD="$(json_get password <<<"$logins")" \
+      python3 "$LITE/lib/prove.py" "$mode" --endpoint "$(json_get url <<<"$t")" \
+      --namespace "$(json_get namespaces langsmith <<<"$t")" --data-namespace "$(json_get namespaces data <<<"$t")" \
+      --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" ${context[@]+"${context[@]}"} "$@" || status=$?
+  fi
   field "results" "${work#"$LITE"/}"
   return "$status"
 }
