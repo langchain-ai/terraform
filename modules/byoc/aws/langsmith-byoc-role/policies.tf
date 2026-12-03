@@ -205,10 +205,11 @@ resource "aws_iam_role_policy" "observability" {
 
 locals {
   cmk_services = {
-    ebs         = { label = "EBS", via = ["ec2"] }
-    eks         = { label = "EKS", via = ["eks"] }
-    rds         = { label = "RDS", via = ["rds", "secretsmanager"] }
-    elasticache = { label = "ElastiCache", via = ["elasticache"] }
+    ebs            = { label = "EBS", via = ["ec2"], grant_for_aws_resource = true }
+    eks            = { label = "EKS", via = ["eks"], grant_for_aws_resource = true }
+    rds            = { label = "RDS", via = ["rds", "secretsmanager"], grant_for_aws_resource = true }
+    elasticache    = { label = "ElastiCache", via = ["elasticache", "ec"], grant_for_aws_resource = false }
+    secretsmanager = { label = "SecretsManager", via = ["secretsmanager"], grant_for_aws_resource = true }
   }
   cmk_keys = { for service, arn in var.cmk_service_key_arns : service => arn if contains(keys(local.cmk_services), service) }
 
@@ -232,10 +233,10 @@ locals {
         Effect   = "Allow"
         Action   = ["kms:CreateGrant", "kms:ListGrants", "kms:RetireGrant"]
         Resource = [local.cmk_keys[service]]
-        Condition = {
-          StringLike = { "kms:ViaService" = [for via in local.cmk_services[service].via : "${via}.*.amazonaws.com"] }
-          Bool       = { "kms:GrantIsForAWSResource" = "true" }
-        }
+        Condition = merge(
+          { StringLike = { "kms:ViaService" = [for via in local.cmk_services[service].via : "${via}.*.amazonaws.com"] } },
+          local.cmk_services[service].grant_for_aws_resource ? { Bool = { "kms:GrantIsForAWSResource" = "true" } } : {},
+        )
       },
     ]]),
   )

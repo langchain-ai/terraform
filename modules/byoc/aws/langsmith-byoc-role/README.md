@@ -127,23 +127,27 @@ byoiam_karpenter_controller_policy_arn = module.byoiam.karpenter_controller_poli
 ### Customer-managed KMS keys
 
 To encrypt a new data plane with your own KMS keys, set `cmk_service_key_arns`
-to a key ARN for each service: `s3`, `ebs`, `eks`, `rds`, or `elasticache`.
+to a key ARN for each service: `s3`, `ebs`, `eks`, `rds`, `elasticache`, or `secretsmanager`.
 Several services may share one key. The keys apply only to data planes created
 after you set them. Existing data planes keep their current encryption.
 
 ```hcl
 cmk_service_key_arns = {
-  s3          = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
-  rds         = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
-  elasticache = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
-  ebs         = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
-  eks         = "arn:aws:kms:us-east-1:111122223333:key/<infra-key-id>"
+  s3             = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
+  rds            = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
+  elasticache    = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
+  secretsmanager = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
+  ebs            = "arn:aws:kms:us-east-1:111122223333:key/<data-key-id>"
+  eks            = "arn:aws:kms:us-east-1:111122223333:key/<infra-key-id>"
 }
 ```
 
 The role may use each key only through its own service: EC2 for `ebs`, EKS for
-`eks`, RDS and Secrets Manager for `rds`, and ElastiCache for `elasticache`. It
-may create grants only for AWS resources. It may also read each key's policy,
+`eks`, RDS and Secrets Manager for `rds`, ElastiCache for `elasticache`, and
+Secrets Manager for `secretsmanager`. The `secretsmanager` key encrypts the
+LangSmith application secrets in Secrets Manager. It may create grants only for
+AWS resources, except on the `elasticache` key, where grants need only come
+through ElastiCache. It may also read each key's policy,
 so LangSmith can check the policy before it creates the data plane. The `s3` key
 needs no grant on this role. If you use the [BYOIAM module](../byoiam/README.md), set the same
 `cmk_service_key_arns` there.
@@ -271,7 +275,7 @@ This grants the additional Route 53 public-zone permissions needed for ACM DNS-0
 | `allow_delete_permissions` | `bool` | no | `false` | Grants permissions needed to delete LangSmith-managed resources during teardown. |
 | `allow_vpc_creation_permissions` | `bool` | no | `true` | Grants base-network management permissions. Set to `false` for a customer-supplied VPC. |
 | `allow_iam_management_permissions` | `bool` | no | `true` | Grants IAM creation, mutation, and deletion permissions. Set to `false` for customer-managed IAM. |
-| `cmk_service_key_arns` | `map(string)` | no | `{}` | Customer-managed KMS key per data plane service (`s3`, `ebs`, `eks`, `rds`, `elasticache`) for new data planes. |
+| `cmk_service_key_arns` | `map(string)` | no | `{}` | Customer-managed KMS key per data plane service (`s3`, `ebs`, `eks`, `rds`, `elasticache`, `secretsmanager`) for new data planes. |
 | `allow_self_hosted_migration_permissions` | `bool` | no | `false` | Grants VPC peering acceptance and SmithDB role trust updates for a self-hosted to BYOC migration. |
 | `vpc_ids` | `set(string)` | no | `[]` | Customer VPC IDs allowed for tagged workload security-group creation; required when `allow_vpc_creation_permissions = false`. |
 
