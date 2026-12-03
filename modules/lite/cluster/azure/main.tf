@@ -13,6 +13,8 @@ locals {
   # A Linux user pool name is lowercase alphanumeric, at most 12 characters, so a tenant's name cannot be
   # its pool's: "t" and the first 11 hex characters of its sha1. The real name rides in the pool's label.
   pool_names = { for t, _ in local.r.tenant_pools : t => "t${substr(sha1(t), 0, 11)}" }
+  # Twelve characters at most, as a pool's name, and never another pool's.
+  rotation_names = { for t, _ in local.r.tenant_pools : t => "r${substr(sha1(t), 0, 11)}" }
 
   # AKS allows 100 node pools a cluster (Microsoft's quotas page); the system pool and the shared pool
   # count against it.
@@ -138,29 +140,33 @@ resource "azurerm_kubernetes_cluster_node_pool" "shared" {
   count                 = local.r.shared_pool.max > 0 ? 1 : 0
   name                  = "shared"
   kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
-  vm_size               = local.r.shared_pool.instance_type
-  zones                 = [local.r.zone]
-  os_disk_size_gb       = 100
-  node_labels           = { "langsmith-lite/pool" = "shared" }
-  auto_scaling_enabled  = true
-  min_count             = local.r.shared_pool.min
-  max_count             = local.r.shared_pool.max
-  tags                  = local.tags
+  # A new machine type cycles the pool through a temporary one, as the system pool does; without the name the
+  # change could not be applied in place (Robin, @robin-agent, terraform#591).
+  temporary_name_for_rotation = "sharedtmp"
+  vm_size                     = local.r.shared_pool.instance_type
+  zones                       = [local.r.zone]
+  os_disk_size_gb             = 100
+  node_labels                 = { "langsmith-lite/pool" = "shared" }
+  auto_scaling_enabled        = true
+  min_count                   = local.r.shared_pool.min
+  max_count                   = local.r.shared_pool.max
+  tags                        = local.tags
 }
 
 # One node a tenant, never scaled: the tenant's Lite is one machine's worth of work, and its taint keeps
 # every other tenant's pods off it.
 resource "azurerm_kubernetes_cluster_node_pool" "tenant" {
-  for_each              = local.r.tenant_pools
-  name                  = local.pool_names[each.key]
-  kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
-  vm_size               = each.value.instance_type
-  zones                 = [local.r.zone]
-  os_disk_size_gb       = 100
-  node_count            = 1
-  node_labels           = each.value.labels
-  node_taints           = ["${each.value.taint.key}=${each.value.taint.value}:${each.value.taint.effect}"]
-  tags                  = local.tags
+  for_each                    = local.r.tenant_pools
+  name                        = local.pool_names[each.key]
+  kubernetes_cluster_id       = azurerm_kubernetes_cluster.this.id
+  temporary_name_for_rotation = local.rotation_names[each.key]
+  vm_size                     = each.value.instance_type
+  zones                       = [local.r.zone]
+  os_disk_size_gb             = 100
+  node_count                  = 1
+  node_labels                 = each.value.labels
+  node_taints                 = ["${each.value.taint.key}=${each.value.taint.value}:${each.value.taint.effect}"]
+  tags                        = local.tags
 }
 
 # Each tenant's daily backup: Azure Backup for AKS, the cloud's own, backs up a tenant's namespaces and the

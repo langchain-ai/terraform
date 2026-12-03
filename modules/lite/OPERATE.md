@@ -251,8 +251,8 @@ AWS Backup must be opted in to Amazon EKS once in each Region (AWS Backup, Setti
 
 A custom role holds the resource types each root makes and grants no role. Each root assigns roles to its
 backup's identities, so the operator also holds Role Based Access Control Administrator, assigned with the
-condition beside the role, which holds it to the roles named and to service principals, never a user or a
-group: Microsoft's way to delegate role assignments ([Delegate Azure role assignment management with
+condition beside the role, which holds it to the roles named and to service principals other than the
+operator itself, never a user or a group, so it cannot widen its own access: Microsoft's way to delegate role assignments ([Delegate Azure role assignment management with
 conditions](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-portal)).
 A condition cannot hold where a role is granted, so the scope does: an administrator makes the install's
 resource groups, and both roles are assigned on those groups alone. Then the operator reaches nothing outside
@@ -266,9 +266,10 @@ Microsoft.ContainerService, Microsoft.KubernetesConfiguration, Microsoft.Operati
 cd modules/lite
 az role definition create --role-definition @box/azure/role.json
 az group create --name <group> --location <region>
+operator_id="$(az ad sp show --id <operator> --query id -o tsv)"   # the operator's object id, which the condition excludes; az ad user show for a person
 az role assignment create --assignee <operator> --role "LangSmith Lite box operator (Azure)" --scope /subscriptions/<id>/resourceGroups/<group>
 az role assignment create --assignee <operator> --role "Role Based Access Control Administrator" --scope /subscriptions/<id>/resourceGroups/<group> \
-  --condition "$(cat box/azure/role-assignment-condition.txt)" --condition-version 2.0
+  --condition "$(sed "s/<operator-object-id>/$operator_id/" box/azure/role-assignment-condition.txt)" --condition-version 2.0
 ```
 
 Left empty, `azure_resource_group` has the root make a group of its own, which needs both roles on the whole

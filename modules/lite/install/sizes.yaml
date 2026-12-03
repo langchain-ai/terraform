@@ -238,11 +238,13 @@ sender:
 # ponytail: Hyperdisk Balanced against the ratings is not measured; a soak of box s on it settles it.
 data_disk:
   # Each volume a cluster's class makes carries the class's IOPS, so it must be large enough to hold them:
-  # min_gi at least, iops_per_gi_max at most (io2 on an instance that is not Block Express; Premium SSD v2
-  # past the 3,000 it gives any size, iops_free; Hyperdisk Balanced at 500 a GiB from its first IOPS, so 6 GiB
-  # for 3,000). A box's volumes share one disk, which is far larger.
+  # min_gi at least, and iops_per_gi_max a GiB at most, past iops_any_size, which a disk of any size takes
+  # (io2 on an instance that is not Block Express; Premium SSD v2, 3,000 at any size and 500 a GiB above it,
+  # so 10 GiB for 5,000; Hyperdisk Balanced at 500 a GiB from its first IOPS, so 6 GiB for 3,000). Counting
+  # the free 3,000 off the IOPS first sized an l tenant's small Premium SSD v2 volume at 4 GiB, which Azure
+  # refuses at 5,000 (Robin, @robin-agent, terraform#591). A box's volumes share one disk, which is far larger.
   aws: { type: io2, iops_per_run: 20, iops_min: 3000, max_gi: 65536, min_gi: 4, iops_per_gi_max: 500 }
-  azure: { type: PremiumV2_LRS, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 125, max_gi: 65536, min_gi: 1, iops_per_gi_max: 500, iops_free: 3000 }
+  azure: { type: PremiumV2_LRS, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 125, max_gi: 65536, min_gi: 1, iops_per_gi_max: 500, iops_any_size: 3000 }
   # A box on Google Cloud and a cluster's tenants on GKE alike (above).
   gcp: { type: hyperdisk-balanced, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 140, max_gi: 65536, min_gi: 4, iops_per_gi_max: 500 }
 

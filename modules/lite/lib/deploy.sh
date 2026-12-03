@@ -355,9 +355,12 @@ cmd_down() {
     [[ -n "$data_path" ]] && volumes=" && sudo find $(printf '%q' "$data_path") -maxdepth 1 -name 'pvc-*' -exec rm -rf {} +"
     # The uninstaller traces every command it runs (set -x): kept to the box and shown only when it fails,
     # it filled the screen with hundreds of lines on every down.
+    # The volume folders go only after the uninstall of a k3s Lite installed: with neither its marker nor a k3s
+    # service they went anyway, from a data_path anything else might have reused since (Robin, @robin-agent,
+    # terraform#591). Lite's own files go either way.
     # shellcheck disable=SC2016  # expands on the box
     ssh_root "k3s's uninstaller removes the service and every volume: asked once" \
-      'if [ -e /etc/rancher/k3s/installed-by-langsmith-lite ]; then out="$(sudo /usr/local/bin/k3s-uninstall.sh 2>&1)" || { printf "%s\n" "$out" | tail -n 15; exit 1; }; elif [ -e /etc/systemd/system/k3s.service ]; then echo "this k3s was not installed by Lite: left as it is"; exit 1; fi && sudo rm -rf /var/lib/langsmith-lite "$HOME/.kube/langsmith-lite.yaml" /etc/systemd/system/k3s.service.d/langsmith-lite-data.conf /etc/systemd/system.control/kubepods.slice.d'"$volumes" \
+      'if [ -e /etc/rancher/k3s/installed-by-langsmith-lite ]; then out="$(sudo /usr/local/bin/k3s-uninstall.sh 2>&1)" || { printf "%s\n" "$out" | tail -n 15; exit 1; }'"$volumes"'; elif [ -e /etc/systemd/system/k3s.service ]; then echo "this k3s was not installed by Lite: left as it is"; exit 1; fi && sudo rm -rf /var/lib/langsmith-lite "$HOME/.kube/langsmith-lite.yaml" /etc/systemd/system/k3s.service.d/langsmith-lite-data.conf /etc/systemd/system.control/kubepods.slice.d' \
       || { status=$?; ((status == 1)) || root_failed "$status" down; fail "the uninstall on $SSH_TARGET failed: the Terraform state is kept" "make down again once the box's reason is fixed."; }
     printf '  %-18s %sk3s and every volume removed from %s%s %sok%s\n' uninstall "$DIM" "$SSH_TARGET" "$OFF" "$GREEN" "$OFF"
   fi

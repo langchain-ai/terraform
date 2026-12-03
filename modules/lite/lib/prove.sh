@@ -66,7 +66,8 @@ prove() {
   # trap on an empty array under set -u, before it removed the kubeconfig, a credential, from the run's folder.
   TUNNELS=() STALL_PID="" STALL_ARGS=()
   # shellcheck disable=SC2064
-  trap "kill \${TUNNELS[@]+\"\${TUNNELS[@]}\"} \${STALL_PID:+\"\$STALL_PID\"} 2>/dev/null; rm -f '$work/kubeconfig'" EXIT
+  # The sender's staging folder holds a credential until it is shipped: it goes on every exit, a failed one too.
+  trap "kill \${TUNNELS[@]+\"\${TUNNELS[@]}\"} \${STALL_PID:+\"\$STALL_PID\"} 2>/dev/null; rm -rf '$work/kubeconfig' '$work/.sender'" EXIT
   ssh_from_outputs
   kport="$(free_port)"
   run kubeconfig "the ssh user's kubeconfig, pointed here" box_kubeconfig "$work/kubeconfig" "$kport"

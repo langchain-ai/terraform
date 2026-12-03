@@ -83,12 +83,17 @@ mount_data_volume() {
   # An XFS label is at most 12 characters.
   [[ -n "$fs" ]] || { mkfs.xfs -q -i size=512 -n ftype=1 -L lite-data "$dev" && fs=xfs; }
   [[ "$fs" == xfs ]] || { echo "the data disk is $fs, not XFS: make down and make up give the box a new one"; return 1; }
-  uuid="$(blkid -s UUID -o value "$dev")"
-  install -d -m 755 "$DATA_MOUNT"
-  grep -q "UUID=$uuid" /etc/fstab || echo "UUID=$uuid $DATA_MOUNT xfs defaults,noatime,nofail 0 2" >>/etc/fstab
-  mountpoint -q "$DATA_MOUNT" || mount "$DATA_MOUNT"
+  # Each step checked here: this runs inside run(), where set -e is off, and a failed lookup or mount went on
+  # to report the disk mounted while the stores wrote to the system disk (Robin, @robin-agent, terraform#591).
+  uuid="$(blkid -s UUID -o value "$dev")" && [[ -n "$uuid" ]] || { echo "could not read $dev's filesystem UUID"; return 1; }
+  install -d -m 755 "$DATA_MOUNT" || return 1
+  grep -q "UUID=$uuid" /etc/fstab || echo "UUID=$uuid $DATA_MOUNT xfs defaults,noatime,nofail 0 2" >>/etc/fstab || return 1
+  mountpoint -q "$DATA_MOUNT" || mount "$DATA_MOUNT" || { echo "$dev could not be mounted at $DATA_MOUNT"; return 1; }
+  # The filesystem mounted there is the data disk's own, not another left at the same path.
+  [[ "$(findmnt -n -o UUID --target "$DATA_MOUNT")" == "$uuid" ]] ||
+    { echo "$DATA_MOUNT holds another filesystem than the data disk's ($uuid)"; return 1; }
   # A grown volume: the filesystem follows it.
-  xfs_growfs "$DATA_MOUNT" >/dev/null
+  xfs_growfs "$DATA_MOUNT" >/dev/null || { echo "the filesystem at $DATA_MOUNT could not grow to its disk"; return 1; }
 }
 if [[ -n "${DATA_DEVICES:-}" ]]; then
   run data "the data disk at $DATA_MOUNT" mount_data_volume

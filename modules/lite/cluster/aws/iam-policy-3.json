@@ -45,6 +45,9 @@
       "Condition": {
         "StringEquals": {
           "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        },
+        "ForAllValues:StringNotEqualsIgnoreCase": {
+          "aws:TagKeys": "langsmith-lite"
         }
       }
     },
@@ -112,6 +115,9 @@
       "Condition": {
         "StringEquals": {
           "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        },
+        "ForAllValues:StringNotEqualsIgnoreCase": {
+          "aws:TagKeys": "langsmith-lite"
         }
       }
     },
@@ -144,6 +150,9 @@
       "Condition": {
         "StringEquals": {
           "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        },
+        "ForAllValues:StringNotEqualsIgnoreCase": {
+          "aws:TagKeys": "langsmith-lite"
         }
       }
     },

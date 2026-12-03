@@ -285,6 +285,26 @@ run "a_tenant_s_disk_carries_its_size_s_iops_as_a_box_s" {
   }
 }
 
+# Premium SSD v2 takes 3,000 IOPS at any size and 500 a GiB above it, so l's 5,000 need 10 GiB and xl's
+# 10,000 need 20: counting the free 3,000 off first gave 4 GiB, which Azure refuses at 5,000.
+run "every_tenant_volume_on_aks_is_one_premium_ssd_v2_can_make" {
+  command = plan
+  variables {
+    cloud            = "azure"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "disk.csi.azure.com", tenant_pools = {} }
+    tenants = {
+      small = { size = "s", domain = "small.langsmith.example.com" }
+      big   = { size = "l", domain = "big.langsmith.example.com" }
+      huge  = { size = "xl", domain = "huge.langsmith.example.com" }
+    }
+  }
+  assert {
+    condition     = local.min_volume_gi == { s = 1, l = 10, xl = 20 }
+    error_message = "a volume should be at least the size Premium SSD v2 needs for its class's IOPS: 1 GiB at 3,000, 10 at 5,000, 20 at 10,000."
+  }
+}
+
 run "azure_pools_are_the_sizes_vms" {
   command = plan
   variables {
@@ -476,4 +496,12 @@ run "an_aws_permissions_boundary_must_be_a_policy_arn" {
     provider_cluster         = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = {} }
   }
   expect_failures = [var.aws_permissions_boundary]
+}
+
+run "an_existing_cluster_needs_its_context_named" {
+  command = plan
+  variables {
+    kube_context = null
+  }
+  expect_failures = [var.kube_context]
 }

@@ -62,12 +62,18 @@ sender_host_key() {
 # The operator's kubeconfig as the sender gets it: pointed at its end of the tunnel, and holding a token of the
 # sender's account minted for this run, which expires and cannot mint another, not the operator's own, which
 # does not expire. $1 the file, $2 its port.
+# The token is minted first and the file written only once it is in hand: written first, the operator's own
+# credential stayed in the run's folder when the mint failed (Robin, @robin-agent, terraform#591).
 sender_kubeconfig() {
   local token user
-  box_kubeconfig "$1" "$2" || return 1
   token="$(kubectl -n kube-system create token langsmith-lite-sender --duration=12h)" || { echo "a token for the run could not be made"; return 1; }
-  user="$(kubectl --kubeconfig "$1" config view -o jsonpath='{.contexts[0].context.user}')"
-  kubectl --kubeconfig "$1" config set-credentials "$user" --token="$token" >/dev/null
+  if ! box_kubeconfig "$1" "$2" ||
+    ! user="$(kubectl --kubeconfig "$1" config view -o jsonpath='{.contexts[0].context.user}')" ||
+    ! kubectl --kubeconfig "$1" config set-credentials "$user" --token="$token" >/dev/null; then
+    rm -f "$1"
+    echo "the sender's kubeconfig could not be written"
+    return 1
+  fi
 }
 
 # box_sender_prove SENDER WORK MODE LOGINS FRONTEND -- prove.py's arguments: the run on the box's sender. The

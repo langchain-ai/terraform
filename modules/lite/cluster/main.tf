@@ -69,7 +69,7 @@ locals {
   disk_mbps = { for size in local.sizes_used : size => try(max(local.disk_spec.mbps_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.mbps_per_run)), 0) }
   min_volume_gi = { for size in local.sizes_used : size => local.disk_spec == null || !local.makes_classes ? 0 : max(
     local.disk_spec.min_gi,
-    try(ceil(max(0, local.disk_iops[size] - try(local.disk_spec.iops_free, 0)) / local.disk_spec.iops_per_gi_max), 0),
+    local.disk_iops[size] <= try(local.disk_spec.iops_any_size, 0) ? 0 : ceil(local.disk_iops[size] / local.disk_spec.iops_per_gi_max),
   ) }
   disk_parameters = !local.makes_classes ? {} : { for size in local.sizes_used : size => merge(
     { "csi.storage.k8s.io/fstype" = "xfs" },

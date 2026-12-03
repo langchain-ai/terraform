@@ -6,7 +6,7 @@
 ![Kubernetes 1.36](https://img.shields.io/badge/kubernetes-1.36-326CE5?logo=kubernetes&logoColor=white)
 ![LangSmith chart 0.18](https://img.shields.io/badge/langsmith%20chart-0.18-1C3C3C)
 ![Clouds](https://img.shields.io/badge/runs%20on-bare%20metal%20%7C%20AWS%20%7C%20Azure%20%7C%20Google%20Cloud-2b2b2b)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-green)](../../LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 > **Status:** current · **Last verified:** 2026-12-03
 

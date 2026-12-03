@@ -137,6 +137,13 @@ variable "kube_context" {
   type        = string
   default     = null
   description = "cloud = existing: the kubeconfig's context for the cluster, so a plan never lands on whatever context is current."
+
+  # Unset, the providers and kubectl took the kubeconfig's current context, which a switch elsewhere moves:
+  # a plan for one cluster could change another (Robin, @robin-agent, terraform#591).
+  validation {
+    condition     = var.cloud != "existing" || try(length(var.kube_context) > 0, false)
+    error_message = "cloud = existing needs kube_context: the kubeconfig's context for the cluster, so nothing lands on whichever context is current."
+  }
 }
 
 variable "storage_class" {

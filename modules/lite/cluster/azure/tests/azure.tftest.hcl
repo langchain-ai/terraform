@@ -214,8 +214,10 @@ run "the_shared_pool_is_labelled_and_the_system_pool_rotates_in_the_tenants_zone
     condition = (
       azurerm_kubernetes_cluster_node_pool.shared[0].node_labels["langsmith-lite/pool"] == "shared" &&
       azurerm_kubernetes_cluster.this.default_node_pool[0].temporary_name_for_rotation == "systemtmp" &&
+      azurerm_kubernetes_cluster_node_pool.shared[0].temporary_name_for_rotation == "sharedtmp" &&
+      azurerm_kubernetes_cluster_node_pool.tenant["acme-prod"].temporary_name_for_rotation == "r${substr(sha1("acme-prod"), 0, 11)}" &&
       azurerm_kubernetes_cluster.this.default_node_pool[0].zones == toset(["1"])
     )
-    error_message = "the shared pool should carry langsmith-lite/pool = shared, and the system pool rotate through systemtmp in zone 1."
+    error_message = "the shared pool should carry langsmith-lite/pool = shared, every pool rotate through a temporary one of its own, and the system pool sit in zone 1."
   }
 }
