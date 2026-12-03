@@ -97,7 +97,7 @@ begin_upgrade
 false
 ''', work)
             self.assertNotEqual(stopped.returncode, 0)
-            self.assertIn("resolved.auto.tfvars.json.pending", [p.name for p in Path(work).iterdir()])
+            self.assertIn("resolved.pending.json", [p.name for p in Path(work).iterdir()])
             carried = self.run_script(setup + '''
 resolve_versions
 [[ "$(chart)" == 0.18.3 ]]
@@ -192,3 +192,11 @@ confirm_destructive demo
 [[ "$asked" == 2 ]] || { echo "asked $asked times"; exit 1; }
 ''', work)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class VersionsFile(unittest.TestCase):
+    def test_upgrade_and_pending_files_are_json_terraform_does_not_load_alone(self) -> None:
+        # -var-file reads a name by its extension: one not ending in .json was parsed as HCL.
+        out = subprocess.run(["bash", "-c", "source ui.sh; source common.sh; source versions.sh; RESOLVED_FILE=/x/resolved.auto.tfvars.json; versions_file upgrade; echo; versions_file pending"],
+                             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(out, ["/x/resolved.upgrade.json", "/x/resolved.pending.json"])

@@ -25,26 +25,31 @@ for n, c in json.loads(sys.argv[1])["charts"].items(): print(n, c["repo"], c["ch
 
 # An install keeps the exact chart versions it last applied (RESOLVED_FILE): a new patch inside a line
 # arrived with any plan, so a TTL change could also upgrade LangSmith, whose migrations do not reverse.
-# UPGRADE=1 resolves every line again into RESOLVED_FILE.upgrade, which a declined plan drops. Once the
-# apply starts it is RESOLVED_FILE.pending, and RESOLVED_FILE only when the apply succeeds: an apply that
+# UPGRADE=1 resolves every line again into the upgrade file (versions_file), which a declined plan drops. Once
+# the apply starts it is the pending file, and RESOLVED_FILE only when the apply succeeds: an apply that
 # stopped part way (one tenant upgraded, the next timed out) left the old versions held, and the next make
 # up moved the upgraded tenant back. A pending upgrade is carried on by the next plan. make render and make
 # pins (SHAPE=module) always resolve, since they check what an upgrade would bring.
 UPGRADE_FILE=""
 
+# Beside RESOLVED_FILE, ending in .json but not .auto.tfvars.json: -var-file reads a name by its extension, and
+# RESOLVED_FILE.upgrade was parsed as HCL, so every make up UPGRADE=1 stopped at its plan (aws-s, 2026-12-03);
+# the auto.tfvars.json glob would load either on its own, beside the versions it replaces.
+versions_file() { printf '%s.%s.json' "${RESOLVED_FILE%.auto.tfvars.json}" "$1"; }
+
 resolve_versions() {
   local tmp source="$RESOLVED_FILE" pins
   umask 077
   mkdir -p "$(dirname "$RESOLVED_FILE")"
-  rm -f "$RESOLVED_FILE.upgrade"
+  rm -f "$(versions_file upgrade)"
   tmp="$(mktemp -d "$(dirname "$RESOLVED_FILE")/.versions.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -rf -- $(printf '%q' "$tmp")" EXIT
   run datastores "package the datastores chart" package_datastores "$tmp"
   pins="$(pins_json)"
-  if [[ -s "$RESOLVED_FILE.pending" && "${UPGRADE:-}" != 1 && -z "${VERSIONS_FROM:-}" ]]; then
+  if [[ -s "$(versions_file pending)" && "${UPGRADE:-}" != 1 && -z "${VERSIONS_FROM:-}" ]]; then
     warn "an upgrade's apply stopped part way: this plan carries it on at the versions it started, never back"
-    source="$RESOLVED_FILE.pending"
+    source="$(versions_file pending)"
   fi
   if [[ "$SHAPE" == module || ! -s "$source" || "${UPGRADE:-}" == 1 || -n "${VERSIONS_FROM:-}" ]]; then
     source="$tmp/remote.json"
@@ -61,11 +66,11 @@ output.write_text(json.dumps(resolved, indent=2, sort_keys=True))
 PYJSON
   # Outside tmp: install_bundle sets an EXIT trap of its own, which replaced this one and left tmp behind.
   if [[ "${UPGRADE:-}" == 1 && "$SHAPE" != module ]]; then
-    UPGRADE_FILE="$RESOLVED_FILE.upgrade"
+    UPGRADE_FILE="$(versions_file upgrade)"
     mv "$tmp/resolved.json" "$UPGRADE_FILE"
   else
     mv "$tmp/resolved.json" "$RESOLVED_FILE"
-    rm -f "$RESOLVED_FILE.pending"
+    rm -f "$(versions_file pending)"
   fi
   rm -rf -- "$tmp"
   trap - EXIT
@@ -104,8 +109,8 @@ plan_install() {
 # Just before the apply: from here the upgrade is pending until the apply succeeds.
 begin_upgrade() {
   [[ -n "$UPGRADE_FILE" ]] || return 0
-  mv "$UPGRADE_FILE" "$RESOLVED_FILE.pending"
-  UPGRADE_FILE="$RESOLVED_FILE.pending"
+  mv "$UPGRADE_FILE" "$(versions_file pending)"
+  UPGRADE_FILE="$(versions_file pending)"
 }
 
 save_upgraded_versions() {

@@ -136,10 +136,9 @@ are provisioned:
 | a cluster's tenants | the box's disk on its cloud, a storage class a size at the size's IOPS and MB/s; XFS |
 
 XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. Each disk holds 64 TiB,
-so `xl` at the default retention fits one. SmithDB's flush every 3 s cuts the writes a second by about a third
-where a disk is slow, and io2 held the rating with it. Lite's default is 1 s, which was not shown to hold on a
-network disk: on a cloud box, set `lite = { smithdb_merge = { l0_flush_ms = 3000 } }`. A run is readable up to
-2 s later, inside the 30 s the rating allows.
+so `xl` at the default retention fits one. SmithDB flushes every second (`smithdb_merge`): on a disk with
+provisioned IOPS the object writes are a small share of what it can take, and a longer flush only makes every
+run wait longer to be readable.
 
 ## The sizes
 
