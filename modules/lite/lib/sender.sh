@@ -59,21 +59,32 @@ sender_host_key() {
   printf '%s\n' "$key"
 }
 
-# The operator's kubeconfig as the sender gets it: pointed at its end of the tunnel, and holding a token of the
-# sender's account minted for this run, which expires and cannot mint another, not the operator's own, which
-# does not expire. $1 the file, $2 its port.
-# The token is minted first and the file written only once it is in hand: written first, the operator's own
-# credential stayed in the run's folder when the mint failed (Robin, @robin-agent, terraform#591).
+# The kubeconfig the sender gets: the box's API at its end of the tunnel, the box's CA, and a token of the
+# sender's account minted for this run, which expires and can mint nothing. Built from those alone and written
+# once: copied from the operator's file and its token swapped, the operator's own credential sat on disk first,
+# and stayed there when the mint failed (Robin, @robin-agent, terraform#591). $1 the file, $2 its port.
 sender_kubeconfig() {
-  local token user
+  local token ca
   token="$(kubectl -n kube-system create token langsmith-lite-sender --duration=12h)" || { echo "a token for the run could not be made"; return 1; }
-  if ! box_kubeconfig "$1" "$2" ||
-    ! user="$(kubectl --kubeconfig "$1" config view -o jsonpath='{.contexts[0].context.user}')" ||
-    ! kubectl --kubeconfig "$1" config set-credentials "$user" --token="$token" >/dev/null; then
-    rm -f "$1"
-    echo "the sender's kubeconfig could not be written"
-    return 1
-  fi
+  # shellcheck disable=SC2016  # expands on the box
+  ca="$(ssh "${SSH_OPTS[@]}" "$SSH_TARGET" 'cat "$HOME/.kube/langsmith-lite.yaml"' |
+    python3 -c 'import re,sys; m = re.search(r"certificate-authority-data: \"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")')"
+  [[ -n "$ca" ]] || { echo "the box's kubeconfig holds no CA to build the sender's from"; return 1; }
+  (umask 077 && cat >"$1" <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+  - name: langsmith-lite
+    cluster: { server: "https://127.0.0.1:$2", certificate-authority-data: "$ca" }
+users:
+  - name: langsmith-lite-sender
+    user: { token: "$token" }
+contexts:
+  - name: langsmith-lite
+    context: { cluster: langsmith-lite, user: langsmith-lite-sender }
+current-context: langsmith-lite
+EOF
+  )
 }
 
 # box_sender_prove SENDER WORK MODE LOGINS FRONTEND -- prove.py's arguments: the run on the box's sender. The

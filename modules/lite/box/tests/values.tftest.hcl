@@ -319,6 +319,19 @@ run "a_data_disk_gets_its_own_alert" {
   }
 }
 
+# k3s keeps the volumes in a folder of Lite's own under data_path, the one make down removes whole.
+run "a_data_paths_volumes_sit_in_a_folder_of_lites_own" {
+  command = plan
+  variables {
+    data_path = "/srv/data"
+    machine   = { cpu = 8, memory_gi = 64, disk_gi = 40, data_disk_gi = 5000 }
+  }
+  assert {
+    condition     = local.k3s_config["default-local-storage-path"] == "/srv/data/langsmith-lite"
+    error_message = "the volumes should go in data_path/langsmith-lite, never at data_path's top."
+  }
+}
+
 
 run "a_mistyped_lite_setting_fails" {
   command = plan
@@ -341,8 +354,11 @@ run "a_box_changes_the_charts_defaults_as_readme_says" {
       !output.values.langsmith.values.insights.enabled && !output.values.langsmith.values.polly.enabled && !output.values.langsmith.values.operator.enabled && !output.values.langsmith.values.fleetToolServer.enabled && !output.values.langsmith.values.fleetTriggerServer.enabled &&
       output.values.langsmith.values.playground.deployment.replicas == 0 && output.values.langsmith.values.aceBackend.deployment.replicas == 0 &&
       output.values.langsmith.values.platformBackend.deployment.replicas == 1 && output.values.langsmith.values.ingestQueue.deployment.replicas == 1 && output.values.langsmith.values.backend.deployment.replicas == 1 &&
+      length([for e in output.values.langsmith.values.ingestQueue.deployment.extraEnv : e if e.name == "GO_INGESTION_CONCURRENCY_PER_CPU" && e.value == "32"]) == 1 &&
+      output.values.datastores.values.redis.instances.langsmith.maxmemoryPolicy == "noeviction" && output.values.datastores.values.redis.instances.langsmith.persistence == "rdb" &&
+      output.values.datastores.values.rustfs.image == "docker.io/rustfs/rustfs:1.0.6" && output.values.datastores.values.postgres.instances.langsmith.replicas == 1 &&
       output.values.langsmith.values.config.basicAuth.enabled && output.values.langsmith.values.frontend.service.type == "ClusterIP"
     )
-    error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, tracing only, one replica each, basic auth, a ClusterIP frontend."
+    error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, 32 ingest workers a CPU, tracing only, one replica each, the datastores chart with RustFS 1.0.6, basic auth, a ClusterIP frontend."
   }
 }

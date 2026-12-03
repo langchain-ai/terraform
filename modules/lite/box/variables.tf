@@ -80,7 +80,7 @@ variable "ssh_host_key" {
 variable "data_path" {
   type        = string
   default     = ""
-  description = "cloud = baremetal: a mounted filesystem for every store's volume (a second disk, a RAID, a SAN volume), kept apart from the system. Set machine.data_disk_gi to its size. Empty: the volumes go on the root filesystem."
+  description = "cloud = baremetal: a mounted filesystem for every store's volume (a second disk, a RAID, a SAN volume), kept apart from the system. The volumes go in its langsmith-lite folder, which make down removes; nothing else on it is touched. Set machine.data_disk_gi to its size. Empty: the volumes go on the root filesystem."
 
   validation {
     # Letters, digits and . _ - / only: make down passes it to a root shell on the box, where a quote or a

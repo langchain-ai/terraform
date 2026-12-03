@@ -308,6 +308,20 @@ send_bundle() {
     ssh "${SSH_OPTS[@]}" "$SSH_TARGET" 'umask 077; rm -rf ~/.langsmith-lite && mkdir ~/.langsmith-lite && tar -xzf - -C ~/.langsmith-lite'
 }
 
+# uninstall_script DATA_PATH: what make down runs as root on a bare-metal box. k3s's uninstaller runs only on a
+# k3s Lite installed (its marker), never someone else's, and the volume folders go only after it: with neither
+# marker nor service they went anyway, from a data_path anything else might have reused since (Robin,
+# @robin-agent, terraform#591). The volumes are the folder of Lite's own under data_path (box/bundle.tf), removed
+# whole, so nothing else there is touched; Lite's own files go either way. The uninstaller traces every command
+# it runs (set -x): kept to the box and shown only when it fails, it filled the screen on every down.
+uninstall_script() {
+  local volumes=""
+  # Quoted for the box's shell as well as checked by box/variables.tf: it reaches a root command.
+  [[ -z "$1" ]] || volumes=" && sudo rm -rf $(printf '%q' "$1/langsmith-lite")"
+  # shellcheck disable=SC2016  # expands on the box
+  printf '%s' 'if [ -e /etc/rancher/k3s/installed-by-langsmith-lite ]; then out="$(sudo /usr/local/bin/k3s-uninstall.sh 2>&1)" || { printf "%s\n" "$out" | tail -n 15; exit 1; }'"$volumes"'; elif [ -e /etc/systemd/system/k3s.service ]; then echo "this k3s was not installed by Lite: left as it is"; exit 1; fi && sudo rm -rf /var/lib/langsmith-lite "$HOME/.kube/langsmith-lite.yaml" /etc/systemd/system/k3s.service.d/langsmith-lite-data.conf /etc/systemd/system.control/kubepods.slice.d'
+}
+
 # Remove the install and every trace in it, after its name is typed. On baremetal k3s's uninstaller
 # runs on the box first; terraform destroy then forgets the generated credentials.
 cmd_down() {
@@ -345,22 +359,9 @@ cmd_down() {
   start_log "$BUILD/logs"
   if [[ "$cloud" == baremetal ]]; then
     ssh_from_outputs
-    # Only a k3s Lite installed (its marker), never someone else's. k3s's uninstaller leaves a data_path
-    # outside its own folder, so the volume folders go too and nothing else: the data stayed behind.
+    # k3s's uninstaller leaves a data_path outside its own folder, so Lite's volume folder there goes too.
     data_path="$(tf_eval var.data_path)"
-    # Built apart: inside ${data_path:+...} the } of find's {} ended the expansion, so find got "{ +}" and
-    # failed, and make down kept the state with the volumes still there.
-    local volumes=""
-    # Quoted for the box's shell as well as checked by box/variables.tf: it reaches a root command.
-    [[ -n "$data_path" ]] && volumes=" && sudo find $(printf '%q' "$data_path") -maxdepth 1 -name 'pvc-*' -exec rm -rf {} +"
-    # The uninstaller traces every command it runs (set -x): kept to the box and shown only when it fails,
-    # it filled the screen with hundreds of lines on every down.
-    # The volume folders go only after the uninstall of a k3s Lite installed: with neither its marker nor a k3s
-    # service they went anyway, from a data_path anything else might have reused since (Robin, @robin-agent,
-    # terraform#591). Lite's own files go either way.
-    # shellcheck disable=SC2016  # expands on the box
-    ssh_root "k3s's uninstaller removes the service and every volume: asked once" \
-      'if [ -e /etc/rancher/k3s/installed-by-langsmith-lite ]; then out="$(sudo /usr/local/bin/k3s-uninstall.sh 2>&1)" || { printf "%s\n" "$out" | tail -n 15; exit 1; }'"$volumes"'; elif [ -e /etc/systemd/system/k3s.service ]; then echo "this k3s was not installed by Lite: left as it is"; exit 1; fi && sudo rm -rf /var/lib/langsmith-lite "$HOME/.kube/langsmith-lite.yaml" /etc/systemd/system/k3s.service.d/langsmith-lite-data.conf /etc/systemd/system.control/kubepods.slice.d' \
+    ssh_root "k3s's uninstaller removes the service and every volume: asked once" "$(uninstall_script "$data_path")" \
       || { status=$?; ((status == 1)) || root_failed "$status" down; fail "the uninstall on $SSH_TARGET failed: the Terraform state is kept" "make down again once the box's reason is fixed."; }
     printf '  %-18s %sk3s and every volume removed from %s%s %sok%s\n' uninstall "$DIM" "$SSH_TARGET" "$OFF" "$GREEN" "$OFF"
   fi

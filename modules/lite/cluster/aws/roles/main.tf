@@ -46,7 +46,17 @@ locals {
     nodes = { service = "ec2.amazonaws.com", actions = ["sts:AssumeRole"], policies = ["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly"] }
     # The EBS CSI driver's controller, through EKS Pod Identity: its trust names no cluster, so the role can
     # exist before the cluster does, which an OIDC trust could not.
-    ebs-csi = { service = "pods.eks.amazonaws.com", actions = ["sts:AssumeRole", "sts:TagSession"], policies = ["service-role/AmazonEBSCSIDriverPolicy"] }
+    # Held to this cluster's driver: Pod Identity tags each session with the cluster, namespace and service
+    # account it is for, and a trust naming only the service let any association anywhere in the account take
+    # the role on.
+    ebs-csi = {
+      service = "pods.eks.amazonaws.com", actions = ["sts:AssumeRole", "sts:TagSession"], policies = ["service-role/AmazonEBSCSIDriverPolicy"]
+      condition = { StringEquals = {
+        "aws:RequestTag/eks-cluster-name"           = var.name
+        "aws:RequestTag/kubernetes-namespace"       = "kube-system"
+        "aws:RequestTag/kubernetes-service-account" = "ebs-csi-controller-sa"
+      } }
+    }
     # AWS Backup for EKS: the tenants' daily backup and its restore.
     backup = { service = "backup.amazonaws.com", actions = ["sts:AssumeRole"], policies = ["service-role/AWSBackupServiceRolePolicyForBackup", "service-role/AWSBackupServiceRolePolicyForRestores"] }
     # VPC Flow Logs into the cluster's log group; its policy is below, AWS having no managed one for it.
@@ -60,8 +70,11 @@ resource "aws_iam_role" "this" {
   name     = "${var.name}-${each.key}"
   tags     = var.tags
   assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Principal = { Service = each.value.service }, Action = each.value.actions }]
+    Version = "2012-10-17"
+    Statement = [merge(
+      { Effect = "Allow", Principal = { Service = each.value.service }, Action = each.value.actions },
+      try({ Condition = each.value.condition }, {}),
+    )]
   })
 }
 
@@ -83,6 +96,11 @@ resource "aws_iam_role_policy" "flow_log" {
       Resource = "arn:${data.aws_partition.this.partition}:logs:*:*:log-group:/aws/vpc-flow-log/*"
     }]
   })
+}
+
+output "trusts" {
+  value       = { for role, r in aws_iam_role.this : role => r.assume_role_policy }
+  description = "Each role's trust policy, as JSON, for the plan tests."
 }
 
 output "arns" {

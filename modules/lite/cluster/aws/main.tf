@@ -225,16 +225,21 @@ module "eks" {
   eks_managed_node_groups = local.node_groups
 }
 
+# The driver's role reaches its controller through an association of its own, tagged when made like the
+# cluster's other resources: made inside the add-on, the association was authorized on an ARN the policy could
+# not hold to the install's tag. Made first, so the controller starts with its credentials.
+resource "aws_eks_pod_identity_association" "ebs_csi" {
+  cluster_name    = module.eks.cluster_name
+  namespace       = "kube-system"
+  service_account = "ebs-csi-controller-sa"
+  role_arn        = local.role_arns.ebs-csi
+}
+
 resource "aws_eks_addon" "ebs_csi" {
   cluster_name = module.eks.cluster_name
   addon_name   = "aws-ebs-csi-driver"
 
-  pod_identity_association {
-    role_arn        = local.role_arns.ebs-csi
-    service_account = "ebs-csi-controller-sa"
-  }
-
-  depends_on = [module.eks]
+  depends_on = [module.eks, aws_eks_pod_identity_association.ebs_csi]
 }
 
 # Each tenant's daily backup: AWS Backup for EKS, the cloud's own, backs up the cluster's state and the EBS

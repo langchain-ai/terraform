@@ -2,27 +2,14 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "AwsEksAccessEntryCreate",
-      "Effect": "Allow",
-      "Action": "eks:CreateAccessEntry",
-      "Resource": "arn:aws:eks:*:*:access-entry/${aws:PrincipalTag/langsmith-lite}/*",
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-        }
-      }
-    },
-    {
       "Sid": "AwsEksAccessEntryIn",
       "Effect": "Allow",
-      "Action": [
-        "eks:CreateAccessEntry",
-        "eks:AssociateAccessPolicy"
-      ],
+      "Action": "eks:CreateAccessEntry",
       "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
       "Condition": {
         "StringEquals": {
-          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
+          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
         }
       }
     },
@@ -97,7 +84,41 @@
       "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
       "Condition": {
         "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
+          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEksPodIdentityAssociation",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DeletePodIdentityAssociation",
+        "eks:UpdatePodIdentityAssociation",
+        "eks:TagResource",
+        "eks:UntagResource"
+      ],
+      "Resource": "arn:aws:eks:*:*:podidentityassociation/${aws:PrincipalTag/langsmith-lite}/*",
+      "Condition": {
+        "StringEquals": {
           "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsEksTagOnCreate",
+      "Effect": "Allow",
+      "Action": "eks:TagResource",
+      "Resource": [
+        "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+        "arn:aws:eks:*:*:nodegroup/${aws:PrincipalTag/langsmith-lite}/*/*",
+        "arn:aws:eks:*:*:addon/${aws:PrincipalTag/langsmith-lite}/*/*",
+        "arn:aws:eks:*:*:access-entry/${aws:PrincipalTag/langsmith-lite}/*",
+        "arn:aws:eks:*:*:podidentityassociation/${aws:PrincipalTag/langsmith-lite}/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
         }
       }
     }

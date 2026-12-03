@@ -204,24 +204,14 @@
             }
         },
         {
-            "Sid": "AwsEksNodeGroupCreate",
-            "Effect": "Allow",
-            "Action": "eks:CreateNodegroup",
-            "Resource": "arn:aws:eks:*:*:nodegroup/${aws:PrincipalTag/langsmith-lite}/*/*",
-            "Condition": {
-                "StringEquals": {
-                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-                }
-            }
-        },
-        {
             "Sid": "AwsEksNodeGroupIn",
             "Effect": "Allow",
             "Action": "eks:CreateNodegroup",
             "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
             "Condition": {
                 "StringEquals": {
-                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
                 }
             }
         },
@@ -242,24 +232,14 @@
             }
         },
         {
-            "Sid": "AwsEksAddonCreate",
-            "Effect": "Allow",
-            "Action": "eks:CreateAddon",
-            "Resource": "arn:aws:eks:*:*:addon/${aws:PrincipalTag/langsmith-lite}/*/*",
-            "Condition": {
-                "StringEquals": {
-                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
-                }
-            }
-        },
-        {
             "Sid": "AwsEksAddonIn",
             "Effect": "Allow",
             "Action": "eks:CreateAddon",
             "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
             "Condition": {
                 "StringEquals": {
-                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
                 }
             }
         },

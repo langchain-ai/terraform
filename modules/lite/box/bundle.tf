@@ -190,7 +190,10 @@ locals {
         "image-gc-low-threshold=70",
       ]
     },
-    var.data_path != "" ? { "default-local-storage-path" = var.data_path } : {},
+    # A folder of Lite's own under data_path, never data_path itself: make down removes this folder whole, and
+    # with the volumes at data_path's top it removed every pvc-* there, whoever made it (Robin, @robin-agent,
+    # terraform#591).
+    var.data_path != "" ? { "default-local-storage-path" = "${var.data_path}/langsmith-lite" } : {},
   )
 
   lite_env = {

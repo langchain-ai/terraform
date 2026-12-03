@@ -94,6 +94,13 @@ class Driver(unittest.TestCase):
         self.assertEqual(ran[0][:2], ("load-test-verify", "lsv2_test"))
         self.assertIn(("DELETE", "/api/v1/api-key/k1"), CALLS)
 
+    def test_a_failed_soak_is_not_judged_on_an_earlier_runs_results(self) -> None:
+        # An earlier soak's results in the same folder: the failed run must report its own failure.
+        Path(self.out.name, "soak.json").write_text('{"held": true}')
+        code, ran = self.run_main("soak", "--runs-per-second", "25", "--readers", "5", writes=False)
+        self.assertNotEqual(code, 0)
+        self.assertEqual([r[0] for r in ran], ["load-test"])
+
     def test_soak_sends_traces_at_the_rate_over_runs_a_trace_then_judges(self) -> None:
         code, ran = self.run_main("soak", "--runs-per-second", "25", "--readers", "5")
         self.assertEqual(code, 0)

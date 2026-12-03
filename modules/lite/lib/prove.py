@@ -113,6 +113,10 @@ def main() -> int:
            "LANGSMITH_PROJECT": f"lite-{a.mode}"}
     env.pop("LANGSMITH_WORKSPACE_ID", None)
     where = ["--namespace", a.namespace, "--data-namespace", a.data_namespace, "--traffic", a.traffic, *(["--prometheus", a.prometheus] if a.prometheus else [])]
+    # A results file left in the folder by an earlier run was judged when this one failed before writing its
+    # own, and a failed soak read as the earlier one's verdict (Robin, @robin-agent, terraform#591).
+    for name in ("verify.json", "step.json", "soak.json"):
+        Path(a.out, name).unlink(missing_ok=True)
     try:
         if a.mode == "verify":
             return load_test(a, env, "load-test-verify", *where, *passed, "--results", "verify.json")

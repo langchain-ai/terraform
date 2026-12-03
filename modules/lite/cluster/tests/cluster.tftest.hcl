@@ -508,8 +508,11 @@ run "a_tenant_changes_the_charts_defaults_as_a_box_does" {
       !output.values.globex.langsmith.values.insights.enabled && !output.values.globex.langsmith.values.polly.enabled && !output.values.globex.langsmith.values.operator.enabled && !output.values.globex.langsmith.values.fleetToolServer.enabled && !output.values.globex.langsmith.values.fleetTriggerServer.enabled &&
       output.values.globex.langsmith.values.playground.deployment.replicas == 0 && output.values.globex.langsmith.values.aceBackend.deployment.replicas == 0 &&
       output.values.globex.langsmith.values.platformBackend.deployment.replicas == 1 && output.values.globex.langsmith.values.ingestQueue.deployment.replicas == 1 && output.values.globex.langsmith.values.backend.deployment.replicas == 1 &&
+      length([for e in output.values.globex.langsmith.values.ingestQueue.deployment.extraEnv : e if e.name == "GO_INGESTION_CONCURRENCY_PER_CPU" && e.value == "32"]) == 1 &&
+      output.values.globex.datastores.values.redis.instances.langsmith.maxmemoryPolicy == "noeviction" && output.values.globex.datastores.values.redis.instances.langsmith.persistence == "rdb" &&
+      output.values.globex.datastores.values.rustfs.image == "docker.io/rustfs/rustfs:1.0.6" && output.values.globex.datastores.values.postgres.instances.langsmith.replicas == 1 &&
       output.values.globex.langsmith.values.config.basicAuth.enabled && output.values.globex.langsmith.values.frontend.service.type == "ClusterIP"
     )
-    error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, tracing only, one replica each, basic auth, a ClusterIP frontend."
+    error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, 32 ingest workers a CPU, tracing only, one replica each, the datastores chart with RustFS 1.0.6, basic auth, a ClusterIP frontend."
   }
 }
