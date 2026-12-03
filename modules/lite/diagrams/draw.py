@@ -351,10 +351,10 @@ def machine_per_install() -> list[str]:
 
 def tenants_on_a_cluster(x0: float) -> list[str]:
     o = [rect(x0, 0, 716, 760, "frame", 16), text(x0 + 24, 40, "A cluster: many Lites, each a tenant", "hl"),
-         text(x0 + 24, 66, "cluster: cloud = aws, azure or existing; make up in cluster/", "mm"),
+         text(x0 + 24, 66, "cluster: cloud = aws, azure, gcp or existing; make up in cluster/", "mm"),
          rect(x0 + 24, 90, 668, 556, "card", 14), text(x0 + 44, 118, "EKS, AKS, or a cluster you run", "cap"),
          rect(x0 + 44, 134, 628, 44, "key", 8),
-         text(x0 + 60, 162, "One Traefik for every tenant: a domain and a certificate each", "b")]
+         text(x0 + 60, 162, "A Traefik a tenant: its own load balancer, domain and certificate", "b")]
     for i in range(3):
         x, c, n = x0 + 44 + i * 216, TENANTS[i], "abc"[i]
         o += [line(x + 98, 178, x + 98, 216, "w", "w"),
@@ -374,7 +374,7 @@ def tenants_on_a_cluster(x0: float) -> list[str]:
         text(x0 + 60, 588, "Not built: one Prometheus and Grafana for every tenant.", "gt"),
         text(x0 + 60, 610, "The dashboard and the alerts are written for it, grouped by namespace.", "gt"),
         text(x0 + 24, 694, "Separate stores, credentials, namespaces and domain a tenant; nodes its own or shared.", "b"),
-        text(x0 + 24, 720, "Shared: the API server, etcd, the network, the ingress and the administrators.", "b")]
+        text(x0 + 24, 720, "Shared: the API server, etcd, the network and the administrators.", "b")]
 
 
 def two_shapes() -> str:
@@ -382,7 +382,7 @@ def two_shapes() -> str:
         "A box or a cluster",
         "One Lite, two shapes: a machine of its own, or a tenant on a cluster with many",
         "The same Lite (install/) either way. On a box Lite installs k3s and everything on it; on a cluster "
-        "it installs each tenant with Helm, on nodes of its own or shared, behind one ingress.",
+        "it installs each tenant with Helm, on nodes of its own or shared, behind an ingress of its own.",
         svg(760, "".join(machine_per_install() + tenants_on_a_cluster(756))),
         "ARCHITECTURE.md, A cluster; install/releases.tf",
     )
@@ -391,10 +391,10 @@ def two_shapes() -> str:
 # ---- how a cluster is made, and what a tenant's own nodes separate ----------------------------------
 
 CLUSTER_STEPS = [("Say what the cluster needs", "A node pool a dedicated tenant, read before the cluster exists"),
-                 ("Make the cluster", "EKS or AKS, each a Terraform of its own (cluster/aws, cluster/azure); or yours"),
-                 ("Storage and one ingress", "Retain classes from its CSI driver; one Traefik, one load balancer"),
-                 ("Each tenant, with Helm", "its objects (namespaces, policies, Secrets), its stores, LangSmith"),
-                 ("Point each domain at it", "an A record a tenant; Let's Encrypt issues its certificate")]
+                 ("Make the cluster", "EKS, AKS or GKE, each a Terraform of its own (cluster/aws, azure, gcp); or yours"),
+                 ("Storage", "Retain classes a size from its CSI driver: the box's disk, at the size's IOPS"),
+                 ("Each tenant, with Helm", "its objects (namespaces, policies, Secrets), its stores, LangSmith, its Traefik"),
+                 ("Point each domain at its ingress", "an A record a tenant, to its own load balancer; Let's Encrypt issues its certificate")]
 
 
 def cluster_steps() -> list[str]:
@@ -405,15 +405,15 @@ def cluster_steps() -> list[str]:
               text(66, y + 33, title, "h"), text(66, y + 58, note, "b")]
         if i:
             o.append(line(34, y - 18, 34, y, "w"))
-    return o + [text(0, 560, ["On aws and azure the first make up asks once, makes the cluster (15 to 25", "minutes), then plans and installs every tenant against it."], "b", lh=21)]
+    return o + [text(0, 560, ["On aws, azure and gcp the first make up asks once, makes the cluster (15 to", "25 minutes), then plans and installs every tenant against it."], "b", lh=21)]
 
 
 def tenant_nodes(x0: float) -> list[str]:
     o = [text(x0, 20, "A tenant on nodes of its own (nodes = dedicated)", "cap"),
          rect(x0, 44, W - x0, 210, "key", 12), text(x0 + 24, 78, "Separated", "h"),
-         text(x0 + 24, 108, ["Its node: one of its size's machine, the box's, labelled and tainted", "for it alone, every Deployment, Job and store of it pinned there from", "the first install. Its namespaces, Secrets, volumes, domain and", "certificate."], "b", lh=24),
+         text(x0 + 24, 108, ["Its node: one of its size's machine, the box's, labelled and tainted", "for it alone, every Deployment, Job and store of it pinned there from", "the first install. Its namespaces, Secrets, volumes, its ingress", "and load balancer, its domain and certificate."], "b", lh=24),
          rect(x0, 274, W - x0, 180, "card", 12), text(x0 + 24, 308, "Shared", "h"),
-         text(x0 + 24, 338, ["The API server and etcd, every tenant's Secrets encrypted at rest;", "the network, where the network policies are the wall; the ingress;", "the administrators and the upgrades."], "b", lh=24),
+         text(x0 + 24, 338, ["The API server and etcd, every tenant's Secrets encrypted at rest;", "the network, where the network policies are the wall;", "the administrators and the upgrades."], "b", lh=24),
          text(x0, 500, ["AKS allows 100 node pools a cluster and EKS 30 node groups by", "default; past them, another cluster."], "b", lh=24)]
     return o
 

@@ -73,13 +73,15 @@ locals {
   redis_maxmemory_mi = max(local.rd.min_maxmemory_mi, ceil(local.peak * 1000 * (local.rd.record_kb * local.s.redis_runs_expiry_hours + local.kb.redis * local.rd.stall_hours) * 3600 * local.rd.headroom / pow(1024, 2)))
   redis_limit_mi     = ceil(local.redis_maxmemory_mi / local.rd.maxmemory_share)
 
-  volumes = {
+  volumes_asked = {
     object_store  = coalesce(local.s.volumes.object_store_gi, local.object_store_gi)
     smithdb_cache = coalesce(local.s.volumes.smithdb_cache_gi, local.smithdb_cache_gi)
     redis         = coalesce(local.s.volumes.redis_gi, ceil(local.redis_maxmemory_mi / 1024))
     postgres      = coalesce(local.s.volumes.postgres_gi, local.preset.postgres.volume_gi)
     prometheus    = local.features.observability ? coalesce(local.s.volumes.prometheus_gi, local.preset.prometheus.volume_gi) : 0
   }
+  # Each at least what the platform's disk can make (platform.min_volume_gi); a volume not made stays 0.
+  volumes    = { for k, gi in local.volumes_asked : k => gi == 0 ? 0 : max(gi, var.platform.min_volume_gi) }
   volumes_gi = sum(values(local.volumes))
 }
 

@@ -243,7 +243,7 @@ same computation. Where it runs decides the rest:
   than one node is refused at plan time. The sum is not a packing: the scheduler places the pods, and a
   pool sized this way can still leave one unplaced.
 - **The cluster's own pieces** (its system pool, two to three 4-vCPU, 16-GiB machines for the add-ons and
-  the one Traefik) are not part of any tenant's size.
+  nothing of a tenant's) are not part of any tenant's size; a tenant's Traefik asks 100m and 128 MiB beside it.
 
 ## The cost
 

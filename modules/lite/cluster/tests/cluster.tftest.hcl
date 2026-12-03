@@ -1,5 +1,5 @@
 # A cluster: tenants installed as Lites with Helm, each in its own namespaces behind its own network policy,
-# on nodes of its own or shared, behind one ingress. No cluster and no cloud: every provider is mocked.
+# on nodes of its own or shared, each behind an ingress of its own. No cluster and no cloud: every provider is mocked.
 
 mock_provider "kubernetes" {
   mock_data "kubernetes_resources" {
@@ -48,10 +48,18 @@ run "a_cluster_of_your_own_with_a_dedicated_and_a_shared_tenant" {
       output.tenants.acme.namespaces.langsmith == "acme" && output.tenants.globex.namespaces.data == "globex-data" &&
       output.values.globex.datastores.values.storageClass == "local-path-retain" &&
       output.tenants.acme.url == "https://acme.langsmith.example.com" &&
-      output.values.acme.langsmith.values.ingress.ingressClassName == "lite" &&
       output.cluster_request == null
     )
-    error_message = "each tenant should have its own namespaces, the cluster's storage class, its own domain on the cluster's ingress class, and nothing asked of a provider."
+    error_message = "each tenant should have its own namespaces, the cluster's storage class, its own domain, and nothing asked of a provider."
+  }
+  assert {
+    condition = (
+      output.ingress.acme.namespace == "acme-ingress" && output.ingress.globex.namespace == "globex-ingress" &&
+      output.values.acme.langsmith.values.ingress.ingressClassName == "" &&
+      output.values.acme.langsmith.values.ingress.annotations["kubernetes.io/ingress.class"] == "lite-acme" &&
+      output.values.globex.langsmith.values.ingress.annotations["kubernetes.io/ingress.class"] == "lite-globex"
+    )
+    error_message = "each tenant should have an ingress of its own in <namespace>-ingress, its Ingress taken by its own class annotation, never another tenant's."
   }
   assert {
     condition     = output.tenants.acme.retention.short_days == 7 && output.tenants.globex.retention.long_days == 30
@@ -92,7 +100,7 @@ run "aws_is_asked_for_a_pool_for_each_dedicated_tenant" {
       output.cluster_request.tenant_pools.acme.instance_type == "r7i.large" &&
       output.cluster_request.tenant_pools.acme.taint.value == "acme" &&
       !contains(keys(output.cluster_request.tenant_pools), "globex") &&
-      output.cluster_request.shared_pool.min == 1 && output.cluster_request.shared_pool.nodes == 1 && output.cluster_request.kubernetes_version == "1.35"
+      output.cluster_request.shared_pool.min == 1 && output.cluster_request.shared_pool.nodes == 1 && output.cluster_request.kubernetes_version == "1.36"
     )
     error_message = "size xs's dedicated pool should be r7i.large, tainted for its tenant; the shared tenant should go on the shared pool."
   }
@@ -108,6 +116,65 @@ run "aws_is_asked_for_a_pool_for_each_dedicated_tenant" {
     )
     error_message = "on EKS a tenant's volumes should be the box's data disk, io2 at its size's IOPS, XFS, and only for the sizes in use."
   }
+}
+
+# A cluster of your own on a cloud Lite knows: the box's disk, made on that cloud's CSI driver, as on a cluster
+# Lite makes, in place of the classes you would name.
+run "a_cluster_of_your_own_on_a_known_cloud_gets_the_box_s_disk" {
+  command = plan
+  variables {
+    existing_cloud = "azure"
+  }
+  assert {
+    condition = (
+      kubernetes_storage_class_v1.retain["xs"].storage_provisioner == "disk.csi.azure.com" &&
+      kubernetes_storage_class_v1.retain["xs"].parameters.skuName == "PremiumV2_LRS" &&
+      output.values.acme.datastores.values.storageClass == "lite-retain-xs" &&
+      output.values.globex.datastores.values.storageClass == "lite-retain-s"
+    )
+    error_message = "with existing_cloud, Lite should make each size's classes on that cloud's CSI driver, the box's disk, and put the tenants on them."
+  }
+}
+
+run "existing_cloud_is_only_for_a_cluster_of_your_own" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    existing_cloud   = "aws"
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  expect_failures = [terraform_data.tenants]
+}
+
+# A cluster of your own whose ingress controller serves the tenants: no Traefik of Lite's, each tenant's
+# Ingress on that controller's class, and its namespace admitted by each tenant's network policy.
+run "a_cluster_of_your_own_can_route_the_tenants_through_its_own_controller" {
+  command = plan
+  variables {
+    ingress_class       = "nginx"
+    ingress_namespace   = "ingress-nginx"
+    ingress_annotations = { "cert-manager.io/cluster-issuer" = "letsencrypt" }
+  }
+  assert {
+    condition = (
+      output.ingress.acme == null &&
+      output.values.acme.langsmith.values.ingress.ingressClassName == "nginx" &&
+      output.values.acme.langsmith.values.ingress.annotations["cert-manager.io/cluster-issuer"] == "letsencrypt"
+    )
+    error_message = "with ingress_class the tenants should use the cluster's controller, with its annotations, and get no Traefik of their own."
+  }
+}
+
+run "ingress_class_is_only_for_a_cluster_of_your_own" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    ingress_class    = "nginx"
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  expect_failures = [terraform_data.tenants]
 }
 
 # An account that requires tags gets them on the cluster and on every tenant volume, as on a box.
@@ -126,6 +193,39 @@ run "the_account_s_tags_reach_the_cluster_and_every_volume" {
       contains(values(kubernetes_storage_class_v1.retain["xs"].parameters), "owner=ps")
     )
     error_message = "the cluster's request should carry the account's tags, and each tenant volume's class should tag its volumes with them and with langsmith-lite."
+  }
+}
+
+# Every volume an io2 class makes must hold its IOPS: at most 500 a GiB, at least 4 GiB. An xs tenant's Redis
+# was 2 GiB at 3,000 IOPS, refused by EBS, and Redis never started.
+run "every_tenant_volume_on_eks_is_one_io2_can_make" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = alltrue([for t in ["acme", "globex"] : alltrue([for gi in values(output.plans[t].volumes_gi) : gi == 0 || gi >= 6])])
+    error_message = "at 3,000 IOPS each io2 volume must be at least 6 GiB (500 IOPS a GiB): no tenant volume may be smaller."
+  }
+  assert {
+    condition     = output.values.acme.datastores.values.redis.instances.langsmith.volumeSize == "6Gi"
+    error_message = "an xs tenant's Redis volume should be raised to the 6 GiB its class's 3,000 IOPS need."
+  }
+}
+
+# Both shapes run one Kubernetes: a cluster's minor is the one k3s runs on a box.
+run "a_cluster_runs_the_kubernetes_minor_a_box_runs" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = output.cluster_request.kubernetes_version == regex("^v([0-9]+\\.[0-9]+)", yamldecode(file("../install/pins.yaml")).k3s)[0]
+    error_message = "pins.yaml's cluster_kubernetes should be the minor of its k3s: a box and a cluster run one Kubernetes."
   }
 }
 

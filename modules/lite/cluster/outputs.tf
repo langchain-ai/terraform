@@ -41,8 +41,8 @@ output "values" {
 }
 
 output "ingress" {
-  value       = { namespace = local.ingress_namespace, service = "lite-ingress-traefik", class = local.ingress_class }
-  description = "The cluster's one ingress: where each tenant's domain must point (the Service's load balancer address)."
+  value       = { for name, t in module.tenant : name => t.ingress }
+  description = "Each tenant's own ingress: the Service whose load balancer address its domain must point at; null where the cluster's own controller serves it."
 }
 
 output "logins" {

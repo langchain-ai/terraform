@@ -137,3 +137,33 @@ run "an_open_api_server_is_refused" {
   }
   expect_failures = [var.request]
 }
+
+# Each tenant's daily backup: Azure Backup for AKS, a backup instance a tenant on its own namespaces, with the
+# role assignments Microsoft lists, the snapshot controller on.
+run "each_tenant_gets_its_own_backup_instance" {
+  command = plan
+  variables {
+    request = {
+      cloud       = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
+      admin_cidrs = ["203.0.113.7/32"]
+      system_pool = { instance_type = "Standard_D4s_v5", min = 2, max = 3 }
+      shared_pool = { instance_type = "Standard_E8s_v5", nodes = 3, min = 1, max = 4 }
+      tenant_pools = {
+        "acme-prod" = { instance_type = "Standard_E4s_v5", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
+      }
+      backup = { days = 7, namespaces = { acme = ["acme", "acme-data"], beta = ["beta", "beta-data"] } }
+    }
+  }
+  assert {
+    condition = (
+      length(azurerm_data_protection_backup_instance_kubernetes_cluster.tenant) == 2 &&
+      one(azurerm_data_protection_backup_instance_kubernetes_cluster.tenant["acme"].backup_datasource_parameters).included_namespaces == tolist(["acme", "acme-data"]) &&
+      one(azurerm_data_protection_backup_instance_kubernetes_cluster.tenant["acme"].backup_datasource_parameters).volume_snapshot_enabled &&
+      azurerm_data_protection_backup_policy_kubernetes_cluster.daily[0].backup_repeating_time_intervals == tolist(["R/2026-01-01T03:00:00+00:00/P1D"]) &&
+      one(azurerm_data_protection_backup_policy_kubernetes_cluster.daily[0].default_retention_rule[0].life_cycle).duration == "P7D" &&
+      length(azurerm_role_assignment.backup) == 7 &&
+      azurerm_kubernetes_cluster.this.storage_profile[0].snapshot_controller_enabled
+    )
+    error_message = "each tenant should have a daily Azure Backup for AKS instance of its own namespaces and volumes, kept 7 days, with the seven role assignments Microsoft lists."
+  }
+}

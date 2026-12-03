@@ -1,0 +1,77 @@
+# Least privilege for the identity that runs make up and make down on cluster/gcp.
+# Create:  gcloud iam roles create langsmithLiteClusterOperator --project=<project> --file=cluster/gcp/role.yaml
+# Update:  gcloud iam roles update langsmithLiteClusterOperator --project=<project> --file=cluster/gcp/role.yaml
+# Bind:    gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteClusterOperator
+title: LangSmith Lite cluster operator
+description: Makes and destroys the Lite GKE cluster, its network, router, NAT, node service account and backup plans. It cannot grant a role; the node account's one grant comes from Project IAM Admin, bound with the condition in cluster/gcp/role-grant-condition.yaml (PERMISSIONS.md).
+stage: GA
+includedPermissions:
+# The network, subnetwork, router and Cloud NAT. Firewall rules and the peering of a private cluster are made by GKE's own service agent, so this role only reads firewalls.
+- compute.networks.create
+- compute.networks.delete
+- compute.networks.get
+- compute.networks.list
+- compute.networks.update
+- compute.networks.updatePolicy
+- compute.networks.use
+- compute.subnetworks.create
+- compute.subnetworks.delete
+- compute.subnetworks.get
+- compute.subnetworks.list
+- compute.subnetworks.setPrivateIpGoogleAccess
+- compute.subnetworks.update
+- compute.subnetworks.use
+- compute.routers.create
+- compute.routers.delete
+- compute.routers.get
+- compute.routers.list
+- compute.routers.update
+- compute.routers.use
+- compute.firewalls.get
+- compute.firewalls.list
+- compute.routes.get
+- compute.routes.list
+# What GKE node pool operations read while they wait.
+- compute.instanceGroupManagers.get
+- compute.instanceGroupManagers.list
+- compute.instanceGroups.get
+- compute.instanceGroups.list
+- compute.instances.get
+- compute.instances.list
+- compute.zones.get
+- compute.zones.list
+- compute.regions.get
+- compute.regions.list
+- compute.globalOperations.get
+- compute.regionOperations.get
+- compute.zoneOperations.get
+# The cluster and its node pools. container.clusters.update covers node pool create, update and delete.
+- container.clusters.create
+- container.clusters.delete
+- container.clusters.get
+- container.clusters.getCredentials
+- container.clusters.list
+- container.clusters.update
+- container.operations.get
+- container.operations.list
+# The node service account. Its grant on the project is made under Project IAM Admin, held by a condition to that one role:
+# a custom role holding resourcemanager.projects.setIamPolicy could grant itself Owner.
+- iam.serviceAccounts.actAs
+- iam.serviceAccounts.create
+- iam.serviceAccounts.delete
+- iam.serviceAccounts.get
+- iam.serviceAccounts.list
+- iam.serviceAccounts.update
+- resourcemanager.projects.get
+- resourcemanager.projects.getIamPolicy
+- serviceusage.services.get
+- serviceusage.services.list
+- serviceusage.services.use
+# Backup for GKE: a plan a tenant, and the operations its create and delete return.
+- gkebackup.backupPlans.create
+- gkebackup.backupPlans.delete
+- gkebackup.backupPlans.get
+- gkebackup.backupPlans.list
+- gkebackup.backupPlans.update
+- gkebackup.locations.get
+- gkebackup.operations.get

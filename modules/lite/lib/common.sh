@@ -214,7 +214,7 @@ ssh_to() {
 }
 
 # pin_host_key HOST KEY: check the box's key strictly, in a known_hosts of its own. An instance Lite made
-# has a Terraform-generated key; a machine of your own has one when ssh_host_key names it, and otherwise
+# has the key make up read from its console; a machine of your own has one when ssh_host_key names it, and otherwise
 # keeps accept-new. HostKeyAlias makes HOST the name looked up: an ssh alias resolves to its HostName, which
 # the file would not have held.
 pin_host_key() {

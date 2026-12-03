@@ -42,6 +42,9 @@ locals {
     ],
     local.features.observability ? [{ name = local.ns.observe, labels = local.instance_label }] : [],
     local.features.tunnel ? [{ name = local.ns.tunnel, labels = merge(local.instance_label, { "pod-security.kubernetes.io/enforce" = "restricted" }) }] : [],
+    # Its own ingress controller, which takes requests from the internet, in a namespace of its own: the
+    # stores' namespace never admits it, and LangSmith's admits it alone.
+    var.platform.ingress.own ? [{ name = local.ns.ingress, labels = merge(local.instance_label, { "pod-security.kubernetes.io/enforce" = "baseline" }) }] : [],
   )
 
   # Every namespace refuses traffic in but from where it is needed: LangSmith from itself, its
@@ -50,7 +53,7 @@ locals {
   # Without these, any pod on a shared cluster can reach Prometheus, Grafana, Mission Control and
   # LangSmith's services. Egress stays open for the registries and license server.
   allowed_in = {
-    (local.ns.langsmith) = concat([local.ns.langsmith, local.ns.observe, local.ns.tunnel], var.platform.ingress.namespaces)
+    (local.ns.langsmith) = concat([local.ns.langsmith, local.ns.observe, local.ns.tunnel], var.platform.ingress.namespaces, var.platform.ingress.own ? [local.ns.ingress] : [])
     (local.ns.observe)   = [local.ns.observe]
     (local.ns.tunnel)    = []
   }
@@ -66,6 +69,22 @@ locals {
     } } if contains([for n in local.namespaces : n.name], ns)
   ]
 
+  # Every pod's egress but the node's metadata address: its own cluster's pods, and anywhere outside but
+  # 169.254.169.254, so a tenant's pods cannot ask the node for its identity.
+  metadata_policies = !var.platform.deny_metadata ? [] : [for ns in [for n in local.namespaces : n.name] : {
+    apiVersion = "networking.k8s.io/v1"
+    kind       = "NetworkPolicy"
+    metadata   = { name = "langsmith-lite-no-metadata", namespace = ns, labels = local.instance_label }
+    spec = {
+      podSelector = {}
+      policyTypes = ["Egress"]
+      egress = [
+        { to = [{ namespaceSelector = {} }] },
+        { to = [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.169.254/32"] } }] },
+      ]
+    }
+  }]
+
   cluster_objects = concat(
     [for n in local.namespaces : { apiVersion = "v1", kind = "Namespace", metadata = { name = n.name, labels = n.labels } }],
     [{
@@ -78,5 +97,6 @@ locals {
       description   = "LangSmith Lite's stores: Postgres, Redis, RustFS and SmithDB."
     }],
     local.network_policies,
+    local.metadata_policies,
   )
 }

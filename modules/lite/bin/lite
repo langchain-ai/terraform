@@ -68,7 +68,7 @@ Inspect and change|secrets|change the license key or the tunnel token (the insta
 |values|every release'"'"'s chart and values, as the box gets them
 |tf|any terraform command on the install: make tf ARGS="state list"'
 
-CLUSTER_VERBS='Install|up|plan and apply the cluster, its node pools and its shared ingress, then every tenant
+CLUSTER_VERBS='Install|up|plan and apply the cluster and its node pools, then every tenant with its own ingress
 |plan|the same plan, shown and not applied: nothing is changed
 Use|access|every tenant'"'"'s login and URL
 |status|each tenant'"'"'s releases and pods, and each node pool (read-only)

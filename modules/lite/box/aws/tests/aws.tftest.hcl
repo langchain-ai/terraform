@@ -82,13 +82,13 @@ run "snapshots_run_as_the_account_s_default_dlm_role" {
     error_message = "DLM must run as the account's default role, not a role the operator made."
   }
   assert {
-    condition = alltrue(flatten([for s in jsondecode(file("${path.module}/iam-policy.json")).Statement : [
+    condition = alltrue(flatten([for s in flatten([for f in fileset(path.module, "iam-policy-*.json") : jsondecode(file("${path.module}/${f}")).Statement]) : [
       for a in flatten([s.Action]) : !startswith(lower(a), "iam:") || contains(["iam:GetRole", "iam:PassRole"], a)
     ]]))
     error_message = "The operator must not create roles, change their trust, or attach policies."
   }
   assert {
-    condition = alltrue([for s in jsondecode(file("${path.module}/iam-policy.json")).Statement :
+    condition = alltrue([for s in flatten([for f in fileset(path.module, "iam-policy-*.json") : jsondecode(file("${path.module}/${f}")).Statement]) :
       s.Resource == "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole" && try(s.Condition.StringEquals["iam:PassedToService"], "") == "dlm.amazonaws.com"
       if contains(flatten([s.Action]), "iam:PassRole")
     ])
@@ -99,14 +99,14 @@ run "snapshots_run_as_the_account_s_default_dlm_role" {
 run "the_operator_policy_matches_the_box_tag_on_create_and_modify" {
   command = plan
   assert {
-    condition = alltrue([for statement in jsondecode(file("${path.module}/iam-policy.json")).Statement :
+    condition = alltrue([for statement in flatten([for f in fileset(path.module, "iam-policy-*.json") : jsondecode(file("${path.module}/${f}")).Statement]) :
       try(statement.Condition.StringEquals["aws:RequestTag/langsmith-lite"], statement.Condition.StringEquals["aws:ResourceTag/langsmith-lite"], null) == "$${aws:PrincipalTag/langsmith-lite}"
       if contains(["AwsInstanceRun", "TagOnCreate", "AwsInstance", "AwsEbsVolume", "AwsEbsSnapshot", "AwsVpcSecurityGroupIngressRule", "AwsVpcSecurityGroupEgressRule", "AwsDlmCreate", "AwsDlmLifecyclePolicy", "TagLite"], statement.Sid)
     ])
     error_message = "Creates and changes must match the operator principal's langsmith-lite tag, not just require tag presence."
   }
   assert {
-    condition = alltrue([for statement in jsondecode(file("${path.module}/iam-policy.json")).Statement :
+    condition = alltrue([for statement in flatten([for f in fileset(path.module, "iam-policy-*.json") : jsondecode(file("${path.module}/${f}")).Statement]) :
       try(statement.Condition["ForAllValues:StringNotEqualsIgnoreCase"]["aws:TagKeys"], null) == "langsmith-lite"
       if contains(flatten([statement.Action]), "ec2:DeleteTags") || contains(flatten([statement.Action]), "dlm:UntagResource")
     ])

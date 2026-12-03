@@ -232,10 +232,13 @@ sender:
 # ponytail: pd-ssd's sync latency against the ratings is not measured; the upgrade path is a soak of box s on
 # Google Cloud, and Hyperdisk Balanced on a machine series that takes it. 64 TiB in one disk, zonal.
 data_disk:
-  aws: { type: io2, iops_per_run: 20, iops_min: 3000, max_gi: 65536 }
-  azure: { type: PremiumV2_LRS, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 125, max_gi: 65536 }
-  # A box on Google Cloud and a cluster's tenants on GKE alike (above).
-  gcp: { type: pd-ssd, max_gi: 65536 }
+  # Each volume a cluster's class makes carries the class's IOPS, so it must be large enough to hold them:
+  # min_gi at least, iops_per_gi_max at most (io2 on an instance that is not Block Express; Premium SSD v2
+  # past the 3,000 it gives any size, iops_free_gi_max). A box's volumes share one disk, which is far larger.
+  aws: { type: io2, iops_per_run: 20, iops_min: 3000, max_gi: 65536, min_gi: 4, iops_per_gi_max: 500 }
+  azure: { type: PremiumV2_LRS, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 125, max_gi: 65536, min_gi: 1, iops_per_gi_max: 500, iops_free: 3000 }
+  # A box on Google Cloud and a cluster's tenants on GKE alike (above); Compute Engine makes none under 10 GB.
+  gcp: { type: pd-ssd, max_gi: 65536, min_gi: 10 }
 
 # Disk beyond the volumes: the operating system, images and logs. On a provider's machine, the system disk's size.
 system_disk_gi: 40

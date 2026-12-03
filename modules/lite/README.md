@@ -84,7 +84,7 @@ tenants, each with its size, its domain, and whether it gets a node of its own o
 
 ```bash
 cd terraform/modules/lite/cluster
-make up                    # the cluster and its node pools, one ingress, then every tenant
+make up                    # the cluster and its node pools, then every tenant with its own ingress
 make access                # each tenant's login, and the address its domain must point at
 make verify TENANT=acme    # traces into one tenant and back, through its own domain
 ```
@@ -124,6 +124,7 @@ lists every verb; [OPERATE.md](OPERATE.md) is the runbook for each cloud.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | how an install happens, how a trace moves through it, what runs and why, security, a cluster |
 | [SIZING.md](SIZING.md) | what a run costs each layer, how the sizes follow, the two ceilings, disks, retention, cost |
 | [OPERATE.md](OPERATE.md) | each cloud's needs, what it makes and how it comes down; reaching, watching, upgrading, backing up, fixing |
+| [PERMISSIONS.md](PERMISSIONS.md) | the least privilege each shape and cloud's identity needs, and how to create it |
 | [EVIDENCE.md](EVIDENCE.md) | the runs behind every number, and what changed because of them |
 
 | Path | Holds |

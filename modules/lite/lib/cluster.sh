@@ -94,7 +94,7 @@ cluster_plan() {
 
 plan_tenants() {
   local json
-  run plan "plan the shared ingress and every tenant" plan_install
+  run plan "plan every tenant and its ingress" plan_install
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" --cluster <<<"$json"
   plan_changes PLAN_CHANGES <<<"$json"
@@ -125,25 +125,30 @@ cmd_cluster_up() {
   # all, and a cluster made or changed hands back new facts.
   if ((TENANTS_PLANNED == 0 || PROVIDER_CHANGES > 0)); then plan_tenants && confirm_destructive "$CLUSTER_NAME"; fi
   begin_upgrade
-  ((PLAN_CHANGES == 0)) || run apply "install the shared ingress and every tenant" tf apply -input=false "$PLAN_FILE"
+  ((PLAN_CHANGES == 0)) || run apply "install every tenant and its ingress" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
   rm -f "$PLAN_FILE"
   cluster_dns
   next "make access, then make verify TENANT=<name>"
 }
 
-# Each tenant's domain is reached through the one ingress: its A record must point at the load balancer,
-# or Let's Encrypt cannot issue its certificate.
+# Each tenant's domain is reached through its own ingress: its A record (a CNAME on EKS) must point at that
+# ingress's load balancer, or Let's Encrypt cannot issue its certificate. A tenant on the cluster's own
+# controller points where that controller says.
 cluster_dns() {
-  local address
-  address="$(kube -n lite-ingress get svc lite-ingress-traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+  local name ns svc url address
   printf '\n'
-  field "ingress" "${address:-not assigned yet: make access shows it once the cloud gives one}"
-  tf_output tenants | python3 -c '
+  while read -r name ns svc url; do
+    address=""
+    [[ "$ns" == - ]] || address="$(kube -n "$ns" get svc "$svc" -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+    field "$name" "${url#https://} -> ${address:-$([[ "$ns" == - ]] && echo "the cluster's ingress controller" || echo "not assigned yet: make access shows it once the cloud gives one")}"
+  done < <(python3 -c '
 import json, sys
-for name, t in sorted(json.load(sys.stdin).items()):
-    print("  %-18s %s -> %s" % (name, t["url"].removeprefix("https://"), sys.argv[1] or "the address above"))
-' "$address"
+tenants, ingress = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+for name, t in sorted(tenants.items()):
+    i = ingress.get(name) or {}
+    print(name, i.get("namespace", "-"), i.get("service", "-"), t["url"])
+' "$(tf_output tenants)" "$(tf_output ingress)")
 }
 
 # TENANT=<name> removes that tenant, its releases and its namespaces (its volumes are kept by their
@@ -164,7 +169,7 @@ cmd_cluster_down() {
   fi
   heading "down" "delete $CLUSTER_NAME and every tenant in it"
   if [[ "$CLOUD" == existing ]]; then
-    confirm_delete "$CLUSTER_NAME" "every tenant's releases, namespaces and credentials, and Lite's ingress" \
+    confirm_delete "$CLUSTER_NAME" "every tenant's releases, namespaces, credentials and ingress" \
       "the cluster, its nodes and the tenants' volumes (Retain)" || fail "nothing deleted" "the name did not match."
   else
     # The tenants' volumes are Retain, made by the cluster's CSI driver and never in Terraform's state: they
@@ -173,8 +178,14 @@ cmd_cluster_down() {
       "the tenants' volumes (Retain), which may remain in the account: OPERATE.md, A cluster, says how to find them" || fail "nothing deleted" "the name did not match."
   fi
   printf '\n'
-  run destroy "remove every tenant and the ingress" tf destroy -input=false -auto-approve
+  run destroy "remove every tenant and its ingress" tf destroy -input=false -auto-approve
   if [[ "$CLOUD" != existing ]]; then
+    # The tenants' backups outlive the cluster, as a box's snapshots outlive it on AWS: AWS Backup refuses to
+    # delete a vault that holds recovery points, so the vault leaves this state and keeps them until they expire.
+    if [[ "$CLOUD" == aws ]] && provider_tf state list 2>/dev/null | grep -qx 'aws_backup_vault.tenants\[0\]'; then
+      provider_tf state rm 'aws_backup_vault.tenants[0]' >/dev/null
+      warn "the tenants' backups are kept in AWS Backup vault $CLUSTER_NAME-tenants until they expire: aws backup list-recovery-points-by-backup-vault --backup-vault-name $CLUSTER_NAME-tenants"
+    fi
     run provider-destroy "destroy the $CLOUD cluster" provider_tf destroy -input=false -auto-approve
     rm -f "$ROOT/$CLOUD/request.auto.tfvars.json" "$ROOT/provider_cluster.auto.tfvars.json" "$KUBECONFIG"
   fi
@@ -215,7 +226,7 @@ cmd_cluster_status() {
 
 
 # verify and soak, for one tenant: through its own domain, as its users reach it, so the path measured is the
-# cluster's ingress, its load balancer and the tenant's certificate, not a tunnel of ours.
+# tenant's own ingress, its load balancer and its certificate, not a tunnel of ours.
 cluster_prove() {
   local mode="$1" tenant="${TENANT:-}" t logins work
   shift

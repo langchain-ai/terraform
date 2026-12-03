@@ -186,3 +186,31 @@ run "a_long_cluster_name_still_gives_a_valid_account_id" {
     error_message = "a 29-character cluster name should still give the nodes an account ID Google accepts."
   }
 }
+
+# Each tenant's daily backup: Backup for GKE, a plan a tenant on its own namespaces and their volumes.
+run "each_tenant_gets_its_own_backup_plan" {
+  command = plan
+  variables {
+    request = {
+      cloud       = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
+      admin_cidrs = ["203.0.113.7/32"]
+      system_pool = { instance_type = "n2-standard-4", min = 2, max = 3 }
+      shared_pool = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
+      tenant_pools = {
+        "acme-prod" = { instance_type = "n2-highmem-4", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
+      }
+      backup = { days = 7, namespaces = { acme = ["acme", "acme-data"], beta = ["beta", "beta-data"] } }
+    }
+  }
+  assert {
+    condition = (
+      length(google_gke_backup_backup_plan.tenant) == 2 &&
+      one(google_gke_backup_backup_plan.tenant["acme"].backup_config[0].selected_namespaces).namespaces == tolist(["acme", "acme-data"]) &&
+      google_gke_backup_backup_plan.tenant["acme"].backup_config[0].include_volume_data &&
+      google_gke_backup_backup_plan.tenant["acme"].backup_schedule[0].cron_schedule == "0 3 * * *" &&
+      google_gke_backup_backup_plan.tenant["acme"].retention_policy[0].backup_retain_days == 7 &&
+      google_container_cluster.this.addons_config[0].gke_backup_agent_config[0].enabled
+    )
+    error_message = "each tenant should have a daily Backup for GKE plan of its own namespaces and volumes, kept 7 days, through the cluster's backup agent."
+  }
+}

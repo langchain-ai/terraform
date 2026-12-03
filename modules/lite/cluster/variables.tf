@@ -35,8 +35,9 @@ variable "tenants" {
               tainted langsmith-lite/tenant=<name>), or on existing the node named in node; "shared" (the
               default): the cluster's shared nodes, held apart by namespaces, network policies and credentials.
       node    existing with nodes = "dedicated": the Kubernetes node it runs on, which Lite labels and taints.
-    A tenant is reached on its own domain through the cluster's one ingress, with a Let's Encrypt
-    certificate: access is dns, and domain is required.
+    A tenant is reached on its own domain through its own ingress, a Traefik in <namespace>-ingress behind
+    a load balancer of its own, with its own Let's Encrypt certificate (or through the cluster's controller,
+    with ingress_class): access is dns, and domain is required.
   EOT
 }
 
@@ -44,6 +45,29 @@ variable "region" {
   type        = string
   default     = null
   description = "cloud = aws, azure or gcp: the region. Unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud."
+}
+
+variable "backup_snapshot_days" {
+  type        = number
+  default     = 7
+  description = "cloud = aws, azure or gcp: days each tenant's daily backup is kept, at 03:00 UTC, as a box's snapshots: AWS Backup for EKS, Azure Backup for AKS, Backup for GKE, each the cloud's own. 0 turns them off. On a cluster of your own, its own backup covers the tenants."
+
+  validation {
+    condition     = var.backup_snapshot_days >= 0 && floor(var.backup_snapshot_days) == var.backup_snapshot_days
+    error_message = "backup_snapshot_days must be a whole number of days, 0 or more."
+  }
+}
+
+variable "backup_soft_delete" {
+  type        = string
+  default     = "Off"
+  nullable    = false
+  description = "cloud = azure: the tenants' backup vault's soft delete, as a box's azure_backup_soft_delete. Off lets make down remove it whole; On or AlwaysOn if your subscription requires it."
+
+  validation {
+    condition     = contains(["Off", "On", "AlwaysOn"], var.backup_soft_delete)
+    error_message = "backup_soft_delete must be Off, On, or AlwaysOn."
+  }
 }
 
 variable "tags" {
@@ -89,7 +113,7 @@ variable "admin_cidrs" {
 variable "system_instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws, azure or gcp: the system pool's machine, which runs the cluster's add-ons and its one ingress. Unset: 4 vCPU and 16 GiB (m7i.xlarge, Standard_D4s_v5, n2-standard-4)."
+  description = "cloud = aws, azure or gcp: the system pool's machine, which runs the cluster's add-ons. Unset: 4 vCPU and 16 GiB (m7i.xlarge, Standard_D4s_v5, n2-standard-4)."
 }
 
 variable "shared_instance_type" {
@@ -125,6 +149,35 @@ variable "scratch_storage_class" {
   type        = string
   default     = ""
   description = "cloud = existing: the class for SmithDB's query cache, rebuilt if lost. On aws, azure and gcp Lite makes it."
+}
+
+variable "existing_cloud" {
+  type        = string
+  default     = ""
+  description = "cloud = existing: the cloud your cluster runs on (aws, azure or gcp), so Lite makes each size's storage classes there, the box's disk, as on a cluster it makes, with the account's tags on every volume. Empty: name storage_class and scratch_storage_class instead."
+
+  validation {
+    condition     = contains(["", "aws", "azure", "gcp"], var.existing_cloud)
+    error_message = "existing_cloud must be aws, azure, gcp, or empty."
+  }
+}
+
+variable "ingress_class" {
+  type        = string
+  default     = ""
+  description = "cloud = existing: the ingress class of the cluster's own controller, to route the tenants through it rather than give each tenant a Traefik of its own. Empty: each tenant gets its own, behind its own load balancer, with its own Let's Encrypt certificate."
+}
+
+variable "ingress_namespace" {
+  type        = string
+  default     = ""
+  description = "With ingress_class: the namespace the cluster's ingress controller runs in, which each tenant's network policy admits."
+}
+
+variable "ingress_annotations" {
+  type        = map(string)
+  default     = {}
+  description = "With ingress_class: the annotations each tenant's Ingress carries for the cluster's controller, such as a cert-manager issuer for its certificate."
 }
 
 variable "acme_email" {

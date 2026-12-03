@@ -91,7 +91,7 @@ variable "settings" {
     prometheus_retention_days Days of metrics its own Prometheus keeps.
     access                    How LangSmith is reached. localhost: not served on the box's addresses, make access
                               forwards it; ip: HTTPS on the box's address, self-signed; dns: HTTPS on domain, Let's
-                              Encrypt; tunnel: a Cloudflare Tunnel to domain. A tenant is dns, on the cluster's ingress.
+                              Encrypt; tunnel: a Cloudflare Tunnel to domain. A tenant is dns, on its own ingress.
     domain                    The hostname for dns and tunnel.
     admin_email               The first organization admin's login; its password is generated.
   EOT
@@ -170,7 +170,19 @@ variable "platform" {
       class       = string
       annotations = map(string)
       namespaces  = list(string)
+      # An ingress controller of this Lite's own, in <namespace>-ingress: a cluster's tenant, whose
+      # internet-facing pod shares nothing with another tenant's. The namespace is made here; the shape
+      # installs the controller.
+      own = optional(bool, false)
     })
+    # The smallest volume the platform's disk can make at the IOPS its class gives every volume: a cluster's
+    # io2 holds at most 500 IOPS a GiB and 4 GiB at least, so a tenant's 2 GiB Redis at 3,000 IOPS was
+    # refused and never started. A box's volumes share one disk: 0.
+    min_volume_gi = optional(number, 0)
+    # The node's metadata address closed to the Lite's pods: on a cluster's node it answers with the node's own
+    # identity (AKS's kubelet identity, an EC2 or GCE instance's), which no tenant needs. A box keeps AWS's
+    # one-hop limit and an Azure VM with no identity.
+    deny_metadata = optional(bool, false)
     # Whether its pods are fitted to one machine: a box's, or a tenant's dedicated node. Not on shared
     # nodes, where the cluster's scheduler places them.
     fit = bool

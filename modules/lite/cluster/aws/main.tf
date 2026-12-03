@@ -1,6 +1,6 @@
 #------------------------------------------------------------------------------
-# One EKS cluster for many single-tenant Lites: a VPC of its own, a system node group (the shared ingress
-# and observability run there), a node group a node for tenants on shared nodes, and one node group per
+# One EKS cluster for many single-tenant Lites: a VPC of its own, a system node group (the cluster's add-ons
+# run there), a node group a node for tenants on shared nodes, and one node group per
 # tenant that asked for its own node. The cluster root installs Lite onto it.
 #
 # Why not ../../aws's modules: they install their own ingress, gateway and add-ons (a load balancer
@@ -214,4 +214,55 @@ resource "aws_eks_addon" "ebs_csi" {
   service_account_role_arn = module.irsa_ebs_csi.iam_role_arn
 
   depends_on = [module.eks]
+}
+
+# Each tenant's daily backup: AWS Backup for EKS, the cloud's own, backs up the cluster's state and the EBS
+# volume behind every claim at the hour a box's snapshot is taken, and restores a tenant's namespaces alone. A
+# box on AWS was backed up and a tenant was not. The cluster's authentication mode admits the access entry AWS
+# Backup makes (API_AND_CONFIG_MAP, the eks module's default). AWS Backup must be opted in to Amazon EKS once a
+# Region, an account's setting this root leaves alone (OPERATE.md, A cluster).
+locals {
+  backup = var.request.backup.days > 0
+}
+
+resource "aws_backup_vault" "tenants" {
+  count = local.backup ? 1 : 0
+  name  = "${var.request.name}-tenants"
+}
+
+resource "aws_iam_role" "backup" {
+  count = local.backup ? 1 : 0
+  name  = "${var.request.name}-backup"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "backup.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "backup" {
+  for_each   = local.backup ? toset(["AWSBackupServiceRolePolicyForBackup", "AWSBackupServiceRolePolicyForRestores"]) : toset([])
+  role       = aws_iam_role.backup[0].name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/${each.key}"
+}
+
+resource "aws_backup_plan" "tenants" {
+  count = local.backup ? 1 : 0
+  name  = "${var.request.name}-tenants"
+
+  rule {
+    rule_name         = "daily"
+    target_vault_name = aws_backup_vault.tenants[0].name
+    schedule          = "cron(0 3 * * ? *)"
+    lifecycle {
+      delete_after = var.request.backup.days
+    }
+  }
+}
+
+resource "aws_backup_selection" "cluster" {
+  count        = local.backup ? 1 : 0
+  name         = "${var.request.name}-cluster"
+  plan_id      = aws_backup_plan.tenants[0].id
+  iam_role_arn = aws_iam_role.backup[0].arn
+  resources    = [module.eks.cluster_arn]
 }

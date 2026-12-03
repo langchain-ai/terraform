@@ -90,6 +90,18 @@ class Destructive(unittest.TestCase):
         self.assertEqual(guarded.strip().split(","), sorted(c["address"] for c in doc["resource_changes"][:3]))
         self.assertEqual(total, "5")
 
+    def test_an_azure_backup_removed_is_guarded(self) -> None:
+        doc = {"resource_changes": [
+            {"address": "azurerm_data_protection_backup_instance_disk.data[0]", "type": "azurerm_data_protection_backup_instance_disk", "change": {"actions": ["delete"]}},
+            {"address": "azurerm_data_protection_backup_vault.this[0]", "type": "azurerm_data_protection_backup_vault", "change": {"actions": ["delete"]}},
+            {"address": 'azurerm_data_protection_backup_instance_kubernetes_cluster.tenant["acme"]', "type": "azurerm_data_protection_backup_instance_kubernetes_cluster", "change": {"actions": ["delete"]}},
+        ]}
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(doc))), mock.patch.object(sys, "stderr", io.StringIO()), redirect_stdout(out):
+            self.assertEqual(summary.destructive(), 0)
+        _, guarded = out.getvalue().split(maxsplit=1)
+        self.assertEqual(guarded.strip().split(","), sorted(c["address"] for c in doc["resource_changes"]))
+
 
 class Summary(unittest.TestCase):
     def test_a_box_shows_its_fit_its_disk_and_its_changes(self) -> None:

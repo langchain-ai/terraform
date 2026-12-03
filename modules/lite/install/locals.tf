@@ -31,6 +31,7 @@ locals {
     data      = "${local.namespace}-data"
     observe   = "${local.namespace}-observe"
     tunnel    = "${local.namespace}-tunnel"
+    ingress   = "${local.namespace}-ingress"
   }
 
   # On every object Lite makes, so a cluster can find, watch and account each tenant by its name.

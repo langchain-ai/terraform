@@ -106,6 +106,9 @@ Known limits, each a deliberate corner cut:
 
 - Limit: charts are fetched by version and k3s's installer by release tag, not by digest; k3s's installer
   checks the binary's sha256. The upgrade path is digests in `pins.yaml`, checked at plan time.
+- Limit: a tenant's Traefik reads the Secrets in its tenant's namespace, which its ingress provider watches; it
+  reaches no other tenant's. The upgrade path is `rbac.secretResourceNames`, held to the Secrets its routes
+  name, once that provider is shown to start with it.
 - Limit: traffic inside the box is plaintext (Postgres `sslmode=disable`), the exporters hold the stores'
   own passwords, and one RustFS key serves both buckets; the network policies are what keep them in.
   The upgrade path is TLS between pods and read-only exporter roles.
@@ -120,7 +123,7 @@ Known limits, each a deliberate corner cut:
 
 ## A cluster
 
-<img alt="One Lite, two shapes. Left, a box: one Lite, one machine, cloud = baremetal, aws or azure, make up in box/: three machines (your server, a VM on a laptop, an EC2 or Azure VM with a data disk of its own), each with k3s on one node, the Lite's namespace (LangSmith, SmithDB), its data namespace (Postgres, Redis, RustFS), its observe namespace (Prometheus, Grafana) and its own data disk; the laptop keeps a folder of settings and state a box, and ssh carries the bundle. Nothing is shared. Right, a cluster: many Lites, each a tenant, cloud = aws, azure or existing, make up in cluster/: EKS, AKS or a cluster you run, with one Traefik routing a domain and a certificate to each tenant; each tenant has its namespace and its data namespace on a Retain class, and each tenant's namespaces refuse every other tenant; tenant a and tenant b each on a node of its own, the rest on shared nodes, a node pool a tenant labelled and tainted for it alone. Not built: one Prometheus and Grafana for every tenant. Shared: the API server, etcd, the network, the ingress and the administrators." src="diagrams/two-shapes.png">
+<img alt="One Lite, two shapes. Left, a box: one Lite, one machine, cloud = baremetal, aws or azure, make up in box/: three machines (your server, a VM on a laptop, an EC2 or Azure VM with a data disk of its own), each with k3s on one node, the Lite's namespace (LangSmith, SmithDB), its data namespace (Postgres, Redis, RustFS), its observe namespace (Prometheus, Grafana) and its own data disk; the laptop keeps a folder of settings and state a box, and ssh carries the bundle. Nothing is shared. Right, a cluster: many Lites, each a tenant, cloud = aws, azure, gcp or existing, make up in cluster/: EKS, AKS, GKE or a cluster you run, each tenant behind a Traefik of its own, with its own load balancer, domain and certificate; each tenant has its namespace and its data namespace on a Retain class, and each tenant's namespaces refuse every other tenant; tenant a and tenant b each on a node of its own, the rest on shared nodes, a node pool a tenant labelled and tainted for it alone. Not built: one Prometheus and Grafana for every tenant. Shared: the API server, etcd, the network and the administrators." src="diagrams/two-shapes.png">
 
 A box is one Lite on one machine. A cluster is many Lites on one Kubernetes cluster, each a **tenant**:
 its own namespaces, data, credentials and domain, managed together. Both are the same Lite (`install/`),
@@ -129,25 +132,27 @@ ingress, the machine its pods are fitted to, the nodes they are held to), and in
 
 | | Box (`box/`) | Cluster (`cluster/`) |
 |:--|:--|:--|
-| Kubernetes | k3s, installed on the machine over ssh | the cluster's own: EKS (`cloud = aws`), AKS (`azure`), GKE (`gcp`), or one you run (`existing`) |
+| Kubernetes | k3s, installed on the machine over ssh | the cluster's own: EKS (`cloud = aws`), AKS (`azure`), GKE (`gcp`), or one you run (`existing`); the minor k3s runs on a box (`cluster_kubernetes`), GKE on its Stable channel |
 | Where it comes from | your machine; `box/aws`, `box/azure` or `box/gcp`, each a Terraform of its own, applied first | `cluster/aws`, `cluster/azure` or `cluster/gcp`, each a Terraform of its own, applied first; or your kubeconfig |
 | How releases go on | k3s's helm-controller, from a bundle sent over ssh | Helm, from the laptop through the cluster's API: per tenant its objects (namespaces, network policies, Secrets), its stores, LangSmith (`cluster/tenant`) |
-| Ingress | k3s's Traefik on the box | one Traefik for every tenant, behind one load balancer, a domain and a Let's Encrypt certificate a tenant (`cluster/ingress.tf`) |
+| Ingress | k3s's Traefik on the box | a Traefik a tenant, in its own `<namespace>-ingress`, behind its own load balancer, with its own Let's Encrypt certificate (`cluster/tenant`); on `existing`, the cluster's own controller if `ingress_class` names it |
 | Storage | k3s's local-path on the data disk, with Retain for the stores | the box's disk on its cloud, a Retain class a size Lite makes from the cluster's CSI driver (`lite-retain-<size>`, XFS), or yours on `existing` |
 | Isolation | a machine of its own | namespaces, network policies and credentials; and with `nodes = "dedicated"` nodes of its own |
+| Backups | the data disk's daily snapshots (AWS DLM, Azure Backup) | each cloud's own: AWS Backup for EKS, Azure Backup for AKS, Backup for GKE, daily, a tenant restored alone; on `existing`, the cluster's |
 | Observability | Prometheus, Grafana and the health dashboard on the box | none: the cluster's own monitoring (below) |
 
-<img alt="A cluster. Left, make up in cluster/, five steps: 1 say what the cluster needs, a node pool a dedicated tenant, read before the cluster exists; 2 make the cluster, EKS or AKS, each a Terraform of its own (cluster/aws, cluster/azure), or yours; 3 storage and one ingress, Retain classes from its CSI driver, one Traefik, one load balancer; 4 each tenant with Helm, its objects (namespaces, policies, Secrets), its stores, LangSmith; 5 point each domain at it, an A record a tenant, Let's Encrypt issues its certificate. On aws and azure the first make up asks once, makes the cluster in 15 to 25 minutes, then plans and installs every tenant. Right, a tenant on nodes of its own: separated, its node of its size's machine, labelled and tainted for it alone, every Deployment, Job and store pinned there from the first install, its namespaces, Secrets, volumes, domain and certificate; shared, the API server and etcd, the network where the network policies are the wall, the ingress, the administrators and the upgrades. AKS allows 100 node pools a cluster and EKS 30 node groups by default; past them, another cluster." src="diagrams/cluster.png">
+<img alt="A cluster. Left, make up in cluster/, five steps: 1 say what the cluster needs, a node pool a dedicated tenant, read before the cluster exists; 2 make the cluster, EKS, AKS or GKE, each a Terraform of its own (cluster/aws, azure, gcp), or yours; 3 storage, Retain classes a size from its CSI driver, the box's disk at the size's IOPS; 4 each tenant with Helm, its objects (namespaces, policies, Secrets), its stores, LangSmith, its Traefik; 5 point each domain at its ingress, an A record a tenant to its own load balancer, Let's Encrypt issues its certificate. On aws, azure and gcp the first make up asks once, makes the cluster in 15 to 25 minutes, then plans and installs every tenant. Right, a tenant on nodes of its own: separated, its node of its size's machine, labelled and tainted for it alone, every Deployment, Job and store pinned there from the first install, its namespaces, Secrets, volumes, its ingress and load balancer, its domain and certificate; shared, the API server and etcd, the network where the network policies are the wall, the administrators and the upgrades. AKS allows 100 node pools a cluster and EKS 30 node groups by default; past them, another cluster." src="diagrams/cluster.png">
 
 **What a tenant on nodes of its own separates, and what it shares.** With `nodes = "dedicated"` a tenant
 gets a node pool of one node of its size's machine (on `existing`, the node you name), labelled and tainted
 `langsmith-lite/tenant=<name>`; every Deployment and Job of LangSmith and SmithDB, and every store,
 carries that selector and toleration from the first install, since a local volume binds to the node its pod
 first lands on. No other tenant's pod can schedule there. Separated: CPU, memory, the kernel and local
-disk. Shared: the API server and etcd (every tenant's Secrets, encrypted at rest), the cluster network
-(network policies are the wall: each tenant's namespaces admit the ingress's namespace and their own, and
+disk; and on every tenant, dedicated or shared, its ingress: a Traefik of its own in `<namespace>-ingress`,
+which watches only its namespace, behind its own load balancer, with its own certificate. Shared: the API server and etcd (every tenant's Secrets, encrypted at rest), the cluster network
+(network policies are the wall: each tenant's namespaces admit its own ingress namespace and their own, and
 nothing else; EKS's VPC CNI, AKS's Cilium and GKE's Dataplane V2 enforce them, set in each `cluster/<cloud>`), the
-cluster's administrators, shared Traefik ingress, license key, upgrades, and one Terraform state file
+cluster's administrators, license key, upgrades, and one Terraform state file
 that holds all tenants' generated credentials. Helm keeps each tenant's objects release history in
 that tenant's application namespace. Kubernetes administrators can read the release Secrets, and
 anyone with state access can read the credentials. Tenants on shared nodes are held apart by the

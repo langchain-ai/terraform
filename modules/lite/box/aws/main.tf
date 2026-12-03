@@ -86,9 +86,9 @@ locals {
   }
 }
 
-# The login key for the ssh user, made here as the host key below is: make up keeps its private half in the
-# install's folder (mode 600) and every ssh to the box uses it, so nothing is asked of the person. It asked
-# for an ssh public key, which a laptop reaching its other machines through Tailscale SSH may not have.
+# The login key for the ssh user: make up keeps its private half in the install's folder (mode 600) and every
+# ssh to the box uses it, so nothing is asked of the person. It asked for an ssh public key, which a laptop
+# reaching its other machines through Tailscale SSH may not have.
 resource "tls_private_key" "login" {
   algorithm = "ED25519"
 }
