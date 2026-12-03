@@ -253,7 +253,34 @@ cmd_up() {
   ((PLAN_CHANGES == 0)) || run apply "terraform apply" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
   rm -f "$PLAN_FILE"
+  [[ "$(tf_eval local.settings.access)" != dns ]] || dns_before_install
   install_bundle
+}
+
+# With access = dns, the domain points at the box before Traefik asks Let's Encrypt for its certificate. A box
+# rebuilt by make down and make up has a new address, and its record still named the old one: the challenge went
+# there, and the box served Traefik's own certificate until the record moved and Traefik was restarted. On a
+# cloud the address is the box's own, so make up waits for the record, polling while it is changed, and installs
+# nothing until it points there; on bare metal the box may sit behind an address of another's, so it warns.
+dns_before_install() {
+  local domain address have status deadline=$((SECONDS + 900))
+  domain="$(tf_eval local.settings.domain)"
+  address="$(json_get host <<<"$(tf_output ssh)")"
+  have="$(dns_points "$domain" "$address")" && { field "dns" "$domain -> $address"; return 0; }
+  status=$?
+  if [[ "$CLOUD" == baremetal ]]; then
+    warn "$domain resolves to ${have:-nothing}, not $address: if that is not this box's public address, Let's Encrypt cannot reach it"
+    return 0
+  fi
+  printf '\n'
+  warn "$domain resolves to ${have:-nothing}$([[ $status == 2 ]] && echo " yet"), not this box: Let's Encrypt would send its challenge elsewhere"
+  field "set" "an A record for $domain to $address; the install starts once it resolves there (15 minutes at most)"
+  until have="$(dns_points "$domain" "$address")"; do
+    ((SECONDS < deadline)) || fail "$domain still resolves to ${have:-nothing}, not $address: nothing was installed" \
+      "point $domain at $address, then make up again."
+    sleep 10
+  done
+  field "dns" "$domain -> $address"
 }
 
 # FRESH=1 deletes every trace on the box before installing, so it asks for the install's name as make down

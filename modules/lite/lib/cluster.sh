@@ -135,6 +135,18 @@ cmd_cluster_up() {
   next "make access, then make verify TENANT=<name>"
 }
 
+# Whether a tenant's domain resolves to its load balancer, as text for its line: its Traefik is installed before
+# the load balancer has an address, so this can only report, and the record is set once the address is known.
+tenant_dns() {
+  local have
+  [[ -n "$2" ]] || return 0
+  if have="$(dns_points "$1" "$2")"; then
+    echo ", which it resolves to"
+  else
+    echo "; it resolves to ${have:-nothing}: set its record there before Let's Encrypt can issue its certificate"
+  fi
+}
+
 # Each tenant's domain is reached through its own ingress: its A record (a CNAME on EKS) must point at that
 # ingress's load balancer, or Let's Encrypt cannot issue its certificate. A tenant on the cluster's own
 # controller points where that controller says.
@@ -144,7 +156,7 @@ cluster_dns() {
   while read -r name ns svc url; do
     address=""
     [[ "$ns" == - ]] || address="$(kube -n "$ns" get svc "$svc" -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
-    field "$name" "${url#https://} -> ${address:-$([[ "$ns" == - ]] && echo "the cluster's ingress controller" || echo "not assigned yet: make access shows it once the cloud gives one")}"
+    field "$name" "${url#https://} -> ${address:-$([[ "$ns" == - ]] && echo "the cluster's ingress controller" || echo "not assigned yet: make access shows it once the cloud gives one")}$(tenant_dns "${url#https://}" "$address")"
   done < <(python3 -c '
 import json, sys
 tenants, ingress = json.loads(sys.argv[1]), json.loads(sys.argv[2])

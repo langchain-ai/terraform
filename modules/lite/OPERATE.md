@@ -333,7 +333,7 @@ again if it drops after it was up.
 |:--|:--|:--|
 | `localhost` (default) | http://localhost:8080, while `make access` runs | nothing |
 | `ip` | `https://<address>`, a self-signed certificate | `access_cidrs`, on a cloud |
-| `dns` | `https://<domain>`, Let's Encrypt | an A record for `domain` at the box's address (on a cloud, after the first apply prints it), and port 80 open to the internet |
+| `dns` | `https://<domain>`, Let's Encrypt | an A record for `domain` at the box's address, and port 80 open to the internet. On a cloud `make up` makes the machine, prints its address, and installs once the domain resolves there; a box rebuilt by `make down` and `make up` has a new address, so the record moves with it |
 | `tunnel` | `https://<domain>` through a Cloudflare Tunnel | a tunnel with `domain` as its public hostname and `http://traefik.kube-system.svc.cluster.local:80` as its service; its token, which `make up` asks for |
 
 Grafana (http://localhost:3000) and Mission Control (http://localhost:3001) are reached only through `make

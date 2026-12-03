@@ -227,6 +227,24 @@ pin_host_key() {
   SSH_OPTS=("${SSH_OPTS[@]/StrictHostKeyChecking=accept-new/StrictHostKeyChecking=yes}" -o UserKnownHostsFile="$BUILD/known_hosts" -o HostKeyAlias="$1")
 }
 
+# dns_points DOMAIN TARGET: whether DOMAIN resolves where TARGET does, TARGET an address or a load balancer's
+# name; prints the domain's addresses, or nothing. 0 where it does, 1 where it points elsewhere, 2 where it does
+# not resolve. Let's Encrypt asks the domain for its HTTP challenge: pointed elsewhere, as at a box make down
+# released, the challenge went there and the install served Traefik's own certificate (2026-12-03).
+dns_points() {
+  python3 - "$1" "$2" <<'PY'
+import socket, sys
+def addresses(name):
+    try:
+        return {a[4][0] for a in socket.getaddrinfo(name, 443, socket.AF_INET, socket.SOCK_STREAM)}
+    except OSError:
+        return set()
+have, want = addresses(sys.argv[1]), addresses(sys.argv[2])
+print(" ".join(sorted(have)))
+sys.exit(2 if not have else 0 if have & want else 1)
+PY
+}
+
 ssh_from_outputs() {
   local s
   s="$(tf_output ssh)"
