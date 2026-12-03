@@ -24,6 +24,8 @@ class WriteCounts:
     send_latencies_seconds: list[float] = field(default_factory=list)
     schedule_lags_seconds: list[float] = field(default_factory=list)
     feedback_sent: int = 0
+    # Traces whose feedback asked to extend their retention (the profile's extended share).
+    traces_extended: int = 0
     feedback_errors: int = 0
     first_error: str | None = None
     stopped_early: str | None = None

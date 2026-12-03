@@ -35,12 +35,21 @@ class Profile:
     mix: dict[str, float]
     sizes_kib: dict[str, tuple[float, float]]
     feedback_per_trace: float
+    # The share of traces on extended retention, in percent: the share whose feedback asks to extend it.
+    extended_share_pct: float
     read_requests_per_second: float | None
     read_mix: dict[str, dict[str, Any]]
     heavy_window_days: float
     targets: dict[str, float]
     traffic: Traffic
     document: dict[str, Any] = field(default_factory=dict)
+
+
+def _percent(value: Any, name: str) -> float:
+    share = _number(value, name)
+    if share > 100:
+        raise ProfileError(f"{name} is a percent, 0 to 100, got {value!r}")
+    return share
 
 
 def _get(document: dict[str, Any], *path: str) -> Any:
@@ -116,6 +125,7 @@ def from_document(document: dict[str, Any]) -> Profile:
         mix=mix,
         sizes_kib=sizes,
         feedback_per_trace=_number(_get(document, "write", "feedback_per_trace"), "write.feedback_per_trace"),
+        extended_share_pct=_percent(_get(document, "write", "extended_share_pct"), "write.extended_share_pct"),
         read_requests_per_second=_number(_get(document, "read", "requests_per_second"), "read.requests_per_second"),
         read_mix=_read_mix(_get(document, "read", "mix")),
         heavy_window_days=_number(_get(document, "read", "heavy_window_days"), "read.heavy_window_days", positive=True),
@@ -145,6 +155,7 @@ def from_params() -> Profile:
         mix=mix,
         sizes_kib=sizes,
         feedback_per_trace=_number(p["load.feedback_per_trace"], "load.feedback_per_trace"),
+        extended_share_pct=_percent(p["retention.extended_share_default_pct"], "retention.extended_share_default_pct"),
         read_requests_per_second=None,
         read_mix=_read_mix(p["load.read_mix"]),
         heavy_window_days=_number(p["load.heavy_window_days"], "load.heavy_window_days", positive=True),

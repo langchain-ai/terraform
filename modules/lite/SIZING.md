@@ -123,6 +123,9 @@ shows. Box `s` at its rating of 50 runs/s:
 | Premium SSD (v1), XFS, 1 s flush | Azure, E4s_v3 | | | 16% | 138 s | 23% | no |
 | SSD persistent disk (pd-ssd), XFS | Google Cloud, n2-highmem-4 | | 33 | 6% | | 50% | no |
 
+Every row sent feedback that extended the retention of each trace it reached, half the traces, where a plan
+sizes 5% on extended retention: LangSmith writes such a trace again at the long TTL, so these runs wrote more
+than the plan's load. From 2026-12-03 the load test extends only the plan's share (`extended_retention_pct`).
 Nothing on those machines was saturated: CPU about half used, the disk at most 27% busy. The writes queued
 behind the disk's latency, and more ingest workers only lengthened the queue. io2 with XFS cut each write's time
 and the disk's busy time enough to hold. So every cloud's box, and every tenant's volumes, get a disk whose IOPS

@@ -131,6 +131,9 @@ class ClosedLoopTest(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(count / 600, share, delta=0.06)
         by_trace = {r["id"]: projects.ids[projects.names.index(r["session_name"])] for r in client.created}
         self.assertEqual({call["session_id"] for call in client.feedback if by_trace[call["trace_id"]] != call["session_id"]}, set())
+        # The SDK extends a trace's retention unless told not to; only the profile's 5% of traces ask.
+        self.assertEqual(sum(call["extend_trace_retention"] is True for call in client.feedback), 30)
+        self.assertEqual(sum(call["extend_trace_retention"] is False for call in client.feedback), 570)
         meta = client.created[0]["extra"]["metadata"]
         self.assertEqual(len([k for k in meta if k.startswith("key_")]), 10)
         ids = {r["extra"]["metadata"]["key_00"] for r in client.created}
@@ -146,7 +149,7 @@ class ClosedLoopTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(client.feedback), 4)
         self.assertEqual((outcome.write.feedback_sent, outcome.write.feedback_errors), (2, 2))
         self.assertIn("2 feedback calls still pending", outcome.write.first_error or "")
-        self.assertEqual(report["feedback"], {"per_trace": 1, "sent": 2, "errors": 2})
+        self.assertEqual(report["feedback"], {"per_trace": 1, "extended_share_pct": 5, "sent": 2, "traces_extended": 0, "errors": 2})
         self.assertFalse(report["passed"])
 
     async def test_a_failed_send_is_counted_with_its_first_error(self) -> None:

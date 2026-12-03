@@ -622,6 +622,7 @@ LOAD_PROFILE_DESCRIPTIONS: D = {
     "write.payload.compression": ("ratio", "multiplier on the measured storage bytes the model sizes at; 1 is the measurements"),
     "write.traffic": ("", "the traffic a test sends: simple (verify's flat trees), application (an application's agent traces) or coding (a coding agent's), params load.traffic.<name>"),
     "write.feedback_per_trace": ("feedback/trace", "feedback writes for each trace (it can exceed one)"),
+    "write.extended_share_pct": ("%", "share of traces on extended retention: the share whose feedback asks to extend it"),
     "read": ("", "what to read"),
     "read.users": ("users", "concurrent frontend users"),
     "read.requests_per_second": ("requests/s", "reads a second those users make"),

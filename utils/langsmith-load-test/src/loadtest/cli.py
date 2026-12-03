@@ -60,6 +60,7 @@ def build_parser(defaults: LoadSettings) -> argparse.ArgumentParser:
     load.add_argument("--max-in-flight", type=int, default=defaults.max_in_flight, help="open loop: starts due while this many traces are unfinished are dropped and counted")
     load.add_argument("--pause-seconds", type=float, default=defaults.pause_seconds, help="closed loop: each user's pause between traces")
     load.add_argument("--simulated-delay-ms", type=float, default=defaults.simulated_delay_ms, help="add this many milliseconds of local work before each trace")
+    load.add_argument("--extended-share-pct", type=float, help="percent of traces on extended retention, whose feedback asks to extend it; the profile's or the model's default (retention.extended_share_default_pct) when omitted")
     load.add_argument("--feedback-per-trace", type=float, help="feedback writes per trace; the profile's or the model's default (load.feedback_per_trace) when omitted; 0 disables")
     load.add_argument("--data-seed", type=int, help="seed for repeatable text and size draws")
     load.add_argument("--traffic", help=f"what to send: {', '.join(traffic.TRAFFIC)} (params load.traffic.<name>), or a YAML file of the same keys; the profile's when omitted. simple is verify's quick flat trees, application an application's agent traces, coding a coding agent's")
@@ -109,6 +110,11 @@ def resolve(arguments: dict[str, Any], profile: Profile | None) -> tuple[Profile
     feedback = arguments.pop("feedback_per_trace")
     if feedback is not None:
         base = dataclasses.replace(base, feedback_per_trace=feedback)
+    extended = arguments.pop("extended_share_pct")
+    if extended is not None:
+        if not 0 <= extended <= 100:
+            raise ValueError(f"--extended-share-pct is a percent, 0 to 100, got {extended:g}")
+        base = dataclasses.replace(base, extended_share_pct=extended)
     named = arguments.pop("traffic")
     if named is not None:
         try:

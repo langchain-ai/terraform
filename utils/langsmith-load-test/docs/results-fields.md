@@ -70,8 +70,10 @@ change that number, renaming or moving one does. `<class>` repeats once per read
 | `write.traffic.tree` | boolean | - | true when the runs were trace trees, false for simple |
 | `feedback` | object | - | feedback writes |
 | `feedback.errors` | number | errors | writes that failed or were still pending after the drain |
+| `feedback.extended_share_pct` | number | % | the share of traces on extended retention the profile asks for: their feedback asks to extend it |
 | `feedback.per_trace` | number | feedback/trace | the rate the profile asks for |
 | `feedback.sent` | number | feedback | writes made |
+| `feedback.traces_extended` | number | traces | traces whose feedback asked to extend their retention |
 | `reads` | object | - | reads sent |
 | `reads.achieved_requests_per_second` | number | requests/s | reads made (errors included) over the duration |
 | `reads.classes` | object | - | one entry per read class |

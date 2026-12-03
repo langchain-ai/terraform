@@ -57,6 +57,7 @@ def load_profile(inputs: inputs_mod.Inputs, chart: Chart, params: dict[str, Para
             },
             "traffic": "application",
             "feedback_per_trace": p["load.feedback_per_trace"],
+            "extended_share_pct": r["extended_share_pct"],
         },
         "read": {
             "users": r["users"],
@@ -71,6 +72,7 @@ def load_profile(inputs: inputs_mod.Inputs, chart: Chart, params: dict[str, Para
             "write.payload.sizes_kib": "param:payload.bucket_kib",
             "write.traffic": "param:load.traffic.application",
             "write.feedback_per_trace": "param:load.feedback_per_trace",
+            "write.extended_share_pct": "derived:inputs.extended_share_pct",
             "read.requests_per_second": "docs:scale.read_anchors",
             "read.mix": "param:load.read_mix",
             "read.heavy_window_days": "param:load.heavy_window_days",

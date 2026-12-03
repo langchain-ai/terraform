@@ -353,8 +353,11 @@ cmd_cluster_verify() {
 
 cmd_cluster_soak() {
   heading "soak" "tenant ${TENANT:-?}: its rated load through its own domain"
-  local rate
-  rate="${RATE:-$(tf_output plans | json_get "${TENANT:-}" runs_per_second 2>/dev/null)}"
-  cluster_prove soak --runs-per-second "$rate" --readers "$(tf_output plans | json_get "${TENANT:-}" readers)" \
+  local rate plans
+  plans="$(tf_output plans)"
+  rate="${RATE:-$(json_get "${TENANT:-}" runs_per_second <<<"$plans" 2>/dev/null)}"
+  # The tenant plan's extended share, as a box's soak passes its own (lib/prove.sh, cmd_soak).
+  cluster_prove soak --runs-per-second "$rate" --readers "$(json_get "${TENANT:-}" readers <<<"$plans")" \
+    --extended-share-pct "$(json_get "${TENANT:-}" retention extended_pct <<<"$plans")" \
     --duration "${DURATION:-900}" --ramp "${RAMP:-120}" --traffic "${TRAFFIC:-application}"
 }

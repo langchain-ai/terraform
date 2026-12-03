@@ -745,6 +745,7 @@ The same fields as the plan's `stores` and `warnings`, written for provisioning.
 | `schema` | string | - | langsmith-load-profile/1 |
 | `chart` | string | - | the chart version the profile was resolved against |
 | `write` | object | - | what to send |
+| `write.extended_share_pct` | number | % | share of traces on extended retention: the share whose feedback asks to extend it |
 | `write.feedback_per_trace` | number | feedback/trace | feedback writes for each trace (it can exceed one) |
 | `write.payload` | object | - | the payload shape |
 | `write.payload.compression` | number | ratio | multiplier on the measured storage bytes the model sizes at; 1 is the measurements |

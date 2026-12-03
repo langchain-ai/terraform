@@ -70,7 +70,7 @@ class ProfileTest(unittest.TestCase):
         self.assertIsNone(defaults.read_requests_per_second)
         # The same numbers the real profile carries, reached by the other path: no chart, no helm.
         sized = from_document(profile())
-        for name in ("mix", "sizes_kib", "runs_per_trace", "feedback_per_trace", "heavy_window_days", "targets"):
+        for name in ("mix", "sizes_kib", "runs_per_trace", "feedback_per_trace", "extended_share_pct", "heavy_window_days", "targets"):
             self.assertEqual(getattr(defaults, name), getattr(sized, name), name)
         self.assertEqual({name: entry["weight"] for name, entry in defaults.read_mix.items()},
                          {name: entry["weight"] for name, entry in sized.read_mix.items()})

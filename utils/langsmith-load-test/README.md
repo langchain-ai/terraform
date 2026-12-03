@@ -165,6 +165,10 @@ traffic to the bands it was calibrated to. Every run carries the test's unique i
 
 Feedback is `feedback_per_trace` writes a trace (default 0.5, and it can exceed one), spread evenly. It is
 sent from its own threads so a slow server does not slow the trace schedule, and drained after the load.
+Feedback asks to extend its trace's retention on `extended_share_pct` of traces (the plan's share, default 5)
+and on no others. The SDK extends by default, and LangSmith then writes the whole trace again at the long TTL:
+left at the default, every trace given feedback was rewritten, half the traces where a plan sizes 5%, and box
+`s` fell behind on the extra writes (Lite, aws-s, 2026-12-03).
 
 ## The install under the load
 
@@ -333,7 +337,7 @@ times. Every field, with its type, unit and meaning, is in [docs/results-fields.
 
 | Group | Options |
 | --- | --- |
-| load | `--profile`, `--traces-per-second`, `--peak`, `--users`, `--duration-seconds` (10), `--ramp-up-seconds` (0), `--run-limit`, `--max-in-flight` (256), `--pause-seconds` (0), `--simulated-delay-ms` (0), `--feedback-per-trace`, `--data-seed` |
+| load | `--profile`, `--traces-per-second`, `--peak`, `--users`, `--duration-seconds` (10), `--ramp-up-seconds` (0), `--run-limit`, `--max-in-flight` (256), `--pause-seconds` (0), `--simulated-delay-ms` (0), `--feedback-per-trace`, `--extended-share-pct`, `--data-seed` |
 | traffic | `--traffic simple\|application\|coding\|FILE` (the profile's, `application` without one) |
 | the install's own metrics | `--namespace`, `--release` (langsmith), `--kube-context`, `--sample-seconds` (15) |
 | reads | `--read`, `--reads-per-second`, `--read-min-age-seconds` (60) |

@@ -27,7 +27,10 @@ cmd_soak() {
   rate="${RATE:-$(json_get runs_per_second <<<"$plan")}"
   readers="$(json_get readers <<<"$plan")"
   heading "soak" "$rate runs/s and $readers reader$([[ "$readers" == 1 ]] || echo s) for $(minutes "${DURATION:-900}") after a $(minutes "${RAMP:-120}") ramp$([[ "${STEP:-}" == 1 ]] && echo ", raised until a step fails")"
-  local extra=(--runs-per-second "$rate" --readers "$readers" --duration "${DURATION:-900}" --ramp "${RAMP:-120}")
+  # The plan's extended share, so only that share of traces asks to extend retention: the SDK extends every
+  # trace given feedback unless told not to, and each is written again (lib/prove.py passes it through).
+  local extra=(--runs-per-second "$rate" --readers "$readers" --duration "${DURATION:-900}" --ramp "${RAMP:-120}"
+    --extended-share-pct "$(json_get retention extended_pct <<<"$plan")")
   [[ "${STEP:-}" == 1 ]] && extra+=(--step)
   traffic_field "$traffic"
   prove soak "${extra[@]}" --traffic "$traffic" || exit 1

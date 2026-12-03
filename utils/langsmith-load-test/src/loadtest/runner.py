@@ -181,7 +181,7 @@ class _Run:
         self.gone: str | None = None
         self.pick_project = random.Random(settings.data_seed)
         self.reader: Reader | None = None
-        self.feedback = FeedbackSender(client, profile.feedback_per_trace, self.counts) if client is not None else None
+        self.feedback = FeedbackSender(client, profile.feedback_per_trace, profile.extended_share_pct, self.counts) if client is not None else None
         self.origin = self.deadline = 0.0
 
     def build(self, number: int) -> tuple[int, int, Callable[[Client, str, UUID], None]]:
@@ -440,7 +440,8 @@ def build_report(
         profile=profile.document, settings=dataclasses.asdict(settings), test_id=outcome.test_id, project=project_name,
         started_at=outcome.started_at.isoformat(), ended_at=outcome.ended_at.isoformat(),
         write=_write_section(write, settings, profile, tracing_enabled, first_upload_error),
-        feedback={"per_trace": profile.feedback_per_trace, "sent": write.feedback_sent, "errors": write.feedback_errors},
+        feedback={"per_trace": profile.feedback_per_trace, "extended_share_pct": profile.extended_share_pct, "sent": write.feedback_sent,
+                  "traces_extended": write.traces_extended, "errors": write.feedback_errors},
         reads={
             "enabled": outcome.reader is not None, "target_requests_per_second": settings.reads_per_second,
             "achieved_requests_per_second": read_count / write.duration_seconds if write.duration_seconds else 0,
