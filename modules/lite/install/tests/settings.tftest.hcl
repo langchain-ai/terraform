@@ -122,6 +122,38 @@ run "a_tenant_on_shared_nodes" {
   }
 }
 
+# A tenant with an ingress of its own: <namespace>-ingress is made for it, and LangSmith's namespace admits that
+# one, no shared controller's.
+run "a_tenant_with_its_own_ingress_admits_it_alone" {
+  command = plan
+  variables {
+    settings = { name = "acme", access = "dns", domain = "acme.langsmith.example.com" }
+    platform = {
+      storage_class         = "retain"
+      scratch_storage_class = "scratch"
+      ingress               = { enabled = true, class = "", annotations = { "kubernetes.io/ingress.class" = "lite-acme" }, namespaces = [], own = true }
+      deny_metadata         = true
+      fit                   = false
+      observability_default = false
+    }
+  }
+  assert {
+    condition = (
+      contains([for o in output.objects : o.metadata.name if o.kind == "Namespace"], "acme-ingress") &&
+      contains(flatten([for o in output.objects : [for r in try(o.spec.ingress, []) : [for f in r.from : f.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]]] if o.kind == "NetworkPolicy" && o.metadata.namespace == "acme"]), "acme-ingress") &&
+      !contains([for o in output.objects : o.metadata.namespace if o.kind == "NetworkPolicy" && contains(o.spec.policyTypes, "Ingress")], "acme-ingress")
+    )
+    error_message = "a tenant's own ingress namespace should be made, admitted by its LangSmith namespace, and left open to the internet it serves."
+  }
+  assert {
+    condition = alltrue([for ns in ["acme", "acme-data", "acme-ingress"] : contains([
+      for o in output.objects : o.metadata.namespace if o.kind == "NetworkPolicy" && o.metadata.name == "langsmith-lite-no-metadata" &&
+      contains(o.spec.egress[1].to[0].ipBlock.except, "169.254.169.254/32")
+    ], ns)])
+    error_message = "on a cluster every namespace of the tenant should refuse the node's metadata address and allow the rest."
+  }
+}
+
 # A tenant on its own nodes: every Deployment and Job of LangSmith and SmithDB, and every store, carries
 # the node pool's selector and toleration, so nothing lands on another tenant's node, from the first
 # install (local-path binds a volume to the node its pod first lands on).

@@ -45,7 +45,7 @@ resource "azurerm_kubernetes_cluster" "this" {
     type = "SystemAssigned"
   }
 
-  # CriticalAddonsOnly is not tainted: the shared ingress and observability run on these nodes too.
+  # CriticalAddonsOnly is not tainted: a shared tenant's ingress and the cluster's add-ons run on these nodes too.
   default_node_pool {
     name                 = "system"
     vm_size              = local.r.system_pool.instance_type
@@ -53,6 +53,13 @@ resource "azurerm_kubernetes_cluster" "this" {
     min_count            = local.r.system_pool.min
     max_count            = local.r.system_pool.max
     tags                 = local.tags
+  }
+
+  # The disk CSI driver makes the tenants' volumes and its snapshot controller takes their backups' snapshots
+  # (Azure Backup for AKS asks for both).
+  storage_profile {
+    disk_driver_enabled         = true
+    snapshot_controller_enabled = true
   }
 
   # Tenants are isolated by NetworkPolicy, so it must be enforced: Cilium is, and the Azure plugin's own
@@ -132,4 +139,136 @@ resource "azurerm_kubernetes_cluster_node_pool" "tenant" {
   node_labels           = each.value.labels
   node_taints           = ["${each.value.taint.key}=${each.value.taint.value}:${each.value.taint.effect}"]
   tags                  = local.tags
+}
+
+# Each tenant's daily backup: Azure Backup for AKS, the cloud's own, backs up a tenant's namespaces and the
+# snapshots of their disks at the hour a box's backup runs, and restores that tenant alone. A box on Azure was
+# backed up and a tenant was not. Built as the azurerm provider's own example builds it: the backup extension
+# writes to a storage account, the vault reaches the cluster through Trusted Access, and the roles are the ones
+# Microsoft lists for the vault, the cluster and the extension (Azure Backup for AKS, backup concepts).
+locals {
+  backup = local.r.backup.days > 0
+}
+
+data "azurerm_client_config" "current" {}
+
+resource "azurerm_resource_group" "snapshots" {
+  count    = local.backup ? 1 : 0
+  name     = "${local.r.name}-snapshots"
+  location = azurerm_resource_group.this.location
+  tags     = local.tags
+}
+
+resource "azurerm_data_protection_backup_vault" "tenants" {
+  count               = local.backup ? 1 : 0
+  name                = "${local.r.name}-tenants"
+  resource_group_name = azurerm_resource_group.this.name
+  location            = azurerm_resource_group.this.location
+  datastore_type      = "VaultStore"
+  redundancy          = "LocallyRedundant"
+  # Off, as an Azure box's vault: soft-deleted backups held the resource group past make down. A subscription
+  # whose policy requires it sets backup_soft_delete.
+  soft_delete = local.r.backup.soft_delete
+  tags        = local.tags
+
+  identity {
+    type = "SystemAssigned"
+  }
+}
+
+# A storage account name is 3 to 24 lowercase letters and digits, unique in Azure: the cluster's name hashed.
+resource "azurerm_storage_account" "backup" {
+  count                           = local.backup ? 1 : 0
+  name                            = "lite${substr(sha1("${data.azurerm_client_config.current.subscription_id}/${local.r.name}"), 0, 20)}"
+  resource_group_name             = azurerm_resource_group.this.name
+  location                        = azurerm_resource_group.this.location
+  account_kind                    = "StorageV2"
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  min_tls_version                 = "TLS1_2"
+  allow_nested_items_to_be_public = false
+  tags                            = local.tags
+}
+
+resource "azurerm_storage_container" "backup" {
+  count                 = local.backup ? 1 : 0
+  name                  = "tenants"
+  storage_account_id    = azurerm_storage_account.backup[0].id
+  container_access_type = "private"
+}
+
+resource "azurerm_kubernetes_cluster_extension" "backup" {
+  count             = local.backup ? 1 : 0
+  name              = "azure-aks-backup"
+  cluster_id        = azurerm_kubernetes_cluster.this.id
+  extension_type    = "Microsoft.DataProtection.Kubernetes"
+  release_train     = "stable"
+  release_namespace = "dataprotection-microsoft"
+  configuration_settings = {
+    "configuration.backupStorageLocation.bucket"                = azurerm_storage_container.backup[0].name
+    "configuration.backupStorageLocation.config.resourceGroup"  = azurerm_resource_group.this.name
+    "configuration.backupStorageLocation.config.storageAccount" = azurerm_storage_account.backup[0].name
+    "configuration.backupStorageLocation.config.subscriptionId" = data.azurerm_client_config.current.subscription_id
+    "credentials.tenantId"                                      = data.azurerm_client_config.current.tenant_id
+  }
+}
+
+resource "azurerm_kubernetes_cluster_trusted_access_role_binding" "backup" {
+  count                 = local.backup ? 1 : 0
+  kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
+  name                  = "backup"
+  roles                 = ["Microsoft.DataProtection/backupVaults/backup-operator"]
+  source_resource_id    = azurerm_data_protection_backup_vault.tenants[0].id
+}
+
+locals {
+  backup_roles = !local.backup ? {} : {
+    extension_on_storage   = { role = "Storage Account Contributor", scope = azurerm_storage_account.backup[0].id, principal = azurerm_kubernetes_cluster_extension.backup[0].aks_assigned_identity[0].principal_id }
+    vault_reads_cluster    = { role = "Reader", scope = azurerm_kubernetes_cluster.this.id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_reads_snapshots  = { role = "Reader", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_takes_snapshots  = { role = "Disk Snapshot Contributor", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_operates_disks   = { role = "Data Operator for Managed Disks", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_on_storage       = { role = "Storage Blob Data Contributor", scope = azurerm_storage_account.backup[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    cluster_owns_snapshots = { role = "Contributor", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_kubernetes_cluster.this.identity[0].principal_id }
+  }
+}
+
+resource "azurerm_role_assignment" "backup" {
+  for_each             = local.backup_roles
+  scope                = each.value.scope
+  role_definition_name = each.value.role
+  principal_id         = each.value.principal
+}
+
+resource "azurerm_data_protection_backup_policy_kubernetes_cluster" "daily" {
+  count                           = local.backup ? 1 : 0
+  name                            = "daily"
+  resource_group_name             = azurerm_resource_group.this.name
+  vault_name                      = azurerm_data_protection_backup_vault.tenants[0].name
+  backup_repeating_time_intervals = ["R/2026-01-01T03:00:00+00:00/P1D"]
+
+  default_retention_rule {
+    life_cycle {
+      duration        = "P${local.r.backup.days}D"
+      data_store_type = "OperationalStore"
+    }
+  }
+}
+
+resource "azurerm_data_protection_backup_instance_kubernetes_cluster" "tenant" {
+  for_each                     = local.backup ? local.r.backup.namespaces : {}
+  name                         = each.key
+  location                     = azurerm_resource_group.this.location
+  vault_id                     = azurerm_data_protection_backup_vault.tenants[0].id
+  kubernetes_cluster_id        = azurerm_kubernetes_cluster.this.id
+  snapshot_resource_group_name = azurerm_resource_group.snapshots[0].name
+  backup_policy_id             = azurerm_data_protection_backup_policy_kubernetes_cluster.daily[0].id
+
+  backup_datasource_parameters {
+    included_namespaces              = each.value
+    cluster_scoped_resources_enabled = false
+    volume_snapshot_enabled          = true
+  }
+
+  depends_on = [azurerm_role_assignment.backup, azurerm_kubernetes_cluster_trusted_access_role_binding.backup]
 }

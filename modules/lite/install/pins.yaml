@@ -9,9 +9,11 @@
 # now and the k3s stable channel's version beside this one.
 k3s: v1.36.6+k3s1
 
-# The Kubernetes minor a cluster Lite makes runs (cluster/aws, cluster/azure): one both EKS and AKS offer in
-# standard support. A cluster of one's own (cloud = existing) runs whatever it runs.
-cluster_kubernetes: "1.35"
+# The Kubernetes minor a cluster Lite makes runs (cluster/aws, cluster/azure, cluster/gcp), the minor k3s runs
+# on a box, so both shapes run one Kubernetes: one EKS and AKS offer in standard support and GKE's Stable channel
+# carries (each provider's release calendar, 2026-12-02). A cluster of one's own (cloud = existing) runs
+# whatever it runs.
+cluster_kubernetes: "1.36"
 
 charts:
   langsmith: { repo: https://langchain-ai.github.io/helm, chart: langsmith, version: "~0.18.0" }

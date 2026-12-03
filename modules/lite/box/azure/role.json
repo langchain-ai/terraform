@@ -1,0 +1,34 @@
+{
+  "Name": "LangSmith Lite box operator (Azure)",
+  "IsCustom": true,
+  "Description": "Runs make up and make down for a LangSmith Lite box on Azure: one resource group with a network, public IP, security group, network interface, Linux VM, Premium SSD v2 data disk, and an Azure Backup vault with a daily disk policy. It cannot touch other providers or reach data in storage. The one broad grant is Microsoft.Authorization/roleAssignments/write and delete, which the backup vault needs for its identity. Constrain it when assigning THIS role: add an ABAC condition (condition version 2.0) to the role assignment so the operator can assign and remove only Disk Backup Reader and Disk Snapshot Contributor. The condition is box/azure/role-assignment-condition.txt; az role assignment create takes it through --condition and --condition-version 2.0. Without the condition, the operator can grant any role to anyone in scope. Set backup_snapshot_days = 0 to drop the vault, and remove the two Authorization actions.",
+  "Actions": [
+    "Microsoft.Resources/subscriptions/read",
+    "Microsoft.Resources/subscriptions/resourceGroups/read",
+    "Microsoft.Resources/subscriptions/resourceGroups/write",
+    "Microsoft.Resources/subscriptions/resourceGroups/delete",
+    "Microsoft.Resources/subscriptions/providers/read",
+    "Microsoft.Network/virtualNetworks/*",
+    "Microsoft.Network/publicIPAddresses/*",
+    "Microsoft.Network/networkSecurityGroups/*",
+    "Microsoft.Network/networkInterfaces/*",
+    "Microsoft.Network/locations/*/read",
+    "Microsoft.Compute/virtualMachines/*",
+    "Microsoft.Compute/disks/*",
+    "Microsoft.Compute/locations/*/read",
+    "Microsoft.Compute/skus/read",
+    "Microsoft.DataProtection/backupVaults/*",
+    "Microsoft.DataProtection/locations/*",
+    "Microsoft.DataProtection/operationStatus/read",
+    "Microsoft.Authorization/roleAssignments/read",
+    "Microsoft.Authorization/roleAssignments/write",
+    "Microsoft.Authorization/roleAssignments/delete",
+    "Microsoft.Authorization/roleDefinitions/read"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/<subscription-id>"
+  ]
+}

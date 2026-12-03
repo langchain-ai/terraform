@@ -1,7 +1,7 @@
 #------------------------------------------------------------------------------
 # A cluster: many Lites (install/), each a tenant, on one Kubernetes cluster. This root says what cluster it
 # needs (cluster_request: a node pool for each tenant on nodes of its own), makes what every tenant shares (the
-# storage classes, one ingress), and installs each tenant (tenant/) with Helm. On aws, azure and gcp the
+# storage classes), and installs each tenant (tenant/) with Helm, its ingress its own. On aws, azure and gcp the
 # cluster is cluster/<cloud>'s own Terraform, applied first: azurerm signs in when it is configured, and this root's
 # kubernetes and helm providers need a cluster to exist; a cluster of your own (existing) is reached by its
 # kubeconfig.
@@ -16,7 +16,7 @@ locals {
     nodes = try(t.nodes, "shared")
     node  = try(t.node, null)
     size  = try(t.size, "s")
-    # A tenant is reached on its own domain through the cluster's ingress: dns unless said otherwise.
+    # A tenant is reached on its own domain through its own ingress: dns unless said otherwise.
     settings = merge({ access = "dns" }, { for k, v in t : k => v if !contains(["nodes", "node"], k) }, { name = name })
   } }
   dedicated = { for name, t in local.tenants : name => t if t.nodes == "dedicated" }
@@ -31,7 +31,14 @@ locals {
   } }
 
   provider_made = var.cloud != "existing"
-  region        = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus", gcp = "us-central1" }, var.cloud, null)
+  # The cloud a tenant's disks come from: the cluster's, or, on a cluster of your own, the one existing_cloud
+  # names, so Lite makes the box's disk there too. Without it a cluster of your own names its classes.
+  disk_cloud    = local.provider_made ? var.cloud : var.existing_cloud
+  makes_classes = local.disk_cloud != ""
+  csi_provisioner = local.provider_made ? var.provider_cluster.csi_provisioner : lookup(
+    { aws = "ebs.csi.aws.com", azure = "disk.csi.azure.com", gcp = "pd.csi.storage.gke.io" }, var.existing_cloud, ""
+  )
+  region = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus", gcp = "us-central1" }, var.cloud, null)
 
   # A tenant's volumes are the box's data disk, size for size (install/sizes.yaml, data_disk): io2 on EKS and
   # Premium SSD v2 on AKS, their IOPS and MB/s from the size's rating, XFS as RustFS asks. On gp3 and ext4 a
@@ -40,31 +47,37 @@ locals {
   # latency on n2, pd-ssd. A class a size, since a class sets one IOPS for every volume it makes; each of a
   # tenant's volumes carries its size's, as the box's one disk does for all of them.
   sizes_used = toset([for t in values(local.tenants) : t.size])
-  disk_spec  = try(local.sizes.data_disk[var.cloud], null)
+  disk_spec  = try(local.sizes.data_disk[local.disk_cloud], null)
   # Every volume carries the cluster's tags, as a box's disk does: cost is read by them, and a volume a deleted
   # tenant leaves behind (Retain) is found by them. Each driver takes them its own way.
   disk_tags = merge(var.tags, { "langsmith-lite" = var.name })
   disk_tag_parameters = {
-    aws      = { for i, k in sort(keys(local.disk_tags)) : "tagSpecification_${i + 1}" => "${k}=${local.disk_tags[k]}" }
-    azure    = { tags = join(",", [for k in sort(keys(local.disk_tags)) : "${k}=${local.disk_tags[k]}"]) }
-    gcp      = { labels = join(",", [for k in sort(keys(local.disk_tags)) : "${k}=${local.disk_tags[k]}"]) }
-    existing = {}
-  }[var.cloud]
-  disk_parameters = !local.provider_made ? {} : { for size in local.sizes_used : size => merge(
+    aws   = { for i, k in sort(keys(local.disk_tags)) : "tagSpecification_${i + 1}" => "${k}=${local.disk_tags[k]}" }
+    azure = { tags = join(",", [for k in sort(keys(local.disk_tags)) : "${k}=${local.disk_tags[k]}"]) }
+    gcp   = { labels = join(",", [for k in sort(keys(local.disk_tags)) : "${k}=${local.disk_tags[k]}"]) }
+    ""    = {}
+  }[local.disk_cloud]
+  # The IOPS each size's class gives, and so the smallest volume its disk can make at them (sizes.yaml, data_disk).
+  disk_iops = { for size in local.sizes_used : size => local.disk_spec == null ? 0 : max(try(local.disk_spec.iops_min, 0), ceil(local.sizes.sizes[size].rated.runs_per_second * try(local.disk_spec.iops_per_run, 0))) }
+  min_volume_gi = { for size in local.sizes_used : size => local.disk_spec == null || !local.makes_classes ? 0 : max(
+    local.disk_spec.min_gi,
+    try(ceil(max(0, local.disk_iops[size] - try(local.disk_spec.iops_free, 0)) / local.disk_spec.iops_per_gi_max), 0),
+  ) }
+  disk_parameters = !local.makes_classes ? {} : { for size in local.sizes_used : size => merge(
     { "csi.storage.k8s.io/fstype" = "xfs" },
     local.disk_tag_parameters,
-    var.cloud == "aws" ? {
+    local.disk_cloud == "aws" ? {
       type      = local.disk_spec.type
-      iops      = tostring(max(local.disk_spec.iops_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.iops_per_run)))
+      iops      = tostring(local.disk_iops[size])
       encrypted = "true"
     } : {},
-    var.cloud == "azure" ? {
+    local.disk_cloud == "azure" ? {
       skuName           = local.disk_spec.type
-      DiskIOPSReadWrite = tostring(max(local.disk_spec.iops_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.iops_per_run)))
+      DiskIOPSReadWrite = tostring(local.disk_iops[size])
       DiskMBpsReadWrite = tostring(max(local.disk_spec.mbps_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.mbps_per_run)))
       cachingMode       = "None"
     } : {},
-    var.cloud == "gcp" ? { type = local.disk_spec.type } : {},
+    local.disk_cloud == "gcp" ? { type = local.disk_spec.type } : {},
   ) }
 }
 
@@ -82,6 +95,13 @@ locals {
     kubernetes_version = local.pins.cluster_kubernetes
     admin_cidrs        = var.admin_cidrs
     tags               = var.tags
+    # Each tenant's namespaces, for the backups that select them (AKS, GKE; EKS backs up the cluster and
+    # restores a namespace).
+    backup = {
+      days        = var.backup_snapshot_days
+      soft_delete = var.backup_soft_delete
+      namespaces  = { for name, t in local.tenants : name => [coalesce(try(t.settings.namespace, null), name), "${coalesce(try(t.settings.namespace, null), name)}-data"] }
+    }
     system_pool = {
       instance_type = coalesce(var.system_instance_type, { aws = "m7i.xlarge", azure = "Standard_D4s_v5", gcp = "n2-standard-4" }[var.cloud])
       min           = 2
@@ -110,7 +130,7 @@ resource "kubernetes_storage_class_v1" "retain" {
     name   = "lite-retain-${each.key}"
     labels = { "langsmith-lite/cluster" = var.name, "langsmith-lite/size" = each.key }
   }
-  storage_provisioner    = var.provider_cluster.csi_provisioner
+  storage_provisioner    = local.csi_provisioner
   reclaim_policy         = "Retain"
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
@@ -123,7 +143,7 @@ resource "kubernetes_storage_class_v1" "scratch" {
     name   = "lite-scratch-${each.key}"
     labels = { "langsmith-lite/cluster" = var.name, "langsmith-lite/size" = each.key }
   }
-  storage_provisioner    = var.provider_cluster.csi_provisioner
+  storage_provisioner    = local.csi_provisioner
   reclaim_policy         = "Delete"
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
@@ -167,14 +187,11 @@ module "tenant" {
 
   settings = each.value.settings
   platform = {
-    storage_class         = local.provider_made ? "lite-retain-${each.value.size}" : var.storage_class
-    scratch_storage_class = local.provider_made ? "lite-scratch-${each.value.size}" : var.scratch_storage_class
-    ingress = {
-      enabled     = true
-      class       = local.ingress_class
-      annotations = local.tenant_ingress_annotations
-      namespaces  = [local.ingress_namespace]
-    }
+    storage_class         = local.makes_classes ? "lite-retain-${each.value.size}" : var.storage_class
+    scratch_storage_class = local.makes_classes ? "lite-scratch-${each.value.size}" : var.scratch_storage_class
+    min_volume_gi         = local.min_volume_gi[each.value.size]
+    deny_metadata         = true
+    ingress               = local.tenant_ingress[each.key]
     # A dedicated node is the size's machine: its pods are fitted to it. On shared nodes the scheduler
     # places them.
     fit                   = each.value.nodes == "dedicated"
@@ -185,8 +202,13 @@ module "tenant" {
   license_key = var.langsmith_license_key
   datastores  = "${path.module}/../../baremetal/charts/datastores"
   objects     = "${path.module}/charts/objects"
+  ingress = !local.own_ingress ? null : {
+    chart         = { repo = local.pins.charts.traefik.repo, chart = local.pins.charts.traefik.chart, version = try(var.resolved.charts.traefik, local.pins.charts.traefik.version) }
+    acme_email    = var.acme_email
+    storage_class = local.makes_classes ? "lite-ingress" : var.storage_class
+  }
 
-  depends_on = [kubernetes_storage_class_v1.retain, kubernetes_storage_class_v1.scratch, kubernetes_labels.tenant_node, kubernetes_node_taint.tenant_node, helm_release.ingress]
+  depends_on = [kubernetes_storage_class_v1.retain, kubernetes_storage_class_v1.scratch, kubernetes_labels.tenant_node, kubernetes_node_taint.tenant_node, kubernetes_storage_class_v1.ingress]
 }
 
 data "kubernetes_resources" "legacy_tenant_namespace" {
@@ -224,14 +246,18 @@ resource "terraform_data" "tenants" {
     }
     precondition {
       condition     = alltrue([for t in values(local.tenants) : t.settings.access == "dns" && try(t.settings.domain, "") != ""])
-      error_message = "every tenant is reached on its own domain through the cluster's ingress: access = dns (the default here) and domain set."
+      error_message = "every tenant is reached on its own domain through its ingress: access = dns (the default here) and domain set."
     }
     precondition {
       condition     = local.provider_made || alltrue([for t in values(local.dedicated) : t.node != null])
       error_message = "on a cluster of your own a dedicated tenant names its node: node = \"<node name>\"."
     }
     precondition {
-      condition     = local.provider_made || (var.storage_class != "" && var.scratch_storage_class != "")
+      condition     = var.existing_cloud == "" || !local.provider_made
+      error_message = "existing_cloud is for a cluster of your own (cloud = existing); on aws, azure and gcp the cluster's cloud is known."
+    }
+    precondition {
+      condition     = local.makes_classes || (var.storage_class != "" && var.scratch_storage_class != "")
       error_message = "on a cluster of your own set storage_class (one that keeps a volume when its claim is deleted) and scratch_storage_class."
     }
     precondition {
@@ -243,8 +269,12 @@ resource "terraform_data" "tenants" {
       error_message = "cloud = ${var.cloud} needs admin_cidrs: who may reach the cluster's API server."
     }
     precondition {
-      condition     = can(regex("^[^@\\s]+@[^@\\s]+$", var.acme_email))
-      error_message = "acme_email is needed: the address Let's Encrypt registers every tenant's certificate to."
+      condition     = !local.own_ingress || can(regex("^[^@\\s]+@[^@\\s]+$", var.acme_email))
+      error_message = "acme_email is needed: the address Let's Encrypt registers each tenant's certificate to."
+    }
+    precondition {
+      condition     = local.own_ingress || (var.cloud == "existing" && var.ingress_namespace != "")
+      error_message = "ingress_class is for a cluster of your own (cloud = existing), with ingress_namespace, where its controller runs: on a cluster Lite makes, each tenant has its own."
     }
     precondition {
       condition     = var.langsmith_license_key != ""

@@ -1,0 +1,320 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "Read",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DescribeAddresses",
+                "ec2:DescribeAddressesAttribute",
+                "ec2:DescribeAvailabilityZones",
+                "ec2:DescribeImages",
+                "ec2:DescribeInstanceCreditSpecifications",
+                "ec2:DescribeInstanceTypeOfferings",
+                "ec2:DescribeInstanceTypes",
+                "ec2:DescribeInstances",
+                "ec2:DescribeInternetGateways",
+                "ec2:DescribeKeyPairs",
+                "ec2:DescribeNetworkAcls",
+                "ec2:DescribeNetworkInterfaces",
+                "ec2:DescribeRouteTables",
+                "ec2:DescribeSecurityGroupRules",
+                "ec2:DescribeSecurityGroups",
+                "ec2:DescribeSnapshots",
+                "ec2:DescribeSubnets",
+                "ec2:DescribeTags",
+                "ec2:DescribeVolumes",
+                "ec2:DescribeVolumesModifications",
+                "ec2:DescribeVpcAttribute",
+                "ec2:DescribeVpcEndpoints",
+                "ec2:DescribeVpcs",
+                "sts:GetCallerIdentity"
+            ],
+            "Resource": "*"
+        },
+        {
+            "Sid": "AwsVpc",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DeleteVpc",
+                "ec2:ModifyVpcAttribute"
+            ],
+            "Resource": "arn:aws:ec2:*:*:vpc/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateVpc",
+            "Resource": "arn:aws:ec2:*:*:vpc/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsInternetGateway",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AttachInternetGateway",
+                "ec2:DetachInternetGateway",
+                "ec2:DeleteInternetGateway"
+            ],
+            "Resource": [
+                "arn:aws:ec2:*:*:internet-gateway/*",
+                "arn:aws:ec2:*:*:vpc/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsInternetGatewayCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateInternetGateway",
+            "Resource": "arn:aws:ec2:*:*:internet-gateway/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsSubnet",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DeleteSubnet",
+                "ec2:ModifySubnetAttribute"
+            ],
+            "Resource": "arn:aws:ec2:*:*:subnet/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsSubnetCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateSubnet",
+            "Resource": "arn:aws:ec2:*:*:subnet/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsSubnetIn",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:CreateSubnet",
+                "ec2:CreateRouteTable"
+            ],
+            "Resource": "arn:aws:ec2:*:*:vpc/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsRouteTable",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DeleteRouteTable",
+                "ec2:CreateRoute",
+                "ec2:ReplaceRoute",
+                "ec2:DeleteRoute"
+            ],
+            "Resource": "arn:aws:ec2:*:*:route-table/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsRouteTableCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateRouteTable",
+            "Resource": "arn:aws:ec2:*:*:route-table/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsRouteTableAssociation",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AssociateRouteTable",
+                "ec2:DisassociateRouteTable"
+            ],
+            "Resource": [
+                "arn:aws:ec2:*:*:route-table/*",
+                "arn:aws:ec2:*:*:subnet/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsInstance",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DescribeInstanceAttribute",
+                "ec2:TerminateInstances",
+                "ec2:StopInstances",
+                "ec2:StartInstances",
+                "ec2:ModifyInstanceAttribute",
+                "ec2:ModifyInstanceMetadataOptions",
+                "ec2:GetConsoleOutput"
+            ],
+            "Resource": "arn:aws:ec2:*:*:instance/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsInstanceRun",
+            "Effect": "Allow",
+            "Action": "ec2:RunInstances",
+            "Resource": [
+                "arn:aws:ec2:*:*:instance/*",
+                "arn:aws:ec2:*:*:volume/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsInstanceRunUsingLiteResources",
+            "Effect": "Allow",
+            "Action": "ec2:RunInstances",
+            "Resource": [
+                "arn:aws:ec2:*:*:key-pair/*",
+                "arn:aws:ec2:*:*:security-group/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsInstanceRunWith",
+            "Effect": "Allow",
+            "Action": "ec2:RunInstances",
+            "Resource": [
+                "arn:aws:ec2:*::image/*",
+                "arn:aws:ec2:*:*:network-interface/*"
+            ]
+        },
+        {
+            "Sid": "AwsInstanceRunInLiteSubnet",
+            "Effect": "Allow",
+            "Action": "ec2:RunInstances",
+            "Resource": "arn:aws:ec2:*:*:subnet/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "TagOnCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateTags",
+            "Resource": "*",
+            "Condition": {
+                "StringEquals": {
+                    "ec2:CreateAction": [
+                        "RunInstances",
+                        "CreateVolume",
+                        "AllocateAddress",
+                        "ImportKeyPair",
+                        "CreateSecurityGroup",
+                        "AuthorizeSecurityGroupIngress",
+                        "AuthorizeSecurityGroupEgress",
+                        "CreateVpc",
+                        "CreateInternetGateway",
+                        "CreateSubnet",
+                        "CreateRouteTable"
+                    ],
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "TagLite",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:CreateTags",
+                "ec2:DeleteTags"
+            ],
+            "Resource": "*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                },
+                "ForAllValues:StringNotEqualsIgnoreCase": {
+                    "aws:TagKeys": "langsmith-lite"
+                },
+                "Null": {
+                    "aws:TagKeys": "false"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEbsVolume",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DeleteVolume",
+                "ec2:ModifyVolume"
+            ],
+            "Resource": "arn:aws:ec2:*:*:volume/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEbsVolumeCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateVolume",
+            "Resource": "arn:aws:ec2:*:*:volume/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEbsSnapshot",
+            "Effect": "Allow",
+            "Action": "ec2:DeleteSnapshot",
+            "Resource": "arn:aws:ec2:*::snapshot/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        }
+    ]
+}

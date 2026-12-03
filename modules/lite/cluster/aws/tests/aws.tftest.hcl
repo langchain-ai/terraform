@@ -247,3 +247,38 @@ run "the_shared_tenants_get_every_node_they_need" {
     error_message = "each shared node should be a group of exactly one, so the pool is as large as the tenants need with no autoscaler."
   }
 }
+
+# Each tenant's daily backup: AWS Backup for EKS, the cluster selected, kept the days asked; none at 0.
+run "the_cluster_is_backed_up_daily_by_aws_backup" {
+  command = plan
+  variables {
+    request = {
+      cloud       = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+      admin_cidrs = ["203.0.113.7/32"]
+      system_pool = { instance_type = "m7i.large", min = 2, max = 3 }
+      shared_pool = { instance_type = "m7i.xlarge", nodes = 2, min = 1, max = 3 }
+      tenant_pools = {
+        acme = { instance_type = "r7i.xlarge", labels = { "langsmith-lite/tenant" = "acme" }, taint = { key = "langsmith-lite/tenant", value = "acme", effect = "NoSchedule" } }
+        beta = { instance_type = "r7i.2xlarge", labels = { "langsmith-lite/tenant" = "beta" }, taint = { key = "langsmith-lite/tenant", value = "beta", effect = "NoSchedule" } }
+      }
+      backup = { days = 7, namespaces = { acme = ["acme", "acme-data"], beta = ["beta", "beta-data"] } }
+    }
+  }
+  assert {
+    condition = (
+      aws_backup_plan.tenants[0].rule[*].schedule == tolist(["cron(0 3 * * ? *)"]) &&
+      one(one(aws_backup_plan.tenants[0].rule[*].lifecycle)).delete_after == 7 &&
+      aws_iam_role.backup[0].name == "lite-test-backup" &&
+      length(aws_iam_role_policy_attachment.backup) == 2
+    )
+    error_message = "the cluster should be backed up daily at 03:00 UTC, kept 7 days, by a role named for it with AWS Backup's two service policies."
+  }
+}
+
+run "no_backup_at_zero_days" {
+  command = plan
+  assert {
+    condition     = length(aws_backup_plan.tenants) == 0 && length(aws_backup_selection.cluster) == 0 && length(aws_iam_role.backup) == 0
+    error_message = "backup.days = 0 should make no backup."
+  }
+}

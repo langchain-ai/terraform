@@ -52,7 +52,7 @@ stores first. A second `make up` changes only what differs.
 
 | | Bare metal (`cloud = "baremetal"`) | AWS (`aws`) | Azure (`azure`) |
 |:--|:--|:--|:--|
-| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed [`box/aws/iam-policy.json`](box/aws/iam-policy.json); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) |
+| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) |
 | **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key |
 | **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan |
 | **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) |
@@ -91,34 +91,8 @@ checks the machine's key; otherwise it is trusted on first use and refused if it
 
 ### A box on AWS
 
-The operator's credentials need what [`box/aws/iam-policy.json`](box/aws/iam-policy.json) grants, and
-`make check` fails when the box makes a resource that file has no statement for:
-
-| For | Allowed |
-|:--|:--|
-| the instance, its volume, address, network, security group and key pair | creating resources tagged with the install name and changing or deleting matching resources; EC2 discovery reads |
-| the daily snapshots | Data Lifecycle Manager's policy actions; `ec2:DeleteSnapshot` on snapshots tagged with the install name |
-| the snapshots' role | reading AWS's default DLM role and passing it to `dlm.amazonaws.com`; no role is made |
-
-```bash
-aws iam put-role-policy --role-name <role> --policy-name langsmith-lite --policy-document file://box/aws/iam-policy.json
-aws iam tag-role --role-name <role> --tags Key=langsmith-lite,Value=<install-name>
-aws dlm create-default-role --resource-type snapshot   # once an account, by an administrator
-```
-
-Assume a separate IAM role for each install name. An administrator must set `langsmith-lite` on
-that identity to the exact install name and prevent operators from overriding it with session tags.
-The policy uses the identity's tag to scope resource changes. The operator never creates an IAM role: a role it
-could create, it could make trust itself (David Cisneros, terraform#609).
-`backup_snapshot_days = 0` needs no snapshot role. If the account rejects untagged role creation,
-an administrator can create `AWSDataLifecycleManagerDefaultRole` with the required tags, trust
-`dlm.amazonaws.com`, and attach `arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole`.
-Pass any account-required resource tags in `tags`. The operator keeps account-wide discovery reads, and
-launches an instance or makes a security group only in a subnet and VPC tagged with its install's name,
-the network the box makes. With `subnet_id`, that subnet and its VPC carry no such tag: an administrator
-adds a statement allowing `ec2:RunInstances` on the subnet's ARN and `ec2:CreateSecurityGroup` on its
-VPC's ARN. The default DLM role reaches every volume in the account; use an account per Lite or scope the
-role to the install's tag.
+The identity's least privilege, the snapshot role an administrator makes once, and how to create them:
+[PERMISSIONS.md, AWS](PERMISSIONS.md#aws).
 
 The instance makes its own ssh host key at first boot; `make up` reads the public key from its console
 output with the `aws` CLI (`ec2:GetConsoleOutput`, on its tagged instance only) and checks it from the first
@@ -127,12 +101,11 @@ roles hold, would reach it. A box made before this keeps the key it booted with,
 
 ### A box on Azure
 
-`az login`, or a service principal's `ARM_*` environment, with Contributor on the subscription. With
-`backup_snapshot_days` above 0 the backup vault needs two role assignments, Disk Backup Reader on the
-data disk and Disk Snapshot Contributor on the resource group, so the person applying also needs Owner or
-User Access Administrator; or set it to 0. `azure_backup_soft_delete` defaults to `Off`; use `On` or
-`AlwaysOn` if required by your subscription's policies. Soft-deleted backups can block vault or
-resource-group removal until their retention period ends. `AlwaysOn` cannot be reversed.
+`az login`, or a service principal's `ARM_*` environment, with the custom role in
+[`box/azure/role.json`](box/azure/role.json) assigned with its condition ([PERMISSIONS.md,
+Azure](PERMISSIONS.md#azure)). `azure_backup_soft_delete` defaults to `Off`; use `On` or `AlwaysOn` if your
+subscription's policies require it. Soft-deleted backups can block the resource group's removal until their
+retention ends, and `AlwaysOn` cannot be reversed.
 
 The data disk is Premium SSD v2, which attaches only to a VM in its zone, so the VM and the disk are made in
 `azure_zone` (1). Before a plan makes the VM, `make up` reads with `az` whether the size is offered in that
@@ -150,7 +123,7 @@ written from `cluster/terraform.tfvars.example`: `cloud`, `admin_cidrs` (who may
 
 ```bash
 cd modules/lite/cluster
-make up                    # the cluster first (15 to 25 minutes), then one ingress and every tenant
+make up                    # the cluster first (15 to 25 minutes), then every tenant with its own ingress
 make access                # each tenant's login and URL, and the address its domain must point at
 make verify TENANT=acme    # traces into one tenant and back, through its own domain
 make soak TENANT=acme      # its rated load, through its own domain
@@ -159,19 +132,20 @@ make status                # the node pools, and each tenant's pods
 
 | | EKS (`cloud = "aws"`) | AKS (`azure`) | GKE (`gcp`) | Yours (`existing`) |
 |:--|:--|:--|:--|:--|
-| **Needs** | rights to make EKS, a VPC with NAT, IAM roles, an OIDC provider, a KMS key, log groups; the `aws` CLI | `az login` with Contributor | `gcloud auth application-default login` and `gcloud auth login`; Compute and Kubernetes Engine APIs on; `gke-gcloud-auth-plugin`; `project` | `kubeconfig`, `kube_context`, a Retain `storage_class`, a `scratch_storage_class`, each dedicated tenant's `node` |
+| **Needs** | the EKS policy ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS Backup opted in to EKS in the Region; the `aws` CLI | `az login` with the AKS role ([PERMISSIONS.md](PERMISSIONS.md#azure)) | `gcloud auth application-default login` and `gcloud auth login`; Compute, Kubernetes Engine and Backup for GKE APIs on; `gke-gcloud-auth-plugin`; `project` | `kubeconfig`, `kube_context`, each dedicated tenant's `node`; `existing_cloud` for Lite's classes, or a Retain `storage_class` and a `scratch_storage_class` |
 | **Makes** | a VPC across three zones, one NAT gateway, flow logs; EKS with the VPC CNI enforcing network policy, audit logs, the EBS CSI driver | one resource group; AKS with Azure CNI overlay, Cilium enforcing network policy, and Kubernetes audit logs | a VPC with Cloud NAT and private nodes; GKE on the Regular channel, Dataplane V2 enforcing network policy, every node in the region's first zone | one Traefik (ingress class `lite`) and the tenants; it labels and taints each dedicated node |
 | **System pool** | 2 `m7i.xlarge` | 2 to 3 `Standard_D4s_v5` | 2 to 3 `n2-standard-4` | yours |
 | **Dedicated tenant** | a node group of one, the size's `r7i` | a pool of one, the size's `Esv5` | a pool of one, the size's `n2-highmem` | the node you name |
 | **Shared pool** | fixed one-node `r7i.4xlarge` groups, as many as the requests fill | `Standard_E16s_v5`, autoscaled from what the requests fill to one more | `n2-highmem-16`, the same | yours |
 | **Storage** | io2 at each size's IOPS, XFS, Retain, a class a size | Premium SSD v2 at each size's IOPS and MB/s, no caching, XFS, Retain, a class a size, the tenants' pools in `azure_zone` (1) | SSD persistent disk, XFS, Retain, a class a size | your classes |
-| **Point each domain at** | the load balancer's name (CNAME) | its address (A) | its address (A) | your load balancer |
+| **Point each domain at** | its own ingress's load balancer name (CNAME) | its own ingress's address (A) | its own ingress's address (A) | its own ingress's load balancer, or your controller's with `ingress_class` |
+| **Backups** | AWS Backup for EKS: the cluster and every claim's volume daily at 03:00 UTC, kept `backup_snapshot_days` (7); a tenant restores alone | Azure Backup for AKS: a backup a tenant of its namespaces and their disks, daily at 03:00 UTC, kept the same | Backup for GKE: a plan a tenant of its namespaces and their volumes, the same | yours: the cluster's backup service, or Velero with `--include-namespaces` |
 | **Limit checked at plan** | 30 node groups (a raisable quota) | 100 node pools | none | none |
-| **Left after `make down`** | Retain volumes: `aws ec2 describe-volumes --filters Name=status,Values=available` | Retain disks in `MC_*`: `az disk list --query "[?diskState=='Unattached']"` | Retain disks: `gcloud compute disks list --filter="-users:*"` | Retain volumes and nothing else |
+| **Left after `make down`** | Retain volumes, tagged with the cluster's name: `aws ec2 describe-volumes --filters Name=tag:langsmith-lite,Values=<name> Name=status,Values=available`; the backup vault `<name>-tenants`, until its backups expire | Retain disks: `az disk list --query "[?tags.\"langsmith-lite\"=='<name>' && diskState=='Unattached']"`; the backups go with the resource group, as a box's | Retain disks: `gcloud compute disks list --filter="labels.langsmith-lite=<name> AND -users:*"`; each tenant's backup plan and its backups, until they expire | Retain volumes and nothing else |
 
 Each cloud's cluster is a Terraform of its own (`cluster/aws`, `cluster/azure`, `cluster/gcp`) applied
-before the tenants, and its kubeconfig goes to `build/<name>.kubeconfig` (mode 600). No scoped
-permission file exists for a cluster, and vCPU quotas are not checked. A cluster costs each node at its
+before the tenants, and its kubeconfig goes to `build/<name>.kubeconfig` (mode 600). vCPU quotas are not checked.
+Each cloud's least privilege for the identity that runs it: [PERMISSIONS.md](PERMISSIONS.md). A cluster costs each node at its
 machine's price ([SIZING.md, The cost](SIZING.md#the-cost)), the system pool, the control plane, NAT, the
 load balancer and the tenants' disks; `make plan` prints no total for it. `make down TENANT=acme` removes
 one tenant (take it out of `tenants` and `make up` to drop its node pool); `make down` removes every
@@ -190,10 +164,20 @@ the shared pool.
 AKS sends `kube-audit` to the `AKSAudit` table in a 30-day, pay-as-you-go Log Analytics workspace. The generated AKS kubeconfig still holds a static
 admin credential, also stored in Terraform state. Restrict access to both files.
 
-**On your own cluster, Lite checks nothing the cluster must have.** Confirm a CNI that enforces network
-policy (without it tenants are not kept apart on the network), a load balancer service, port 80 open to
-the internet for Let's Encrypt, and the right to make namespaces, a ClusterRole (Traefik's) and node
-labels and taints. The operator also needs to list namespaces for the legacy-layout check.
+**Each tenant's ingress is its own.** A Traefik in `<namespace>-ingress` routes only that tenant's namespace,
+with RBAC held to its namespaces, behind a load balancer of its own and with its own Let's Encrypt account
+and certificate, on the tenant's own node when it has one: one tenant's internet-facing pod, certificates and
+routes share nothing with another's. Each costs a load balancer.
+
+**On your own cluster** Lite installs only the tenants. Two settings bring what it would make on a cluster of
+its own: `existing_cloud` (`aws`, `azure` or `gcp`) makes each size's storage classes, the box's disk, on that
+cloud's CSI driver, with the account's tags; `ingress_class` with `ingress_namespace` (and
+`ingress_annotations`, such as a cert-manager issuer) routes the tenants through your own ingress controller
+instead of a Traefik each. Backups are your cluster's. Lite checks nothing the cluster must have: confirm a CNI
+that enforces network policy (without it tenants are not kept apart on the network), a load balancer service
+and port 80 open to the internet for each tenant's Traefik and its Let's Encrypt challenge, and the right to
+make namespaces and node labels and taints. The operator also needs to list namespaces for the legacy-layout
+check.
 
 ## Reaching it
 
@@ -296,9 +280,13 @@ the data disk's filesystem; a disk formatted before Lite moved to XFS needs `mak
 
 | What | Where | Copy |
 |:--|:--|:--|
-| traces, payloads, SmithDB's segments; users, projects, the metastore | the box's data disk; a tenant's Retain volumes | on AWS and Azure the daily snapshots; elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
+| traces, payloads, SmithDB's segments; users, projects, the metastore | the box's data disk; a tenant's Retain volumes | a box on AWS or Azure: its daily snapshots; a tenant on EKS, AKS or GKE: its daily backup (above); elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
 | every credential | Terraform's state on the laptop | beside the backups |
 | the license key | `.secrets.env` on the laptop | where licenses live |
+
+A tenant restores through its cloud's backup service, into its own namespaces: AWS Backup's namespace restore
+(up to five a job), Azure Backup for AKS's restore of the tenant's backup instance, or a Backup for GKE
+restore plan naming its namespaces.
 
 A snapshot is crash-consistent: it captures what a power cut would leave, which Postgres and SmithDB
 can recover from. A cloud plan can replace both the VM and the data disk. Even if the disk survives,

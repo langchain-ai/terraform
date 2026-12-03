@@ -1,7 +1,7 @@
 #------------------------------------------------------------------------------
 # One GKE cluster for LangSmith Lite's cluster shape: many single-tenant Lites on one cluster, each
 # tenant optionally on a node pool of its own. A network of its own with Cloud NAT (the nodes have no
-# public address), a system pool (the shared ingress and the cluster's add-ons run there), a shared pool,
+# public address), a system pool (the cluster's add-ons run there), a shared pool,
 # and one pool a tenant. The cluster root installs Lite onto it.
 #
 # Why not ../../gcp's modules: they install their own ingress, gateway and add-ons, none of which Lite
@@ -126,8 +126,22 @@ resource "google_container_cluster" "this" {
   remove_default_node_pool = true
   initial_node_count       = 1
 
+  # Stable, the channel that carries pins.yaml's minor longest: on Regular GKE moved a cluster to the next
+  # minor within weeks, where EKS and AKS hold the one asked for and a box holds k3s's.
   release_channel {
-    channel = "REGULAR"
+    channel = "STABLE"
+  }
+
+  # System and workload logs, and Managed Service for Prometheus, which scrapes the tenants' pods by the
+  # chart's annotations, as modules/gcp does.
+  logging_config {
+    enable_components = ["SYSTEM_COMPONENTS", "WORKLOADS"]
+  }
+  monitoring_config {
+    enable_components = ["SYSTEM_COMPONENTS"]
+    managed_prometheus {
+      enabled = true
+    }
   }
 
   # Workload Identity, which GKE_METADATA on every pool needs: a pod reads its own identity from GKE's
@@ -164,6 +178,10 @@ resource "google_container_cluster" "this" {
     gce_persistent_disk_csi_driver_config {
       enabled = true
     }
+    # Backup for GKE's agent, which each tenant's backup plan runs through.
+    gke_backup_agent_config {
+      enabled = local.r.backup.days > 0
+    }
   }
 
   # The zone is chosen once (local.zone): a cluster never moves its nodes away from its tenants' disks.
@@ -182,7 +200,7 @@ locals {
   }
 }
 
-# CriticalAddonsOnly is not tainted: the shared ingress runs on these nodes too.
+# CriticalAddonsOnly is not tainted: a shared tenant's ingress may run on these nodes too.
 resource "google_container_node_pool" "system" {
   name               = "system"
   cluster            = google_container_cluster.this.id
@@ -296,4 +314,32 @@ resource "google_container_node_pool" "tenant" {
   }
 
   depends_on = [google_project_iam_member.nodes]
+}
+
+# Each tenant's daily backup, its namespaces and their volumes, kept backup.days, at the hour a box's snapshot
+# is taken: Backup for GKE, the cloud's own, so a tenant restores alone (a restore plan names its namespaces).
+# A box on a cloud was backed up and a tenant was not.
+resource "google_gke_backup_backup_plan" "tenant" {
+  for_each = local.r.backup.days > 0 ? local.r.backup.namespaces : {}
+  # Left with its backups when the cluster goes, as a box's snapshots outlive it on AWS; they expire by
+  # backup_retain_days.
+  deletion_policy = "ABANDON"
+  name            = trimsuffix(substr("${local.r.name}-${each.key}", 0, 63), "-")
+  cluster         = google_container_cluster.this.id
+  location        = local.r.region
+  labels          = merge(local.r.tags, { "langsmith-lite" = local.r.name, "langsmith-lite-tenant" = each.key })
+
+  retention_policy {
+    backup_retain_days = local.r.backup.days
+  }
+  backup_schedule {
+    cron_schedule = "0 3 * * *"
+  }
+  backup_config {
+    include_volume_data = true
+    include_secrets     = true
+    selected_namespaces {
+      namespaces = each.value
+    }
+  }
 }

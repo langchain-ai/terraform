@@ -6,6 +6,7 @@ variable "request" {
     kubernetes_version = string
     admin_cidrs        = list(string)
     tags               = optional(map(string), {})
+    backup             = optional(object({ days = number, namespaces = map(list(string)), soft_delete = optional(string, "Off") }), { days = 0, namespaces = {} })
     system_pool        = object({ instance_type = string, min = number, max = number })
     shared_pool        = object({ instance_type = string, nodes = number, min = number, max = number })
     tenant_pools = map(object({
