@@ -510,3 +510,37 @@ run "a_dns_zone_in_another_clouds_form_is_refused" {
   }
   expect_failures = [var.dns_zone]
 }
+
+# SmithDB's flush follows the disk (sizes.yaml, data_disk): 3 s on each cloud's network disk, where each of a
+# flush's object writes is a chain of round trips; a flush set by hand wins.
+run "a_cloud_box_flushes_every_3_s" {
+  command = plan
+  assert {
+    condition     = output.plan.smithdb_merge.l0_flush_ms == 3000 && contains([for e in output.values.langsmith.values.smithdb.unified.deployment.extraEnv : e.value if e.name == "SMITHDB_INGESTION__PROCESSOR__MAX_FLUSH_TIME_MS"], "3000")
+    error_message = "a box on AWS's io2 should flush every 3 s."
+  }
+}
+
+run "a_flush_set_by_hand_wins_on_a_cloud_box" {
+  command = plan
+  variables {
+    lite = { size = "s", smithdb_merge = { l0_flush_ms = 2000 } }
+  }
+  assert {
+    condition     = output.plan.smithdb_merge.l0_flush_ms == 2000
+    error_message = "smithdb_merge.l0_flush_ms should win over the disk's flush."
+  }
+}
+
+# SmithDB's write latency (alert 7) waits for the flush: on a cloud box's 3 s flush its levels move with it, or a
+# healthy box would sit past the alert. The object writes' own signal is levelled from the disk table.
+run "a_cloud_box_s_write_alert_follows_its_flush" {
+  command = plan
+  assert {
+    condition = (
+      one([for r in output.values.grafana.values.alerting["rules.yaml"].groups[0].rules : one([for d in r.data : d.model.conditions[0].evaluator.params[0] if d.refId == "C"]) if r.uid == "lite-slow-writes"]) == 4.5 &&
+      one([for r in output.values.grafana.values.alerting["rules.yaml"].groups[0].rules : one([for d in r.data : d.model.conditions[0].evaluator.params[0] if d.refId == "C"]) if r.uid == "lite-object-writes"]) == 0.02
+    )
+    error_message = "on a 3 s flush alert 7 should fire past 4.5 s, and the object writes past 20 ms."
+  }
+}

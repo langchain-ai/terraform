@@ -415,7 +415,9 @@ Grafana's "LangSmith Lite" folder:
 | LangSmith Self-Hosted, the chart's own | why: every SmithDB and LangSmith metric in depth |
 | Node Exporter Full, Redis, PostgreSQL | the machine and the two stores |
 
-Every health signal is one alert rule from [`install/health.yaml`](install/health.yaml). Alerts go nowhere
+Every health signal is one alert rule from [`install/health.yaml`](install/health.yaml). SmithDB's write latency
+(its alert 7) waits for the flush, so its levels move with the install's (3 s on a cloud disk), and the object
+writes' own signal says when the disk is the reason ingest falls behind (SIZING.md, The disk). Alerts go nowhere
 until you add a contact point in Grafana (email, Slack, a pager). `make status` is the shell's view; Mission
 Control gives a health view and a diagnostics bundle for a support case. On a cluster, the cluster's own
 monitoring scrapes each tenant by the chart's annotations; alert on the signals and levels in `health.yaml`.
@@ -482,7 +484,7 @@ sudo journalctl -u k3s --since -30min
 | a pod `OOMKilled` | raise its memory with `resources`, citing what Grafana showed it use |
 | lag climbing on a cloud disk while CPU and the disk look idle | object writes queued behind the disk's sync latency ([SIZING.md, The disk](SIZING.md#the-disk)); the box's disk is a provisioned one on every cloud for this |
 | `data`: "the data disk is ext4, not XFS" | the disk was formatted before Lite moved to XFS, and Lite will not reformat a disk holding data: `make down`, then `make up` |
-| ingest-queue's backlog growing while it uses little CPU | its workers all waiting on SmithDB's flush; raise `ingest_workers_per_cpu` before its CPU |
+| ingest-queue's backlog growing while it uses little CPU | its workers all waiting on SmithDB's flush. On a cloud disk read the object writes' time first (the row above): more workers only lengthen that queue. On a disk of your own with fast writes, raise `ingest_workers_per_cpu` before its CPU |
 | Redis's memory climbing toward maxmemory | ingest is behind, or the load is past the rating for longer than the run expiry. Full, Redis refuses writes and ingest stops while every backlog reads 0 ([SIZING.md, Two ceilings](SIZING.md#two-ceilings)) |
 | opening a trace slows to seconds with cores to spare, then recovers | small segments waiting for their merge ([SIZING.md, SmithDB's merges](SIZING.md#smithdbs-merges)); "Segments waiting" on the health dashboard shows the pile |
 | a read answers 429, "Too many concurrent partitions" | a query that would scan more than 10,000 partitions, such as stats across many projects at once; ask per project, over a bounded time |

@@ -22,6 +22,7 @@ module "lite" {
     data_mount            = local.data_mount
     address               = local.host
     observability_default = true
+    flush_ms              = try(local.data_disk_spec.flush_ms, null)
   }
   resolved     = var.resolved
   license_key  = var.langsmith_license_key

@@ -140,10 +140,10 @@ locals {
           # SmithDB's merge timing (variables.tf, smithdb_merge; SIZING.md, SmithDB's merges). The check runs
           # every 30 s, not SmithDB's 60, so a partition waits at most half a minute past its timeout.
           extraEnv = [
-            { name = "SMITHDB_INGESTION__PROCESSOR__MAX_FLUSH_TIME_MS", value = tostring(local.s.smithdb_merge.l0_flush_ms) },
-            { name = "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT", value = "${local.s.smithdb_merge.l1_timeout_minutes}m" },
+            { name = "SMITHDB_INGESTION__PROCESSOR__MAX_FLUSH_TIME_MS", value = tostring(local.smithdb_merge.l0_flush_ms) },
+            { name = "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT", value = "${local.smithdb_merge.l1_timeout_minutes}m" },
             { name = "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT_CHECK_INTERVAL", value = "30s" },
-            { name = "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__MAX_L1_FLUSH_JITTER_MS", value = tostring(local.s.smithdb_merge.l1_jitter_seconds * 1000) },
+            { name = "SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__MAX_L1_FLUSH_JITTER_MS", value = tostring(local.smithdb_merge.l1_jitter_seconds * 1000) },
           ]
           priorityClassName = local.stores_priority_class
           # The query cache is disposable: the scratch class, sized from the hot window (the chart's
@@ -267,6 +267,8 @@ locals {
 # alert list; where it is sent is the operator's to set.
 locals {
   health = yamldecode(file("${path.module}/health.yaml"))
+  # A signal marked past_flush is levelled for SmithDB's 500 ms flush: the install's flush past it is added.
+  past_flush = { true = local.smithdb_merge.l0_flush_ms / 1000 - 0.5, false = 0 }
 
   # Each signal twice: for its alert, on this install's namespaces; for the dashboard, on the namespaces
   # its picker selects, so one Grafana can show many installs. The data disk's only with a disk of its own.
@@ -275,8 +277,8 @@ locals {
     expr      = replace(replace(replace(sig.expr, "{ns}", local.ns.langsmith), "{data}", local.ns.data), "{mount}", local.data_mount)
     dash_expr = replace(replace(replace(replace(sig.expr, "{ns}|{data}", local.dash_ns["{ns}|{data}"]), "{data}", local.dash_ns["{data}"]), "{ns}", local.dash_ns["{ns}"]), "{mount}", local.data_mount)
     guard     = try(replace(sig.guard, "{ns}", local.ns.langsmith), null)
-    warn      = try(sig.warn, null)
-    crit      = try(sig.crit, null)
+    warn      = try(sig.warn + local.past_flush[try(sig.past_flush, false)], null)
+    crit      = try(sig.crit + local.past_flush[try(sig.past_flush, false)], null)
   }) if try(sig.when, "") != "data_disk" || local.data_mount != "/"]
   alerting_signals = [for sig in local.signals : sig if sig.crit != null]
 

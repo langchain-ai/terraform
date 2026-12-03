@@ -105,7 +105,7 @@ for it.
 
 ## The disk
 
-<img alt="Box s at its rating of 50 runs a second on each cloud's disk. Left, each object write in milliseconds where it was read, against local NVMe's 2.8 to 4.9: gp3 at 26.1, 37 and 20.7, io2 at 14.5, pd-ssd at 33. Right, the share of runs stored of those sent: every run on NVMe, on io2 and on gp3 with its default workers; 70% on gp3 with more workers, 50% on pd-ssd, 23% on Premium SSD v1. Only NVMe and io2 held." src="diagrams/disk.png">
+<img alt="Box s at its rating of 50 runs a second on each cloud's disk. Left, each object write in milliseconds where it was read, against local NVMe's 2.8 to 4.9: gp3 at 26.1, 37 and 20.7, io2 at 14.5 with a 3 s flush and 22.8 with 1 s, pd-ssd at 33. Right, the share of runs stored of those sent: every run on NVMe, on io2 and on gp3 with its default workers; 70% on gp3 with more workers, 50% on pd-ssd, 23% on Premium SSD v1. Only NVMe, and io2 with a 3 s flush, held; io2 with a 1 s flush, 22.8 ms a write, fell behind." src="diagrams/disk.png">
 
 A disk is sized by space, and on a cloud it is also chosen for latency. SmithDB writes each flush's objects to
 RustFS one after another, and RustFS syncs each to disk, so a write's time is a chain of the disk's round trips.
@@ -119,6 +119,7 @@ shows. Box `s` at its rating of 50 runs/s:
 | gp3, ext4, 1 s flush, 128 workers | AWS, r7i.xlarge | 173 | 37.0 | 27% | 86.0 s | 70% | no |
 | gp3, ext4, 3 s flush | AWS, r7i.xlarge | 154 | 20.7 | 14% | 46.7 s | all | no |
 | io2, XFS, 3 s flush | AWS, r7i.xlarge | 156 | 14.5 | 4% | 28.7 s | all | yes |
+| io2, XFS, 1 s flush | AWS, r7i.xlarge | 199 | 22.8 | 6% | 127.7 s | 99.99% | no |
 | Premium SSD (v1), XFS, 1 s flush | Azure, E4s_v3 | | | 16% | 138 s | 23% | no |
 | SSD persistent disk (pd-ssd), XFS | Google Cloud, n2-highmem-4 | | 33 | 6% | | 50% | no |
 
@@ -136,9 +137,14 @@ are provisioned:
 | a cluster's tenants | the box's disk on its cloud, a storage class a size at the size's IOPS and MB/s; XFS |
 
 XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. Each disk holds 64 TiB,
-so `xl` at the default retention fits one. SmithDB flushes every second (`smithdb_merge`): on a disk with
-provisioned IOPS the object writes are a small share of what it can take, and a longer flush only makes every
-run wait longer to be readable.
+so `xl` at the default retention fits one.
+
+The flush follows the disk too. A longer flush writes fewer objects a second, and on a network disk each is a
+chain of round trips, so every cloud's box and every tenant's volumes flush every 3 s; a box on a disk of your
+own flushes every second, as every size held 3x on local NVMe (`install/sizes.yaml`, `data_disk`). Provisioned
+IOPS alone did not hold: on io2 at 1 s box `s` fell behind and never caught up (lag p99 127.7 s, 72 of 240
+traces never readable), where at 3 s it held (the table above). A run is readable up to 2 s later, inside the
+30 s the rating allows; `smithdb_merge.l0_flush_ms` sets another.
 
 ## The sizes
 
@@ -270,7 +276,7 @@ The other sizes scale the same rows; `make plan` lists every pod. Two are set by
 rate:
 
 - **ingest-queue's workers.** It keeps a 2-CPU limit until its request passes it, and runs 32 workers a CPU of
-  its limit (`ingest_workers_per_cpu`), 64 up to `l`. Each waits about a second on SmithDB's flush, so their
+  its limit (`ingest_workers_per_cpu`), 64 up to `l`. Each waits on SmithDB's flush (above, The disk), so their
   count, not CPU, sets how fast ingest drains; smith-go's default of 8 a CPU fell behind from 78 runs/s.
 - **ingest-queue's memory.** Each worker holds its task's payload while it waits, so memory follows the workers
   and the largest payloads in flight: 1.5 GiB requested, 3 GiB limit, and Go told to collect at 90% of it

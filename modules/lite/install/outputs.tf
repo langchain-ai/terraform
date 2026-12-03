@@ -33,7 +33,7 @@ output "plan" {
     volumes_gi        = local.volumes
     volumes_total_gi  = local.volumes_gi
     # The merge timing and the ingest workers, so a run's plan.json says what it ran with.
-    smithdb_merge          = local.s.smithdb_merge
+    smithdb_merge          = local.smithdb_merge
     ingest_workers_per_cpu = local.s.ingest_workers_per_cpu
     # The size's rating: the peak rate of application traffic and the readers it stands behind.
     rated = local.rated

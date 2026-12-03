@@ -743,9 +743,10 @@ def disk() -> str:
     worst = min(r[3] for r in rows)
     return page(
         "The disk",
-        f"Without provisioned IOPS every cloud's disk fell behind at the rating, storing as few as {worst:.0%} of runs; io2 held every one",
+        f"On a cloud only provisioned IOPS with a 3 s flush held the rating; every other cloud disk fell behind, storing as few as {worst:.0%} of runs",
         "Box s at 50 runs a second on each cloud's first disk, and on AWS's provisioned io2. SmithDB writes a flush's objects one after "
-        "another and RustFS syncs each, so a write pays the disk's round trip many times while nothing on the machine is saturated.",
+        "another and RustFS syncs each, so a write pays the disk's round trip many times while nothing on the machine is saturated; "
+        "a longer flush writes fewer.",
         svg(h + 84, "".join(o)),
         "SIZING.md, The disk",
     )

@@ -3,8 +3,10 @@
 #------------------------------------------------------------------------------
 
 locals {
-  s    = var.settings
-  pins = yamldecode(file("${path.module}/pins.yaml"))
+  s = var.settings
+  # SmithDB's merge timing as it runs: the flush as set, else the platform disk's, else 1 s (sizes.yaml, data_disk).
+  smithdb_merge = merge(local.s.smithdb_merge, { l0_flush_ms = coalesce(local.s.smithdb_merge.l0_flush_ms, var.platform.flush_ms, 1000) })
+  pins          = yamldecode(file("${path.module}/pins.yaml"))
 
   # The exact version each chart line resolved to (lib/versions.sh, at every make plan). The offline tests
   # use the line, which would let the box resolve later than the plan.

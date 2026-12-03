@@ -48,7 +48,8 @@ with a setting can be set back.
 | Extended retention | 400 days | 30 days | SmithDB's long retention and the blob bucket's expiry follow it | `long_ttl_days` |
 | A run's record in Redis | 6 hours | 2 hours | Redis holds the rate times this window: at 6 hours, `xs` at 45 runs/s filled Redis in 18 minutes and ingested nothing for 90 ([SIZING.md](SIZING.md#two-ceilings)) | `redis_runs_expiry_hours` |
 | Trace store | ClickHouse; SmithDB off | SmithDB, one unified pod; ClickHouse off | one process for one machine's load | |
-| SmithDB's merge of small segments | every 10 minutes | every minute, checked every 30 s | at 10 minutes hundreds of segments waited and opening a trace took 17.8 s at p99 ([SIZING.md](SIZING.md#smithdbs-merges)) | `smithdb_merge` |
+| SmithDB's flush of small segments | every 500 ms | every 3 s on a cloud's network disk, every second on a disk of your own | each flush's objects are written one after another, each synced: on io2 at 1 s box `s` fell behind and never caught up, at 3 s it held ([SIZING.md](SIZING.md#the-disk)) | `smithdb_merge` |
+| SmithDB's merge of small segments | every 10 minutes plus up to 3 of jitter, checked every minute | every minute plus up to 10 s, checked every 30 s | at 10 minutes hundreds of segments waited and opening a trace took 17.8 s at p99 ([SIZING.md](SIZING.md#smithdbs-merges)) | `smithdb_merge` |
 | Replicas | platform-backend 3, ingest-queue 3, backend 2 | one each, sized from the rate and the readers | one machine's worth of work; ingest-queue's 2-CPU limit stays | |
 | ingest-queue's workers | 16 at its 2-CPU limit, the service's own | 32 a CPU of its limit, 64 | 16 waiting on SmithDB's flush capped ingest at 78 runs/s on a third of a core | `ingest_workers_per_cpu` |
 | Insights, Polly, the operator, Fleet's tool and trigger servers | on | off | products beyond tracing | |

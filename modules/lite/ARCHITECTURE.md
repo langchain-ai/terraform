@@ -140,7 +140,7 @@ or the community's, read at the version the install runs.
 | LangSmith's metrics | the chart's scrape annotations, from `examples/langsmith-observability/components/smithdb/prometheus-values.yaml` at the chart's release tag | applied as a second values layer on LangSmith's release |
 | The LangSmith Self-Hosted dashboard | the chart's `grafana-dashboard.json` at the same tag ([observability bundle](https://docs.langchain.com/langsmith/self-host-observability-dashboards)) | Grafana loads it by URL |
 | Node Exporter Full, Redis, PostgreSQL | grafana.com dashboards 1860, 763 and 9628, at the revisions in `install/pins.yaml` | Grafana loads them by id |
-| The health dashboard and its alerts | [`install/health.yaml`](install/health.yaml): LangSmith's [recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts) (Steffen Hausmann, [@sthm](https://github.com/sthm)) and the bounds the plan sized | `install/values.tf` renders a panel and an alert rule from each signal, so the two never disagree |
+| The health dashboard and its alerts | [`install/health.yaml`](install/health.yaml): LangSmith's [recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts) (Steffen Hausmann, [@sthm](https://github.com/sthm)), alert 7's levels moved by the install's flush, the object writes' time levelled from the disk table, and the bounds the plan sized | `install/values.tf` renders a panel and an alert rule from each signal, so the two never disagree |
 
 **On a box**, Prometheus scrapes every 15 seconds: LangSmith's pods by the chart's annotations, the kubelet's
 per-container use, kube-state-metrics, node-exporter and the two exporters, each series labelled with the

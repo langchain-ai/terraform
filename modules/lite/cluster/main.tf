@@ -219,6 +219,7 @@ module "tenant" {
     fit                   = each.value.nodes == "dedicated"
     placement             = try(local.placement[each.key], null)
     observability_default = false
+    flush_ms              = try(local.disk_spec.flush_ms, null)
   }
   resolved    = var.resolved
   license_key = var.langsmith_license_key

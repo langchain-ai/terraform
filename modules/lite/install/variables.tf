@@ -36,7 +36,7 @@ variable "settings" {
     max_payload_mb            = optional(number, 25)
     blob_min_kb               = optional(number, 20)
     ingest_workers_per_cpu    = optional(number, 32)
-    smithdb_merge             = optional(object({ l0_flush_ms = optional(number, 1000), l1_timeout_minutes = optional(number, 1), l1_jitter_seconds = optional(number, 10) }), {})
+    smithdb_merge             = optional(object({ l0_flush_ms = optional(number), l1_timeout_minutes = optional(number, 1), l1_jitter_seconds = optional(number, 10) }), {})
     redis_runs_expiry_hours   = optional(number, 2)
     prometheus_retention_days = optional(number, 15)
 
@@ -78,7 +78,8 @@ variable "settings" {
                               ingestion_grpc_service.rs), so a worker spends most of a task waiting and their count, not
                               CPU, sets how fast ingest drains. Lite defaults to 32 workers per CPU of its limit.
     smithdb_merge             How SmithDB batches what it ingests (SIZING.md, SmithDB's merges): a small segment a
-                              partition at most every l0_flush_ms; a partition's merged into one L1 segment every
+                              partition at most every l0_flush_ms (unset: 3 s on a cloud's network disk, 1 s on one of
+                              your own; sizes.yaml, data_disk); a partition's merged into one L1 segment every
                               l1_timeout_minutes (plus up to l1_jitter_seconds and the 30-second check) or at 25,000 rows.
                               A shorter merge interval reduces the number of segments each query has to scan
                               (SIZING.md, SmithDB's merges).
@@ -132,7 +133,7 @@ variable "settings" {
     error_message = "ingest_workers_per_cpu must be a whole number, 1 to 128."
   }
   validation {
-    condition     = var.settings.smithdb_merge.l0_flush_ms >= 1 && var.settings.smithdb_merge.l0_flush_ms <= 30000 && var.settings.smithdb_merge.l1_jitter_seconds >= 0 && var.settings.smithdb_merge.l1_jitter_seconds <= 900
+    condition     = (var.settings.smithdb_merge.l0_flush_ms == null ? true : var.settings.smithdb_merge.l0_flush_ms >= 1 && var.settings.smithdb_merge.l0_flush_ms <= 30000) && var.settings.smithdb_merge.l1_jitter_seconds >= 0 && var.settings.smithdb_merge.l1_jitter_seconds <= 900
     error_message = "smithdb_merge.l0_flush_ms must be 1 to 30000 and l1_jitter_seconds 0 to 900, the ranges SmithDB accepts."
   }
   validation {
@@ -205,6 +206,9 @@ variable "platform" {
     address    = optional(string, "")
     # A box runs its own observability unless asked not to; a cluster's tenants share the cluster's.
     observability_default = bool
+    # SmithDB's flush on the platform's disk (sizes.yaml, data_disk): a cloud's network disk; null on a disk of
+    # the operator's own, which keeps the install's 1 s.
+    flush_ms = optional(number)
   })
   description = "What the shape gives this Lite: set by box/ for a box, by cluster/ for each tenant. Never set by hand."
 

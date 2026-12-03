@@ -140,6 +140,29 @@ run "aws_is_asked_for_a_pool_for_each_dedicated_tenant" {
   }
 }
 
+# SmithDB's flush follows the tenants' disk (sizes.yaml, data_disk): 3 s on a cloud's CSI disk, 1 s on classes of
+# your own, whose disk Lite does not know.
+run "a_tenant_on_a_cloud_disk_flushes_every_3_s" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = output.plans.acme.smithdb_merge.l0_flush_ms == 3000 && output.plans.globex.smithdb_merge.l0_flush_ms == 3000
+    error_message = "a tenant on EKS's io2 should flush every 3 s."
+  }
+}
+
+run "a_tenant_on_classes_of_your_own_flushes_every_second" {
+  command = plan
+  assert {
+    condition     = output.plans.acme.smithdb_merge.l0_flush_ms == 1000
+    error_message = "a tenant on a cluster of your own with its own classes should keep the 1 s flush."
+  }
+}
+
 # dns_zone hands the cluster's Terraform the zone and every tenant's domain, which writes each record once the
 # tenant's load balancer has an address.
 run "a_dns_zone_hands_the_cluster_every_tenant_s_domain" {

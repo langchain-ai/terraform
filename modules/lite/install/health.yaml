@@ -17,6 +17,8 @@
 #   no_data   alerting when a missing series is itself the failure; otherwise a missing series is quiet
 #   when      data_disk: only when the data has a disk of its own
 #   zero_when_absent  a series that appears only on its first event: its tile reads 0, not "not read"
+#   past_flush  warn and crit are for SmithDB's own 500 ms flush; the install's flush past it is added, since a
+#             write waits for its flush (smithdb_merge; a cloud disk's 3 s put a healthy box past alert 7's 2 s)
 #
 # Not here: panics (SmithDB alert 13) are read from logs, and Lite runs no log store; the metastore's
 # storage (6) is the data disk's, which local-path cannot report per volume.
@@ -115,9 +117,21 @@ signals:
     unit: s
     warn: 1.6
     crit: 2
+    past_flush: true
     for: 15m
     severity: non-urgent
-    action: Healthy is 0.5 to 0.7 s. Slow writes come before a backlog; check the object store and the metastore.
+    action: Healthy is the flush plus 0.2 s at most. Slow writes come before a backlog; check the object writes and the metastore.
+
+  - id: object-writes
+    tab: Writes and queries
+    title: SmithDB's object writes, mean
+    expr: sum by (namespace) (rate(object_store_op_duration_sum{namespace=~"{ns}"}[15m])) / sum by (namespace) (rate(object_store_op_duration_count{namespace=~"{ns}"}[15m]))
+    unit: s
+    warn: 0.01
+    crit: 0.02
+    for: 15m
+    severity: non-urgent
+    action: Each flush writes its objects one after another, so a write's time sets how fast ingest drains. Local NVMe takes 3 to 5 ms; every box at 20 ms or more fell behind (SIZING.md, The disk). Check the disk's provisioned IOPS and the flush (smithdb_merge).
 
   - id: slow-queries
     tab: Writes and queries

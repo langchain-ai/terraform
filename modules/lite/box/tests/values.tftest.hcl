@@ -117,7 +117,7 @@ run "smithdb_merge_timing_reaches_the_unified_pod" {
       SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__PARTITION_FLUSH_TIMEOUT_CHECK_INTERVAL = "30s"
       SMITHDB_INGESTION__RUN_SEGMENT_MANAGER__MAX_L1_FLUSH_JITTER_MS                 = "10000"
     }
-    error_message = "smithdb_merge should reach the unified pod's env, its defaults where unset."
+    error_message = "smithdb_merge should reach the unified pod's env, its defaults where unset: on bare metal a 1 s flush."
   }
 }
 
