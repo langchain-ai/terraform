@@ -36,10 +36,9 @@ images:
   postgres: docker.io/library/postgres:18.6
   # RustFS 1.0.6 over the datastores chart's 1.0.1. On one drive, 1.0.1 keeps memory it takes for PUT,
   # list and delete and never gives it back (rustfs#9145, #8121, #8961): SmithDB writes and deletes a
-  # small segment a partition a second, and at box l RustFS climbed to its 8 GiB limit in 40 minutes at
-  # 1x, was killed for memory, and restarted 11 times in the next 80, losing 34,897 runs (SIZING.md,
-  # What changed because of a run). 1.0.5 and 1.0.6 carry the fixes (#8971, #9112, #9193), and on 1.0.6 a single
-  # drive that OOM-looped on 1.0.4 held flat for four days (rustfs#9145). 1.0.7 was four days old.
+  # small segment a partition a second, and at box l RustFS reached its 8 GiB limit within the hour, was
+  # killed for memory again and again, and runs were lost (SIZING.md, What the chart runs, and what Lite
+  # keeps). 1.0.5 and 1.0.6 carry the fixes (#8971, #9112, #9193).
   rustfs: docker.io/rustfs/rustfs:1.0.6
   cloudflared: docker.io/cloudflare/cloudflared:2026.10.0
 

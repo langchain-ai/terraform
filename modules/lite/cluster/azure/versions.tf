@@ -21,6 +21,9 @@ terraform {
 
 # The subscription is az login's, or ARM_SUBSCRIPTION_ID's.
 provider "azurerm" {
+  # The administrator registers the resource providers once (OPERATE.md, Permissions): registering them here
+  # took rights at the subscription that an operator held to one resource group does not have.
+  resource_provider_registrations = "none"
   features {
     # The cluster's node resource group is made by AKS, outside this state; removing the cluster removes
     # it, and make down removes this group after the name is typed.

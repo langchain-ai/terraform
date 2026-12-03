@@ -1,4 +1,4 @@
-"""langsmith-sizing: the canonical sizing for a self-hosted LangSmith install."""
+"""langsmith-sizing: a plan for a self-hosted LangSmith install, sized from its load."""
 
 from __future__ import annotations
 

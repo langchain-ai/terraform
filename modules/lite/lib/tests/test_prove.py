@@ -98,8 +98,13 @@ class Driver(unittest.TestCase):
         code, ran = self.run_main("soak", "--runs-per-second", "25", "--readers", "5")
         self.assertEqual(code, 0)
         self.assertEqual([r[0] for r in ran], ["load-test", "load-test-judge"])
-        self.assertIn("2.5000", ran[0])
+        self.assertEqual(ran[0][ran[0].index("--traces-per-second") + 1], "2.5")
         self.assertEqual(ran[0][ran[0].index("--reads-per-second") + 1], "3.00")
+
+    def test_a_slow_trace_rate_is_sent_as_it_is_not_rounded_to_zero(self) -> None:
+        # A coding agent's trace holds about 130 runs: at a low rate four decimals sent 0.0000 traces/s.
+        _, ran = self.run_main("soak", "--runs-per-second", "0.0005", "--readers", "1")
+        self.assertEqual(ran[0][ran[0].index("--traces-per-second") + 1], "5e-05")
 
     def test_the_traffic_reaches_the_load_test(self) -> None:
         _, ran = self.run_main("soak", "--runs-per-second", "25", traffic="coding")

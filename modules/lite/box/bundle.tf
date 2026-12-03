@@ -98,7 +98,12 @@ locals {
       # In kube-system: a tunnel to Traefik, nothing more.
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "Role", metadata = { name = "${local.operator_name}-forward", namespace = "kube-system", labels = local.label }
-        rules      = [{ apiGroups = [""], resources = ["pods/portforward"], verbs = ["create", "get"] }]
+        # And a token for itself, which expires, for a sender's run (lib/sender.sh): the operator's own token
+        # never does, and a sender held it.
+        rules = [
+          { apiGroups = [""], resources = ["pods/portforward"], verbs = ["create", "get"] },
+          { apiGroups = [""], resources = ["serviceaccounts/token"], resourceNames = [local.operator_name], verbs = ["create"] },
+        ]
       },
       {
         apiVersion = "rbac.authorization.k8s.io/v1", kind = "RoleBinding", metadata = { name = "${local.operator_name}-forward", namespace = "kube-system", labels = local.label }

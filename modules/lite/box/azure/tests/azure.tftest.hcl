@@ -155,7 +155,7 @@ run "dns_opens_80_publicly_and_limits_443_to_access_cidrs" {
   }
   assert {
     condition = { for k, rule in azurerm_network_security_rule.web : k => "${rule.name}:${rule.priority}" } == {
-      https = "web-https:250", http = "web-http:4096"
+      https = "web-https:250", http = "web-http:3900"
     }
     error_message = "one rule a port, its names and priorities fixed whatever the CIDRs, public HTTP apart from HTTPS."
   }
@@ -229,6 +229,24 @@ run "a_sender_sits_in_the_box_s_network_and_only_the_operator_reaches_it" {
   assert {
     condition     = toset(azurerm_network_security_rule.sender_ssh[0].source_address_prefixes) == toset(["203.0.113.7/32"]) && azurerm_network_security_rule.sender_ssh[0].destination_port_range == "22"
     error_message = "only ssh from the operator should reach the sender."
+  }
+  assert {
+    condition     = length(azurerm_network_security_rule.ssh_from_sender) == 1 && azurerm_network_security_rule.ssh_from_sender[0].destination_port_range == "22" && azurerm_network_security_rule.ssh_from_sender[0].priority < azurerm_network_security_rule.deny_vnet.priority
+    error_message = "the box should take ssh from the sender, ahead of the rule that refuses the rest of the network."
+  }
+}
+
+# Azure admits every port from the virtual network by default; the box refuses it, as AWS and Google Cloud do,
+# and keeps every rule it means ahead of that.
+run "the_box_refuses_the_rest_of_its_network" {
+  command = plan
+  assert {
+    condition = (
+      azurerm_network_security_rule.deny_vnet.access == "Deny" && azurerm_network_security_rule.deny_vnet.source_address_prefix == "VirtualNetwork" &&
+      azurerm_network_security_rule.ssh.priority < azurerm_network_security_rule.deny_vnet.priority &&
+      alltrue([for r in values(azurerm_network_security_rule.web) : r.priority < azurerm_network_security_rule.deny_vnet.priority])
+    )
+    error_message = "the box should refuse the virtual network below every rule it allows."
   }
 }
 

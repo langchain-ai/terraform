@@ -68,7 +68,7 @@ class LangSmith:
 def load_test(a: argparse.Namespace, env: Dict[str, str], command: str, *args: str) -> int:
     """One of the load test's commands, run in the run's own folder: the load test reads a .env from
     where it runs, and one there would aim it at another install."""
-    cmd = ["uv", "run", "--quiet", "--project", a.loadtest, command, *args]
+    cmd = ["uv", "run", "--quiet", "--frozen", "--project", a.loadtest, command, *args]
     return subprocess.run(cmd, cwd=a.out, env=env, check=False).returncode
 
 
@@ -82,7 +82,7 @@ def runs_per_trace(a: argparse.Namespace) -> float:
     """The mean runs a trace holds in the traffic sent, as the load test describes it: a box does runs a
     second and the load test starts traces, and a coding agent's trace holds about 130 times an
     application's runs."""
-    out = subprocess.run(["uv", "run", "--quiet", "--project", a.loadtest, "load-test-traffic", "--json", a.traffic],
+    out = subprocess.run(["uv", "run", "--quiet", "--frozen", "--project", a.loadtest, "load-test-traffic", "--json", a.traffic],
                          capture_output=True, text=True, check=True).stdout
     return float(json.loads(out)[a.traffic]["runs_per_trace"])
 
@@ -116,7 +116,7 @@ def main() -> int:
     try:
         if a.mode == "verify":
             return load_test(a, env, "load-test-verify", *where, *passed, "--results", "verify.json")
-        load: List[str] = [*where, "--traces-per-second", f"{a.runs_per_second / runs_per_trace(a):.4f}", "--read",
+        load: List[str] = [*where, "--traces-per-second", f"{a.runs_per_second / runs_per_trace(a):.6g}", "--read",
                            "--reads-per-second", f"{a.readers * READS_PER_READER:.2f}", "--duration-seconds", str(a.duration), "--ramp-up-seconds", str(a.ramp), *passed]
         if a.step:
             return load_test(a, env, "load-test-step", *load, "--results", "step.json")

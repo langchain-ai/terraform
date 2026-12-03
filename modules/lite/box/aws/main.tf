@@ -199,7 +199,7 @@ resource "aws_volume_attachment" "data" {
 }
 
 # Daily snapshots of the data volume: crash-consistent copies Postgres and RustFS recover from. They run
-# as AWS's default DLM role, which an administrator makes once an account (OPERATE.md, A box on AWS). The
+# as AWS's default DLM role, which an administrator makes once an account (OPERATE.md, Permissions). The
 # operator used to make a role of its own: no IAM condition can limit a trust policy, so CreateRole and
 # UpdateAssumeRolePolicy on *-snapshots let it make a role trusting itself with DLM's account-wide
 # snapshot rights (David Cisneros, terraform#609). Read by name, so the operator needs GetRole on this one

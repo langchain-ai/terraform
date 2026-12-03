@@ -41,45 +41,48 @@ locals {
   node_group_specs = merge(
     {
       system = {
-        name                     = "system"
-        iam_role_name            = "${var.request.name}-system"
-        use_name_prefix          = true
-        iam_role_use_name_prefix = false
-        instance_types           = [var.request.system_pool.instance_type]
-        min_size                 = var.request.system_pool.min
-        max_size                 = var.request.system_pool.max
-        desired_size             = var.request.system_pool.min
-        block_device_mappings    = local.root_disk
+        name                          = "system"
+        iam_role_name                 = "${var.request.name}-system"
+        use_name_prefix               = true
+        iam_role_use_name_prefix      = false
+        iam_role_permissions_boundary = local.boundary
+        instance_types                = [var.request.system_pool.instance_type]
+        min_size                      = var.request.system_pool.min
+        max_size                      = var.request.system_pool.max
+        desired_size                  = var.request.system_pool.min
+        block_device_mappings         = local.root_disk
       }
     },
     # One group of one node for each node the shared tenants need. A managed node group never moves
     # between min and max without an autoscaler, and the eks module ignores a later desired_size, so one
     # group of 1 to n stayed at one node however many tenants were added.
     { for i in range(var.request.shared_pool.nodes) : "shared-${i}" => {
-      name                     = "shared-${i}"
-      iam_role_name            = "${var.request.name}-shared-${i}"
-      use_name_prefix          = true
-      iam_role_use_name_prefix = false
-      instance_types           = [var.request.shared_pool.instance_type]
-      min_size                 = 1
-      max_size                 = 1
-      desired_size             = 1
-      labels                   = { "langsmith-lite/pool" = "shared" }
-      block_device_mappings    = local.root_disk
+      name                          = "shared-${i}"
+      iam_role_name                 = "${var.request.name}-shared-${i}"
+      use_name_prefix               = true
+      iam_role_use_name_prefix      = false
+      iam_role_permissions_boundary = local.boundary
+      instance_types                = [var.request.shared_pool.instance_type]
+      min_size                      = 1
+      max_size                      = 1
+      desired_size                  = 1
+      labels                        = { "langsmith-lite/pool" = "shared" }
+      block_device_mappings         = local.root_disk
     } },
     {
       for tenant, pool in local.tenant_pools : "tenant-${tenant}" => {
         name = substr("tenant-${tenant}", 0, 36)
         # IAM role names are unique across the account: each carries its cluster's name, and a tenant's a hash
         # of its own so the name stays inside IAM's 64 characters.
-        iam_role_name            = "${var.request.name}-t-${substr(sha1(tenant), 0, 12)}"
-        use_name_prefix          = true
-        iam_role_use_name_prefix = false
-        instance_types           = [pool.instance_type]
-        min_size                 = 1
-        max_size                 = 1
-        desired_size             = 1
-        labels                   = pool.labels
+        iam_role_name                 = "${var.request.name}-t-${substr(sha1(tenant), 0, 12)}"
+        use_name_prefix               = true
+        iam_role_use_name_prefix      = false
+        iam_role_permissions_boundary = local.boundary
+        instance_types                = [pool.instance_type]
+        min_size                      = 1
+        max_size                      = 1
+        desired_size                  = 1
+        labels                        = pool.labels
         taints = {
           tenant = {
             key    = pool.taint.key
@@ -118,8 +121,11 @@ locals {
 
   # EBS volumes can only attach in their own AZ. Pin each one-node group to a private subnet by name,
   # independent of instance size and other groups. The system group still spans the cluster subnets.
+  # Every shared group in one subnet, chosen from the cluster's name: a shared tenant's volumes bind in the zone
+  # of the shared node its pod first ran on, and with a zone a group, removing a group stranded the volumes of a
+  # tenant that stayed in a zone no shared node was left in.
   node_groups = { for name, group in local.node_group_specs : name => merge(group, name == "system" ? {} : {
-    subnet_ids = [module.vpc.private_subnets[parseint(substr(sha1(name), 0, 8), 16) % length(local.azs)]]
+    subnet_ids = [module.vpc.private_subnets[parseint(substr(sha1(startswith(name, "shared-") ? "${var.request.name}-shared" : name), 0, 8), 16) % length(local.azs)]]
   }) }
 }
 
@@ -148,6 +154,7 @@ module "vpc" {
   enable_flow_log                                 = true
   create_flow_log_cloudwatch_log_group            = true
   create_flow_log_cloudwatch_iam_role             = true
+  vpc_flow_log_permissions_boundary               = local.boundary
   flow_log_cloudwatch_log_group_retention_in_days = 30
 }
 
@@ -160,6 +167,10 @@ module "eks" {
 
   name               = var.request.name
   kubernetes_version = var.request.kubernetes_version
+  # Every role the module makes carries the boundary, so a role the operator makes can do no more than EKS and
+  # its nodes need: without it, a policy the operator wrote, on a role it made to trust itself, was account
+  # admin (permissions-boundary.json).
+  iam_role_permissions_boundary = local.boundary
 
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.private_subnets
@@ -202,6 +213,7 @@ module "irsa_ebs_csi" {
   version = "4.24.1"
 
   create_role                   = true
+  role_permissions_boundary_arn = local.boundary
   role_name                     = "AmazonEKSTFEBSCSIRole-${module.eks.cluster_name}"
   provider_url                  = module.eks.oidc_provider
   role_policy_arns              = [data.aws_iam_policy.ebs_csi.arn]
@@ -222,7 +234,8 @@ resource "aws_eks_addon" "ebs_csi" {
 # Backup makes (API_AND_CONFIG_MAP, the eks module's default). AWS Backup must be opted in to Amazon EKS once a
 # Region, an account's setting this root leaves alone (OPERATE.md, A cluster).
 locals {
-  backup = var.request.backup.days > 0
+  backup   = var.request.backup.days > 0
+  boundary = var.request.permissions_boundary == "" ? null : var.request.permissions_boundary
 }
 
 resource "aws_backup_vault" "tenants" {
@@ -231,8 +244,9 @@ resource "aws_backup_vault" "tenants" {
 }
 
 resource "aws_iam_role" "backup" {
-  count = local.backup ? 1 : 0
-  name  = "${var.request.name}-backup"
+  count                = local.backup ? 1 : 0
+  name                 = "${var.request.name}-backup"
+  permissions_boundary = local.boundary
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "backup.amazonaws.com" }, Action = "sts:AssumeRole" }]

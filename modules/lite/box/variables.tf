@@ -180,8 +180,8 @@ variable "admin_cidrs" {
   description = "cloud = aws, azure or gcp: who may reach ssh (port 22). Your address, as a /32."
 
   validation {
-    condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
-    error_message = "admin_cidrs must be CIDR blocks, such as 203.0.113.7/32, and never the whole internet: ssh to the box is root through sudo."
+    condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && try(tonumber(split("/", c)[1]) >= 8, false)])
+    error_message = "admin_cidrs must be CIDR blocks, such as 203.0.113.7/32, none wider than /8: ssh to the box is root through sudo."
   }
 }
 
@@ -268,4 +268,10 @@ variable "tunnel_token" {
   default     = ""
   sensitive   = true
   description = "access = tunnel: the Cloudflare Tunnel's token. make secrets saves it."
+}
+
+variable "azure_resource_group" {
+  type        = string
+  default     = ""
+  description = "cloud = azure: a resource group an administrator made, to make the box in, with the operator's roles assigned on it alone (OPERATE.md, Permissions). Empty: the box makes a group of its own, which needs the roles on the subscription."
 }

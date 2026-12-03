@@ -36,7 +36,7 @@ variables {
 run "the_cluster_is_the_version_and_region_asked_for_and_enforces_cilium_policy" {
   command = plan
   assert {
-    condition     = azurerm_kubernetes_cluster.this.kubernetes_version == "1.35" && azurerm_kubernetes_cluster.this.location == "eastus" && azurerm_resource_group.this.name == "lite-test"
+    condition     = azurerm_kubernetes_cluster.this.kubernetes_version == "1.35" && azurerm_kubernetes_cluster.this.location == "eastus" && azurerm_resource_group.this[0].name == "lite-test"
     error_message = "the cluster should be Kubernetes 1.35 in eastus, in a resource group named for it."
   }
   assert {
@@ -165,5 +165,57 @@ run "each_tenant_gets_its_own_backup_instance" {
       azurerm_kubernetes_cluster.this.storage_profile[0].snapshot_controller_enabled
     )
     error_message = "each tenant should have a daily Azure Backup for AKS instance of its own namespaces and volumes, kept 7 days, with the seven role assignments Microsoft lists."
+  }
+}
+
+# Resource groups an administrator made: the cluster goes in the one given and the snapshots in the other, Lite
+# makes neither, and its role assignments on snapshots are scoped to the snapshots' group, so the operator's roles never need the
+# subscription.
+run "given_resource_groups_hold_the_cluster_and_its_snapshots" {
+  command = plan
+  override_data {
+    target = data.azurerm_resource_group.given[0]
+    values = { name = "team-lite", location = "eastus", id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/team-lite" }
+  }
+  override_data {
+    target = data.azurerm_resource_group.snapshots[0]
+    values = { name = "team-lite-snapshots", location = "eastus", id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/team-lite-snapshots" }
+  }
+  variables {
+    request = {
+      cloud                   = "azure", name = "lite-test", region = "eastus", kubernetes_version = "1.35"
+      admin_cidrs             = ["203.0.113.7/32"]
+      resource_group          = "team-lite"
+      snapshot_resource_group = "team-lite-snapshots"
+      system_pool             = { instance_type = "Standard_D4s_v5", min = 2, max = 3 }
+      shared_pool             = { instance_type = "Standard_E8s_v5", nodes = 1, min = 1, max = 2 }
+      tenant_pools            = {}
+      backup                  = { days = 7, namespaces = { acme = ["acme", "acme-data"] } }
+    }
+  }
+  assert {
+    condition = (
+      length(azurerm_resource_group.this) == 0 && length(azurerm_resource_group.snapshots) == 0 &&
+      azurerm_kubernetes_cluster.this.resource_group_name == "team-lite" &&
+      azurerm_storage_account.backup[0].resource_group_name == "team-lite" &&
+      azurerm_data_protection_backup_vault.tenants[0].resource_group_name == "team-lite" &&
+      alltrue([for k in ["vault_reads_snapshots", "vault_takes_snapshots", "vault_operates_disks", "cluster_owns_snapshots"] : azurerm_role_assignment.backup[k].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/team-lite-snapshots"])
+    )
+    error_message = "with given resource groups the cluster should go in the one, the snapshots in the other, Lite make neither, and the snapshot role assignments be scoped to the snapshots' group."
+  }
+}
+
+# The shared pool is labelled, so shared tenants' pods land on it and not on the system pool. The system pool
+# is in the tenants' zone, and rotates through a temporary pool, so a change to it replaces nodes rather than
+# the cluster.
+run "the_shared_pool_is_labelled_and_the_system_pool_rotates_in_the_tenants_zone" {
+  command = plan
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster_node_pool.shared[0].node_labels["langsmith-lite/pool"] == "shared" &&
+      azurerm_kubernetes_cluster.this.default_node_pool[0].temporary_name_for_rotation == "systemtmp" &&
+      azurerm_kubernetes_cluster.this.default_node_pool[0].zones == toset(["1"])
+    )
+    error_message = "the shared pool should carry langsmith-lite/pool = shared, and the system pool rotate through systemtmp in zone 1."
   }
 }

@@ -27,6 +27,9 @@ terraform {
 
 # The subscription is az login's, or ARM_SUBSCRIPTION_ID's.
 provider "azurerm" {
+  # The administrator registers the resource providers once (OPERATE.md, Permissions): registering them here
+  # took rights at the subscription that an operator held to one resource group does not have.
+  resource_provider_registrations = "none"
   features {
     # Azure Backup writes the data disk's snapshots into the install's resource group, outside this
     # state: make down, after the install's name is typed, removes them with it.

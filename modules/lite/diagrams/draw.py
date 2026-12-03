@@ -549,7 +549,7 @@ def trace_path() -> str:
         "Every hop is inside one box, and each store holds one kind of data with one bound on it. make verify follows "
         "ten traces along the numbered path and names the hop where they stop.",
         svg(670, "".join(o + trace_key(1090))),
-        "ARCHITECTURE.md, How a trace moves",
+        "ARCHITECTURE.md, A trace is accepted at once and stored by SmithDB",
     )
 
 
@@ -709,7 +709,7 @@ def disk_rows() -> list[tuple[str, str, tuple[float, float] | None, float, bool]
         where = "bare metal" if "bare metal" in r[1] else r[1].split(",")[0]
         nums = [float(v) for v in re.findall(r"[\d.]+", r[3])]
         ms = (nums[0], nums[-1]) if nums else None
-        stored = 1.0 if r[6] == "all" else (lambda a, b: a / b)(*(float(v.replace(",", "")) for v in re.findall(r"[\d,]+", r[6])))
+        stored = 1.0 if r[6] == "all" else float(r[6].rstrip("%")) / 100
         out.append((r[0], where, ms, stored, r[7] == "yes"))
     return out
 
@@ -747,7 +747,7 @@ def disk() -> str:
         "Box s at 50 runs a second on each cloud's first disk, and on AWS's provisioned io2. SmithDB writes a flush's objects one after "
         "another and RustFS syncs each, so a write pays the disk's round trip many times while nothing on the machine is saturated.",
         svg(h + 84, "".join(o)),
-        "SIZING.md, The disk; terraform#591; terraform#615",
+        "SIZING.md, The disk",
     )
 
 

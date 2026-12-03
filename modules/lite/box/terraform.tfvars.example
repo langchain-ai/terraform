@@ -4,7 +4,7 @@
 # name is the install's. The license key and a tunnel token never go here: make up asks for them and keeps
 # them in installs/<name>/.secrets.env (make secrets changes them).
 
-# Any Linux machine reached over ssh: a server, a VM in any cloud, a VM on a laptop (OPERATE.md, The machine).
+# Any Linux machine reached over ssh: a server, a VM in any cloud, a VM on a laptop (OPERATE.md, A box).
 # The user needs sudo only to install and remove k3s. ssh_user and ssh_port default to your ssh config's.
 cloud    = "baremetal"
 ssh_host = "lite.example.internal"
@@ -21,7 +21,7 @@ ssh_host = "lite.example.internal"
 # region         = "us-east-1"          # unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud
 # project        = "my-project-123"     # Google Cloud only, and required there
 # admin_cidrs    = ["203.0.113.7/32"]   # your address
-# subnet_id      = "subnet-..."         # unset: use a network of the box's own; set: OPERATE.md, A box on AWS, says what the policy needs
+# subnet_id      = "subnet-..."         # unset: use a network of the box's own; set: OPERATE.md, Permissions, says what the policy needs
 # instance_type  = "r7i.4xlarge"        # a machine of another shape: set it with machine
 # data_disk_gi         = 200 # the data disk; unset, the plan's volumes plus a fifth
 # backup_snapshot_days = 7   # daily snapshots of the data disk kept; 0 for none

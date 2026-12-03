@@ -338,6 +338,14 @@ run "ssh_is_never_open_to_the_internet" {
   expect_failures = [var.admin_cidrs]
 }
 
+run "ssh_is_never_open_to_the_internet_in_halves" {
+  command = plan
+  variables {
+    admin_cidrs = ["0.0.0.0/1", "128.0.0.0/1"]
+  }
+  expect_failures = [var.admin_cidrs]
+}
+
 # make up writes hosts/<cloud>'s output into var.host: the box is then reached at its address, as its
 # user, trusting only its generated key, and its data disk is looked for where that host said.
 run "the_box_is_reached_as_its_host_says" {

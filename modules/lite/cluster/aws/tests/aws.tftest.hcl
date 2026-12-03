@@ -122,13 +122,13 @@ run "one_node_groups_use_one_private_subnet_by_name" {
 
   assert {
     condition = (
-      tolist(output.node_groups["shared-0"].subnet_ids) == tolist(["subnet-0000000000000000c"])
+      tolist(output.node_groups["shared-0"].subnet_ids) == tolist(["subnet-0000000000000000b"])
       && tolist(output.node_groups["shared-1"].subnet_ids) == tolist(["subnet-0000000000000000b"])
       && tolist(output.node_groups["tenant-acme"].subnet_ids) == tolist(["subnet-0000000000000000c"])
       && tolist(output.node_groups["tenant-beta"].subnet_ids) == tolist(["subnet-0000000000000000c"])
       && !can(output.node_groups["system"].subnet_ids)
     )
-    error_message = "Every one-node group must be pinned by name; the system group must inherit all cluster subnets."
+    error_message = "Every one-node group must be pinned by name, every shared group to one subnet, so a shared tenant's volumes always have a node in their zone; the system group must inherit all cluster subnets."
   }
 }
 
@@ -280,5 +280,28 @@ run "no_backup_at_zero_days" {
   assert {
     condition     = length(aws_backup_plan.tenants) == 0 && length(aws_backup_selection.cluster) == 0 && length(aws_iam_role.backup) == 0
     error_message = "backup.days = 0 should make no backup."
+  }
+}
+
+# With the boundary an administrator made, the roles the operator makes carry it (permissions-boundary.json),
+# so none can do more than EKS, its nodes and AWS Backup need. The eks, vpc and irsa modules' roles take the
+# same local.boundary through their own inputs; their resources are inside the modules, where a test cannot
+# read them, so the backup role stands for all of them here.
+run "the_roles_carry_the_permissions_boundary_when_one_is_given" {
+  command = plan
+  variables {
+    request = {
+      cloud                = "aws", name = "lite-test", region = "us-east-1", kubernetes_version = "1.35"
+      admin_cidrs          = ["203.0.113.7/32"]
+      permissions_boundary = "arn:aws:iam::123456789012:policy/LangSmithLiteBoundary"
+      system_pool          = { instance_type = "m7i.large", min = 2, max = 3 }
+      shared_pool          = { instance_type = "m7i.xlarge", nodes = 1, min = 1, max = 2 }
+      tenant_pools         = {}
+      backup               = { days = 7, namespaces = {} }
+    }
+  }
+  assert {
+    condition     = aws_iam_role.backup[0].permissions_boundary == "arn:aws:iam::123456789012:policy/LangSmithLiteBoundary"
+    error_message = "the roles the operator makes should carry the boundary it was given."
   }
 }

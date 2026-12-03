@@ -28,8 +28,10 @@ cmd_use() {
   for dir in "$INSTALLS"/*/; do
     [[ -d "$dir" ]] || continue
     name="$(basename "$dir")"
-    cloud="$(awk -F'"' '/^cloud *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null)"
-    size="$(awk -F'"' '/^ *size *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null)"
+    # An install made by make use has no settings until make up writes them, and awk's failure on the missing
+    # file ended the listing under set -e at the first such install.
+    cloud="$(awk -F'"' '/^cloud *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null || true)"
+    size="$(awk -F'"' '/^ *size *=/ { print $2; exit }' "$dir/terraform.tfvars" 2>/dev/null || true)"
     state="no state"
     [[ -s "$ROOT/terraform.tfstate.d/$name/terraform.tfstate" ]] && state="installed (Terraform has its state)"
     mark=""
@@ -157,7 +159,9 @@ echo "## what is failing (the last lines of each pod neither running nor done)"
 for n in $NAMESPACES; do
   k get pods -n "$n" --no-headers 2>/dev/null | awk '"'"'$3 !~ /^(Running|Completed)$/ { print $1 }'"'"' |
     while read -r p; do echo "-- $n/$p"; k -n "$n" logs "$p" --all-containers --tail=15 2>&1; done
-done' |
+done
+# A failing read above is shown, not a failed ssh: only ssh itself ends status with an error.
+exit 0' |
     awk -v b="$BOLD" -v o="$OFF" '/^## / { print ""; print "  " b substr($0, 4) o; next } { print "  " $0 }' ||
     fail "the box could not be read over ssh" "ssh $SSH_TARGET must work, and an install must have finished there (make up)."
   printf '\n'

@@ -2,7 +2,7 @@
 output "cluster" {
   value = {
     name            = azurerm_kubernetes_cluster.this.name
-    resource_group  = azurerm_resource_group.this.name
+    resource_group  = local.rg.name
     endpoint        = "https://${azurerm_kubernetes_cluster.this.fqdn}:443"
     csi_provisioner = "disk.csi.azure.com"
     tenant_pools    = { for t, p in azurerm_kubernetes_cluster_node_pool.tenant : t => p.name }

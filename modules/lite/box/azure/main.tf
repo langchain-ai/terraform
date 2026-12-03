@@ -14,10 +14,26 @@ locals {
   user      = "azureuser"
 }
 
+# The install's resource group: its own, or one an administrator made and handed the operator's roles at
+# (resource_group), so the operator reaches that group and nothing else of the subscription.
 resource "azurerm_resource_group" "this" {
+  count    = local.r.resource_group == "" ? 1 : 0
   name     = local.r.name
   location = local.r.region
   tags     = local.tags
+}
+
+data "azurerm_resource_group" "given" {
+  count = local.r.resource_group != "" ? 1 : 0
+  name  = local.r.resource_group
+}
+
+locals {
+  rg = {
+    name     = local.r.resource_group != "" ? data.azurerm_resource_group.given[0].name : azurerm_resource_group.this[0].name
+    location = local.r.resource_group != "" ? data.azurerm_resource_group.given[0].location : azurerm_resource_group.this[0].location
+    id       = local.r.resource_group != "" ? data.azurerm_resource_group.given[0].id : azurerm_resource_group.this[0].id
+  }
 }
 
 # A network of the install's own unless subnet_id names one; one VM needs a handful of addresses. Outside
@@ -25,8 +41,8 @@ resource "azurerm_resource_group" "this" {
 resource "azurerm_virtual_network" "this" {
   count               = local.r.subnet_id == "" ? 1 : 0
   name                = local.r.name
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   address_space       = ["10.200.0.0/24"]
   tags                = local.tags
 }
@@ -34,7 +50,7 @@ resource "azurerm_virtual_network" "this" {
 resource "azurerm_subnet" "this" {
   count                = local.r.subnet_id == "" ? 1 : 0
   name                 = "lite"
-  resource_group_name  = azurerm_resource_group.this.name
+  resource_group_name  = local.rg.name
   virtual_network_name = azurerm_virtual_network.this[0].name
   address_prefixes     = ["10.200.0.0/26"]
 }
@@ -46,8 +62,8 @@ locals {
 # A fixed address: a DNS record and the operator's ssh config outlive a stop and start.
 resource "azurerm_public_ip" "this" {
   name                = local.r.name
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   allocation_method   = "Static"
   sku                 = "Standard"
   tags                = local.tags
@@ -57,8 +73,8 @@ resource "azurerm_public_ip" "this" {
 # ports only for ip and dns access.
 resource "azurerm_network_security_group" "this" {
   name                = local.r.name
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   tags                = local.tags
 }
 
@@ -75,7 +91,41 @@ resource "azurerm_network_security_rule" "ssh" {
   destination_port_range      = "22"
   source_address_prefixes     = local.r.admin_cidrs
   destination_address_prefix  = "*"
-  resource_group_name         = azurerm_resource_group.this.name
+  resource_group_name         = local.rg.name
+  network_security_group_name = azurerm_network_security_group.this.name
+}
+
+# The sender's ssh to the box, from its private address: the one way in from the network beside the box.
+resource "azurerm_network_security_rule" "ssh_from_sender" {
+  count                       = local.sender ? 1 : 0
+  name                        = "ssh-from-sender"
+  priority                    = 160
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "22"
+  source_address_prefix       = azurerm_network_interface.sender[0].private_ip_address
+  destination_address_prefix  = "*"
+  resource_group_name         = local.rg.name
+  network_security_group_name = azurerm_network_security_group.this.name
+}
+
+# Azure's default rules admit every port from the virtual network (AllowVnetInBound, 65000), and a box in a
+# given subnet sat open to every machine in it, and in any network peered with it, on the Kubernetes API and
+# the kubelet. AWS's security group and Google Cloud's firewall admit nothing unlisted; this makes Azure's the
+# same. The load balancer's probes come from AzureLoadBalancer, which this does not match.
+resource "azurerm_network_security_rule" "deny_vnet" {
+  name                        = "deny-virtual-network"
+  priority                    = 4000
+  direction                   = "Inbound"
+  access                      = "Deny"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefix       = "VirtualNetwork"
+  destination_address_prefix  = "*"
+  resource_group_name         = local.rg.name
   network_security_group_name = azurerm_network_security_group.this.name
 }
 
@@ -84,7 +134,7 @@ resource "azurerm_network_security_rule" "ssh" {
 resource "azurerm_network_security_rule" "web" {
   for_each = merge(
     contains(local.r.web_ports, 443) && length(local.r.access_cidrs) > 0 ? { https = { port = 443, cidrs = local.r.access_cidrs, priority = 250 } } : {},
-    contains(local.r.web_ports, 80) ? { http = { port = 80, cidrs = ["0.0.0.0/0"], priority = 4096 } } : {},
+    contains(local.r.web_ports, 80) ? { http = { port = 80, cidrs = ["0.0.0.0/0"], priority = 3900 } } : {},
   )
 
   name                        = "web-${each.key}"
@@ -96,14 +146,14 @@ resource "azurerm_network_security_rule" "web" {
   destination_port_range      = tostring(each.value.port)
   source_address_prefixes     = each.value.cidrs
   destination_address_prefix  = "*"
-  resource_group_name         = azurerm_resource_group.this.name
+  resource_group_name         = local.rg.name
   network_security_group_name = azurerm_network_security_group.this.name
 }
 
 resource "azurerm_network_interface" "this" {
   name                = local.r.name
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   tags                = local.tags
 
   ip_configuration {
@@ -126,8 +176,8 @@ resource "tls_private_key" "login" {
 
 resource "azurerm_linux_virtual_machine" "this" {
   name                            = local.r.name
-  location                        = azurerm_resource_group.this.location
-  resource_group_name             = azurerm_resource_group.this.name
+  location                        = local.rg.location
+  resource_group_name             = local.rg.name
   size                            = local.r.instance_type
   admin_username                  = local.user
   disable_password_authentication = true
@@ -171,8 +221,8 @@ resource "azurerm_linux_virtual_machine" "this" {
 # IOPS and MB/s are provisioned from the rating, and it attaches only to a VM in the same zone.
 resource "azurerm_managed_disk" "data" {
   name                 = "${local.r.name}-data"
-  location             = azurerm_resource_group.this.location
-  resource_group_name  = azurerm_resource_group.this.name
+  location             = local.rg.location
+  resource_group_name  = local.rg.name
   storage_account_type = "PremiumV2_LRS"
   zone                 = local.r.zone
   create_option        = "Empty"
@@ -198,8 +248,8 @@ resource "azurerm_virtual_machine_data_disk_attachment" "data" {
 resource "azurerm_data_protection_backup_vault" "this" {
   count               = local.r.backup_snapshot_days > 0 ? 1 : 0
   name                = local.r.name
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   datastore_type      = "VaultStore"
   redundancy          = "LocallyRedundant"
   soft_delete         = local.r.backup_soft_delete
@@ -215,13 +265,15 @@ resource "azurerm_role_assignment" "backup_reads_disk" {
   scope                = azurerm_managed_disk.data.id
   role_definition_name = "Disk Backup Reader"
   principal_id         = azurerm_data_protection_backup_vault.this[0].identity[0].principal_id
+  principal_type       = "ServicePrincipal"
 }
 
 resource "azurerm_role_assignment" "backup_writes_snapshots" {
   count                = local.r.backup_snapshot_days > 0 ? 1 : 0
-  scope                = azurerm_resource_group.this.id
+  scope                = local.rg.id
   role_definition_name = "Disk Snapshot Contributor"
   principal_id         = azurerm_data_protection_backup_vault.this[0].identity[0].principal_id
+  principal_type       = "ServicePrincipal"
 }
 
 resource "azurerm_data_protection_backup_policy_disk" "daily" {
@@ -235,10 +287,10 @@ resource "azurerm_data_protection_backup_policy_disk" "daily" {
 resource "azurerm_data_protection_backup_instance_disk" "data" {
   count                        = local.r.backup_snapshot_days > 0 ? 1 : 0
   name                         = "${local.r.name}-data"
-  location                     = azurerm_resource_group.this.location
+  location                     = local.rg.location
   vault_id                     = azurerm_data_protection_backup_vault.this[0].id
   disk_id                      = azurerm_managed_disk.data.id
-  snapshot_resource_group_name = azurerm_resource_group.this.name
+  snapshot_resource_group_name = local.rg.name
   backup_policy_id             = azurerm_data_protection_backup_policy_disk.daily[0].id
   depends_on                   = [azurerm_role_assignment.backup_reads_disk, azurerm_role_assignment.backup_writes_snapshots]
 }
@@ -258,8 +310,8 @@ locals {
 resource "azurerm_public_ip" "sender" {
   count               = local.sender ? 1 : 0
   name                = "${local.r.name}-sender"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   allocation_method   = "Static"
   sku                 = "Standard"
   tags                = local.tags
@@ -268,8 +320,8 @@ resource "azurerm_public_ip" "sender" {
 resource "azurerm_network_security_group" "sender" {
   count               = local.sender ? 1 : 0
   name                = "${local.r.name}-sender"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   tags                = local.tags
 }
 
@@ -284,15 +336,15 @@ resource "azurerm_network_security_rule" "sender_ssh" {
   destination_port_range      = "22"
   source_address_prefixes     = local.r.admin_cidrs
   destination_address_prefix  = "*"
-  resource_group_name         = azurerm_resource_group.this.name
+  resource_group_name         = local.rg.name
   network_security_group_name = azurerm_network_security_group.sender[0].name
 }
 
 resource "azurerm_network_interface" "sender" {
   count               = local.sender ? 1 : 0
   name                = "${local.r.name}-sender"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   tags                = local.tags
 
   ip_configuration {
@@ -312,8 +364,8 @@ resource "azurerm_network_interface_security_group_association" "sender" {
 resource "azurerm_linux_virtual_machine" "sender" {
   count                           = local.sender ? 1 : 0
   name                            = "${local.r.name}-sender"
-  location                        = azurerm_resource_group.this.location
-  resource_group_name             = azurerm_resource_group.this.name
+  location                        = local.rg.location
+  resource_group_name             = local.rg.name
   size                            = local.r.sender_instance_type
   admin_username                  = local.user
   disable_password_authentication = true

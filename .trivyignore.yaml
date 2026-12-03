@@ -320,8 +320,10 @@ misconfigurations:
       - "modules/lite/box/aws/main.tf"
     statement: |
       A Lite box installs k3s, pulls its charts and images and renews its Let's Encrypt
-      certificate from the internet, so egress is open. Ingress stays limited to
-      admin_cidrs and access_cidrs. A customer with a mirror and a proxy can narrow egress.
+      certificate from the internet, so egress is open. Its sender, when sender = true,
+      fetches uv, kubectl and the load test's packages and sends to the box, so its egress
+      is open too. Ingress stays limited to admin_cidrs and access_cidrs, and the sender's
+      to admin_cidrs. A customer with a mirror and a proxy can narrow egress.
     expired_at: 2027-01-01
 
   - id: AWS-0178
@@ -356,9 +358,10 @@ misconfigurations:
     paths:
       - "modules/lite/box/azure/main.tf"
     statement: |
-      The box's NSG admits ssh from var.admin_cidrs and LangSmith's ports from
-      var.access_cidrs only; a public source appears only when the operator sets one,
-      for access = ip or dns.
+      The box's NSG admits ssh from var.admin_cidrs, 443 from var.access_cidrs, and, for
+      access = dns alone, 80 from the internet, which Let's Encrypt's HTTP-01 challenge
+      needs and where Traefik only redirects to 443. A public source on 443 appears only
+      when the operator lists one in access_cidrs.
     expired_at: 2027-01-01
 
   - id: AZU-0076

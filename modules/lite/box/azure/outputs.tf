@@ -32,7 +32,7 @@ output "login_key" {
 }
 
 output "resource_group" {
-  value       = azurerm_resource_group.this.name
+  value       = local.rg.name
   description = "Everything this install made on Azure, for the portal and the az CLI."
 }
 

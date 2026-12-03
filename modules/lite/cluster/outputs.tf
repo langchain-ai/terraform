@@ -53,12 +53,12 @@ output "logins" {
 
 output "sender" {
   value = !var.sender ? null : {
-    namespace       = local.sender_namespace
-    service_account = kubernetes_service_account_v1.sender[0].metadata[0].name
-    image           = local.pins.images.sender
-    kubectl         = regex("^v[0-9.]+", local.pins.k3s)
-    pinned          = local.provider_made
-    key             = local.sender_key
+    namespace        = local.sender_namespace
+    service_accounts = { for name, sa in kubernetes_service_account_v1.sender : name => sa.metadata[0].name }
+    image            = local.pins.images.sender
+    kubectl          = regex("^v[0-9.]+", local.pins.k3s)
+    pinned           = local.provider_made
+    key              = local.sender_key
   }
-  description = "Where make soak runs the load test on a cluster: the sender's namespace and ServiceAccount, its image, the kubectl it installs, and whether it is pinned to the sender's own node."
+  description = "Where make soak runs the load test on a cluster: the sender's namespace and each tenant's ServiceAccount, its image, the kubectl it installs, and whether it is pinned to the sender's own node."
 }

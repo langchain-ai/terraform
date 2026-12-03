@@ -78,7 +78,7 @@ locals {
   ]
 
   # Every pod's egress but the node's metadata address: its own cluster's pods, and anywhere outside but
-  # 169.254.169.254, so a tenant's pods cannot ask the node for its identity.
+  # 169.254.169.254 and Azure's host address, 168.63.129.16, so a tenant's pods cannot ask the node for its identity.
   metadata_policies = !var.platform.deny_metadata ? [] : [for ns in [for n in local.namespaces : n.name] : {
     apiVersion = "networking.k8s.io/v1"
     kind       = "NetworkPolicy"
@@ -88,7 +88,7 @@ locals {
       policyTypes = ["Egress"]
       egress = [
         { to = [{ namespaceSelector = {} }] },
-        { to = [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.169.254/32"] } }] },
+        { to = [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.169.254/32", "168.63.129.16/32"] } }] },
       ]
     }
   }]

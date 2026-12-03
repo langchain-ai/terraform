@@ -214,7 +214,7 @@ check_sudo() {
     check ok sudo "asks for a password or a key's touch: make up asks once"; fi
 }
 
-# k3s runs on Linux only; a Mac or Windows machine runs Lite inside a Linux VM (OPERATE.md, The machine).
+# k3s runs on Linux only; a Mac or Windows machine runs Lite inside a Linux VM (OPERATE.md, A box).
 if [[ "$(uname -s)" != Linux ]]; then
   check FAIL os "$(uname -s): k3s needs Linux; run Lite in a Linux VM on this machine"
   exit 1

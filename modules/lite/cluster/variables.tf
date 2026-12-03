@@ -105,8 +105,8 @@ variable "admin_cidrs" {
   description = "cloud = aws, azure or gcp: who may reach the cluster's API server. Your address, as a /32."
 
   validation {
-    condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
-    error_message = "admin_cidrs must be CIDR blocks, such as 203.0.113.7/32, and never the whole internet."
+    condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && try(tonumber(split("/", c)[1]) >= 8, false)])
+    error_message = "admin_cidrs must be CIDR blocks, such as 203.0.113.7/32, none wider than /8."
   }
 }
 
@@ -218,4 +218,34 @@ variable "sender" {
   type        = bool
   default     = false
   description = "A throwaway node the load test runs from (make soak, the experiments): on aws, azure and gcp a pool of one of install/sizes.yaml's sender machine, labelled and tainted for it alone; on existing, the pod runs on any node. sender = false removes it."
+}
+
+variable "aws_permissions_boundary" {
+  type        = string
+  default     = ""
+  description = "cloud = aws: the ARN of the permissions boundary every IAM role the cluster makes carries, made once by an administrator from aws/permissions-boundary.json as LangSmithLiteBoundary. The operator policy (aws/iam-policy-*.json) lets a role be made only with it. Empty: no boundary, for an identity that is not held to that policy."
+
+  validation {
+    condition     = var.aws_permissions_boundary == "" || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/", var.aws_permissions_boundary))
+    error_message = "aws_permissions_boundary must be an IAM policy ARN, such as arn:aws:iam::123456789012:policy/LangSmithLiteBoundary."
+  }
+}
+
+variable "azure_resource_group" {
+  type        = string
+  default     = ""
+  description = "cloud = azure: a resource group an administrator made, to make the cluster in, with the operator's roles assigned on it and on azure_snapshot_resource_group alone (OPERATE.md, Permissions). Empty: the cluster makes groups of its own, which needs the roles on the subscription."
+}
+
+variable "azure_snapshot_resource_group" {
+  type        = string
+  default     = ""
+  description = "cloud = azure, with azure_resource_group: the resource group an administrator made for the tenants' backup snapshots, beside the cluster's."
+
+  # Backups on a given group with no snapshot group would make one at the subscription, where the operator's
+  # roles do not reach, and fail part way through the apply.
+  validation {
+    condition     = var.azure_resource_group == "" || var.backup_snapshot_days == 0 || var.azure_snapshot_resource_group != ""
+    error_message = "with azure_resource_group and backups on, azure_snapshot_resource_group must name a group of its own too; or set backup_snapshot_days = 0."
+  }
 }

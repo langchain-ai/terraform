@@ -25,6 +25,7 @@ locals {
     zone                 = var.cloud == "azure" ? var.azure_zone : var.cloud == "gcp" ? var.gcp_zone : null
     backup_snapshot_days = var.backup_snapshot_days
     backup_soft_delete   = var.cloud == "azure" ? var.azure_backup_soft_delete : null
+    resource_group       = var.cloud == "azure" ? var.azure_resource_group : null
     subnet_id            = var.subnet_id
     admin_cidrs          = var.admin_cidrs
     web_ports            = local.web_ports

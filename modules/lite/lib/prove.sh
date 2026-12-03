@@ -26,7 +26,7 @@ cmd_soak() {
   plan="$(tf_output plan)"
   rate="${RATE:-$(json_get runs_per_second <<<"$plan")}"
   readers="$(json_get readers <<<"$plan")"
-  heading "soak" "$rate runs/s and $readers reader$([[ "$readers" == 1 ]] || echo s) for $(minutes "${DURATION:-900}") after a $(minutes "${RAMP:-120}") ramp${STEP:+, raised until a step fails}"
+  heading "soak" "$rate runs/s and $readers reader$([[ "$readers" == 1 ]] || echo s) for $(minutes "${DURATION:-900}") after a $(minutes "${RAMP:-120}") ramp$([[ "${STEP:-}" == 1 ]] && echo ", raised until a step fails")"
   local extra=(--runs-per-second "$rate" --readers "$readers" --duration "${DURATION:-900}" --ramp "${RAMP:-120}")
   [[ "${STEP:-}" == 1 ]] && extra+=(--step)
   traffic_field "$traffic"
@@ -51,7 +51,7 @@ traffic_field() {
 
 prove() {
   need terraform python3 ssh kubectl uv lsof
-  local mode="$1" ns work kport wport logins STALL_PID=""
+  local mode="$1" ns work kport wport logins
   shift
   ns="$(tf_output namespaces)"
   logins="$(tf_output logins)"
@@ -62,9 +62,11 @@ prove() {
   # $work expanded now, a local being gone by the time EXIT runs (see install_bundle); TUNNELS then.
   # Each tunnel is disowned and killed by its pid: a job killed at exit printed bash's "Terminated"
   # notice with its whole command line after a passing verify.
-  TUNNELS=()
+  # STALL_PID is global so this trap can stop a stall still sleeping; the +-expansions, as bash 3.2 aborted the
+  # trap on an empty array under set -u, before it removed the kubeconfig, a credential, from the run's folder.
+  TUNNELS=() STALL_PID="" STALL_ARGS=()
   # shellcheck disable=SC2064
-  trap "kill \"\${TUNNELS[@]}\" 2>/dev/null; rm -f '$work/kubeconfig'" EXIT
+  trap "kill \${TUNNELS[@]+\"\${TUNNELS[@]}\"} \${STALL_PID:+\"\$STALL_PID\"} 2>/dev/null; rm -f '$work/kubeconfig'" EXIT
   ssh_from_outputs
   kport="$(free_port)"
   run kubeconfig "the ssh user's kubeconfig, pointed here" box_kubeconfig "$work/kubeconfig" "$kport"
@@ -89,8 +91,12 @@ prove() {
   fi
   if [[ -n "${STALL_SECONDS:-}" ]]; then
     field "stall" "ingest-queue stopped for $(minutes "$STALL_SECONDS") from $(minutes $((${RAMP:-120} + 120))) in"
-    stall_ingest "$(json_get langsmith <<<"$ns")" "$((${RAMP:-120} + 120))" "$STALL_SECONDS" "$work/stall.log" &
-    STALL_PID="$!"
+    STALL_ARGS=("$(json_get langsmith <<<"$ns")" "$((${RAMP:-120} + 120))" "$STALL_SECONDS" "$work/stall.log")
+    # With a sender the stall starts once the load does there (sender_stall_when_started).
+    if [[ -z "$sender" ]]; then
+      stall_ingest "${STALL_ARGS[@]}" &
+      STALL_PID="$!"
+    fi
   fi
   printf '\n'
   # CPU through the install's own Prometheus: the operator's kubeconfig cannot reach the kubelet, by design.
@@ -130,6 +136,8 @@ stall_ingest() {
   local ns="$1" after="$2" seconds="$3" log="$4" deploy="deploy/langsmith-ingest-queue" replicas
   sleep "$after"
   replicas="$(kubectl -n "$ns" get "$deploy" -o jsonpath='{.spec.replicas}')" || { echo "$(date -u +%s) failed: could not read $deploy" >>"$log"; return 1; }
+  # A stall stopped part way left ingest-queue at 0, and the next one put back 0 for ever.
+  [[ "$replicas" =~ ^[1-9] ]] || { echo "$(date -u +%s) failed: $deploy has $replicas replicas; scale it to 1 first" >>"$log"; return 1; }
   # Started again by a call, not an EXIT trap: macOS's bash 3.2 never runs the EXIT trap of a function sent
   # to the background, so ingest-queue stayed stopped for the rest of the run and the 2-hour hold stored
   # nothing. The trap is kept for a stall stopped part way.

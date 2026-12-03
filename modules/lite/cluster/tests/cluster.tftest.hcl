@@ -395,16 +395,20 @@ run "a_sender_is_a_pool_of_its_own_and_reaches_each_tenant_alone" {
     error_message = "the sender should be a pool of one of install/sizes.yaml's sender machine, labelled and tainted for it alone."
   }
   assert {
-    condition     = toset(keys(kubernetes_role_binding_v1.sender)) == toset(["acme", "acme-data", "globex", "globex-data"]) && alltrue([for b in values(kubernetes_role_binding_v1.sender) : b.subject[0].name == "lite-sender" && b.subject[0].namespace == "lite-sender"])
-    error_message = "the sender's ServiceAccount should be bound in each tenant's two namespaces and nowhere else."
+    condition     = toset(keys(kubernetes_role_binding_v1.sender)) == toset(["acme", "acme-data", "globex", "globex-data"]) && alltrue([for ns, b in kubernetes_role_binding_v1.sender : b.subject[0].name == "lite-sender-${trimsuffix(ns, "-data")}" && b.subject[0].namespace == "lite-sender"])
+    error_message = "each tenant's sender ServiceAccount should be bound in that tenant's two namespaces and nowhere else."
   }
   assert {
     condition     = alltrue([for r in values(kubernetes_role_v1.sender) : alltrue([for rule in r.rule : !contains(rule.verbs, "delete") && (contains(rule.resources, "pods/exec") || contains(rule.resources, "deployments/scale") || !contains(rule.verbs, "create"))])])
     error_message = "the sender's Roles should read, exec and scale ingest-queue, and never delete or create anything else."
   }
   assert {
-    condition     = output.sender.namespace == "lite-sender" && output.sender.pinned
-    error_message = "the sender should run in its own namespace, pinned to its own node on a cluster Lite made."
+    condition     = toset(kubernetes_network_policy_v1.sender[0].spec[0].egress[1].to[0].ip_block[0].except) == toset(["169.254.169.254/32", "168.63.129.16/32"])
+    error_message = "the sender pod should reach neither the cloud's metadata service nor Azure's host address."
+  }
+  assert {
+    condition     = output.sender.namespace == "lite-sender" && output.sender.pinned && output.sender.service_accounts == { acme = "lite-sender-acme", globex = "lite-sender-globex" }
+    error_message = "the sender should run in its own namespace, pinned to its own node on a cluster Lite made, as a ServiceAccount a tenant."
   }
 }
 
@@ -424,4 +428,52 @@ run "a_tenant_named_sender_is_refused" {
     }
   }
   expect_failures = [terraform_data.tenants]
+}
+
+# On a cluster Lite made, shared tenants are pinned to the shared pool, so none lands on the system pool or a
+# tenant's node.
+run "shared_tenants_are_pinned_to_the_shared_pool_on_a_cluster_lite_made" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = output.values.globex.langsmith.values.backend.deployment.nodeSelector["langsmith-lite/pool"] == "shared"
+    error_message = "a shared tenant should be pinned to the shared pool on a cluster Lite made."
+  }
+}
+
+run "an_admin_cidr_wider_than_a_slash_eight_is_refused" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["0.0.0.0/1", "128.0.0.0/1"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = {} }
+  }
+  expect_failures = [var.admin_cidrs]
+}
+
+run "a_given_azure_resource_group_with_backups_needs_a_snapshot_group" {
+  command = plan
+  variables {
+    cloud                = "azure"
+    admin_cidrs          = ["203.0.113.7/32"]
+    azure_resource_group = "team-lite"
+    backup_snapshot_days = 7
+    provider_cluster     = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "disk.csi.azure.com", tenant_pools = {} }
+  }
+  expect_failures = [var.azure_snapshot_resource_group]
+}
+
+run "an_aws_permissions_boundary_must_be_a_policy_arn" {
+  command = plan
+  variables {
+    cloud                    = "aws"
+    admin_cidrs              = ["203.0.113.7/32"]
+    aws_permissions_boundary = "LangSmithLiteBoundary"
+    provider_cluster         = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = {} }
+  }
+  expect_failures = [var.aws_permissions_boundary]
 }

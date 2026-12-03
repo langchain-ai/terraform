@@ -165,14 +165,16 @@ cmd_pins() {
   heading "pins" "each pinned line against its live repo (install/pins.yaml)"
   pins="$(pins_json)"
   printf '  %s%-18s %-10s %-10s %s%s\n' "$DIM" "chart" "line" "resolves" "newest" "$OFF"
+  # A repo that does not answer reads as none, here and below: under pipefail and set -e its failure ended
+  # the listing at that chart.
   while read -r name repo chart line; do
-    version="$(helm show chart --repo "$repo" "$chart" --version "$line" 2>/dev/null | chart_field version)"
-    newest="$(helm show chart --repo "$repo" "$chart" 2>/dev/null | chart_field version)"
+    version="$(helm show chart --repo "$repo" "$chart" --version "$line" 2>/dev/null | chart_field version || true)"
+    newest="$(helm show chart --repo "$repo" "$chart" 2>/dev/null | chart_field version || true)"
     printf '  %-18s %-10s %-10s %s\n' "$name" "$line" "${version:-${RED}none$OFF}" \
       "$([[ "$newest" == "$version" ]] && echo "$newest" || echo "$YELLOW$newest$OFF")"
   done < <(pinned_charts "$pins")
   stable="$(curl -fsS --max-time 15 -o /dev/null -w '%{redirect_url}' https://update.k3s.io/v1-release/channels/stable 2>/dev/null \
-    | sed 's|.*/tag/||; s|%2B|+|')"
+    | sed 's|.*/tag/||; s|%2B|+|' || true)"
   printf '\n  %-18s %-21s %s\n' k3s "$(json_get k3s <<<"$pins")" "stable channel ${stable:-unknown}"
   printf '\n  %sInstalled versions stay pinned until make up UPGRADE=1; a new line is an edit to install/pins.yaml.%s\n\n' "$DIM" "$OFF"
 }

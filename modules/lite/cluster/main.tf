@@ -25,10 +25,16 @@ locals {
   # A dedicated tenant's nodes carry its name as a label and a taint: its pods select and tolerate them, and
   # no other tenant's pod can land there.
   tenant_key = "langsmith-lite/tenant"
-  placement = { for name, t in local.dedicated : name => {
+  # A dedicated tenant on its own node; a shared one, on a cluster Lite made, on the shared pool, which is in one
+  # zone: unplaced, a shared tenant's pods could start on a system node in another zone, where its zonal volumes
+  # bind and from where a shared node could never reach them.
+  placement = merge({ for name, t in local.dedicated : name => {
     node_selector = { (local.tenant_key) = name }
     tolerations   = [{ key = local.tenant_key, operator = "Equal", value = name, effect = "NoSchedule" }]
-  } }
+    } }, !local.provider_made ? {} : { for name, t in local.shared : name => {
+    node_selector = { "langsmith-lite/pool" = "shared" }
+    tolerations   = []
+  } })
 
   provider_made = var.cloud != "existing"
   sender_key    = "langsmith-lite/sender"
@@ -100,7 +106,9 @@ locals {
     region             = local.region
     kubernetes_version = local.pins.cluster_kubernetes
     admin_cidrs        = var.admin_cidrs
-    tags               = var.tags
+    # EKS: the boundary every role the cluster's Terraform makes carries (aws/permissions-boundary.json).
+    permissions_boundary = var.cloud == "aws" ? var.aws_permissions_boundary : ""
+    tags                 = var.tags
     # Each tenant's namespaces, for the backups that select them (AKS, GKE; EKS backs up the cluster and
     # restores a namespace).
     backup = {
@@ -129,7 +137,7 @@ locals {
       labels        = { (local.sender_key) = "true" }
       taint         = { key = local.sender_key, value = "true", effect = "NoSchedule" }
     } } : {})
-  }, var.cloud == "gcp" ? { project = var.project } : {}, var.cloud == "azure" ? { zone = var.azure_zone } : {})
+  }, var.cloud == "gcp" ? { project = var.project } : {}, var.cloud == "azure" ? { zone = var.azure_zone, resource_group = var.azure_resource_group, snapshot_resource_group = var.azure_snapshot_resource_group } : {})
 }
 
 # The stores' volumes keep their data when a claim is deleted (Retain); the query cache is disposable. On a
@@ -352,10 +360,12 @@ resource "kubernetes_namespace_v1" "sender" {
   }
 }
 
+# A ServiceAccount a tenant, each bound in its own tenant's namespaces alone: one for every tenant let a run
+# for one tenant exec into another's stores.
 resource "kubernetes_service_account_v1" "sender" {
-  count = var.sender ? 1 : 0
+  for_each = var.sender ? toset(keys(module.tenant)) : toset([])
   metadata {
-    name      = "lite-sender"
+    name      = "lite-sender-${each.key}"
     namespace = kubernetes_namespace_v1.sender[0].metadata[0].name
   }
 }
@@ -417,7 +427,33 @@ resource "kubernetes_role_binding_v1" "sender" {
   }
   subject {
     kind      = "ServiceAccount"
-    name      = kubernetes_service_account_v1.sender[0].metadata[0].name
+    name      = kubernetes_service_account_v1.sender[each.value].metadata[0].name
     namespace = local.sender_namespace
+  }
+}
+
+# The sender's pod is kept from the node's metadata address, as every tenant's pods are (install/releases.tf).
+resource "kubernetes_network_policy_v1" "sender" {
+  count = var.sender ? 1 : 0
+  metadata {
+    name      = "langsmith-lite-no-metadata"
+    namespace = kubernetes_namespace_v1.sender[0].metadata[0].name
+  }
+  spec {
+    pod_selector {}
+    policy_types = ["Egress"]
+    egress {
+      to {
+        namespace_selector {}
+      }
+    }
+    egress {
+      to {
+        ip_block {
+          cidr   = "0.0.0.0/0"
+          except = ["169.254.169.254/32", "168.63.129.16/32"]
+        }
+      }
+    }
   }
 }

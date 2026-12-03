@@ -31,7 +31,7 @@ at what size.
 | **Cluster**, `cluster/` | a cluster you run (`existing`) | EKS, which Lite makes | AKS, which Lite makes | GKE, which Lite makes |
 
 A **box** is for one team or customer that wants its own LangSmith on one machine, or anyone who needs one to
-test against: one failure domain, backed up by daily snapshots. A **cluster** is for many isolated tenants
+test against: one failure domain, backed up by daily snapshots on a cloud and by you on bare metal. A **cluster** is for many isolated tenants
 operated together: each gets its own namespaces, stores, credentials, ingress and domain, on a node of its own
 or a shared pool, and Lite can make the cluster or install tenants into one you run.
 
@@ -53,7 +53,7 @@ size   = the smallest whose rating >= runs/s
 disk   = what that rate keeps for your TTLs                 # make plan prints it; the cost follows the disk
 ```
 
-- **Rated** means every run stored and readable within 30 s, a trace opening within 5 s, held for hours,
+- **Rated** means every run stored and readable within 30 s, a trace opening within 5 s, held past one run expiry,
   through a burst of 1.5 times the rating and an hour of stalled ingest. `make rated` runs exactly that.
 - **A trace is not a run.** A trace is one request to your application; a run is each step inside it.
   LangSmith's work is per run, so the ratings are in runs, and the traces beside them assume 10 runs a trace
@@ -85,11 +85,14 @@ machine, its network and its login key itself.
 
 ## Run a cluster
 
-Copy `cluster/terraform.tfvars.example` to `cluster/terraform.tfvars`, choose the cloud, and list the tenants,
-each with its size, its domain, and whether it gets a node of its own or shares a pool.
+Copy `cluster/terraform.tfvars.example` to `cluster/terraform.tfvars` and set `name`, `acme_email` (Let's
+Encrypt's contact for the tenants' certificates), the cloud, `admin_cidrs` (who may reach the API server) and
+the tenants, each with its size, its domain, and whether it gets a node of its own or shares a pool. `make up`
+asks for the license key. The cloud's permissions and what it needs once are in [OPERATE.md, A
+cluster](OPERATE.md#a-cluster).
 
 ```bash
-cd terraform/modules/lite/cluster
+cd modules/lite/cluster
 make up                    # the cluster and its node pools, then every tenant with its own ingress
 make access                # each tenant's login, and the address its domain must point at
 make verify TENANT=acme    # traces into one tenant and back, through its own domain
@@ -101,8 +104,8 @@ make verify TENANT=acme    # traces into one tenant and back, through its own do
 |:--|:--|--:|
 | `make verify` | Do traces flow? Ten traces followed from the API to a query | 2 minutes |
 | `make soak` | Does it hold its rated load, with readers, in an application's traffic? | 17 minutes |
-| `make rated` | Does the size hold its rating for hours, through a burst and a stall? | 5 hours a size |
-| `make ceiling` | Where does the size stop above its rating? | 2 to 4 hours a size |
+| `make rated` | A box: does the size hold its rating past one run expiry, through a burst and a stall? | 5 hours a size |
+| `make ceiling` | A box: where does the size stop above its rating? | 2 to 4 hours a size |
 
 Each makes an API key for the run, revokes it after, and reports one verdict a promise: readable in time,
 traces load in time, nothing lost, ingestion kept up. For a large size's rating, past what a laptop's upload
@@ -123,7 +126,7 @@ runs/s, or for availability or another product, use a full deployment
 
 **Box or cluster?** A box for one tenant on one machine, with nothing shared and nothing to operate but the
 machine. A cluster for many tenants run together: each on its own nodes or a shared pool, with its own ingress,
-and Lite makes the cluster or installs into yours, such as an AKS cluster with a namespace a customer.
+and Lite makes the cluster or installs into yours, such as an AKS cluster with a namespace for each customer.
 
 **Who runs Prometheus and Grafana?** On a box Lite installs and configures them from their community charts,
 with LangSmith's own dashboard and recommended SmithDB alerts; on a cluster it installs none, and the cluster's

@@ -248,7 +248,7 @@ cluster_prove() {
   sender="$(tf output -json sender 2>/dev/null || echo null)"
   if [[ -n "$sender" && "$sender" != null ]]; then
     field "sender" "a pod on the cluster's sender node"
-    cluster_sender_prove "$sender" "$work" "$mode" "$logins" "$(json_get url <<<"$t")" -- \
+    cluster_sender_prove "$sender" "$tenant" "$work" "$mode" "$logins" "$(json_get url <<<"$t")" -- \
       --namespace "$(json_get namespaces langsmith <<<"$t")" --data-namespace "$(json_get namespaces data <<<"$t")" "$@" || status=$?
   else
     LITE_ADMIN_EMAIL="$(json_get user <<<"$logins")" LITE_ADMIN_PASSWORD="$(json_get password <<<"$logins")" \

@@ -20,16 +20,32 @@ locals {
   pools_used = length(local.r.tenant_pools) + 1 + (local.r.shared_pool.max > 0 ? 1 : 0)
 }
 
+# The install's resource group: its own, or one an administrator made and handed the operator's roles at
+# (resource_group), so the operator reaches that group and nothing else of the subscription.
 resource "azurerm_resource_group" "this" {
+  count    = local.r.resource_group == "" ? 1 : 0
   name     = local.r.name
   location = local.r.region
   tags     = local.tags
 }
 
+data "azurerm_resource_group" "given" {
+  count = local.r.resource_group != "" ? 1 : 0
+  name  = local.r.resource_group
+}
+
+locals {
+  rg = {
+    name     = local.r.resource_group != "" ? data.azurerm_resource_group.given[0].name : azurerm_resource_group.this[0].name
+    location = local.r.resource_group != "" ? data.azurerm_resource_group.given[0].location : azurerm_resource_group.this[0].location
+    id       = local.r.resource_group != "" ? data.azurerm_resource_group.given[0].id : azurerm_resource_group.this[0].id
+  }
+}
+
 resource "azurerm_kubernetes_cluster" "this" {
   name                = local.r.name
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   dns_prefix          = local.r.name
   kubernetes_version  = local.r.kubernetes_version
   tags                = local.tags
@@ -46,13 +62,18 @@ resource "azurerm_kubernetes_cluster" "this" {
   }
 
   # CriticalAddonsOnly is not tainted: a shared tenant's ingress and the cluster's add-ons run on these nodes too.
+  # The system pool is rotated through a temporary pool when its machine changes, as ../../azure's is: without
+  # it a new system_instance_type replaced the cluster, and its node resource group, every tenant's disk in it.
+  # In the tenants' zone, so nothing a tenant runs is ever placed in a zone its volumes cannot reach.
   default_node_pool {
-    name                 = "system"
-    vm_size              = local.r.system_pool.instance_type
-    auto_scaling_enabled = true
-    min_count            = local.r.system_pool.min
-    max_count            = local.r.system_pool.max
-    tags                 = local.tags
+    name                        = "system"
+    temporary_name_for_rotation = "systemtmp"
+    vm_size                     = local.r.system_pool.instance_type
+    zones                       = [local.r.zone]
+    auto_scaling_enabled        = true
+    min_count                   = local.r.system_pool.min
+    max_count                   = local.r.system_pool.max
+    tags                        = local.tags
   }
 
   # The disk CSI driver makes the tenants' volumes and its snapshot controller takes their backups' snapshots
@@ -91,8 +112,8 @@ resource "azurerm_kubernetes_cluster" "this" {
 
 resource "azurerm_log_analytics_workspace" "audit" {
   name                = "${local.r.name}-audit"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  location            = local.rg.location
+  resource_group_name = local.rg.name
   sku                 = "PerGB2018"
   retention_in_days   = 30
   tags                = local.tags
@@ -120,6 +141,7 @@ resource "azurerm_kubernetes_cluster_node_pool" "shared" {
   vm_size               = local.r.shared_pool.instance_type
   zones                 = [local.r.zone]
   os_disk_size_gb       = 100
+  node_labels           = { "langsmith-lite/pool" = "shared" }
   auto_scaling_enabled  = true
   min_count             = local.r.shared_pool.min
   max_count             = local.r.shared_pool.max
@@ -152,18 +174,31 @@ locals {
 
 data "azurerm_client_config" "current" {}
 
+# The tenants' snapshots' group: its own, or one an administrator made beside the install's group.
 resource "azurerm_resource_group" "snapshots" {
-  count    = local.backup ? 1 : 0
+  count    = local.backup && local.r.snapshot_resource_group == "" ? 1 : 0
   name     = "${local.r.name}-snapshots"
-  location = azurerm_resource_group.this.location
+  location = local.rg.location
   tags     = local.tags
+}
+
+data "azurerm_resource_group" "snapshots" {
+  count = local.backup && local.r.snapshot_resource_group != "" ? 1 : 0
+  name  = local.r.snapshot_resource_group
+}
+
+locals {
+  snapshots_rg = !local.backup ? null : {
+    name = local.r.snapshot_resource_group != "" ? data.azurerm_resource_group.snapshots[0].name : azurerm_resource_group.snapshots[0].name
+    id   = local.r.snapshot_resource_group != "" ? data.azurerm_resource_group.snapshots[0].id : azurerm_resource_group.snapshots[0].id
+  }
 }
 
 resource "azurerm_data_protection_backup_vault" "tenants" {
   count               = local.backup ? 1 : 0
   name                = "${local.r.name}-tenants"
-  resource_group_name = azurerm_resource_group.this.name
-  location            = azurerm_resource_group.this.location
+  resource_group_name = local.rg.name
+  location            = local.rg.location
   datastore_type      = "VaultStore"
   redundancy          = "LocallyRedundant"
   # Off, as an Azure box's vault: soft-deleted backups held the resource group past make down. A subscription
@@ -180,8 +215,8 @@ resource "azurerm_data_protection_backup_vault" "tenants" {
 resource "azurerm_storage_account" "backup" {
   count                             = local.backup ? 1 : 0
   name                              = "lite${substr(sha1("${data.azurerm_client_config.current.subscription_id}/${local.r.name}"), 0, 20)}"
-  resource_group_name               = azurerm_resource_group.this.name
-  location                          = azurerm_resource_group.this.location
+  resource_group_name               = local.rg.name
+  location                          = local.rg.location
   account_kind                      = "StorageV2"
   account_tier                      = "Standard"
   account_replication_type          = "LRS"
@@ -207,7 +242,7 @@ resource "azurerm_kubernetes_cluster_extension" "backup" {
   release_namespace = "dataprotection-microsoft"
   configuration_settings = {
     "configuration.backupStorageLocation.bucket"                = azurerm_storage_container.backup[0].name
-    "configuration.backupStorageLocation.config.resourceGroup"  = azurerm_resource_group.this.name
+    "configuration.backupStorageLocation.config.resourceGroup"  = local.rg.name
     "configuration.backupStorageLocation.config.storageAccount" = azurerm_storage_account.backup[0].name
     "configuration.backupStorageLocation.config.subscriptionId" = data.azurerm_client_config.current.subscription_id
     "credentials.tenantId"                                      = data.azurerm_client_config.current.tenant_id
@@ -226,11 +261,11 @@ locals {
   backup_roles = !local.backup ? {} : {
     extension_on_storage   = { role = "Storage Account Contributor", scope = azurerm_storage_account.backup[0].id, principal = azurerm_kubernetes_cluster_extension.backup[0].aks_assigned_identity[0].principal_id }
     vault_reads_cluster    = { role = "Reader", scope = azurerm_kubernetes_cluster.this.id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
-    vault_reads_snapshots  = { role = "Reader", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
-    vault_takes_snapshots  = { role = "Disk Snapshot Contributor", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
-    vault_operates_disks   = { role = "Data Operator for Managed Disks", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_reads_snapshots  = { role = "Reader", scope = local.snapshots_rg.id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_takes_snapshots  = { role = "Disk Snapshot Contributor", scope = local.snapshots_rg.id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
+    vault_operates_disks   = { role = "Data Operator for Managed Disks", scope = local.snapshots_rg.id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
     vault_on_storage       = { role = "Storage Blob Data Contributor", scope = azurerm_storage_account.backup[0].id, principal = azurerm_data_protection_backup_vault.tenants[0].identity[0].principal_id }
-    cluster_owns_snapshots = { role = "Contributor", scope = azurerm_resource_group.snapshots[0].id, principal = azurerm_kubernetes_cluster.this.identity[0].principal_id }
+    cluster_owns_snapshots = { role = "Contributor", scope = local.snapshots_rg.id, principal = azurerm_kubernetes_cluster.this.identity[0].principal_id }
   }
 }
 
@@ -239,12 +274,13 @@ resource "azurerm_role_assignment" "backup" {
   scope                = each.value.scope
   role_definition_name = each.value.role
   principal_id         = each.value.principal
+  principal_type       = "ServicePrincipal"
 }
 
 resource "azurerm_data_protection_backup_policy_kubernetes_cluster" "daily" {
   count                           = local.backup ? 1 : 0
   name                            = "daily"
-  resource_group_name             = azurerm_resource_group.this.name
+  resource_group_name             = local.rg.name
   vault_name                      = azurerm_data_protection_backup_vault.tenants[0].name
   backup_repeating_time_intervals = ["R/2026-01-01T03:00:00+00:00/P1D"]
 
@@ -259,10 +295,10 @@ resource "azurerm_data_protection_backup_policy_kubernetes_cluster" "daily" {
 resource "azurerm_data_protection_backup_instance_kubernetes_cluster" "tenant" {
   for_each                     = local.backup ? local.r.backup.namespaces : {}
   name                         = each.key
-  location                     = azurerm_resource_group.this.location
+  location                     = local.rg.location
   vault_id                     = azurerm_data_protection_backup_vault.tenants[0].id
   kubernetes_cluster_id        = azurerm_kubernetes_cluster.this.id
-  snapshot_resource_group_name = azurerm_resource_group.snapshots[0].name
+  snapshot_resource_group_name = local.snapshots_rg.name
   backup_policy_id             = azurerm_data_protection_backup_policy_kubernetes_cluster.daily[0].id
 
   backup_datasource_parameters {

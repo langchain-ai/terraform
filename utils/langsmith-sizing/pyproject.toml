@@ -1,7 +1,7 @@
 [project]
 name = "langsmith-sizing"
 version = "0.1.0"
-description = "Size and autoscale a self-hosted LangSmith install from its load: the canonical sizing for these modules."
+description = "Size and autoscale a self-hosted LangSmith install from its load."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -105,7 +105,7 @@ for it.
 
 ## The disk
 
-<img alt="Box s at its rating of 50 runs a second on each cloud's disk. Left, each object write in milliseconds where it was read, against local NVMe's 2.8 to 4.9: gp3 at 26.1, 37 and 20.7, io2 at 14.5, pd-ssd at 33. Right, the share of runs stored of those sent: every run on NVMe, on gp3 in two of its three runs and on io2; 70% on gp3 with more workers, 50% on pd-ssd, 23% on Premium SSD v1. Only NVMe and io2 held." src="diagrams/disk.png">
+<img alt="Box s at its rating of 50 runs a second on each cloud's disk. Left, each object write in milliseconds where it was read, against local NVMe's 2.8 to 4.9: gp3 at 26.1, 37 and 20.7, io2 at 14.5, pd-ssd at 33. Right, the share of runs stored of those sent: every run on NVMe, on io2 and on gp3 with its default workers; 70% on gp3 with more workers, 50% on pd-ssd, 23% on Premium SSD v1. Only NVMe and io2 held." src="diagrams/disk.png">
 
 A disk is sized by space, and on a cloud it is also chosen for latency. SmithDB writes each flush's objects to
 RustFS one after another, and RustFS syncs each to disk, so a write's time is a chain of the disk's round trips.
@@ -116,11 +116,11 @@ shows. Box `s` at its rating of 50 runs/s:
 |:--|:--|--:|--:|--:|--:|:--|:--|
 | local NVMe, ext4 | `xs` to `l` on bare metal | 5 to 278 | 2.8 to 4.9 | | 4.5 to 11.7 s | all | yes |
 | gp3, ext4, 1 s flush | AWS, r7i.xlarge | 219 | 26.1 | 25% | 126.3 s | all | no |
-| gp3, ext4, 1 s flush, 128 workers | AWS, r7i.xlarge | 173 | 37.0 | 27% | 86.0 s | 35,126 of 50,118 | no |
+| gp3, ext4, 1 s flush, 128 workers | AWS, r7i.xlarge | 173 | 37.0 | 27% | 86.0 s | 70% | no |
 | gp3, ext4, 3 s flush | AWS, r7i.xlarge | 154 | 20.7 | 14% | 46.7 s | all | no |
 | io2, XFS, 3 s flush | AWS, r7i.xlarge | 156 | 14.5 | 4% | 28.7 s | all | yes |
-| Premium SSD (v1), XFS, 1 s flush | Azure, E4s_v3 (terraform#591) | | | 16% | 138 s | 11,424 of 50,118 | no |
-| SSD persistent disk (pd-ssd), XFS | Google Cloud, n2-highmem-4 (terraform#615) | | 33 | 6% | | 25,283 of 50,118 | no |
+| Premium SSD (v1), XFS, 1 s flush | Azure, E4s_v3 | | | 16% | 138 s | 23% | no |
+| SSD persistent disk (pd-ssd), XFS | Google Cloud, n2-highmem-4 | | 33 | 6% | | 50% | no |
 
 Nothing on those machines was saturated: CPU about half used, the disk at most 27% busy. The writes queued
 behind the disk's latency, and more ingest workers only lengthened the queue. io2 with XFS cut each write's time
@@ -136,8 +136,10 @@ are provisioned:
 | a cluster's tenants | the box's disk on its cloud, a storage class a size at the size's IOPS and MB/s; XFS |
 
 XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. Each disk holds 64 TiB,
-so `xl` at the default retention fits one. SmithDB's flush (`smithdb_merge`) every 3 s, not the default 1, cuts
-the writes a second by about a third where a disk is slow.
+so `xl` at the default retention fits one. SmithDB's flush every 3 s cuts the writes a second by about a third
+where a disk is slow, and io2 held the rating with it. Lite's default is 1 s, which was not shown to hold on a
+network disk: on a cloud box, set `lite = { smithdb_merge = { l0_flush_ms = 3000 } }`. A run is readable up to
+2 s later, inside the 30 s the rating allows.
 
 ## The sizes
 
@@ -184,7 +186,7 @@ decides the rest:
 At on-demand list prices (`install/sizes.yaml`), a month of 730 hours. On AWS, in us-east-1:
 
 ```
-instance  = the size's type, hourly x 730               # or hourly_usd, a negotiated price
+instance  = the size's type, hourly x 730               # or hourly_usd, your own price
 disks     = 40 GiB system x $0.08 gp3
           + data disk x $0.125 io2                      # data disk = the volumes / 0.8, rounded up to 10 GiB
           + its IOPS x $0.065                           # 20 a rated run/s, at least 3,000
@@ -290,6 +292,7 @@ At chart 0.18, the chart's defaults against what Lite renders (`make render`; th
 | ace-backend | 0 replicas; `code_evaluators = true` runs it | custom code evaluators only |
 | the operator, Fleet's tool and trigger servers | off | LangGraph deployments and Fleet |
 | migrations, auth bootstrap, backfill check (Jobs) | kept | they set up the database and the first admin |
+| RustFS 1.0.1, from the datastores chart | 1.0.6 (`install/pins.yaml`) | on one drive 1.0.1 keeps the memory its writes and deletes take, SmithDB writes and deletes all the time, and RustFS was killed for memory; 1.0.5 carries the fix (rustfs#9145) |
 
 SmithDB takes any setting as an environment variable (`SMITHDB_INGESTION__...`), and Lite sets its merge timing
 that way (`smithdb_merge`); the rest stays at SmithDB's own until a run shows one is a limit.

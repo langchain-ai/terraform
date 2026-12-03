@@ -5,7 +5,9 @@
 The runbook for every shape and cloud: what each needs, what it makes and how it comes down; the least
 privilege each cloud's identity needs; then how to reach, prove, watch, change and keep an install, and what
 to do when one stops. Every command is a `make` target run from your laptop: a box's in `box/`, a cluster's in
-`cluster/`, the module's own (`check`, `render`, `pins`, `report`) in `modules/lite`. Each prints one line a
+`cluster/`, the module's own (`check`, `render`, `pins`, `report`) in `modules/lite`. `make values` prints
+what an install hands each chart, `make tf ARGS=...` runs Terraform on its root and workspace, and `make report
+ARGS=<folders>` draws the load test's report of result folders. Each prints one line a
 step ending `ok` or `FAILED`, then the next command; a step's output goes to `build/logs/` and is shown only
 when it fails.
 
@@ -80,8 +82,8 @@ runs the same checks first:
 | Docker | not needed | a warning: its FORWARD DROP can block pod traffic |
 | the internet | k3s's release, the Helm repositories, the image registries, GitHub | FAIL: a proxy or an air gap is not supported |
 
-Ubuntu 22.04 and 24.04, Debian 12 and 13, and Arch; on RHEL, Rocky, Alma or Fedora with SELinux enforcing,
-k3s also needs `k3s-selinux`. On a Mac or Windows laptop the box is a Linux VM (Lima, OrbStack, UTM,
+The preflight accepts the Ubuntu, Debian and Arch families and warns on any other: the RHEL family (RHEL,
+Rocky, Alma, Fedora, Amazon Linux) usually works, and with SELinux enforcing k3s also needs `k3s-selinux`. On a Mac or Windows laptop the box is a Linux VM (Lima, OrbStack, UTM,
 Hyper-V). Set `ssh_host_key` to check the machine's key from the first ssh; otherwise it is trusted on first
 use and refused if it changes.
 
@@ -172,18 +174,21 @@ get past it, since the release owns tenant resources: back up each tenant and re
 
 The identity that runs `make up` and `make down` needs, for each cloud and shape, the least privilege in a
 file beside its root. A box on bare metal needs only ssh and sudo on its machine, and a cluster of your own
-only what its kubeconfig grants. No operator role can grant itself a role: where a root must assign one (the
-backups' identities on Azure, the node account on GKE), a second, built-in role does it, held by a condition
-to the roles named. A denial during `make up` names the action and the resource it needs.
+only what its kubeconfig grants. No operator can raise its own access: a role an EKS cluster makes carries a
+permissions boundary an administrator wrote, and where a root assigns a role (the backups' identities on Azure,
+the node account on GKE), a built-in role does it, held by a condition to the roles named and, on Azure, to
+service principals in the install's own resource groups. Each cloud's boundary for one install is different:
+on AWS the identity's tag, on Azure the resource groups an administrator made, on Google Cloud the project. A
+denial during `make up` names the action and the resource it needs.
 
 | | Files | Scoped by |
 |:--|:--|:--|
 | A box on AWS | `box/aws/iam-policy-1.json`, `-2.json` | the `langsmith-lite` tag the identity carries, equal to the install's name |
-| A cluster on EKS | `cluster/aws/iam-policy-1.json` to `-4.json` | the same tag, equal to the cluster's name; IAM by the cluster's name |
-| A box on Azure | [`box/azure/role.json`](box/azure/role.json), [`role-assignment-condition.txt`](box/azure/role-assignment-condition.txt) | the resource types the box makes; its backup's assignments held to two roles |
-| A cluster on AKS | [`cluster/azure/role.json`](cluster/azure/role.json), [`role-assignment-condition.txt`](cluster/azure/role-assignment-condition.txt) | the resource types the cluster makes; its backup's assignments held to six roles |
-| A box on Google Cloud | [`box/gcp/role.yaml`](box/gcp/role.yaml) | the permissions the box's resources take; no role granted, no service account made |
-| A cluster on GKE | [`cluster/gcp/role.yaml`](cluster/gcp/role.yaml), [`role-grant-condition.yaml`](cluster/gcp/role-grant-condition.yaml) | the permissions the cluster's resources take; the node account's grant held to that one role |
+| A cluster on EKS | `cluster/aws/iam-policy-1.json` to `-4.json`, [`permissions-boundary.json`](cluster/aws/permissions-boundary.json) | the same tag, equal to the cluster's name; IAM by the cluster's name, every role it makes inside the boundary |
+| A box on Azure | [`box/azure/role.json`](box/azure/role.json), [`role-assignment-condition.txt`](box/azure/role-assignment-condition.txt) | the resource group an administrator made for it; its backup's assignments held to two roles and to service principals |
+| A cluster on AKS | [`cluster/azure/role.json`](cluster/azure/role.json), [`role-assignment-condition.txt`](cluster/azure/role-assignment-condition.txt) | the cluster's and the snapshots' resource groups an administrator made; its backup's assignments held to six roles and to service principals |
+| A box on Google Cloud | [`box/gcp/role.yaml`](box/gcp/role.yaml) | a project of the install's own; no role granted, no service account made |
+| A cluster on GKE | [`cluster/gcp/role.yaml`](cluster/gcp/role.yaml), [`role-grant-condition.yaml`](cluster/gcp/role-grant-condition.yaml) | a project of the cluster's own; the node account's grant held to that one role |
 
 ### AWS
 
@@ -220,40 +225,65 @@ box makes; with `subnet_id`, add a statement allowing `ec2:RunInstances` on that
 provider, so creating a role is inherent. The policy holds it to roles named for the cluster (`<name>-*`, the
 EBS CSI driver's `AmazonEKSTFEBSCSIRole-<name>`, the VPC module's flow-log role), attaches only the managed
 policies EKS, its nodes, the CNI, the EBS CSI driver and AWS Backup take, and passes the roles only to EKS and
-EC2, the flow-log role only to VPC Flow Logs and the backup role only to AWS Backup. Create its four parts as
-the box's two, named `langsmith-lite-cluster-$i`. AWS Backup must be opted in to Amazon EKS once in each Region
-(AWS Backup, Settings, Service opt-in).
+EC2, the flow-log role only to VPC Flow Logs and the backup role only to AWS Backup. Names alone would not hold
+it: a policy named for the cluster could say anything, and a role trusting the operator could carry it. So
+every role it makes must carry the permissions boundary `LangSmithLiteBoundary`, which an administrator makes
+once an account from [`cluster/aws/permissions-boundary.json`](cluster/aws/permissions-boundary.json): the
+actions of the managed policies those roles take and nothing else, with no instance launch and no role passed
+but to EKS and AWS Backup. A role cannot be made without it, nor have it removed or replaced, which is AWS's
+way to delegate role creation ([Permissions boundaries for IAM
+entities](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)). Set
+`aws_permissions_boundary` to its ARN; the EKS, VPC and EBS CSI modules put it on every role they make.
+
+```bash
+aws iam create-policy --policy-name LangSmithLiteBoundary --policy-document file://cluster/aws/permissions-boundary.json   # once an account, by an administrator
+for i in 1 2 3 4; do aws iam create-policy --policy-name langsmith-lite-cluster-$i --policy-document file://cluster/aws/iam-policy-$i.json; done
+for i in 1 2 3 4; do aws iam attach-role-policy --role-name <role> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite-cluster-$i; done
+aws iam tag-role --role-name <role> --tags Key=langsmith-lite,Value=<cluster-name>
+```
+
+AWS Backup must be opted in to Amazon EKS once in each Region (AWS Backup, Settings, Service opt-in).
 
 ### Azure
 
 A custom role holds the resource types each root makes and grants no role. Each root assigns roles to its
 backup's identities, so the operator also holds Role Based Access Control Administrator, assigned with the
-condition beside the role, which holds it to the roles named: Microsoft's way to delegate role assignments
-([Delegate Azure role assignment management with
+condition beside the role, which holds it to the roles named and to service principals, never a user or a
+group: Microsoft's way to delegate role assignments ([Delegate Azure role assignment management with
 conditions](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-portal)).
-Without the condition that assignment could grant any role, so make it only with the condition and audit it
-as any role that assigns roles. Set the subscription in `AssignableScopes` first.
+A condition cannot hold where a role is granted, so the scope does: an administrator makes the install's
+resource groups, and both roles are assigned on those groups alone. Then the operator reaches nothing outside
+them, and Contributor, which Azure Backup for AKS needs on the snapshots' group, can be granted nowhere else.
+Set the subscription in `AssignableScopes`, make the groups, and name them in the settings (`azure_resource_group`,
+and on a cluster with backups `azure_snapshot_resource_group`). The roots then register no resource provider:
+register Microsoft.Compute, Microsoft.Network and Microsoft.DataProtection once, and for a cluster
+Microsoft.ContainerService, Microsoft.KubernetesConfiguration, Microsoft.OperationalInsights, Microsoft.Insights and Microsoft.Storage.
 
 ```bash
 cd modules/lite
 az role definition create --role-definition @box/azure/role.json
-az role assignment create --assignee <operator> --role "LangSmith Lite box operator (Azure)" --scope /subscriptions/<id>
-az role assignment create --assignee <operator> --role "Role Based Access Control Administrator" --scope /subscriptions/<id> \
+az group create --name <group> --location <region>
+az role assignment create --assignee <operator> --role "LangSmith Lite box operator (Azure)" --scope /subscriptions/<id>/resourceGroups/<group>
+az role assignment create --assignee <operator> --role "Role Based Access Control Administrator" --scope /subscriptions/<id>/resourceGroups/<group> \
   --condition "$(cat box/azure/role-assignment-condition.txt)" --condition-version 2.0
 ```
 
-**A box** makes one resource group: its network, VM, data disk and backup vault. The vault takes Disk Backup
-Reader on the disk and Disk Snapshot Contributor on the group, the two roles its condition allows;
-`backup_snapshot_days = 0` needs neither, nor the second assignment. Register Microsoft.DataProtection and
-Microsoft.Compute once.
+Left empty, `azure_resource_group` has the root make a group of its own, which needs both roles on the whole
+subscription: fine for a subscription of the install's own, and wider than one install anywhere else.
+
+**A box** keeps everything in its group: its network, VM, data disk and backup vault. The vault takes Disk
+Backup Reader on the disk and Disk Snapshot Contributor on the group, the two roles its condition allows;
+`backup_snapshot_days = 0` needs neither, nor the second assignment. The role leaves out running commands on a
+VM and downloading a disk or snapshot, which would read the box's data past its login.
 
 **A cluster** makes the AKS cluster and its pools, the audit log's workspace, and the tenants' backup: a
 backup vault, its storage account, the backup extension, Trusted Access, and the role assignments Microsoft
 lists for Azure Backup for AKS (Reader and Contributor on the snapshots' group for the cluster's identity,
 Storage Account Contributor for the extension, Disk Snapshot Contributor, Data Operator for Managed Disks and
-Storage Blob Data Contributor for the vault), the six roles its condition allows. The condition holds the role,
-not the scope: Contributor is among them, for the snapshots' group, and it cannot be held there. Register
-Microsoft.ContainerService, Microsoft.DataProtection and Microsoft.KubernetesConfiguration once.
+Storage Blob Data Contributor for the vault), the six roles its condition allows. Assign both roles on the
+cluster's group and on the snapshots' group, the commands above once for each. The cluster's nodes and disks
+live in the node resource group AKS makes and manages itself; the operator reaches it only through AKS.
+`backup_soft_delete` sets the tenants' vault's soft delete as `azure_backup_soft_delete` does a box's.
 
 ### Google Cloud
 
@@ -284,6 +314,13 @@ grant itself Owner. Project IAM Admin, bound with the condition beside the role,
 ([Set limits on granting roles](https://cloud.google.com/iam/docs/setting-limits-on-granting-roles)), and no
 other role the operator holds may carry `setIamPolicy`, which no condition limits.
 
+**The project is the boundary.** Compute and GKE permissions in a custom role reach every resource of their kind
+in the project: the role that lets the operator set its instance's ssh keys or use the node account lets it do
+the same to any instance or service account there, and an IAM condition on resource names cannot hold every
+call those resources take. Give each install, or each cluster, a project of its own, which is Google's own
+advice for separating workloads ([Resource hierarchy](https://cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy)),
+and grant the roles there alone.
+
 ## Reaching it
 
 A box's `access` says how LangSmith is reached. `make access` prints every login and holds one ssh session
@@ -300,7 +337,11 @@ again if it drops after it was up.
 Grafana (http://localhost:3000) and Mission Control (http://localhost:3001) are reached only through `make
 access`, with `admin` and a generated password. On the box's address listen ssh (22), k3s's API (6443, client
 certificates), the kubelet (10250, authenticated), flannel's overlay (8472/udp, which the cloud rules close),
-and Traefik on 80 and 443 for `ip` and `dns`. A cluster's tenant is always `https://<domain>`.
+and Traefik on 80 and 443 for `ip` and `dns`. A cluster's tenant is always `https://<domain>`, through its
+own Traefik behind a public load balancer: Let's Encrypt's HTTP challenge must reach port 80, and one Service
+cannot hold 443 to a few addresses and leave 80 open, so `access_cidrs` is a box's alone. To hold a tenant to
+your network, route it through your own controller on a cluster of your own (`ingress_class`), or put the
+cloud's firewall in front of the load balancer.
 
 **Sending traces.** Set `LANGSMITH_ENDPOINT` to LangSmith's address with `/api/v1`, `LANGSMITH_API_KEY` to a
 key made in LangSmith (Settings, API Keys), and `LANGSMITH_TRACING=true`. Reading traces back from SmithDB
@@ -333,7 +374,8 @@ for the install's name (or takes `CONFIRM=<name>`); stopped part way it continue
 
 From a laptop the load test's traffic crosses your upload and an ssh tunnel to the install's region: enough for
 `make verify`, and for `make soak` at the smaller sizes, but not for a large size's rating and its steps (`xs` to
-`xl` at their ratings send about 300 Mbit/s). `sender = true` gives the install a throwaway machine to send from,
+`xl` at its rating of 500 runs/s sends about 164 Mbit/s at 40 KiB a run, and about 250 through the rating's
+burst). `sender = true` gives the install a throwaway machine to send from,
 inside its own network, and `make soak` and the experiments then run the load test there; the commands, the
 judge and the report are the same, and the results come back to `build/` or `results/` on the laptop.
 
@@ -393,13 +435,17 @@ k3s and its images stay. It asks for the install's name, or takes `CONFIRM=<name
 | What | Where | Copy |
 |:--|:--|:--|
 | traces, payloads, SmithDB's segments; users, projects, the metastore | the box's data disk; a tenant's Retain volumes | a box on a cloud: its daily snapshots; a tenant on EKS, AKS or GKE: its daily backup; elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
-| every credential | Terraform's state on the laptop | beside the backups |
+| every credential, and a cloud box's login key | Terraform's state on the laptop | beside the backups, every time it changes |
 | the license key | `.secrets.env` on the laptop | where licenses live |
 
 A snapshot is crash-consistent: it captures what a power cut would leave, which Postgres and SmithDB recover
 from. A tenant restores through its cloud's backup service into its own namespaces: AWS Backup's namespace
 restore, Azure Backup for AKS's restore of the tenant's backup instance, or a Backup for GKE restore plan naming
-its namespaces. A plan that replaces a box's machine and disk starts with empty stores even if the old disk
+its namespaces. A backup holds the disk, not the credentials: Postgres's and RustFS's passwords and the JWT
+secret are in Terraform's state alone, so a restored disk without the state that made it opens to nobody, and
+a cloud box planned from a lost state is a new machine. On GKE a tenant's backup holds its Secrets too, the
+credentials it needs to come back, in the backup's Kubernetes configuration, which Backup for GKE encrypts with a key of yours only when the plan names one. A plan
+that replaces a box's machine and disk starts with empty stores even if the old disk
 survives, until you restore its volume folders; Lite has no restore command, so review a replacing plan and back
 up first.
 
