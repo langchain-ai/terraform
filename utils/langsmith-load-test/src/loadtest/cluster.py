@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -239,6 +240,12 @@ def metrics_api_pods(doc: dict[str, Any], owners: dict[str, str]) -> dict[str, t
     return out
 
 
+def watched(item: dict[str, Any]) -> str | None:
+    """The component a pod is read as: LangSmith's by its component label, a store by its name label."""
+    labels = item["metadata"].get("labels", {})
+    return labels.get(COMPONENT) or (labels.get(NAME) if labels.get(NAME) in STORES else None)
+
+
 class Collector:
     """Samples the install on a thread until stopped; each sample is also appended to series_path."""
 
@@ -328,8 +335,7 @@ class Collector:
                 sample["unread"].append("pods" if ns == self.ns else f"pods in {ns}")
                 continue
             for item in doc.get("items", []):
-                labels = item["metadata"].get("labels", {})
-                component = labels.get(COMPONENT) or (labels.get(NAME) if labels.get(NAME) in STORES else None)
+                component = watched(item)
                 if not component:
                     continue
                 statuses = item.get("status", {}).get("containerStatuses", [])
@@ -407,6 +413,33 @@ class Collector:
         selector = f"{COMPONENT} in ({','.join(f'{self.release}-{w}' for w in workloads)})"
         text = self.kube(["logs", "-n", self.ns, "-l", selector, f"--since={max(1, int(since_seconds))}s", "--tail=-1", "--max-log-requests=1000"])
         return None if text is None else text.count(line)
+
+    def save_logs(self, since_seconds: float) -> list[str]:
+        """Every watched pod's log over the run, timestamped, into one file a workload in <results>.logs/ beside
+        the samples; returns the pods whose log could not be read. A soak that failed kept only its counters, and
+        what the workers were waiting on during a stall was gone with the box (aws-s, 2026-12-03)."""
+        if self.series_path is None:
+            return []
+        folder = self.series_path.with_name(self.series_path.name.removesuffix(".metrics.jsonl") + ".logs")
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        unread = []
+        for ns in dict.fromkeys((self.ns, self.data_ns)):
+            doc = self._json("get", "pods", "-n", ns, "-o", "json")
+            for item in (doc or {}).get("items", []):
+                component = watched(item)
+                if not component:
+                    continue
+                pod = item["metadata"]["name"]
+                text = self.kube(["logs", "-n", ns, pod, "--all-containers", "--prefix", "--timestamps", f"--since={max(1, int(since_seconds))}s", "--tail=-1"])
+                if text is None:
+                    unread.append(pod)
+                    continue
+                with open(folder / f"{self.workload(component)}.log", "a") as f:
+                    f.write(text)
+            if doc is None:
+                unread.append(f"pods in {ns}")
+        return unread
 
     def _autoscalers(self, sample: Sample) -> None:
         doc = self._json("get", "hpa", "-n", self.ns, "-o", "json")
@@ -520,6 +553,7 @@ class Collector:
                     last["unread"].append(f"{workloads[0]} logs")
                 else:
                     last[key] = count
+            last["unread"].extend(f"{pod} log" for pod in self.save_logs(since))
         return self.samples
 
 

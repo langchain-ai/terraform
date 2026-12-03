@@ -1,8 +1,10 @@
 """The collector reads what the install did through kubectl alone, and reads a missing value as unknown."""
 
 import json
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from fake_cluster import NS, RELEASE, STEP_SECONDS, FakeCluster, samples
 
@@ -234,6 +236,24 @@ class SummaryTest(unittest.TestCase):
         metrics, _ = cluster.summarize(samples_, WINDOW, 1000.0)
         self.assertEqual(metrics["expired-runs"], {"during_run": 2, "unit": "runs skipped as expired"})
         self.assertEqual(metrics["index-failures"], {"during_run": 1, "unit": "segments whose indexes failed"})
+
+
+    def test_every_watched_pod_s_log_over_the_run_is_kept_beside_the_samples(self) -> None:
+        fake = FakeCluster(unreadable=(f"logs -n {NS} langsmith-redis-0",))
+        with tempfile.TemporaryDirectory() as work:
+            series = Path(work, "soak.metrics.jsonl")
+            collector = cluster.Collector(fake, NS, RELEASE, STEP_SECONDS, series, clock=lambda: fake.t)
+            collector.samples = [collector.sample()]
+            fake.step()
+            last = collector.stop()[-1]
+            folder = Path(work, "soak.logs")
+            self.assertIn("ingest-queue.log", {p.name for p in folder.iterdir()})
+            self.assertIn("expired", (folder / "ingest-queue.log").read_text())
+            self.assertNotIn("redis.log", {p.name for p in folder.iterdir()})
+            self.assertIn("langsmith-redis-0 log", last["unread"])
+            logs = next(c for c in fake.calls if c[:3] == ["logs", "-n", NS] and c[3].startswith("langsmith-ingest-queue"))
+            self.assertIn("--timestamps", logs)
+            self.assertIn("--since=30s", logs)
 
 
 if __name__ == "__main__":

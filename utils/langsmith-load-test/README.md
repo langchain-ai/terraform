@@ -217,7 +217,7 @@ The results gain two sections:
     read and written and `busy_share`, the share of time it had a request in flight.
   - `unread` names what could not be read in some sample; a missing reading is unknown, never zero.
 
-Every sample is kept beside the results (`<results>.metrics.jsonl`). `uv run load-test-plot <results>.json
+Every sample is kept beside the results (`<results>.metrics.jsonl`), and every watched pod's log over the run, timestamped, one file a workload (`<results>.logs/<workload>.log`); a pod whose log could not be read is named in the last sample's `unread`. `uv run load-test-plot <results>.json
 --plan <sizing>/plan.json` (or `make plot`) writes `<results>.html` beside them, `--out` elsewhere: one chart
 a signal, the window after the ramp shaded, and with `--plan` each watch item's alarm level as a line.
 
