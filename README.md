@@ -64,7 +64,7 @@ infrastructure these examples add.
 
 > Blob storage (S3 / GCS / Azure Blob) is always required — trace payloads must not live in ClickHouse. See [self-host blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage).
 >
-> On AWS, Azure, and GCP, `clickhouse_source` is either `in-cluster` (deployed by the LangSmith chart) or `external` (a LangChain-managed or self-managed endpoint). If upgrading GCP from `langsmith-managed`, change the value to `external` and keep the same connection settings.
+> On AWS, Azure, and GCP, `clickhouse_source` is either `in-cluster` (deployed by the LangSmith chart) or `external` (a LangChain-managed or self-managed endpoint). This choice is independent of `enable_insights`. If upgrading GCP from `langsmith-managed`, change the value to `external` and keep the same connection settings.
 
 > In-cluster ClickHouse is for dev / POC only. Production deployments should use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
 
