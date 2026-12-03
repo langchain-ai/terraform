@@ -50,8 +50,12 @@ variables {
 run "the_vm_is_the_size_asked_for_reached_as_azureuser" {
   command = apply
   assert {
-    condition     = output.vm_size == "Standard_E4s_v5" && output.host.user == "azureuser" && output.host.address == "198.51.100.4" && startswith(output.host.host_key, "ssh-ed25519 ") && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
-    error_message = "the VM should be the size asked for, at its fixed address, reached as azureuser with its generated host key."
+    condition     = output.vm_size == "Standard_E4s_v5" && output.host.user == "azureuser" && output.host.address == "198.51.100.4" && output.host.id == azurerm_linux_virtual_machine.this.id && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
+    error_message = "the VM should be the size asked for, at its fixed address, reached as azureuser, named by its id for make up to read its host key."
+  }
+  assert {
+    condition     = azurerm_linux_virtual_machine.this.custom_data == null && length(azurerm_linux_virtual_machine.this.boot_diagnostics) == 1 && !can(output.host.host_key)
+    error_message = "no host key is made here or sent in custom data: the VM makes its own, and make up reads it from its serial log."
   }
   assert {
     condition     = output.host.data_devices == ["/dev/disk/azure/scsi1/lun0", "/dev/disk/azure/data/by-lun/0"]

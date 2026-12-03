@@ -42,11 +42,30 @@ resource "helm_release" "ingress" {
     # starts, before it is a Service endpoint: Let's Encrypt's fetch of the challenge was refused (GKE,
     # 2026-12-02). The delay holds the validation until the pod is serving.
     certificatesResolvers = { le = { acme = { email = var.acme_email, storage = "/data/acme.json", httpChallenge = { entryPoint = "web", delay = "30s" } } } }
-    persistence           = { enabled = true, size = "128Mi", storageClass = local.storage_class }
+    persistence           = { enabled = true, size = "128Mi", storageClass = local.provider_made ? "lite-ingress" : var.storage_class }
     # Chart 43 moved the type under spec: service.type is refused by its schema.
     service   = { spec = { type = "LoadBalancer" } }
     resources = { requests = { cpu = "100m", memory = "128Mi" }, limits = { memory = "512Mi" } }
   })]
 
-  depends_on = [kubernetes_storage_class_v1.retain]
+  depends_on = [kubernetes_storage_class_v1.ingress]
+}
+
+# Traefik's certificates, 128 MiB of acme.json: kept with Retain, on the cloud's general-purpose SSD, since
+# it carries none of the stores' writes.
+resource "kubernetes_storage_class_v1" "ingress" {
+  count = local.provider_made ? 1 : 0
+  metadata {
+    name   = "lite-ingress"
+    labels = { "langsmith-lite/cluster" = var.name }
+  }
+  storage_provisioner    = var.provider_cluster.csi_provisioner
+  reclaim_policy         = "Retain"
+  volume_binding_mode    = "WaitForFirstConsumer"
+  allow_volume_expansion = true
+  parameters = merge({ "csi.storage.k8s.io/fstype" = "xfs" }, {
+    aws   = { type = "gp3", encrypted = "true" }
+    azure = { skuName = "Premium_LRS" }
+    gcp   = { type = "pd-balanced" }
+  }[var.cloud])
 }

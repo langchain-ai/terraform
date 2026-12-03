@@ -152,6 +152,35 @@ azure_capacity() {
   field "capacity" "$found"
 }
 
+# The host key make up already pinned for this machine: the same instance or VM, or, for one made before the
+# machine made its own keys, the same address. Empty for a machine it has not seen.
+known_host_key() {
+  python3 -c 'import json,sys
+before = json.loads(sys.argv[1]).get("host", {}) if sys.argv[1] else {}
+made = json.loads(sys.argv[2])
+same = before.get("id") == made.get("id") if before.get("id") else before.get("address") == made.get("address")
+print(before.get("host_key", "") if same else "")' "$1" "$2"
+}
+
+# A new machine's ssh host key, from its console: it makes its own at first boot and cloud-init prints the
+# public half there, so no private key leaves it (lib/console_key.py). Read for up to 10 minutes, as cloud-init
+# prints it near the end of the first boot.
+console_host_key() {
+  local id="$1" region out i
+  region="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"]["region"])' "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json")"
+  need "$([[ "$CLOUD" == aws ]] && echo aws || echo az)"
+  for ((i = 0; i < 60; i++)); do
+    if [[ "$CLOUD" == aws ]]; then
+      out="$(aws ec2 get-console-output --region "$region" --instance-id "$id" --latest --query Output --output text 2>/dev/null || true)"
+    else
+      out="$(az vm boot-diagnostics get-boot-log --ids "$id" --only-show-errors 2>/dev/null || true)"
+    fi
+    python3 "$LITE/lib/console_key.py" <<<"$out" && return 0
+    sleep 10
+  done
+  fail "the machine's console never showed its ssh host key" "make up again once it has booted; nothing was sent to it."
+}
+
 # The machine first, then what it made into the install's var.host. A host that changed (a new machine, a
 # new address) is planned into the install again before it applies, with the same arguments, so that plan
 # differs from the one asked about only by the machine's own facts: planned without them, make up
@@ -161,8 +190,11 @@ apply_host() {
   [[ -f "$facts" ]] && before="$(cat "$facts")"
   ((HOST_CHANGES == 0)) || run host-apply "make the $CLOUD machine" host_tf apply -input=false "$HOST_PLAN_FILE"
   rm -f "$HOST_PLAN_FILE"
-  host_tf output -json host | python3 -c 'import json,sys; json.dump({"host": json.load(sys.stdin)}, open(sys.argv[1], "w"), indent=2)' "$facts" ||
-    fail "box/$CLOUD has no host output" "make up again: it picks up where it stopped."
+  local made key
+  made="$(host_tf output -json host)" || fail "box/$CLOUD has no host output" "make up again: it picks up where it stopped."
+  key="$(known_host_key "$before" "$made")"
+  [[ -n "$key" ]] || key="$(console_host_key "$(json_get id <<<"$made")")"
+  python3 -c 'import json,sys; h = json.loads(sys.argv[1]); h["host_key"] = sys.argv[2]; json.dump({"host": h}, open(sys.argv[3], "w"), indent=2)' "$made" "$key" "$facts"
   # The ssh user's key, made with the machine: written each time, as Terraform's state is its home.
   (umask 077 && host_tf output -raw login_key >"$INSTALL_DIR/login_key") ||
     fail "box/$CLOUD has no login key" "make up again: it picks up where it stopped."

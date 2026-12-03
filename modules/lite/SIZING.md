@@ -124,11 +124,11 @@ The writes queued behind the disk's latency, and more ingest workers only length
 
 | Where | Data disk |
 |:--|:--|
-| a box on bare metal | yours: local NVMe is the disk every size's costs come from |
+| a box on bare metal | yours: local NVMe is the disk every size's costs come from. A cloud VM run as bare metal (Google Cloud) needs a disk of the same latency: pd-ssd, or Hyperdisk with provisioned IOPS, as io2 and Premium SSD v2 on AWS and Azure |
 | a box on AWS | io2, its IOPS 20 a rated run/s and at least 3,000; XFS |
 | a box on Azure | Premium SSD v2 in one zone (`azure_zone`), its IOPS as io2's and its MB/s 0.75 a rated run/s, at least 125; XFS |
 | a box on Google Cloud | SSD persistent disk (pd-ssd), its IOPS its size's, none provisioned; XFS. Not measured against the ratings: Hyperdisk Balanced, the provisioned disk, attaches to N2 only after Google's account team allows it |
-| a cluster's tenants | gp3 (EKS), Premium SSD (AKS), balanced persistent disk (GKE); XFS |
+| a cluster's tenants | the box's disk on its cloud, a storage class a size: io2 (EKS) and Premium SSD v2 (AKS) at the size's IOPS and MB/s, SSD persistent disk (GKE); XFS |
 
 XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. io2 costs three
 to four times gp3 ([The cost](#the-cost)) and holds 64 TiB in one volume, so `xl`'s 16,860 GiB at the
@@ -227,6 +227,11 @@ set.
 A tenant is sized exactly as a box of its size is: the same pods, requests, volumes and retention, from the
 same computation. Where it runs decides the rest:
 
+- **Its disks** are the box's: each of its volumes is made from its size's storage class, the box's data disk
+  type at the box's IOPS and MB/s (`lite-retain-<size>`, `lite-scratch-<size>`). A box keeps every store on
+  one disk and a tenant has a volume a store, so on AWS, where io2 bills each volume's IOPS, a tenant's four
+  volumes cost about $195 a month each at the 3,000 floor, against one for a box; on AKS the 3,000 IOPS and
+  125 MB/s a Premium SSD v2 volume needs at most sizes are free.
 - **On nodes of its own** (`nodes = "dedicated"`) its node is one of its size's machine, the same instance
   type or VM size a box gets, and its pods are fitted to it with the same reservation and request ratio,
   so a size that fits a box fits its node. AKS reserves more of a node than k3s does; a tenant that fits

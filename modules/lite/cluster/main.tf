@@ -33,16 +33,39 @@ locals {
   provider_made = var.cloud != "existing"
   region        = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus", gcp = "us-central1" }, var.cloud, null)
 
-  # Each cloud's disk for the stores' volumes and the query cache: SSD-backed, as the box's, and XFS, as
-  # RustFS asks: on ext4 a box's object writes queued behind one journal commit at a time
-  # (box/machine/install.sh). ponytail: gp3 on EKS, where the box has io2; a class can set IOPS only by a
-  # volume's size, and a tenant's need follows its rate. The upgrade path is a class a tenant, its IOPS
-  # from its rating, once a cluster has been measured under load.
-  disk_parameters = { for cloud, p in {
-    aws   = { type = "gp3", encrypted = "true" }
-    azure = { skuName = "Premium_LRS" }
-    gcp   = { type = "pd-balanced" }
-  } : cloud => merge(p, { "csi.storage.k8s.io/fstype" = "xfs" }) }
+  # A tenant's volumes are the box's data disk, size for size (install/sizes.yaml, data_disk): io2 on EKS and
+  # Premium SSD v2 on AKS, their IOPS and MB/s from the size's rating, XFS as RustFS asks. On gp3 and ext4 a
+  # box at s's rating fell behind, and on Premium SSD it ingested 22 runs/s of 50 (EVIDENCE.md, On a cloud
+  # disk): the classes the tenants had. GKE has no box to match, so its persistent disk with the least
+  # latency on n2, pd-ssd. A class a size, since a class sets one IOPS for every volume it makes; each of a
+  # tenant's volumes carries its size's, as the box's one disk does for all of them.
+  sizes_used = toset([for t in values(local.tenants) : t.size])
+  disk_spec  = try(local.sizes.data_disk[var.cloud], null)
+  # Every volume carries the cluster's tags, as a box's disk does: cost is read by them, and a volume a deleted
+  # tenant leaves behind (Retain) is found by them. Each driver takes them its own way.
+  disk_tags = merge(var.tags, { "langsmith-lite" = var.name })
+  disk_tag_parameters = {
+    aws      = { for i, k in sort(keys(local.disk_tags)) : "tagSpecification_${i + 1}" => "${k}=${local.disk_tags[k]}" }
+    azure    = { tags = join(",", [for k in sort(keys(local.disk_tags)) : "${k}=${local.disk_tags[k]}"]) }
+    gcp      = { labels = join(",", [for k in sort(keys(local.disk_tags)) : "${k}=${local.disk_tags[k]}"]) }
+    existing = {}
+  }[var.cloud]
+  disk_parameters = !local.provider_made ? {} : { for size in local.sizes_used : size => merge(
+    { "csi.storage.k8s.io/fstype" = "xfs" },
+    local.disk_tag_parameters,
+    var.cloud == "aws" ? {
+      type      = local.disk_spec.type
+      iops      = tostring(max(local.disk_spec.iops_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.iops_per_run)))
+      encrypted = "true"
+    } : {},
+    var.cloud == "azure" ? {
+      skuName           = local.disk_spec.type
+      DiskIOPSReadWrite = tostring(max(local.disk_spec.iops_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.iops_per_run)))
+      DiskMBpsReadWrite = tostring(max(local.disk_spec.mbps_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.mbps_per_run)))
+      cachingMode       = "None"
+    } : {},
+    var.cloud == "gcp" ? { type = local.disk_spec.type } : {},
+  ) }
 }
 
 # What cluster this needs, which make up hands to cluster/<cloud>: known at plan time, before the cluster
@@ -58,6 +81,7 @@ locals {
     region             = local.region
     kubernetes_version = local.pins.cluster_kubernetes
     admin_cidrs        = var.admin_cidrs
+    tags               = var.tags
     system_pool = {
       instance_type = coalesce(var.system_instance_type, { aws = "m7i.xlarge", azure = "Standard_D4s_v5", gcp = "n2-standard-4" }[var.cloud])
       min           = 2
@@ -74,41 +98,38 @@ locals {
       labels        = { (local.tenant_key) = name }
       taint         = { key = local.tenant_key, value = name, effect = "NoSchedule" }
     } }
-  }, var.cloud == "gcp" ? { project = var.project } : {})
+  }, var.cloud == "gcp" ? { project = var.project } : {}, var.cloud == "azure" ? { zone = var.azure_zone } : {})
 }
 
 # The stores' volumes keep their data when a claim is deleted (Retain); the query cache is disposable. On a
-# cluster Lite made it makes both from the cluster's CSI driver; on one of your own they are yours.
+# cluster Lite made it makes both, a pair a size in use, from the cluster's CSI driver; on one of your own they
+# are yours.
 resource "kubernetes_storage_class_v1" "retain" {
-  count = local.provider_made ? 1 : 0
+  for_each = local.disk_parameters
   metadata {
-    name   = "lite-retain"
-    labels = { "langsmith-lite/cluster" = var.name }
+    name   = "lite-retain-${each.key}"
+    labels = { "langsmith-lite/cluster" = var.name, "langsmith-lite/size" = each.key }
   }
   storage_provisioner    = var.provider_cluster.csi_provisioner
   reclaim_policy         = "Retain"
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
-  parameters             = local.disk_parameters[var.cloud]
+  parameters             = each.value
 }
 
 resource "kubernetes_storage_class_v1" "scratch" {
-  count = local.provider_made ? 1 : 0
+  for_each = local.disk_parameters
   metadata {
-    name   = "lite-scratch"
-    labels = { "langsmith-lite/cluster" = var.name }
+    name   = "lite-scratch-${each.key}"
+    labels = { "langsmith-lite/cluster" = var.name, "langsmith-lite/size" = each.key }
   }
   storage_provisioner    = var.provider_cluster.csi_provisioner
   reclaim_policy         = "Delete"
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
-  parameters             = local.disk_parameters[var.cloud]
+  parameters             = each.value
 }
 
-locals {
-  storage_class         = local.provider_made ? "lite-retain" : var.storage_class
-  scratch_storage_class = local.provider_made ? "lite-scratch" : var.scratch_storage_class
-}
 
 # On a cluster of your own a dedicated tenant's node is yours, named in its node: Lite labels and taints it,
 # each under a field manager of its own, as the bare-metal module does with its SmithDB nodes (force: the
@@ -146,8 +167,8 @@ module "tenant" {
 
   settings = each.value.settings
   platform = {
-    storage_class         = local.storage_class
-    scratch_storage_class = local.scratch_storage_class
+    storage_class         = local.provider_made ? "lite-retain-${each.value.size}" : var.storage_class
+    scratch_storage_class = local.provider_made ? "lite-scratch-${each.value.size}" : var.scratch_storage_class
     ingress = {
       enabled     = true
       class       = local.ingress_class

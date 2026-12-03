@@ -119,7 +119,7 @@ resource "google_container_cluster" "this" {
   network             = google_compute_network.this.id
   subnetwork          = google_compute_subnetwork.nodes.id
   min_master_version  = local.r.kubernetes_version
-  resource_labels     = { "langsmith-lite" = local.r.name }
+  resource_labels     = merge(local.r.tags, { "langsmith-lite" = local.r.name })
   deletion_protection = false # make down destroys it, after the cluster's name is typed
 
   # Every pool is this root's own, so the default one is removed as soon as the cluster is made.
@@ -194,6 +194,7 @@ resource "google_container_node_pool" "system" {
   }
 
   node_config {
+    resource_labels = merge(local.r.tags, { "langsmith-lite" = local.r.name })
     machine_type    = local.r.system_pool.instance_type
     disk_size_gb    = local.node_config.disk_size_gb
     disk_type       = local.node_config.disk_type
@@ -236,6 +237,7 @@ resource "google_container_node_pool" "shared" {
   }
 
   node_config {
+    resource_labels = merge(local.r.tags, { "langsmith-lite" = local.r.name })
     machine_type    = local.r.shared_pool.instance_type
     disk_size_gb    = local.node_config.disk_size_gb
     disk_type       = local.node_config.disk_type
@@ -267,6 +269,7 @@ resource "google_container_node_pool" "tenant" {
   node_count = 1
 
   node_config {
+    resource_labels = merge(local.r.tags, { "langsmith-lite" = local.r.name })
     machine_type    = each.value.instance_type
     disk_size_gb    = local.node_config.disk_size_gb
     disk_type       = local.node_config.disk_type

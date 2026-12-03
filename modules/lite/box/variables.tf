@@ -190,6 +190,7 @@ variable "host" {
     address      = string
     user         = string
     host_key     = string
+    id           = optional(string)
     data_devices = list(string)
     data_disk_gi = optional(number)
   })
