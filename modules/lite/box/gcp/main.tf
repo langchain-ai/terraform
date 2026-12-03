@@ -117,6 +117,8 @@ resource "tls_private_key" "login" {
 }
 
 locals {
+  key_to_console = "printf '%s\\n%s\\n%s\\n' '-----BEGIN SSH HOST KEY KEYS-----' \"$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)\" '-----END SSH HOST KEY KEYS-----' >/dev/ttyS0"
+
   # The pods (k3s's 10.42.0.0/16) are kept from the metadata server's API: dropped in the raw table, before
   # k3s's or kube-router's own rules, on every boot. Its DNS (53) stays open: the same address is the VM's
   # resolver, and CoreDNS forwards to it. Dropping everything left the cluster resolving nothing, and the first
@@ -144,6 +146,11 @@ locals {
     ]
     runcmd = [
       ["systemctl", "enable", "--now", "langsmith-lite-metadata.service"],
+      # The public host key on the serial port, where make up reads it, in cloud-init's own block. cloud-init
+      # prints it as the boot ends, when the login prompt takes the serial port: the block was cut off mid-line
+      # on a new instance and make up waited for it 10 minutes. Written in one write, and again 30 s later.
+      ["sh", "-c", local.key_to_console],
+      ["sh", "-c", "(sleep 30; ${local.key_to_console}) >/dev/null 2>&1 &"],
     ]
   })}"
 }

@@ -151,7 +151,8 @@ The instance runs with no service account: nothing on the box calls a Google API
 `make up` made, given in the instance's `ssh-keys` metadata with the project's own keys and OS Login turned
 off for it; an organization policy that requires OS Login (`constraints/compute.requireOsLogin`) refuses the
 instance. The instance makes its own ssh host key at first boot (cloud-init; Ubuntu's image keeps Google's
-guest agent from replacing it), and `make up` reads the public key from its serial console through Compute
+guest agent from replacing it), and its boot script writes the public half to the serial port: cloud-init's
+own printout there was cut off by the login prompt on a new instance. `make up` reads it through Compute
 Engine's API (`compute.instances.getSerialPortOutput`), with the application default credentials Terraform
 uses and `gcloud` only to print their token, and checks it from the first ssh. No private host key is in
 Terraform's state or the instance's metadata. The pods are also kept from the metadata server's API
