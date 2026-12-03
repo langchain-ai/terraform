@@ -3,7 +3,7 @@
 # Update:  gcloud iam roles update langsmithLiteClusterOperator --project=<project> --file=cluster/gcp/role.yaml
 # Bind:    gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteClusterOperator
 title: LangSmith Lite cluster operator
-description: Makes and destroys the Lite GKE cluster, its network, router, NAT and node service account. resourcemanager.projects.setIamPolicy is project wide, see the notes in OPERATE.md.
+description: Makes and destroys the Lite GKE cluster, its network, router, NAT, node service account and backup plans. It cannot grant a role; the node account's one grant comes from Project IAM Admin, bound with the condition in cluster/gcp/role-grant-condition.yaml (PERMISSIONS.md).
 stage: GA
 includedPermissions:
 # The network, subnetwork, router and Cloud NAT. Firewall rules and the peering of a private cluster are made by GKE's own service agent, so this role only reads firewalls.
@@ -54,7 +54,8 @@ includedPermissions:
 - container.clusters.update
 - container.operations.get
 - container.operations.list
-# The node service account and its one grant. Inherently broad: see OPERATE.md.
+# The node service account. Its grant on the project is made under Project IAM Admin, held by a condition to that one role:
+# a custom role holding resourcemanager.projects.setIamPolicy could grant itself Owner.
 - iam.serviceAccounts.actAs
 - iam.serviceAccounts.create
 - iam.serviceAccounts.delete
@@ -63,7 +64,6 @@ includedPermissions:
 - iam.serviceAccounts.update
 - resourcemanager.projects.get
 - resourcemanager.projects.getIamPolicy
-- resourcemanager.projects.setIamPolicy
 - serviceusage.services.get
 - serviceusage.services.list
 - serviceusage.services.use

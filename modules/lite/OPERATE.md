@@ -151,10 +151,12 @@ load balancer and the tenants' disks; `make plan` prints no total for it. `make 
 one tenant (take it out of `tenants` and `make up` to drop its node pool); `make down` removes every
 tenant, the ingress, then the cluster.
 
-**Existing experimental clusters:** Do not apply the new tenant-release layout over an older install
-that uses the `lite-tenants` namespace. Do not delete that namespace or uninstall its old release to
-get past the guard: the release owns tenant resources. Back up and migrate data to a fresh cluster;
-there is no automatic in-place migration.
+**A cluster made by an earlier layout** does not take this one in place: each tenant's objects release
+moved out of the shared `lite-tenants` namespace, each size's storage class was renamed (`lite-retain-<size>`),
+which a store's StatefulSet refuses to change, and each tenant has its own Traefik and load balancer, so every
+domain moves to a new address and asks Let's Encrypt again. `make up` stops on a cluster that still has
+`lite-tenants`. Do not delete that namespace or uninstall its old release to get past it: the release owns
+tenant resources. Back up each tenant and restore it into a fresh cluster; there is no in-place migration.
 
 Each EKS tenant and shared node group stays in one private subnet so its EBS volumes can reattach
 to replacement nodes in the same zone. Moving an existing group to a different subnet can replace

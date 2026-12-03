@@ -178,16 +178,17 @@ resource "azurerm_data_protection_backup_vault" "tenants" {
 
 # A storage account name is 3 to 24 lowercase letters and digits, unique in Azure: the cluster's name hashed.
 resource "azurerm_storage_account" "backup" {
-  count                           = local.backup ? 1 : 0
-  name                            = "lite${substr(sha1("${data.azurerm_client_config.current.subscription_id}/${local.r.name}"), 0, 20)}"
-  resource_group_name             = azurerm_resource_group.this.name
-  location                        = azurerm_resource_group.this.location
-  account_kind                    = "StorageV2"
-  account_tier                    = "Standard"
-  account_replication_type        = "LRS"
-  min_tls_version                 = "TLS1_2"
-  allow_nested_items_to_be_public = false
-  tags                            = local.tags
+  count                             = local.backup ? 1 : 0
+  name                              = "lite${substr(sha1("${data.azurerm_client_config.current.subscription_id}/${local.r.name}"), 0, 20)}"
+  resource_group_name               = azurerm_resource_group.this.name
+  location                          = azurerm_resource_group.this.location
+  account_kind                      = "StorageV2"
+  account_tier                      = "Standard"
+  account_replication_type          = "LRS"
+  min_tls_version                   = "TLS1_2"
+  allow_nested_items_to_be_public   = false
+  infrastructure_encryption_enabled = true
+  tags                              = local.tags
 }
 
 resource "azurerm_storage_container" "backup" {

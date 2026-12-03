@@ -100,11 +100,15 @@ def changes(plan: dict) -> dict:
 # What holds data, or the credentials its stores were made with. A machine, disk, subnet, cluster or node pool
 # replaced starts with empty stores; a tenant's namespace or release removed takes its stores with it; a
 # password replaced locks LangSmith out of a Postgres that keeps the old one. Removing a tenant from
-# tenants destroyed its namespace and stores on YES=1 with no name asked, as make down TENANT= asks it.
+# tenants destroyed its namespace and stores on YES=1 with no name asked, as make down TENANT= asks it. An
+# Azure backup vault or instance deleted takes its recovery points with it, the only copy off the machine
+# (AWS refuses to delete a vault that holds any, and a GKE plan is abandoned, never deleted).
 GUARDED = {
     "aws_instance", "aws_ebs_volume", "aws_subnet", "aws_eks_cluster", "aws_eks_node_group",
     "azurerm_linux_virtual_machine", "azurerm_managed_disk", "azurerm_kubernetes_cluster",
     "azurerm_kubernetes_cluster_node_pool", "google_container_cluster", "google_container_node_pool",
+    "azurerm_data_protection_backup_vault", "azurerm_data_protection_backup_instance_disk",
+    "azurerm_data_protection_backup_instance_kubernetes_cluster",
     "kubernetes_namespace_v1", "helm_release", "random_password",
 }
 

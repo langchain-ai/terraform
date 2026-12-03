@@ -12,10 +12,10 @@ grants. Each file is written from the resources its root and the modules it call
 | | Files | Scoped by |
 |:--|:--|:--|
 | A box on AWS | `box/aws/iam-policy-1.json`, `-2.json` | the `langsmith-lite` tag the identity carries, which must equal the install's name |
-| A box on Azure | [`box/azure/role.json`](box/azure/role.json), [`role-assignment-condition.txt`](box/azure/role-assignment-condition.txt) | the resource types the box makes; role assignments held to two roles |
+| A box on Azure | [`box/azure/role.json`](box/azure/role.json), [`role-assignment-condition.txt`](box/azure/role-assignment-condition.txt) | the resource types the box makes; the backup's role assignments, under a second role held to two roles |
 | A cluster on EKS | `cluster/aws/iam-policy-1.json` to `-4.json` | the `langsmith-lite` tag, which must equal the cluster's name; IAM by the cluster's name |
-| A cluster on AKS | [`cluster/azure/role.json`](cluster/azure/role.json), [`role-assignment-condition.txt`](cluster/azure/role-assignment-condition.txt) | the resource types the cluster makes; role assignments held to six roles |
-| A cluster on GKE | [`cluster/gcp/role.yaml`](cluster/gcp/role.yaml) | the permissions the cluster's resources take |
+| A cluster on AKS | [`cluster/azure/role.json`](cluster/azure/role.json), [`role-assignment-condition.txt`](cluster/azure/role-assignment-condition.txt) | the resource types the cluster makes; the backup's role assignments, under a second role held to six roles |
+| A cluster on GKE | [`cluster/gcp/role.yaml`](cluster/gcp/role.yaml), [`role-grant-condition.yaml`](cluster/gcp/role-grant-condition.yaml) | the permissions the cluster's resources take; the node account's grant, under a second role held to that one role |
 
 ## AWS
 
@@ -61,30 +61,36 @@ alone.
 
 ## Azure
 
-A custom role holds the resource types each root makes and nothing outside them. Each makes role assignments
-for the backup's identities, so each role may write role assignments; assign it with the condition beside it,
-which holds that right to the roles named. Without the condition the identity could grant any role in the
-subscription. Set the subscription in `AssignableScopes` first.
+A custom role holds the resource types each root makes and nothing outside them, and grants no role. Each root
+makes role assignments for the backup's identities, so the operator also holds Role Based Access Control
+Administrator, assigned with the condition beside the role, which holds it to the roles named: Microsoft's way
+to delegate role assignments ([Delegate Azure role assignment management with
+conditions](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-portal)).
+Without the condition that second assignment could grant any role in the subscription, so make it only with the
+condition, and audit it as you would any role that assigns roles. Set the subscription in `AssignableScopes`
+first.
 
 ```bash
 cd modules/lite
 az role definition create --role-definition @box/azure/role.json
-az role assignment create --assignee <operator> --role "LangSmith Lite box operator (Azure)" --scope /subscriptions/<id> \
+az role assignment create --assignee <operator> --role "LangSmith Lite box operator (Azure)" --scope /subscriptions/<id>
+az role assignment create --assignee <operator> --role "Role Based Access Control Administrator" --scope /subscriptions/<id> \
   --condition "$(cat box/azure/role-assignment-condition.txt)" --condition-version 2.0
 ```
 
 **A box** makes one resource group: its network, VM, data disk and backup vault. The vault takes Disk Backup
 Reader on the data disk and Disk Snapshot Contributor on the group, the two roles its condition allows;
-`backup_snapshot_days = 0` needs neither. Microsoft.DataProtection and Microsoft.Compute must be registered in
-the subscription, which an administrator does once.
+`backup_snapshot_days = 0` needs neither, nor the second assignment. Microsoft.DataProtection and
+Microsoft.Compute must be registered in the subscription, which an administrator does once.
 
-**A cluster** makes the AKS cluster and its node pools, the audit log's workspace and diagnostic setting, and the
-tenants' backup: a backup vault, its storage account, the backup extension, Trusted Access, and the role
+**A cluster** makes the AKS cluster and its node pools, the audit log's workspace and diagnostic setting, and
+the tenants' backup: a backup vault, its storage account, the backup extension, Trusted Access, and the role
 assignments Microsoft lists for Azure Backup for AKS (Reader, Contributor on the snapshots' group for the
 cluster's identity, Storage Account Contributor for the extension, Disk Snapshot Contributor, Data Operator for
-Managed Disks and Storage Blob Data Contributor for the vault), the six roles its condition allows. AKS makes
-its `MC_` group under its own identity. Register Microsoft.ContainerService, Microsoft.DataProtection and
-Microsoft.KubernetesConfiguration once.
+Managed Disks and Storage Blob Data Contributor for the vault), the six roles its condition allows. The
+condition holds the role, not the scope: Contributor is among them, for the snapshots' group, and the condition
+cannot hold it there. AKS makes its `MC_` group under its own identity. Register Microsoft.ContainerService,
+Microsoft.DataProtection and Microsoft.KubernetesConfiguration once.
 
 ## Google Cloud
 
@@ -92,12 +98,16 @@ Microsoft.KubernetesConfiguration once.
 cd modules/lite
 gcloud iam roles create langsmithLiteClusterOperator --project=<project> --file=cluster/gcp/role.yaml
 gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteClusterOperator
+gcloud projects add-iam-policy-binding <project> --member=<operator> --role=roles/resourcemanager.projectIamAdmin \
+  --condition-from-file=cluster/gcp/role-grant-condition.yaml
 gcloud services enable compute.googleapis.com container.googleapis.com gkebackup.googleapis.com --project=<project>
 ```
 
 **A cluster** makes its network, router, Cloud NAT, the GKE cluster and node pools, a node service account, and
-a Backup for GKE plan for each tenant. Binding the node account's one role (`roles/container.defaultNodeServiceAccount`)
-takes `resourcemanager.projects.setIamPolicy`, which is project-wide; to narrow it, grant
-`roles/resourcemanager.projectIamAdmin` with an IAM condition allowing only that role, and drop `setIamPolicy`
-from the custom role. Google marks `compute.networks.update`'s support in custom roles as testing, so it can
-change.
+a Backup for GKE plan for each tenant. Binding the node account's one role
+(`roles/container.defaultNodeServiceAccount`) takes `resourcemanager.projects.setIamPolicy`, which the custom
+role leaves out: holding it, the operator could grant itself Owner. Project IAM Admin, bound with the condition
+beside the role, makes that grant and no other ([Set limits on granting
+roles](https://cloud.google.com/iam/docs/setting-limits-on-granting-roles)); no other role the operator holds
+may carry `setIamPolicy`, which no condition limits. Google marks `compute.networks.update`'s support in custom
+roles as testing, so it can change.

@@ -112,6 +112,48 @@ misconfigurations:
       customers requiring double encryption can enable it during account design.
     expired_at: 2027-01-01
 
+  - id: AZU-0012
+    paths:
+      - "modules/lite/cluster/azure/main.tf"
+    statement: |
+      The account holds Azure Backup for AKS's backup metadata, which the backup
+      extension writes from the cluster's own pods. Azure's storage firewall cannot
+      admit them by address (IP rules have no effect on requests from the same
+      region), only by a virtual network rule, and Lite's AKS cluster runs in the
+      VNet AKS makes for it, with no subnet of Lite's to carry a Microsoft.Storage
+      service endpoint. A default-deny account would refuse every backup. Public
+      blob access is off.
+    expired_at: 2027-01-01
+
+  - id: AZU-0057
+    paths:
+      - "modules/lite/cluster/azure/main.tf"
+    statement: |
+      Classic storage analytics logging needs an operator-owned destination and
+      retention; the backup account holds only backup metadata, and the vault's
+      jobs are visible in Azure Backup itself.
+    expired_at: 2027-01-01
+
+  - id: AZU-0058
+    paths:
+      - "modules/lite/cluster/azure/main.tf"
+    statement: |
+      The tenants' backups are operational-tier disk snapshots, kept in the
+      cluster's region by design, and the metadata beside them is no more useful in
+      another region than they are. Locally redundant storage matches them and
+      avoids data-residency surprises.
+    expired_at: 2027-01-01
+
+  - id: AZU-0060
+    paths:
+      - "modules/lite/cluster/azure/main.tf"
+    statement: |
+      Lite encrypts every disk and account it makes with the platform's keys, with
+      infrastructure encryption on this account. A customer-managed key needs a Key
+      Vault, its access policy and its rotation, which an operator owns; the
+      tenants' disk snapshots it backs up use the platform's keys too.
+    expired_at: 2027-01-01
+
   - id: AZU-0065
     paths:
       - "modules/azure/infra/modules/k8s-cluster/main.tf"
