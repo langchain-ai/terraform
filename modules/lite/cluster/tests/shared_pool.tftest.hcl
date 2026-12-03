@@ -76,7 +76,7 @@ run "four_large_tenants_have_enough_gke_minimum_capacity" {
   }
   assert {
     condition = (
-      output.cluster_request.shared_pool.instance_type == "n2-highmem-16" &&
+      output.cluster_request.shared_pool.instance_type == "n4-highmem-16" &&
       output.cluster_request.shared_pool.nodes == run.four_large_tenants_have_enough_fixed_aws_nodes.cluster_request.shared_pool.nodes &&
       output.cluster_request.shared_pool.min == output.cluster_request.shared_pool.nodes &&
       output.cluster_request.shared_pool.max == output.cluster_request.shared_pool.nodes + 1
@@ -163,11 +163,11 @@ run "gcp_custom_types_also_use_their_own_capacity" {
   variables {
     cloud                = "gcp"
     project              = "lite-test-project"
-    shared_instance_type = "n2-highmem-8"
+    shared_instance_type = "n4-highmem-8"
     provider_cluster     = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = {} }
   }
   assert {
-    condition     = output.cluster_request.shared_pool.nodes == run.known_custom_type_uses_its_own_capacity.cluster_request.shared_pool.nodes && output.cluster_request.shared_pool.instance_type == "n2-highmem-8"
+    condition     = output.cluster_request.shared_pool.nodes == run.known_custom_type_uses_its_own_capacity.cluster_request.shared_pool.nodes && output.cluster_request.shared_pool.instance_type == "n4-highmem-8"
     error_message = "Equivalent custom machines on AWS and Google Cloud should yield the same capacity."
   }
 }

@@ -29,10 +29,10 @@ variables {
   request = {
     cloud       = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
     admin_cidrs = ["203.0.113.7/32"]
-    system_pool = { instance_type = "n2-standard-4", min = 2, max = 3 }
-    shared_pool = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
+    system_pool = { instance_type = "n4-standard-4", min = 2, max = 3 }
+    shared_pool = { instance_type = "n4-highmem-16", nodes = 3, min = 3, max = 4 }
     tenant_pools = {
-      "acme-prod" = { instance_type = "n2-highmem-4", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
+      "acme-prod" = { instance_type = "n4-highmem-4", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
     }
   }
 }
@@ -72,7 +72,7 @@ run "the_cluster_is_the_version_and_region_asked_for_and_enforces_network_policy
 run "each_tenant_gets_one_node_with_its_label_and_taint_and_a_short_name" {
   command = apply
   assert {
-    condition     = length(google_container_node_pool.tenant) == 1 && google_container_node_pool.tenant["acme-prod"].node_count == 1 && google_container_node_pool.tenant["acme-prod"].node_config[0].labels["langsmith-lite/tenant"] == "acme-prod" && google_container_node_pool.tenant["acme-prod"].node_config[0].machine_type == "n2-highmem-4"
+    condition     = length(google_container_node_pool.tenant) == 1 && google_container_node_pool.tenant["acme-prod"].node_count == 1 && google_container_node_pool.tenant["acme-prod"].node_config[0].labels["langsmith-lite/tenant"] == "acme-prod" && google_container_node_pool.tenant["acme-prod"].node_config[0].machine_type == "n4-highmem-4"
     error_message = "a tenant's pool should be one node of its size's machine, with its label."
   }
   assert {
@@ -115,8 +115,8 @@ run "no_shared_pool_when_its_max_is_zero" {
     request = {
       cloud        = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
-      system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-highmem-16", nodes = 0, min = 0, max = 0 }
+      system_pool  = { instance_type = "n4-standard-4", min = 2, max = 3 }
+      shared_pool  = { instance_type = "n4-highmem-16", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
@@ -146,8 +146,8 @@ run "a_request_without_a_project_is_refused" {
     request = {
       cloud        = "gcp", name = "lite-test", project = "", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
-      system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
+      system_pool  = { instance_type = "n4-standard-4", min = 2, max = 3 }
+      shared_pool  = { instance_type = "n4-highmem-16", nodes = 3, min = 3, max = 4 }
       tenant_pools = {}
     }
   }
@@ -160,8 +160,8 @@ run "an_open_api_server_is_refused" {
     request = {
       cloud        = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["0.0.0.0/0"]
-      system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
+      system_pool  = { instance_type = "n4-standard-4", min = 2, max = 3 }
+      shared_pool  = { instance_type = "n4-highmem-16", nodes = 3, min = 3, max = 4 }
       tenant_pools = {}
     }
   }
@@ -176,8 +176,8 @@ run "a_long_cluster_name_still_gives_a_valid_account_id" {
     request = {
       cloud        = "gcp", name = "a-very-long-cluster-name-1234", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs  = ["203.0.113.7/32"]
-      system_pool  = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool  = { instance_type = "n2-highmem-16", nodes = 0, min = 0, max = 0 }
+      system_pool  = { instance_type = "n4-standard-4", min = 2, max = 3 }
+      shared_pool  = { instance_type = "n4-highmem-16", nodes = 0, min = 0, max = 0 }
       tenant_pools = {}
     }
   }
@@ -194,10 +194,10 @@ run "each_tenant_gets_its_own_backup_plan" {
     request = {
       cloud       = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", kubernetes_version = "1.35"
       admin_cidrs = ["203.0.113.7/32"]
-      system_pool = { instance_type = "n2-standard-4", min = 2, max = 3 }
-      shared_pool = { instance_type = "n2-highmem-16", nodes = 3, min = 3, max = 4 }
+      system_pool = { instance_type = "n4-standard-4", min = 2, max = 3 }
+      shared_pool = { instance_type = "n4-highmem-16", nodes = 3, min = 3, max = 4 }
       tenant_pools = {
-        "acme-prod" = { instance_type = "n2-highmem-4", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
+        "acme-prod" = { instance_type = "n4-highmem-4", labels = { "langsmith-lite/tenant" = "acme-prod" }, taint = { key = "langsmith-lite/tenant", value = "acme-prod", effect = "NoSchedule" } }
       }
       backup = { days = 7, namespaces = { acme = ["acme", "acme-data"], beta = ["beta", "beta-data"] } }
     }

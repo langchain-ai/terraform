@@ -132,7 +132,7 @@ sizes:
     machine: { cpu: 2, memory_gi: 16, disk_gi: 1000 }
     aws: r7i.large
     azure: Standard_E2s_v5
-    gcp: n2-highmem-2
+    gcp: n4-highmem-2
     rated: { runs_per_second: 25, readers: 1 }
     reserved: { cpu_m: 400, mem_mi: 1024 }
     features: { observability: false, mission_control: false }
@@ -144,7 +144,7 @@ sizes:
     machine: { cpu: 4, memory_gi: 32, disk_gi: 2000 }
     aws: r7i.xlarge
     azure: Standard_E4s_v5
-    gcp: n2-highmem-4
+    gcp: n4-highmem-4
     rated: { runs_per_second: 50, readers: 2 }
     reserved: { cpu_m: 500, mem_mi: 1536 }
     features: { observability: true, mission_control: true }
@@ -156,7 +156,7 @@ sizes:
     machine: { cpu: 8, memory_gi: 64, disk_gi: 5000 }
     aws: r7i.2xlarge
     azure: Standard_E8s_v5
-    gcp: n2-highmem-8
+    gcp: n4-highmem-8
     rated: { runs_per_second: 125, readers: 5 }
     reserved: { cpu_m: 750, mem_mi: 2048 }
     features: { observability: true, mission_control: true }
@@ -170,7 +170,7 @@ sizes:
     machine: { cpu: 16, memory_gi: 128, disk_gi: 10000 }
     aws: r7i.4xlarge
     azure: Standard_E16s_v5
-    gcp: n2-highmem-16
+    gcp: n4-highmem-16
     rated: { runs_per_second: 250, readers: 10 }
     reserved: { cpu_m: 1000, mem_mi: 3072 }
     features: { observability: true, mission_control: true }
@@ -182,7 +182,7 @@ sizes:
     machine: { cpu: 32, memory_gi: 256, disk_gi: 20000 }
     aws: r7i.8xlarge
     azure: Standard_E32s_v5
-    gcp: n2-highmem-32
+    gcp: n4-highmem-32
     rated: { runs_per_second: 500, readers: 20 }
     reserved: { cpu_m: 1500, mem_mi: 4096 }
     features: { observability: true, mission_control: true }
@@ -227,18 +227,21 @@ sender:
 # write, and box s on it ingested about 22 runs/s against its 50 (Dzmitry Dubarau, terraform#591). Its IOPS as
 # io2's, and its MB/s provisioned too: 0.75 a rated run/s, three times the 0.24 MiB/s a run/s written at l
 # (EVIDENCE.md, What each resource follows), never under the free 125. 64 TiB in one disk, zonal, no host cache.
-# On Google Cloud, SSD persistent disk (pd-ssd): its IOPS follow its size, none provisioned. Hyperdisk
-# Balanced, the provisioned disk, attaches to N2 only after Google's account team allows it.
-# ponytail: pd-ssd's sync latency against the ratings is not measured; the upgrade path is a soak of box s on
-# Google Cloud, and Hyperdisk Balanced on a machine series that takes it. 64 TiB in one disk, zonal.
+# On Google Cloud, Hyperdisk Balanced on N4 for the same reason: on SSD persistent disk (pd-ssd), whose IOPS
+# follow its size, box s stored 25,283 of 50,118 runs at its rating, each object write taking 33 ms with the
+# disk 6% busy (David Cisneros, terraform#615). Hyperdisk Balanced is provisioned as Premium SSD v2 is, the
+# first 3,000 IOPS and 140 MiB/s free; N4, whose high-memory machines are Lite's sizes, takes it, and N2 only
+# after Google's account team allows it. 64 TiB in one disk, zonal.
+# ponytail: Hyperdisk Balanced against the ratings is not measured; a soak of box s on it settles it.
 data_disk:
   # Each volume a cluster's class makes carries the class's IOPS, so it must be large enough to hold them:
   # min_gi at least, iops_per_gi_max at most (io2 on an instance that is not Block Express; Premium SSD v2
-  # past the 3,000 it gives any size, iops_free_gi_max). A box's volumes share one disk, which is far larger.
+  # past the 3,000 it gives any size, iops_free; Hyperdisk Balanced at 500 a GiB from its first IOPS, so 6 GiB
+  # for 3,000). A box's volumes share one disk, which is far larger.
   aws: { type: io2, iops_per_run: 20, iops_min: 3000, max_gi: 65536, min_gi: 4, iops_per_gi_max: 500 }
   azure: { type: PremiumV2_LRS, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 125, max_gi: 65536, min_gi: 1, iops_per_gi_max: 500, iops_free: 3000 }
-  # A box on Google Cloud and a cluster's tenants on GKE alike (above); Compute Engine makes none under 10 GB.
-  gcp: { type: pd-ssd, max_gi: 65536, min_gi: 10 }
+  # A box on Google Cloud and a cluster's tenants on GKE alike (above).
+  gcp: { type: hyperdisk-balanced, iops_per_run: 20, iops_min: 3000, mbps_per_run: 0.75, mbps_min: 140, max_gi: 65536, min_gi: 4, iops_per_gi_max: 500 }
 
 # Disk beyond the volumes: the operating system, images and logs. On a provider's machine, the system disk's size.
 system_disk_gi: 40
@@ -262,8 +265,8 @@ disk_fill_max: 0.8
 # 2026-12-01; r7i.4xlarge and 8xlarge at r7i's list price a vCPU, which every r7i size shares). Not
 # fetched at plan time: a region, a reservation or a discount changes them; hourly_usd overrides the
 # machine's. Azure bills a Premium SSD by its tier, the smallest at least the disk's size. Google Cloud in
-# us-central1: the disks and snapshots from its disk pricing page (2026-12-02); the N2 machines at N2's rate a
-# vCPU and a GiB, not read from the price list, so check them before relying on the machine's share.
+# us-central1, from the Cloud Billing Catalog API (Compute Engine's SKUs, read 2026-12-03): each N4 high-memory
+# machine at N4's $0.03119 a vCPU-hour and $0.00354 a GiB-hour, which every N4 size shares.
 prices:
   hours_a_month: 730
   aws:
@@ -287,9 +290,9 @@ prices:
     snapshot_gb_month_usd: 0.05
     public_ipv4_hourly_usd: 0.005
   gcp:
-    instance_hourly_usd: { n2-highmem-2: 0.1310, n2-highmem-4: 0.2620, n2-highmem-8: 0.5241, n2-highmem-16: 1.0481, n2-highmem-32: 2.0962 }
-    # The system disk is pd-balanced, the data disk pd-ssd: a GiB a month each.
-    pd_balanced_gb_month_usd: 0.10
-    pd_ssd_gb_month_usd: 0.17
+    instance_hourly_usd: { n4-highmem-2: 0.1190, n4-highmem-4: 0.2380, n4-highmem-8: 0.4761, n4-highmem-16: 0.9522, n4-highmem-32: 1.9043 }
+    # Both disks Hyperdisk Balanced, billed by what is provisioned: a GiB, and each IOPS past the free 3,000 and
+    # MiB/s past the free 140.
+    hyperdisk_balanced: { gib_month_usd: 0.08, iops_month_usd: 0.005, iops_free: 3000, mbps_month_usd: 0.04, mbps_free: 140 }
     snapshot_gb_month_usd: 0.05
     public_ipv4_hourly_usd: 0.005

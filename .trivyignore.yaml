@@ -369,3 +369,40 @@ misconfigurations:
       NIC has a public address; the NSG associated with that NIC admits only
       admin_cidrs and access_cidrs.
     expired_at: 2027-01-01
+
+  - id: GCP-0031
+    paths:
+      - "modules/lite/box/gcp/main.tf"
+    statement: |
+      A Lite box is installed and operated over ssh from the operator's machine, so the
+      instance has a public address, as AZU-0076 for the Azure box; its firewall rules
+      admit only admin_cidrs and access_cidrs, by the instance's network tag.
+    expired_at: 2027-01-01
+
+  - id: GCP-0036
+    paths:
+      - "modules/lite/box/gcp/main.tf"
+    statement: |
+      The box is reached only with the login key make up makes, given in the instance's
+      ssh-keys metadata; OS Login and the project's keys are turned off for the instance
+      so no other key or principal reaches it. An organization that requires OS Login
+      refuses the instance, as OPERATE.md says.
+    expired_at: 2027-01-01
+
+  - id: GCP-0033
+    paths:
+      - "modules/lite/box/gcp/main.tf"
+    statement: |
+      The box's disks are encrypted with Google-managed keys. A customer-supplied or
+      customer-managed key needs key infrastructure and rotation the operator owns, the
+      same reason as AWS-0027 for the AWS box's volume.
+    expired_at: 2027-01-01
+
+  - id: GCP-0034
+    paths:
+      - "modules/lite/box/gcp/main.tf"
+    statement: |
+      The box's disks are encrypted with Google-managed keys. A customer-managed key needs
+      a Cloud KMS key, its grant to Compute Engine's service agent and its rotation, which
+      the operator owns, the same reason as AWS-0027 for the AWS box's volume.
+    expired_at: 2027-01-01

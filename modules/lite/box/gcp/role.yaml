@@ -1,0 +1,67 @@
+# Least privilege for the identity that runs make up and make down on box/gcp.
+# Create:  gcloud iam roles create langsmithLiteBoxOperator --project=<project> --file=box/gcp/role.yaml
+# Update:  gcloud iam roles update langsmithLiteBoxOperator --project=<project> --file=box/gcp/role.yaml
+# Bind:    gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteBoxOperator
+title: LangSmith Lite box operator
+description: Makes and destroys a Lite box on Google Cloud, its network, firewall rules, address, instance, data disk and snapshot schedule. It grants no role and makes no service account.
+stage: GA
+includedPermissions:
+# The network and subnetwork, unless subnet_id names one, and the firewall rules on either.
+- compute.networks.create
+- compute.networks.delete
+- compute.networks.get
+- compute.networks.updatePolicy
+- compute.subnetworks.create
+- compute.subnetworks.delete
+- compute.subnetworks.get
+- compute.subnetworks.setPrivateIpGoogleAccess
+- compute.subnetworks.update
+- compute.subnetworks.use
+- compute.subnetworks.useExternalIp
+- compute.firewalls.create
+- compute.firewalls.delete
+- compute.firewalls.get
+- compute.firewalls.update
+# The fixed address.
+- compute.addresses.create
+- compute.addresses.delete
+- compute.addresses.get
+- compute.addresses.use
+# The instance: made with no service account; a larger machine type is a stop and start; make up reads its
+# host key from serial port 1.
+- compute.instances.create
+- compute.instances.delete
+- compute.instances.get
+- compute.instances.getSerialPortOutput
+- compute.instances.setMachineType
+- compute.instances.setMetadata
+- compute.instances.setTags
+- compute.instances.start
+- compute.instances.stop
+- compute.instances.attachDisk
+- compute.instances.detachDisk
+- compute.instances.updateShieldedVmConfig
+# The data disk and its daily snapshot schedule.
+- compute.disks.create
+- compute.disks.delete
+- compute.disks.get
+- compute.disks.use
+- compute.disks.resize
+- compute.disks.setLabels
+- compute.disks.update
+- compute.disks.addResourcePolicies
+- compute.disks.removeResourcePolicies
+- compute.resourcePolicies.create
+- compute.resourcePolicies.delete
+- compute.resourcePolicies.get
+- compute.resourcePolicies.use
+# What the plan reads: the zones that offer the machine type, and the operations it waits on.
+- compute.zones.list
+- compute.zones.get
+- compute.regions.get
+- compute.machineTypes.list
+- compute.machineTypes.get
+- compute.globalOperations.get
+- compute.regionOperations.get
+- compute.zoneOperations.get
+- resourcemanager.projects.get

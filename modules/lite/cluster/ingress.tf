@@ -42,6 +42,6 @@ resource "kubernetes_storage_class_v1" "ingress" {
   parameters = merge({ "csi.storage.k8s.io/fstype" = "xfs" }, {
     aws   = { type = "gp3", encrypted = "true" }
     azure = { skuName = "Premium_LRS" }
-    gcp   = { type = "pd-balanced" }
+    gcp   = { type = "hyperdisk-balanced" }
   }[local.disk_cloud])
 }

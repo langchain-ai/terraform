@@ -29,12 +29,12 @@ locals {
     ) : (
     local.volumes + local.sizes.system_disk_gi <= local.machine.disk_gi * local.fill ? "" : "the volumes and the system need ${local.volumes + local.sizes.system_disk_gi} GiB, which may fill the disk to ${local.fill * 100}%: it needs ${ceil((local.volumes + local.sizes.system_disk_gi) / local.fill)} GiB, and has ${local.machine.disk_gi} (the object store alone ${local.plan.volumes_gi.object_store} GiB for ${local.plan.data.runs_a_day} runs a day kept ${local.plan.retention.short_days} days)"
   )
-  # The data disk's provisioned IOPS (io2, Premium SSD v2) and MB/s (Premium SSD v2), from the size's rating
-  # (sizes.yaml, data_disk). Google Cloud's pd-ssd provisions neither: its IOPS follow its size.
+  # The data disk's provisioned IOPS (io2, Premium SSD v2, Hyperdisk Balanced) and MB/s (the latter two), from
+  # the size's rating (sizes.yaml, data_disk).
   data_disk_spec = try(local.sizes.data_disk[var.cloud], null)
   data_disk_iops = try(max(local.data_disk_spec.iops_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.iops_per_run)), 0)
   data_disk_mbps = try(max(local.data_disk_spec.mbps_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.mbps_per_run)), 0)
-  # The largest single disk each provider makes: io2, Premium SSD v2 and pd-ssd, 64 TiB. Past it the apply
+  # The largest single disk each provider makes: io2, Premium SSD v2 and Hyperdisk Balanced, 64 TiB. Past it the apply
   # would fail after the machine was made.
   disk_max_gi      = { for cloud, d in local.sizes.data_disk : cloud => d.max_gi }
   disk_max_problem = local.provider_machine && local.data_disk_gi > local.disk_max_gi[var.cloud] ? "the data disk needs ${local.data_disk_gi} GiB, past ${var.cloud}'s largest single disk (${local.disk_max_gi[var.cloud]} GiB): shorten short_ttl_days or query_hot_days, or use a smaller size" : ""
@@ -57,10 +57,17 @@ locals {
     + max(0, local.data_disk_iops - local.price.premium_ssd_v2.iops_free) * local.price.premium_ssd_v2.iops_month_usd
     + max(0, local.data_disk_mbps - local.price.premium_ssd_v2.mbps_free) * local.price.premium_ssd_v2.mbps_month_usd
   )
+  # Google Cloud bills both disks, Hyperdisk Balanced, by what is provisioned; the system disk is provisioned
+  # at the free 3,000 IOPS and 140 MiB/s (box/gcp), so only its GiB.
+  gcp_disks_usd = var.cloud != "gcp" ? 0 : (
+    (local.sizes.system_disk_gi + local.data_disk_gi) * local.price.hyperdisk_balanced.gib_month_usd
+    + max(0, local.data_disk_iops - local.price.hyperdisk_balanced.iops_free) * local.price.hyperdisk_balanced.iops_month_usd
+    + max(0, local.data_disk_mbps - local.price.hyperdisk_balanced.mbps_free) * local.price.hyperdisk_balanced.mbps_month_usd
+  )
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly == null ? null : local.hourly * local.hours
     disks = var.cloud == "aws" ? local.sizes.system_disk_gi * local.price.gp3_gb_month_usd + local.data_disk_gi * local.price.io2_gb_month_usd + local.data_disk_iops * local.price.io2_iops_month_usd : (
-      var.cloud == "gcp" ? local.sizes.system_disk_gi * local.price.pd_balanced_gb_month_usd + local.data_disk_gi * local.price.pd_ssd_gb_month_usd :
+      var.cloud == "gcp" ? local.gcp_disks_usd :
       local.azure_system_disk_usd + local.azure_data_disk_usd
     )
     # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'

@@ -194,8 +194,9 @@ resource "google_container_cluster" "this" {
 
 locals {
   node_config = {
-    disk_size_gb    = local.boot_disk_gb
-    disk_type       = "pd-balanced"
+    disk_size_gb = local.boot_disk_gb
+    # Hyperdisk Balanced: the pools are N4 (install/sizes.yaml), which takes no Persistent Disk.
+    disk_type       = "hyperdisk-balanced"
     service_account = google_service_account.nodes.email
   }
 }

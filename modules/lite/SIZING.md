@@ -15,11 +15,11 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
 
 | `size` | Machine | Rated, the busiest minute | Kept a day, at the 7-day TTL | AWS, a month | Azure, a month | Google Cloud, a month |
 |:--|:--|:--|:--|--:|--:|--:|
-| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | 72,000 traces (720,000 runs) | about $439 | about $208 | about $282 |
-| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | 144,000 traces (1.44M runs) | about $674 | about $402 | about $554 |
-| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | 360,000 traces (3.6M runs) | about $1,283 | about $889 | about $1,275 |
-| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $2,496 | about $1,777 | about $2,544 |
-| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $4,984 | about $3,560 | about $5,079 |
+| `xs` | 2 vCPU, 16 GiB | 2.5 traces/s (25 runs/s) | 72,000 traces (720,000 runs) | about $439 | about $208 | about $196 |
+| `s` | 4 vCPU, 32 GiB | 5 traces/s (50 runs/s) | 144,000 traces (1.44M runs) | about $674 | about $402 | about $383 |
+| `m` | 8 vCPU, 64 GiB | 12.5 traces/s (125 runs/s) | 360,000 traces (3.6M runs) | about $1,283 | about $889 | about $860 |
+| `l` | 16 vCPU, 128 GiB | 25 traces/s (250 runs/s) | 720,000 traces (7.2M runs) | about $2,496 | about $1,777 | about $1,725 |
+| `xl` | 32 vCPU, 256 GiB | 50 traces/s (500 runs/s) | 1.44M traces (14.4M runs) | about $4,984 | about $3,560 | about $3,464 |
 
 - **Rated** is the peak a size is sized for and stands behind, in application traffic ([Traces and
   runs](#traces-and-runs)): every run stored and readable within 30 s, a trace opened within 5 s, held past
@@ -30,7 +30,7 @@ How each number was measured, and the runs behind it: [EVIDENCE.md](EVIDENCE.md)
 - **Kept a day** is a third of the peak, all day: storage fills at the average, so a day at the peak takes
   three days of the disk's room. The retention moves the disk more than anything else, and it is yours to
   set ([The retention](#the-retention)).
-- **The machine** is 8 GiB a vCPU at every size, memory optimized: r7i on AWS, Esv5 on Azure, n2-highmem on Google Cloud, any machine
+- **The machine** is 8 GiB a vCPU at every size, memory optimized: r7i on AWS, Esv5 on Azure, n4-highmem on Google Cloud, any machine
   with at least the same on bare metal. The disk is the plan's: the volumes at the rating for the
   retention, at most 80% full ([The sizes](#the-sizes)).
 - **A month** is the instance, the disks, a week of snapshots and an address at on-demand list prices
@@ -124,11 +124,11 @@ The writes queued behind the disk's latency, and more ingest workers only length
 
 | Where | Data disk |
 |:--|:--|
-| a box on bare metal | yours: local NVMe is the disk every size's costs come from. A cloud VM run as bare metal (Google Cloud) needs a disk of the same latency: pd-ssd, or Hyperdisk with provisioned IOPS, as io2 and Premium SSD v2 on AWS and Azure |
+| a box on bare metal | yours: local NVMe is the disk every size's costs come from. A cloud VM run as bare metal needs a disk of the same latency: provisioned IOPS, as io2, Premium SSD v2 and Hyperdisk Balanced on AWS, Azure and Google Cloud |
 | a box on AWS | io2, its IOPS 20 a rated run/s and at least 3,000; XFS |
 | a box on Azure | Premium SSD v2 in one zone (`azure_zone`), its IOPS as io2's and its MB/s 0.75 a rated run/s, at least 125; XFS |
-| a box on Google Cloud | SSD persistent disk (pd-ssd), its IOPS its size's, none provisioned; XFS. Not measured against the ratings: Hyperdisk Balanced, the provisioned disk, attaches to N2 only after Google's account team allows it |
-| a cluster's tenants | the box's disk on its cloud, a storage class a size: io2 (EKS) and Premium SSD v2 (AKS) at the size's IOPS and MB/s, SSD persistent disk (GKE); XFS |
+| a box on Google Cloud | Hyperdisk Balanced on N4, its IOPS as io2's and its MiB/s 0.75 a rated run/s, at least 140; XFS. On SSD persistent disk (pd-ssd) box s stored half its runs at its rating |
+| a cluster's tenants | the box's disk on its cloud, a storage class a size: io2 (EKS), Premium SSD v2 (AKS) and Hyperdisk Balanced (GKE) at the size's IOPS and MB/s; XFS |
 
 XFS is RustFS's own recommendation, and Lite formats every data disk it makes with it. io2 costs three
 to four times gp3 ([The cost](#the-cost)) and holds 64 TiB in one volume, so `xl`'s 16,860 GiB at the
@@ -195,7 +195,7 @@ requested = every pod's request                            <= allowed
 volumes   = object_store + cache + Redis + Postgres + Prometheus
           <= 80% of the data disk, or volumes + 40 GiB system <= 80% of the one disk
                                                             # k3s evicts under 15% free, cleans images at 80%
-data disk <= the provider's largest: 65,536 GiB on AWS (io2), Azure (Premium SSD v2) and Google Cloud (pd-ssd)
+data disk <= the provider's largest: 65,536 GiB on AWS (io2), Azure (Premium SSD v2) and Google Cloud (Hyperdisk Balanced)
 peak      <= the size's rating                              # past xl's: a full deployment
 ```
 
@@ -290,27 +290,27 @@ The disk is most of the cost past `s`, and it is the retention's. Azure's snapsh
 at AWS's $0.05 a GB: the price list has several snapshot meters and a vaulted backup's $10 a disk, and which
 apply to Azure Backup's operational tier is not settled. Read your own quote before relying on that column.
 
-On Google Cloud, in us-central1, the machine with the same vCPUs and memory, the system disk a balanced
-persistent disk and the data disk an SSD persistent disk, each billed by its GiB:
+On Google Cloud, in us-central1, the N4 machine with the same vCPUs and memory, and both disks Hyperdisk
+Balanced, billed by what is provisioned: the system disk at the free 3,000 IOPS and 140 MiB/s, the data disk at
+the size's IOPS and MiB/s:
 
 ```
-instance  = n2-highmem, N2's $0.031611 a vCPU-hour + $0.004237 a GiB-hour, x 730   # not read from the price list
-disks     = 40 GiB system x $0.10 pd-balanced
-          + data disk x $0.17 pd-ssd                   # its IOPS follow its size, none provisioned
+instance  = n4-highmem, N4's $0.03119 a vCPU-hour + $0.00354 a GiB-hour, x 730
+disks     = (40 GiB system + data disk) x $0.08
+          + IOPS past 3,000 x $0.005 + MiB/s past 140 x $0.04     # l and xl only
 snapshots = the volumes x $0.05                         # standard snapshots, in the region
 address   = $0.005 x 730
 ```
 
 | `size` | Machine type | Instance | Disks | Snapshots | Address | Total |
 |:--|:--|--:|--:|--:|--:|--:|
-| `xs` | n2-highmem-2 | $95.63 | $148.50 | $33.85 | $3.65 | about $282 |
-| `s` | n2-highmem-4 | $191.26 | $291.30 | $67.60 | $3.65 | about $554 |
-| `m` | n2-highmem-8 | $382.59 | $719.70 | $168.35 | $3.65 | about $1,275 |
-| `l` | n2-highmem-16 | $765.11 | $1,437.10 | $337.15 | $3.65 | about $2,544 |
-| `xl` | n2-highmem-32 | $1,530.23 | $2,870.20 | $674.20 | $3.65 | about $5,079 |
+| `xs` | n4-highmem-2 | $86.87 | $71.20 | $33.85 | $3.65 | about $196 |
+| `s` | n4-highmem-4 | $173.74 | $138.40 | $67.60 | $3.65 | about $383 |
+| `m` | n4-highmem-8 | $347.55 | $340.00 | $168.35 | $3.65 | about $860 |
+| `l` | n4-highmem-16 | $695.11 | $689.52 | $337.15 | $3.65 | about $1,725 |
+| `xl` | n4-highmem-32 | $1,390.14 | $1,396.40 | $674.20 | $3.65 | about $3,464 |
 
-The disks and snapshots are from Google's disk pricing page (2026-12-02); the machines are N2's rate a vCPU and
-a GiB, not read from the price list. Check them before relying on that column.
+Every price is from the Cloud Billing Catalog API's Compute Engine SKUs for us-central1 (2026-12-03).
 
 `make plan` prints the same for the box it plans, rounded up to the dollar. A machine of your own costs
 what you pay for it.

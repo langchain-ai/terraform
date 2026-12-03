@@ -215,6 +215,21 @@ run "every_tenant_volume_on_eks_is_one_io2_can_make" {
   }
 }
 
+# Hyperdisk Balanced takes at most 500 IOPS a GiB from its first, so 3,000 IOPS need 6 GiB, as on io2.
+run "every_tenant_volume_on_gke_is_one_hyperdisk_balanced_can_make" {
+  command = plan
+  variables {
+    cloud            = "gcp"
+    project          = "lite-test-project"
+    admin_cidrs      = ["203.0.113.7/32"]
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = alltrue([for t in ["acme", "globex"] : alltrue([for gi in values(output.plans[t].volumes_gi) : gi == 0 || gi >= 6])])
+    error_message = "at 3,000 IOPS each Hyperdisk Balanced volume must be at least 6 GiB (500 IOPS a GiB): no tenant volume may be smaller."
+  }
+}
+
 # Both shapes run one Kubernetes: a cluster's minor is the one k3s runs on a box.
 run "a_cluster_runs_the_kubernetes_minor_a_box_runs" {
   command = plan
@@ -274,12 +289,12 @@ run "gcp_pools_are_the_sizes_machines_in_the_project_asked_for" {
     provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "pd.csi.storage.gke.io", tenant_pools = { acme = "t1234567890a" } }
   }
   assert {
-    condition     = output.cluster_request.tenant_pools.acme.instance_type == "n2-highmem-2" && output.cluster_request.region == "us-central1" && output.cluster_request.project == "lite-test-project" && output.cluster_request.system_pool.instance_type == "n2-standard-4" && output.tenants.acme.pool == "t1234567890a"
-    error_message = "size xs's dedicated pool on Google Cloud should be n2-highmem-2, in us-central1 by default, in the project asked for."
+    condition     = output.cluster_request.tenant_pools.acme.instance_type == "n4-highmem-2" && output.cluster_request.region == "us-central1" && output.cluster_request.project == "lite-test-project" && output.cluster_request.system_pool.instance_type == "n4-standard-4" && output.tenants.acme.pool == "t1234567890a"
+    error_message = "size xs's dedicated pool on Google Cloud should be n4-highmem-2, in us-central1 by default, in the project asked for."
   }
   assert {
-    condition     = kubernetes_storage_class_v1.retain["xs"].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain["xs"].parameters.type == "pd-ssd" && kubernetes_storage_class_v1.retain["xs"].parameters["csi.storage.k8s.io/fstype"] == "xfs" && kubernetes_storage_class_v1.retain["xs"].reclaim_policy == "Retain"
-    error_message = "on GKE the Retain class should be an SSD persistent disk from GKE's CSI driver, formatted XFS."
+    condition     = kubernetes_storage_class_v1.retain["xs"].storage_provisioner == "pd.csi.storage.gke.io" && kubernetes_storage_class_v1.retain["xs"].parameters.type == "hyperdisk-balanced" && kubernetes_storage_class_v1.retain["xs"].parameters["provisioned-iops-on-create"] == "3000" && kubernetes_storage_class_v1.retain["xs"].parameters["provisioned-throughput-on-create"] == "140Mi" && kubernetes_storage_class_v1.retain["xs"].parameters["csi.storage.k8s.io/fstype"] == "xfs" && kubernetes_storage_class_v1.retain["xs"].reclaim_policy == "Retain"
+    error_message = "on GKE the Retain class should be Hyperdisk Balanced from GKE's CSI driver, at the size's IOPS and MiB/s, formatted XFS."
   }
 }
 

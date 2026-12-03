@@ -40,12 +40,12 @@ locals {
   )
   region = var.region != null ? var.region : lookup({ aws = "us-east-1", azure = "eastus", gcp = "us-central1" }, var.cloud, null)
 
-  # A tenant's volumes are the box's data disk, size for size (install/sizes.yaml, data_disk): io2 on EKS and
-  # Premium SSD v2 on AKS, their IOPS and MB/s from the size's rating, XFS as RustFS asks. On gp3 and ext4 a
-  # box at s's rating fell behind, and on Premium SSD it ingested 22 runs/s of 50 (EVIDENCE.md, On a cloud
-  # disk): the classes the tenants had. GKE has no box to match, so its persistent disk with the least
-  # latency on n2, pd-ssd. A class a size, since a class sets one IOPS for every volume it makes; each of a
-  # tenant's volumes carries its size's, as the box's one disk does for all of them.
+  # A tenant's volumes are the box's data disk, size for size (install/sizes.yaml, data_disk): io2 on EKS,
+  # Premium SSD v2 on AKS and Hyperdisk Balanced on GKE, their IOPS and MB/s from the size's rating, XFS as
+  # RustFS asks. On gp3 and ext4 a box at s's rating fell behind, on Premium SSD it ingested 22 runs/s of 50,
+  # and on pd-ssd it stored half its runs (EVIDENCE.md, On a cloud disk; terraform#615). A class a size, since
+  # a class sets one IOPS for every volume it makes; each of a tenant's volumes carries its size's, as the
+  # box's one disk does for all of them.
   sizes_used = toset([for t in values(local.tenants) : t.size])
   disk_spec  = try(local.sizes.data_disk[local.disk_cloud], null)
   # Every volume carries the cluster's tags, as a box's disk does: cost is read by them, and a volume a deleted
@@ -59,6 +59,7 @@ locals {
   }[local.disk_cloud]
   # The IOPS each size's class gives, and so the smallest volume its disk can make at them (sizes.yaml, data_disk).
   disk_iops = { for size in local.sizes_used : size => local.disk_spec == null ? 0 : max(try(local.disk_spec.iops_min, 0), ceil(local.sizes.sizes[size].rated.runs_per_second * try(local.disk_spec.iops_per_run, 0))) }
+  disk_mbps = { for size in local.sizes_used : size => try(max(local.disk_spec.mbps_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.mbps_per_run)), 0) }
   min_volume_gi = { for size in local.sizes_used : size => local.disk_spec == null || !local.makes_classes ? 0 : max(
     local.disk_spec.min_gi,
     try(ceil(max(0, local.disk_iops[size] - try(local.disk_spec.iops_free, 0)) / local.disk_spec.iops_per_gi_max), 0),
@@ -74,10 +75,14 @@ locals {
     local.disk_cloud == "azure" ? {
       skuName           = local.disk_spec.type
       DiskIOPSReadWrite = tostring(local.disk_iops[size])
-      DiskMBpsReadWrite = tostring(max(local.disk_spec.mbps_min, ceil(local.sizes.sizes[size].rated.runs_per_second * local.disk_spec.mbps_per_run)))
+      DiskMBpsReadWrite = tostring(local.disk_mbps[size])
       cachingMode       = "None"
     } : {},
-    local.disk_cloud == "gcp" ? { type = local.disk_spec.type } : {},
+    local.disk_cloud == "gcp" ? {
+      type                             = local.disk_spec.type
+      provisioned-iops-on-create       = tostring(local.disk_iops[size])
+      provisioned-throughput-on-create = "${local.disk_mbps[size]}Mi"
+    } : {},
   ) }
 }
 
@@ -103,7 +108,7 @@ locals {
       namespaces  = { for name, t in local.tenants : name => [coalesce(try(t.settings.namespace, null), name), "${coalesce(try(t.settings.namespace, null), name)}-data"] }
     }
     system_pool = {
-      instance_type = coalesce(var.system_instance_type, { aws = "m7i.xlarge", azure = "Standard_D4s_v5", gcp = "n2-standard-4" }[var.cloud])
+      instance_type = coalesce(var.system_instance_type, { aws = "m7i.xlarge", azure = "Standard_D4s_v5", gcp = "n4-standard-4" }[var.cloud])
       min           = 2
       max           = 3
     }

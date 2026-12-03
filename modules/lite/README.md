@@ -29,11 +29,11 @@ namespaces, stores, credentials and domain, on a node of its own or a shared poo
 
 | Size | Machine | Rated, busiest minute | AWS, a month | Azure, a month | Google Cloud, a month |
 |:--|:--|--:|--:|--:|--:|
-| `xs` | 2 vCPU, 16 GiB | 25 runs/s (2.5 traces/s) | $439 | $208 | $282 |
-| `s` | 4 vCPU, 32 GiB | 50 runs/s (5 traces/s) | $674 | $402 | $554 |
-| `m` | 8 vCPU, 64 GiB | 125 runs/s (12.5 traces/s) | $1,283 | $889 | $1,275 |
-| `l` | 16 vCPU, 128 GiB | 250 runs/s (25 traces/s) | $2,496 | $1,777 | $2,544 |
-| `xl` | 32 vCPU, 256 GiB | 500 runs/s (50 traces/s) | $4,984 | $3,560 |
+| `xs` | 2 vCPU, 16 GiB | 25 runs/s (2.5 traces/s) | $439 | $208 | $196 |
+| `s` | 4 vCPU, 32 GiB | 50 runs/s (5 traces/s) | $674 | $402 | $383 |
+| `m` | 8 vCPU, 64 GiB | 125 runs/s (12.5 traces/s) | $1,283 | $889 | $860 |
+| `l` | 16 vCPU, 128 GiB | 250 runs/s (25 traces/s) | $2,496 | $1,777 | $1,725 |
+| `xl` | 32 vCPU, 256 GiB | 500 runs/s (50 traces/s) | $4,984 | $3,560 | $3,464 |
 
 Pick the smallest size rated at or above your busiest minute:
 

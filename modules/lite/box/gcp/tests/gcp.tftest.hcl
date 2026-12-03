@@ -7,6 +7,9 @@ mock_provider "google" {
   mock_data "google_compute_zones" {
     defaults = { names = ["us-central1-c", "us-central1-a", "us-central1-b"] }
   }
+  mock_data "google_compute_machine_types" {
+    defaults = { machine_types = [{ name = "n4-highmem-4" }] }
+  }
   mock_data "google_compute_image" {
     defaults = { self_link = "https://www.googleapis.com/compute/v1/projects/ubuntu-os-cloud/global/images/ubuntu-2404-noble-amd64-v20261201" }
   }
@@ -35,8 +38,8 @@ mock_provider "google" {
 
 variables {
   request = {
-    cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
-    system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+    cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+    system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
     admin_cidrs    = ["203.0.113.7/32"]
     web_ports      = [], access_cidrs = ["0.0.0.0/0"]
   }
@@ -45,7 +48,7 @@ variables {
 run "the_instance_is_the_type_asked_for_in_the_first_zone_reached_as_ubuntu" {
   command = apply
   assert {
-    condition     = output.machine_type == "n2-highmem-4" && output.instance.zone == "us-central1-a" && output.host.user == "ubuntu" && output.host.address == "198.51.100.4" && output.host.id == "projects/lite-test-project/zones/us-central1-a/instances/lite-test" && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
+    condition     = output.machine_type == "n4-highmem-4" && output.instance.zone == "us-central1-a" && output.host.user == "ubuntu" && output.host.address == "198.51.100.4" && output.host.id == "projects/lite-test-project/zones/us-central1-a/instances/lite-test" && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
     error_message = "the instance should be the type asked for, in the region's first zone, at its fixed address, reached as ubuntu, named by the id make up reads its host key with."
   }
   assert {
@@ -77,8 +80,12 @@ run "no_secret_or_token_is_on_the_metadata_server_and_the_pods_never_reach_its_a
 run "the_data_disk_is_its_own_ssd_snapshotted_daily_and_kept_after_the_disk" {
   command = plan
   assert {
-    condition     = google_compute_disk.data.type == "pd-ssd" && google_compute_disk.data.size == 130 && google_compute_disk.data.zone == "us-central1-a" && google_compute_attached_disk.data.device_name == "lite-data"
-    error_message = "the data disk should be its own pd-ssd in the instance's zone, attached as lite-data."
+    condition     = google_compute_disk.data.type == "hyperdisk-balanced" && google_compute_disk.data.size == 130 && google_compute_disk.data.provisioned_iops == 3000 && google_compute_disk.data.provisioned_throughput == 140 && google_compute_disk.data.zone == "us-central1-a" && google_compute_attached_disk.data.device_name == "lite-data"
+    error_message = "the data disk should be its own Hyperdisk Balanced at the IOPS and MiB/s asked for, in the instance's zone, attached as lite-data."
+  }
+  assert {
+    condition     = google_compute_instance.this.boot_disk[0].initialize_params[0].type == "hyperdisk-balanced" && google_compute_instance.this.boot_disk[0].initialize_params[0].provisioned_iops == 3000 && google_compute_instance.this.boot_disk[0].initialize_params[0].provisioned_throughput == 140
+    error_message = "N4 takes Hyperdisk only: the system disk should be Hyperdisk Balanced at the free 3,000 IOPS and 140 MiB/s."
   }
   assert {
     condition = (
@@ -92,10 +99,12 @@ run "the_data_disk_is_its_own_ssd_snapshotted_daily_and_kept_after_the_disk" {
 
 run "a_zone_asked_for_is_the_instances_and_the_disks" {
   command = plan
+  # A state of its own: over the first run's instance the zone it was made in holds, as it should.
+  state_key = "zone_asked"
   variables {
     request = {
-      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", zone = "us-central1-f", instance_type = "n2-highmem-4", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", zone = "us-central1-f", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
     }
   }
@@ -105,12 +114,36 @@ run "a_zone_asked_for_is_the_instances_and_the_disks" {
   }
 }
 
+run "a_zone_that_does_not_offer_the_machine_is_passed_over" {
+  command = plan
+  # A state of its own: over the first run's instance the zone it was made in holds, as it should.
+  state_key = "zone_offered"
+  override_data {
+    target = data.google_compute_machine_types.offered["us-central1-a"]
+    values = { machine_types = [] }
+  }
+  assert {
+    condition     = google_compute_instance.this.zone == "us-central1-b" && google_compute_disk.data.zone == "us-central1-b"
+    error_message = "N4 is not in every zone: the instance and its disk should go to the first zone, by name, that offers the machine type."
+  }
+}
+
+run "no_zone_offering_the_machine_is_refused" {
+  command   = plan
+  state_key = "zone_none"
+  override_data {
+    target = data.google_compute_machine_types.offered
+    values = { machine_types = [] }
+  }
+  expect_failures = [google_compute_instance.this]
+}
+
 run "backups_can_be_turned_off" {
   command = plan
   variables {
     request = {
-      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 0, subnet_id = ""
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 0, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
     }
   }
@@ -136,8 +169,8 @@ run "dns_opens_80_publicly_and_limits_443_to_access_cidrs" {
   command = apply
   variables {
     request = {
-      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"]
       web_ports      = [80, 443], access_cidrs = ["198.51.100.0/24", "203.0.113.0/24"]
     }
@@ -152,8 +185,8 @@ run "ip_with_no_access_cidrs_opens_nothing" {
   command = plan
   variables {
     request = {
-      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [443], access_cidrs = []
     }
   }
@@ -167,8 +200,8 @@ run "a_given_subnet_is_used_and_no_network_is_made" {
   command = plan
   variables {
     request = {
-      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = "projects/shared-net/regions/us-central1/subnetworks/apps"
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = "projects/shared-net/regions/us-central1/subnetworks/apps"
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
     }
   }
@@ -183,7 +216,7 @@ run "an_arm_machine_boots_the_arm_image" {
   variables {
     request = {
       cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "t2a-standard-4", arch = "arm64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
     }
   }
@@ -198,7 +231,7 @@ run "an_azure_request_is_refused_here" {
   variables {
     request = {
       cloud          = "azure", name = "lite-test", project = "lite-test-project", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
     }
   }
@@ -209,10 +242,22 @@ run "a_request_without_a_project_is_refused" {
   command = plan
   variables {
     request = {
-      cloud          = "gcp", name = "lite-test", project = "", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
-      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      cloud          = "gcp", name = "lite-test", project = "", region = "us-central1", instance_type = "n4-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, data_disk_iops = 3000, data_disk_mbps = 140, backup_snapshot_days = 7, subnet_id = ""
       admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
     }
   }
   expect_failures = [var.request]
+}
+
+run "a_made_box_keeps_its_zone_when_the_first_offering_zone_changes" {
+  command = plan
+  override_data {
+    target = data.google_compute_machine_types.offered["us-central1-a"]
+    values = { machine_types = [] }
+  }
+  assert {
+    condition     = google_compute_instance.this.zone == "us-central1-a" && google_compute_disk.data.zone == "us-central1-a"
+    error_message = "a box already made should stay in its zone when the zones offering its machine change: moving it would replace its data disk."
+  }
 }

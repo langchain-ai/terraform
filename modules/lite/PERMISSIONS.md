@@ -15,6 +15,7 @@ grants. Each file is written from the resources its root and the modules it call
 | A box on Azure | [`box/azure/role.json`](box/azure/role.json), [`role-assignment-condition.txt`](box/azure/role-assignment-condition.txt) | the resource types the box makes; the backup's role assignments, under a second role held to two roles |
 | A cluster on EKS | `cluster/aws/iam-policy-1.json` to `-4.json` | the `langsmith-lite` tag, which must equal the cluster's name; IAM by the cluster's name |
 | A cluster on AKS | [`cluster/azure/role.json`](cluster/azure/role.json), [`role-assignment-condition.txt`](cluster/azure/role-assignment-condition.txt) | the resource types the cluster makes; the backup's role assignments, under a second role held to six roles |
+| A box on Google Cloud | [`box/gcp/role.yaml`](box/gcp/role.yaml) | the permissions the box's resources take; no role granted, no service account made |
 | A cluster on GKE | [`cluster/gcp/role.yaml`](cluster/gcp/role.yaml), [`role-grant-condition.yaml`](cluster/gcp/role-grant-condition.yaml) | the permissions the cluster's resources take; the node account's grant, under a second role held to that one role |
 
 ## AWS
@@ -93,6 +94,18 @@ cannot hold it there. AKS makes its `MC_` group under its own identity. Register
 Microsoft.DataProtection and Microsoft.KubernetesConfiguration once.
 
 ## Google Cloud
+
+```bash
+cd modules/lite
+gcloud iam roles create langsmithLiteBoxOperator --project=<project> --file=box/gcp/role.yaml
+gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteBoxOperator
+gcloud services enable compute.googleapis.com --project=<project>
+```
+
+**A box** makes its network and subnetwork (unless `subnet_id` names one), the firewall rules on it, a fixed
+address, the instance with no service account, its data disk and the daily snapshot schedule. It makes no IAM
+binding and grants no role. `make up` reads the instance's host key from its serial console
+(`compute.instances.getSerialPortOutput`).
 
 ```bash
 cd modules/lite

@@ -1,5 +1,5 @@
 #------------------------------------------------------------------------------
-# One Compute Engine instance for Lite: Ubuntu 24.04 LTS, an SSD persistent disk of its own for the stores,
+# One Compute Engine instance for Lite: Ubuntu 24.04 LTS, a Hyperdisk Balanced disk of its own for the stores,
 # a fixed public address, and firewall rules that admit ssh from the operator and HTTPS only when LangSmith
 # is served on the address. k3s and everything on it are installed over ssh, so this root makes a machine
 # and nothing more. Its own Terraform, applied by make up before the install's (../hosts.tf says why), from
@@ -15,14 +15,23 @@ locals {
   # The name the data disk is attached under: the guest's udev rules link it as
   # /dev/disk/by-id/google-<name>, on SCSI and NVMe machines alike (outputs.tf).
   data_device_name = "lite-data"
-  zone             = coalesce(local.r.zone, sort(data.google_compute_zones.up.names)[0])
+  # The region's first zone, by name, that offers the machine type, unless one is asked for (gcp_zone), as
+  # box/aws picks its subnet's zone: N4 is not in every zone. The instance and its data disk are zonal, and
+  # the disk attaches only in its own zone; both keep the zone they were made in (ignore_changes below).
+  offering = sort([for zone, types in data.google_compute_machine_types.offered : zone if length(types.machine_types) > 0])
+  zone     = local.r.zone != null ? local.r.zone : try(local.offering[0], null)
 }
 
-# The region's first zone unless one is asked for (gcp_zone): the instance and its data disk are zonal, and
-# the disk attaches only in its own zone.
-data "google_compute_zones" "up" {
+# Every zone of the region, whatever its status: a zone reported down on one plan and up on the next moved
+# the choice, and the instance and its disk with it (Robin, terraform#615).
+data "google_compute_zones" "region" {
   region = local.r.region
-  status = "UP"
+}
+
+data "google_compute_machine_types" "offered" {
+  for_each = local.r.zone == null ? toset(data.google_compute_zones.region.names) : toset([])
+  zone     = each.key
+  filter   = "name = \"${local.r.instance_type}\""
 }
 
 # Canonical's Ubuntu 24.04 LTS, the newest image of its family at the first apply. ignore_changes below
@@ -42,12 +51,20 @@ resource "google_compute_network" "this" {
   auto_create_subnetworks = false
 }
 
+# Flow logs and Private Google Access as cluster/gcp's subnetwork has them.
 resource "google_compute_subnetwork" "this" {
-  count         = local.r.subnet_id == "" ? 1 : 0
-  name          = local.r.name
-  network       = google_compute_network.this[0].id
-  region        = local.r.region
-  ip_cidr_range = "10.200.0.0/24"
+  count                    = local.r.subnet_id == "" ? 1 : 0
+  name                     = local.r.name
+  network                  = google_compute_network.this[0].id
+  region                   = local.r.region
+  ip_cidr_range            = "10.200.0.0/24"
+  private_ip_google_access = true
+
+  log_config {
+    aggregation_interval = "INTERVAL_10_MIN"
+    flow_sampling        = 0.5
+    metadata             = "INCLUDE_ALL_METADATA"
+  }
 }
 
 data "google_compute_subnetwork" "given" {
@@ -156,12 +173,15 @@ resource "google_compute_instance" "this" {
   # A larger machine type is a stop and start, not a new instance.
   allow_stopping_for_update = true
 
+  # N4 takes Hyperdisk only, so the system disk is Hyperdisk Balanced too, at the IOPS and MiB/s it gives free.
   boot_disk {
     auto_delete = true
     initialize_params {
-      image = data.google_compute_image.ubuntu.self_link
-      size  = local.r.system_disk_gi
-      type  = "pd-balanced"
+      image                  = data.google_compute_image.ubuntu.self_link
+      size                   = local.r.system_disk_gi
+      type                   = "hyperdisk-balanced"
+      provisioned_iops       = 3000
+      provisioned_throughput = 140
     }
   }
 
@@ -192,24 +212,34 @@ resource "google_compute_instance" "this" {
   # A newer image or a changed boot script would replace the instance; the data disk is attached apart. An
   # instance made with a host key in its boot script keeps the key it booted with.
   lifecycle {
-    ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"], attached_disk]
+    ignore_changes = [zone, boot_disk[0].initialize_params[0].image, metadata["user-data"], attached_disk]
+
+    precondition {
+      condition     = local.zone != null
+      error_message = "No zone of ${local.r.region} offers ${local.r.instance_type}: set gcp_zone to one that does, or region to another."
+    }
   }
 }
 
 #--- The data disk -------------------------------------------------------------------------------------------
 
-# The stores use a separate SSD persistent disk. Replacing the instance is not a data recovery procedure;
-# replacing the disk or running make down deletes it. pd-ssd, not pd-balanced: a store's write is a chain of
-# syncs, and on AWS's gp3 that chain held ingest under s's rating (EVIDENCE.md, On a cloud disk). Hyperdisk
-# Balanced, Google's provisioned-IOPS disk, attaches to N2 only after the account team allows it.
-# ponytail: pd-ssd's sync latency against the ratings is not measured; the upgrade path is a soak of box s on
-# GCP, and Hyperdisk Balanced on a machine series that takes it.
+# The stores use a disk of their own, Hyperdisk Balanced, its IOPS and MiB/s provisioned from the size's rating
+# (sizes.yaml, data_disk), as io2 on AWS and Premium SSD v2 on Azure: on pd-ssd, whose IOPS follow its size,
+# box s fell behind at its rating, each object write 33 ms with the disk 6% busy (David Cisneros,
+# terraform#615). Replacing the instance is not a data recovery procedure; replacing the disk or running make
+# down deletes it.
 resource "google_compute_disk" "data" {
-  name   = "${local.r.name}-data"
-  type   = "pd-ssd"
-  zone   = local.zone
-  size   = local.r.data_disk_gi
-  labels = { "langsmith-lite-data" = local.r.name }
+  name                   = "${local.r.name}-data"
+  type                   = "hyperdisk-balanced"
+  zone                   = local.zone
+  size                   = local.r.data_disk_gi
+  provisioned_iops       = local.r.data_disk_iops
+  provisioned_throughput = local.r.data_disk_mbps
+  labels                 = { "langsmith-lite-data" = local.r.name }
+
+  lifecycle {
+    ignore_changes = [zone]
+  }
 }
 
 resource "google_compute_attached_disk" "data" {
@@ -249,5 +279,5 @@ resource "google_compute_disk_resource_policy_attachment" "snapshots" {
   count = local.r.backup_snapshot_days > 0 ? 1 : 0
   name  = google_compute_resource_policy.snapshots[0].name
   disk  = google_compute_disk.data.name
-  zone  = local.zone
+  zone  = google_compute_disk.data.zone
 }

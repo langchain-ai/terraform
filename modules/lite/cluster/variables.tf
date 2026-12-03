@@ -113,7 +113,7 @@ variable "admin_cidrs" {
 variable "system_instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws, azure or gcp: the system pool's machine, which runs the cluster's add-ons. Unset: 4 vCPU and 16 GiB (m7i.xlarge, Standard_D4s_v5, n2-standard-4)."
+  description = "cloud = aws, azure or gcp: the system pool's machine, which runs the cluster's add-ons. Unset: 4 vCPU and 16 GiB (m7i.xlarge, Standard_D4s_v5, n4-standard-4; on GKE a machine that takes Hyperdisk, as every pool's disks are Hyperdisk Balanced)."
 }
 
 variable "shared_instance_type" {
@@ -154,7 +154,7 @@ variable "scratch_storage_class" {
 variable "existing_cloud" {
   type        = string
   default     = ""
-  description = "cloud = existing: the cloud your cluster runs on (aws, azure or gcp), so Lite makes each size's storage classes there, the box's disk, as on a cluster it makes, with the account's tags on every volume. Empty: name storage_class and scratch_storage_class instead."
+  description = "cloud = existing: the cloud your cluster runs on (aws, azure or gcp), so Lite makes each size's storage classes there, the box's disk, as on a cluster it makes, with the account's tags on every volume; the tenants' nodes must take that disk (on gcp, Hyperdisk Balanced, such as N4). Empty: name storage_class and scratch_storage_class instead."
 
   validation {
     condition     = contains(["", "aws", "azure", "gcp"], var.existing_cloud)

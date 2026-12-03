@@ -52,9 +52,9 @@ stores first. A second `make up` changes only what differs.
 
 | | Bare metal (`cloud = "baremetal"`) | AWS (`aws`) | Azure (`azure`) | Google Cloud (`gcp`) |
 |:--|:--|:--|:--|:--|
-| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) | `gcloud auth application-default login` with Compute Admin on `project` (below) |
-| **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key | its own network (10.200.0.0/24, or `subnet_id`), an `n2-highmem` instance with Ubuntu 24.04 and no service account, a fixed address, firewall rules, a login key |
-| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan | SSD persistent disk (pd-ssd), in `gcp_zone` (the region's first) with the instance, XFS, sized by the plan |
+| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) | `gcloud auth application-default login` with the box role ([PERMISSIONS.md](PERMISSIONS.md#google-cloud)) on `project` |
+| **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key | its own network (10.200.0.0/24, or `subnet_id`), an `n4-highmem` instance with Ubuntu 24.04 and no service account, a fixed address, firewall rules, a login key |
+| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan | Hyperdisk Balanced at the size's IOPS and MiB/s, in `gcp_zone` (the first that offers the machine) with the instance, XFS, sized by the plan |
 | **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) | a snapshot schedule, daily at 03:00 UTC, kept `backup_snapshot_days` (7) in the region |
 | **ssh user** | `ssh_user` | `ubuntu` | `azureuser` | `ubuntu` |
 | **Asked** | `ssh_host`, `ssh_user` | `region` (us-east-1), `admin_cidrs` | `region` (eastus), `admin_cidrs` | `project`, `region` (us-central1), `admin_cidrs` |
@@ -116,8 +116,9 @@ to change if not: a new subscription often has none of E-series v5's. With anoth
 ### A box on Google Cloud
 
 `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` naming a service account's
-key, with Compute Admin on `project` (`roles/compute.admin`: the instance, its disks, the network, the
-firewall rules, the address and the snapshot schedule). The Compute Engine API must be on in the project. The
+key, with the box role on `project` ([PERMISSIONS.md](PERMISSIONS.md#google-cloud): the instance, its disks,
+the network, the firewall rules, the address and the snapshot schedule). The Compute Engine API must be on in
+the project. The
 provider reads no gcloud configuration, so `project` is always said, never taken from `gcloud config`.
 
 The instance runs with no service account: nothing on the box calls a Google API. Its login key is the one
@@ -131,12 +132,12 @@ Terraform's state or the instance's metadata. The pods are also kept from the me
 (169.254.169.254, every TCP port but 53), dropped before k3s's own rules; its DNS stays open, since the same
 address is the VM's resolver and CoreDNS forwards to it.
 
-The data disk is an SSD persistent disk (pd-ssd), zonal, made in `gcp_zone` with the instance (the region's
-first zone unless set; set one that offers the machine type if that one does not). Its IOPS follow its size;
-Hyperdisk Balanced, Google's disk with IOPS provisioned as io2's and Premium SSD v2's are, attaches to N2 only
-after Google's account team allows it. Whether pd-ssd holds each size's rating is not measured: soak the size
-before relying on it ([Proving it works](#proving-it-works)). The machines' prices in the plan's cost are N2's
-rate a vCPU and a GiB in us-central1; elsewhere, or with another `instance_type`, set `hourly_usd`.
+The machine is N4, whose high-memory types are Lite's sizes, and both its disks are Hyperdisk Balanced, the only
+disk N4 takes: the data disk's IOPS and MiB/s are provisioned from the size's rating as io2's and Premium SSD
+v2's are, and the system disk's are the free 3,000 and 140. Both are zonal, in `gcp_zone` with the instance:
+unset, the region's first zone, by name, that offers the machine type, kept once the box is made, so a zone
+that later stops offering it never moves the box and its disk. The plan's cost uses us-central1's list prices;
+elsewhere, or with another `instance_type`, set `hourly_usd`.
 
 The snapshot schedule keeps its snapshots when the disk is deleted, so `make down` leaves the last copy of
 the data and prints the `gcloud` commands to list and delete it. `subnet_id` takes a subnetwork's id
@@ -163,11 +164,11 @@ make status                # the node pools, and each tenant's pods
 | | EKS (`cloud = "aws"`) | AKS (`azure`) | GKE (`gcp`) | Yours (`existing`) |
 |:--|:--|:--|:--|:--|
 | **Needs** | the EKS policy ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS Backup opted in to EKS in the Region; the `aws` CLI | `az login` with the AKS role ([PERMISSIONS.md](PERMISSIONS.md#azure)) | `gcloud auth application-default login` and `gcloud auth login`; Compute, Kubernetes Engine and Backup for GKE APIs on; `gke-gcloud-auth-plugin`; `project` | `kubeconfig`, `kube_context`, each dedicated tenant's `node`; `existing_cloud` for Lite's classes, or a Retain `storage_class` and a `scratch_storage_class` |
-| **Makes** | a VPC across three zones, one NAT gateway, flow logs; EKS with the VPC CNI enforcing network policy, audit logs, the EBS CSI driver | one resource group; AKS with Azure CNI overlay, Cilium enforcing network policy, and Kubernetes audit logs | a VPC with Cloud NAT and private nodes; GKE on the Regular channel, Dataplane V2 enforcing network policy, every node in the region's first zone | one Traefik (ingress class `lite`) and the tenants; it labels and taints each dedicated node |
-| **System pool** | 2 `m7i.xlarge` | 2 to 3 `Standard_D4s_v5` | 2 to 3 `n2-standard-4` | yours |
-| **Dedicated tenant** | a node group of one, the size's `r7i` | a pool of one, the size's `Esv5` | a pool of one, the size's `n2-highmem` | the node you name |
-| **Shared pool** | fixed one-node `r7i.4xlarge` groups, as many as the requests fill | `Standard_E16s_v5`, autoscaled from what the requests fill to one more | `n2-highmem-16`, the same | yours |
-| **Storage** | io2 at each size's IOPS, XFS, Retain, a class a size | Premium SSD v2 at each size's IOPS and MB/s, no caching, XFS, Retain, a class a size, the tenants' pools in `azure_zone` (1) | SSD persistent disk, XFS, Retain, a class a size | your classes |
+| **Makes** | a VPC across three zones, one NAT gateway, flow logs; EKS with the VPC CNI enforcing network policy, audit logs, the EBS CSI driver | one resource group; AKS with Azure CNI overlay, Cilium enforcing network policy, and Kubernetes audit logs | a VPC with Cloud NAT and private nodes; GKE on the Stable channel, Dataplane V2 enforcing network policy, every node in the region's first zone | each tenant with its own Traefik, or behind your controller with `ingress_class`; it labels and taints each dedicated node |
+| **System pool** | 2 `m7i.xlarge` | 2 to 3 `Standard_D4s_v5` | 2 to 3 `n4-standard-4` | yours |
+| **Dedicated tenant** | a node group of one, the size's `r7i` | a pool of one, the size's `Esv5` | a pool of one, the size's `n4-highmem` | the node you name |
+| **Shared pool** | fixed one-node `r7i.4xlarge` groups, as many as the requests fill | `Standard_E16s_v5`, autoscaled from what the requests fill to one more | `n4-highmem-16`, the same | yours |
+| **Storage** | io2 at each size's IOPS, XFS, Retain, a class a size | Premium SSD v2 at each size's IOPS and MB/s, no caching, XFS, Retain, a class a size, the tenants' pools in `azure_zone` (1) | Hyperdisk Balanced at each size's IOPS and MiB/s, XFS, Retain, a class a size, every pool N4 | your classes |
 | **Point each domain at** | its own ingress's load balancer name (CNAME) | its own ingress's address (A) | its own ingress's address (A) | its own ingress's load balancer, or your controller's with `ingress_class` |
 | **Backups** | AWS Backup for EKS: the cluster and every claim's volume daily at 03:00 UTC, kept `backup_snapshot_days` (7); a tenant restores alone | Azure Backup for AKS: a backup a tenant of its namespaces and their disks, daily at 03:00 UTC, kept the same | Backup for GKE: a plan a tenant of its namespaces and their volumes, the same | yours: the cluster's backup service, or Velero with `--include-namespaces` |
 | **Limit checked at plan** | 30 node groups (a raisable quota) | 100 node pools | none | none |
@@ -205,8 +206,9 @@ routes share nothing with another's. Each costs a load balancer.
 its own: `existing_cloud` (`aws`, `azure` or `gcp`) makes each size's storage classes, the box's disk, on that
 cloud's CSI driver, with the account's tags; `ingress_class` with `ingress_namespace` (and
 `ingress_annotations`, such as a cert-manager issuer) routes the tenants through your own ingress controller
-instead of a Traefik each. Backups are your cluster's. Lite checks nothing the cluster must have: confirm a CNI
-that enforces network policy (without it tenants are not kept apart on the network), a load balancer service
+instead of a Traefik each. Backups are your cluster's. Lite checks nothing the cluster must have: confirm nodes
+that take the box's disk where `existing_cloud` is set (on Azure, tenant nodes in one zone for Premium SSD v2;
+on Google Cloud, a machine series that takes Hyperdisk Balanced, such as N4), a CNI that enforces network policy (without it tenants are not kept apart on the network), a load balancer service
 and port 80 open to the internet for each tenant's Traefik and its Let's Encrypt challenge, and the right to
 make namespaces and node labels and taints. The operator also needs to list namespaces for the legacy-layout
 check.

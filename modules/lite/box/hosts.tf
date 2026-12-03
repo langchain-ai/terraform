@@ -21,7 +21,7 @@ locals {
     system_disk_gi       = local.system_disk_gi
     data_disk_gi         = local.data_disk_gi
     data_disk_iops       = local.data_disk_iops
-    data_disk_mbps       = var.cloud == "azure" ? local.data_disk_mbps : null
+    data_disk_mbps       = contains(["azure", "gcp"], var.cloud) ? local.data_disk_mbps : null
     zone                 = var.cloud == "azure" ? var.azure_zone : var.cloud == "gcp" ? var.gcp_zone : null
     backup_snapshot_days = var.backup_snapshot_days
     backup_soft_delete   = var.cloud == "azure" ? var.azure_backup_soft_delete : null
