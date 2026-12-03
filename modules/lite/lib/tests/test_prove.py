@@ -101,6 +101,14 @@ class Driver(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual([r[0] for r in ran], ["load-test"])
 
+    def test_results_that_cannot_be_cleared_stop_the_run_before_any_key(self) -> None:
+        # A directory where the results file goes cannot be unlinked: the run stops, and no key was made.
+        Path(self.out.name, "soak.json").mkdir()
+        code, ran = self.run_main("soak", "--runs-per-second", "25", "--readers", "5")
+        self.assertEqual(code, 1)
+        self.assertEqual(ran, [])
+        self.assertEqual(CALLS, [])
+
     def test_soak_sends_traces_at_the_rate_over_runs_a_trace_then_judges(self) -> None:
         code, ran = self.run_main("soak", "--runs-per-second", "25", "--readers", "5")
         self.assertEqual(code, 0)

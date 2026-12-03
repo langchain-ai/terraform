@@ -294,7 +294,7 @@ run "the_cluster_makes_its_roles_when_it_may" {
       aws_eks_pod_identity_association.ebs_csi.role_arn == local.role_arns.ebs-csi &&
       aws_eks_pod_identity_association.ebs_csi.namespace == "kube-system" &&
       aws_eks_pod_identity_association.ebs_csi.service_account == "ebs-csi-controller-sa" &&
-      jsondecode(module.roles[0].trusts["ebs-csi"]).Statement[0].Condition.StringEquals["aws:RequestTag/eks-cluster-name"] == "lite-test"
+      jsondecode(module.roles[0].trusts["ebs-csi"]).Statement[0].Condition.StringEquals["aws:RequestTag/eks-cluster-arn"] == "arn:aws:eks:us-east-1:123456789012:cluster/lite-test"
     )
     error_message = "the cluster should make its roles with ./roles, give every node group the nodes role, and the EBS CSI driver its role through Pod Identity."
   }

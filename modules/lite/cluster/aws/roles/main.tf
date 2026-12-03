@@ -36,6 +36,8 @@ variable "tags" {
 }
 
 data "aws_partition" "this" {}
+data "aws_region" "this" {}
+data "aws_caller_identity" "this" {}
 
 locals {
   policy = "arn:${data.aws_partition.this.partition}:iam::aws:policy"
@@ -48,11 +50,12 @@ locals {
     # exist before the cluster does, which an OIDC trust could not.
     # Held to this cluster's driver: Pod Identity tags each session with the cluster, namespace and service
     # account it is for, and a trust naming only the service let any association anywhere in the account take
-    # the role on.
+    # the role on. The cluster by its ARN, not its name, which another region's cluster could share; so the
+    # roles are made in the cluster's region.
     ebs-csi = {
       service = "pods.eks.amazonaws.com", actions = ["sts:AssumeRole", "sts:TagSession"], policies = ["service-role/AmazonEBSCSIDriverPolicy"]
       condition = { StringEquals = {
-        "aws:RequestTag/eks-cluster-name"           = var.name
+        "aws:RequestTag/eks-cluster-arn"            = "arn:${data.aws_partition.this.partition}:eks:${data.aws_region.this.region}:${data.aws_caller_identity.this.account_id}:cluster/${var.name}"
         "aws:RequestTag/kubernetes-namespace"       = "kube-system"
         "aws:RequestTag/kubernetes-service-account" = "ebs-csi-controller-sa"
       } }

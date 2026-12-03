@@ -102,6 +102,15 @@ def main() -> int:
     # Anything else is the load test's own, passed through as given, so a flag it adds needs nothing here.
     a, passed = p.parse_known_args()
     Path(a.out).mkdir(parents=True, exist_ok=True)
+    # A results file left in the folder by an earlier run was judged when this one failed before writing its
+    # own, and a failed soak read as the earlier one's verdict (Robin, @robin-agent, terraform#591). Cleared
+    # before the run's key is made: cleared after, a path that would not go stopped the run with its key live.
+    try:
+        for name in ("verify.json", "step.json", "soak.json"):
+            Path(a.out, name).unlink(missing_ok=True)
+    except OSError as e:
+        print(f"\n  ERROR  an earlier run's results could not be cleared from {a.out}: {e}\n", file=sys.stderr)
+        return 1
 
     ls = LangSmith(a.endpoint)
     try:
@@ -113,10 +122,6 @@ def main() -> int:
            "LANGSMITH_PROJECT": f"lite-{a.mode}"}
     env.pop("LANGSMITH_WORKSPACE_ID", None)
     where = ["--namespace", a.namespace, "--data-namespace", a.data_namespace, "--traffic", a.traffic, *(["--prometheus", a.prometheus] if a.prometheus else [])]
-    # A results file left in the folder by an earlier run was judged when this one failed before writing its
-    # own, and a failed soak read as the earlier one's verdict (Robin, @robin-agent, terraform#591).
-    for name in ("verify.json", "step.json", "soak.json"):
-        Path(a.out, name).unlink(missing_ok=True)
     try:
         if a.mode == "verify":
             return load_test(a, env, "load-test-verify", *where, *passed, "--results", "verify.json")

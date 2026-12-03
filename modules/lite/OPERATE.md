@@ -235,7 +235,7 @@ allowed to do.
 
 ```bash
 cd modules/lite
-terraform -chdir=cluster/aws/roles init && AWS_REGION=<region> terraform -chdir=cluster/aws/roles apply -var name=<cluster-name> -var 'tags={owner="<you>"}'   # once a cluster, by an administrator, with the tags the account requires
+terraform -chdir=cluster/aws/roles init && AWS_REGION=<region> terraform -chdir=cluster/aws/roles apply -var name=<cluster-name> -var 'tags={owner="<you>"}'   # once a cluster, by an administrator, in the cluster's region, with the tags the account requires
 for i in 1 2 3 4; do aws iam create-policy --policy-name langsmith-lite-cluster-$i --policy-document file://cluster/aws/iam-policy-$i.json; done
 for i in 1 2 3 4; do aws iam attach-role-policy --role-name <role> --policy-arn arn:aws:iam::<account>:policy/langsmith-lite-cluster-$i; done
 aws iam tag-role --role-name <role> --tags Key=langsmith-lite,Value=<cluster-name>
