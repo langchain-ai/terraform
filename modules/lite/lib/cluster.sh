@@ -228,7 +228,7 @@ cmd_cluster_status() {
 # verify and soak, for one tenant: through its own domain, as its users reach it, so the path measured is the
 # tenant's own ingress, its load balancer and its certificate, not a tunnel of ours.
 cluster_prove() {
-  local mode="$1" tenant="${TENANT:-}" t logins work
+  local mode="$1" tenant="${TENANT:-}" t logins work context=()
   shift
   [[ -n "$tenant" ]] || fail "TENANT is needed" "make $mode TENANT=<name>: one of $(tf_output instance | json_get tenants)."
   need terraform python3 kubectl uv
@@ -239,10 +239,13 @@ cluster_prove() {
   umask 077
   mkdir -p "$work"
   start_log "$BUILD/logs"
+  # The load test reads the tenant's pods as kube() does: without the context it read whichever cluster was
+  # current, on a kubeconfig holding several (Robin, terraform#591).
+  [[ -z "$KUBE_CONTEXT" ]] || context=(--kube-context "$KUBE_CONTEXT")
   LITE_ADMIN_EMAIL="$(json_get user <<<"$logins")" LITE_ADMIN_PASSWORD="$(json_get password <<<"$logins")" \
     python3 "$LITE/lib/prove.py" "$mode" --endpoint "$(json_get url <<<"$t")" \
     --namespace "$(json_get namespaces langsmith <<<"$t")" --data-namespace "$(json_get namespaces data <<<"$t")" \
-    --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" "$@"
+    --loadtest "$LITE/../../utils/langsmith-load-test" --out "$work" ${context[@]+"${context[@]}"} "$@"
   local status=$?
   field "results" "${work#"$LITE"/}"
   return "$status"

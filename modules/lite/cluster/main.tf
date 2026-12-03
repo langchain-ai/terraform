@@ -241,6 +241,17 @@ resource "terraform_data" "tenants" {
       condition     = alltrue([for t in module.tenant : t.lite.namespaces.langsmith != "lite-tenants"])
       error_message = "lite-tenants is reserved for detecting releases from the previous cluster layout. Choose a different tenant namespace."
     }
+    # A namespace each tenant could make is no other tenant's: a tenant's policies admit its own namespaces by
+    # name, so a second tenant holding one of those names would be let in.
+    precondition {
+      condition     = length(flatten([for t in module.tenant : values(t.lite.namespaces)])) == length(distinct(flatten([for t in module.tenant : values(t.lite.namespaces)])))
+      error_message = "Two tenants' namespaces collide: each tenant takes <namespace>, -data, -observe, -tunnel and -ingress. Give each tenant a namespace no other tenant's starts with."
+    }
+    # As a box refuses them (box/bundle.tf): a misspelled pod name was dropped and the pod kept its sizing.
+    precondition {
+      condition     = alltrue([for t in module.tenant : length(t.plan.unknown_overrides) == 0])
+      error_message = "A tenant's resources names pods Lite does not run: ${join(", ", flatten([for name, t in module.tenant : [for p in t.plan.unknown_overrides : "${name}.${p}"]]))}. The plan output's pods lists the names."
+    }
     precondition {
       condition     = length(local.unknown_tenant_settings) == 0
       error_message = "Unknown tenant settings: ${join(", ", local.unknown_tenant_settings)}. See install/variables.tf for the supported settings."

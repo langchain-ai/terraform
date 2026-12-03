@@ -186,7 +186,8 @@ tenant, the ingress, then the cluster.
 **A cluster made by an earlier layout** does not take this one in place: each tenant's objects release
 moved out of the shared `lite-tenants` namespace, each size's storage class was renamed (`lite-retain-<size>`),
 which a store's StatefulSet refuses to change, and each tenant has its own Traefik and load balancer, so every
-domain moves to a new address and asks Let's Encrypt again. `make up` stops on a cluster that still has
+domain moves to a new address and asks Let's Encrypt again. On GKE every pool moves from N2 to N4, which
+attaches no Persistent Disk, so a tenant's existing volumes would be kept but could attach to no node. `make up` stops on a cluster that still has
 `lite-tenants`. Do not delete that namespace or uninstall its old release to get past it: the release owns
 tenant resources. Back up each tenant and restore it into a fresh cluster; there is no in-place migration.
 

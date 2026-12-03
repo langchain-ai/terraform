@@ -130,7 +130,7 @@ run "backups_can_be_turned_off" {
 run "localhost_opens_only_ssh_and_the_network_is_outside_k3s" {
   command = plan
   assert {
-    condition     = length(output.web_rules) == 0 && output.ssh_rules == ["203.0.113.7/32"]
+    condition     = length(output.web_rules) == 0 && toset(output.ssh_rules) == toset(["203.0.113.7/32"])
     error_message = "localhost should open ssh from admin_cidrs and nothing else."
   }
   assert {
@@ -155,9 +155,9 @@ run "dns_opens_80_publicly_and_limits_443_to_access_cidrs" {
   }
   assert {
     condition = { for k, rule in azurerm_network_security_rule.web : k => "${rule.name}:${rule.priority}" } == {
-      "443-198.51.100.0/24" = "web-2:202", "443-203.0.113.0/24" = "web-3:203", http = "web-http:4096"
+      https = "web-https:250", http = "web-http:4096"
     }
-    error_message = "DNS must preserve existing HTTPS rule names and priorities and use a separate priority for public HTTP."
+    error_message = "one rule a port, its names and priorities fixed whatever the CIDRs, public HTTP apart from HTTPS."
   }
 }
 
@@ -188,4 +188,25 @@ run "an_aws_request_is_refused_here" {
     }
   }
   expect_failures = [var.request]
+}
+
+# A CIDR added before another renames and renumbers nothing: one rule a port lists every source.
+run "adding_a_cidr_changes_no_rule_name_or_priority" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "azure", name = "lite-test", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["192.0.2.1/32", "203.0.113.7/32"]
+      web_ports      = [443], access_cidrs = ["192.0.2.0/24", "198.51.100.0/24"]
+    }
+  }
+  assert {
+    condition     = azurerm_network_security_rule.ssh.name == "ssh" && azurerm_network_security_rule.ssh.priority == 150 && azurerm_network_security_rule.web["https"].name == "web-https" && azurerm_network_security_rule.web["https"].priority == 250
+    error_message = "each rule's name and priority should not depend on how many CIDRs come before another."
+  }
+  assert {
+    condition     = toset(output.ssh_rules) == toset(["192.0.2.1/32", "203.0.113.7/32"]) && toset(output.web_rules) == toset(["443-192.0.2.0/24", "443-198.51.100.0/24"])
+    error_message = "every CIDR should reach its port through the one rule."
+  }
 }

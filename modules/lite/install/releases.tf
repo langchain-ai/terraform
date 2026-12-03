@@ -52,8 +52,13 @@ locals {
   # nowhere (cloudflared only dials out). The stores' namespace has the datastores chart's own policies.
   # Without these, any pod on a shared cluster can reach Prometheus, Grafana, Mission Control and
   # LangSmith's services. Egress stays open for the registries and license server.
+  # Only the namespaces this Lite has, each matched by its name and this Lite's instance label: by name alone,
+  # LangSmith admitted <namespace>-observe and -tunnel even where this Lite had neither, a name another
+  # tenant could take (Robin, terraform#591). The cluster's own ingress namespace is not this Lite's, so it is
+  # matched by name.
+  own_namespaces = [for n in local.namespaces : n.name]
   allowed_in = {
-    (local.ns.langsmith) = concat([local.ns.langsmith, local.ns.observe, local.ns.tunnel], var.platform.ingress.namespaces, var.platform.ingress.own ? [local.ns.ingress] : [])
+    (local.ns.langsmith) = [for n in [local.ns.langsmith, local.ns.observe, local.ns.tunnel, local.ns.ingress] : n if contains(local.own_namespaces, n)]
     (local.ns.observe)   = [local.ns.observe]
     (local.ns.tunnel)    = []
   }
@@ -65,8 +70,11 @@ locals {
       podSelector = {}
       policyTypes = ["Ingress"]
       # No rule at all, not a rule with no sources: an empty "from" admits everyone.
-      ingress = length(from) == 0 ? [] : [{ from = [for n in from : { namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = n } } }] }]
-    } } if contains([for n in local.namespaces : n.name], ns)
+      ingress = length(from) + (ns == local.ns.langsmith ? length(var.platform.ingress.namespaces) : 0) == 0 ? [] : [{ from = concat(
+        [for n in from : { namespaceSelector = { matchLabels = merge(local.instance_label, { "kubernetes.io/metadata.name" = n }) } }],
+        ns == local.ns.langsmith ? [for n in var.platform.ingress.namespaces : { namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = n } } }] : [],
+      ) }]
+    } } if contains(local.own_namespaces, ns)
   ]
 
   # Every pod's egress but the node's metadata address: its own cluster's pods, and anywhere outside but

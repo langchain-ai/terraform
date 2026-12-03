@@ -62,37 +62,39 @@ resource "azurerm_network_security_group" "this" {
   tags                = local.tags
 }
 
+# One rule a port, each listing its sources, as box/gcp's firewall rules do. A rule a CIDR, named and ordered by
+# its place in the list, was renamed and renumbered whenever a CIDR was added before another, and Azure refuses
+# two rules of one priority while the old and new are swapped (Robin, terraform#591).
 resource "azurerm_network_security_rule" "ssh" {
-  for_each                    = { for i, c in local.r.admin_cidrs : c => i }
-  name                        = "ssh-${each.value}"
-  priority                    = 100 + each.value
+  name                        = "ssh"
+  priority                    = 150
   direction                   = "Inbound"
   access                      = "Allow"
   protocol                    = "Tcp"
   source_port_range           = "*"
   destination_port_range      = "22"
-  source_address_prefix       = each.key
+  source_address_prefixes     = local.r.admin_cidrs
   destination_address_prefix  = "*"
   resource_group_name         = azurerm_resource_group.this.name
   network_security_group_name = azurerm_network_security_group.this.name
 }
 
+# 443 from access_cidrs for ip and dns; 80 from anywhere for dns, for Let's Encrypt's HTTP challenge and the
+# redirect. 443 with no access_cidrs makes no rule: nobody but make access.
 resource "azurerm_network_security_rule" "web" {
   for_each = merge(
-    contains(local.r.web_ports, 443) ? { for i, cidr in local.r.access_cidrs : "443-${cidr}" => {
-      port = 443, cidr = cidr, index = i + (contains(local.r.web_ports, 80) ? length(local.r.access_cidrs) : 0)
-    } } : {},
-    contains(local.r.web_ports, 80) ? { http = { port = 80, cidr = "0.0.0.0/0", index = null } } : {},
+    contains(local.r.web_ports, 443) && length(local.r.access_cidrs) > 0 ? { https = { port = 443, cidrs = local.r.access_cidrs, priority = 250 } } : {},
+    contains(local.r.web_ports, 80) ? { http = { port = 80, cidrs = ["0.0.0.0/0"], priority = 4096 } } : {},
   )
 
-  name                        = each.key == "http" ? "web-http" : "web-${each.value.index}"
-  priority                    = each.key == "http" ? 4096 : 200 + each.value.index
+  name                        = "web-${each.key}"
+  priority                    = each.value.priority
   direction                   = "Inbound"
   access                      = "Allow"
   protocol                    = "Tcp"
   source_port_range           = "*"
   destination_port_range      = tostring(each.value.port)
-  source_address_prefix       = each.value.cidr
+  source_address_prefixes     = each.value.cidrs
   destination_address_prefix  = "*"
   resource_group_name         = azurerm_resource_group.this.name
   network_security_group_name = azurerm_network_security_group.this.name

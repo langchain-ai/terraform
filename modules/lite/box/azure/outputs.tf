@@ -31,12 +31,12 @@ output "vm_size" {
 }
 
 output "ssh_rules" {
-  value       = keys(azurerm_network_security_rule.ssh)
+  value       = sort(azurerm_network_security_rule.ssh.source_address_prefixes)
   description = "The CIDRs ssh is open to."
 }
 
 output "web_rules" {
-  value       = sort([for rule in azurerm_network_security_rule.web : "${rule.destination_port_range}-${rule.source_address_prefix}"])
+  value       = sort(flatten([for rule in azurerm_network_security_rule.web : [for cidr in rule.source_address_prefixes : "${rule.destination_port_range}-${cidr}"]]))
   description = "Each <port>-<cidr> LangSmith is open on."
 }
 

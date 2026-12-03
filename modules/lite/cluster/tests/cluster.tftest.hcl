@@ -77,6 +77,28 @@ run "a_mistyped_tenant_setting_is_rejected" {
   expect_failures = [terraform_data.tenants]
 }
 
+# A tenant's policies admit its own namespaces by name: a second tenant holding one of those names is refused.
+run "tenants_whose_namespaces_collide_are_refused" {
+  command = plan
+  variables {
+    tenants = {
+      acme  = { domain = "acme.langsmith.example.com" }
+      other = { domain = "other.langsmith.example.com", namespace = "acme-observe" }
+    }
+  }
+  expect_failures = [terraform_data.tenants]
+}
+
+run "a_resources_override_naming_no_pod_is_refused" {
+  command = plan
+  variables {
+    tenants = {
+      acme = { domain = "acme.langsmith.example.com", resources = { backned = { cpu_m = 500, mem_mi = 512, lim_cpu_m = 0, lim_mem_mi = 1024 } } }
+    }
+  }
+  expect_failures = [terraform_data.tenants]
+}
+
 run "a_legacy_objects_namespace_blocks_the_plan" {
   command = plan
   override_data {
@@ -227,6 +249,10 @@ run "every_tenant_volume_on_gke_is_one_hyperdisk_balanced_can_make" {
   assert {
     condition     = alltrue([for t in ["acme", "globex"] : alltrue([for gi in values(output.plans[t].volumes_gi) : gi == 0 || gi >= 6])])
     error_message = "at 3,000 IOPS each Hyperdisk Balanced volume must be at least 6 GiB (500 IOPS a GiB): no tenant volume may be smaller."
+  }
+  assert {
+    condition     = alltrue([for t in ["acme", "globex"] : tonumber(trimsuffix(output.ingress[t].volume, "Gi")) >= yamldecode(file("../install/sizes.yaml")).data_disk.gcp.min_gi])
+    error_message = "each tenant's Traefik volume should be at least Hyperdisk Balanced's smallest (data_disk.gcp.min_gi): GKE's driver rounds a smaller claim only to 1 GiB, which Hyperdisk refuses."
   }
 }
 

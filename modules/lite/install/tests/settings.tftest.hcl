@@ -146,6 +146,13 @@ run "a_tenant_with_its_own_ingress_admits_it_alone" {
     error_message = "a tenant's own ingress namespace should be made, admitted by its LangSmith namespace, and left open to the internet it serves."
   }
   assert {
+    condition = (
+      !contains(flatten([for o in output.objects : [for r in try(o.spec.ingress, []) : [for f in r.from : f.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]]] if o.kind == "NetworkPolicy" && o.metadata.namespace == "acme"]), "acme-tunnel") &&
+      alltrue(flatten([for o in output.objects : [for r in try(o.spec.ingress, []) : [for f in r.from : f.namespaceSelector.matchLabels["langsmith-lite/instance"] == "acme"]] if o.kind == "NetworkPolicy" && o.metadata.namespace == "acme"]))
+    )
+    error_message = "LangSmith's namespace should admit only namespaces this tenant has, each by its name and the tenant's instance label: by name alone another tenant could take acme-tunnel."
+  }
+  assert {
     condition = alltrue([for ns in ["acme", "acme-data", "acme-ingress"] : contains([
       for o in output.objects : o.metadata.namespace if o.kind == "NetworkPolicy" && o.metadata.name == "langsmith-lite-no-metadata" &&
       contains(o.spec.egress[1].to[0].ipBlock.except, "169.254.169.254/32")

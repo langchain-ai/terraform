@@ -131,7 +131,7 @@ resource "helm_release" "ingress" {
     # starts, before it is a Service endpoint: Let's Encrypt's fetch of the challenge was refused (GKE,
     # 2026-12-02). The delay holds the validation until the pod is serving.
     certificatesResolvers = { le = { acme = { email = var.ingress.acme_email, storage = "/data/acme.json", httpChallenge = { entryPoint = "web", delay = "30s" } } } }
-    persistence           = { enabled = true, size = "128Mi", storageClass = var.ingress.storage_class }
+    persistence           = { enabled = true, size = local.ingress_volume, storageClass = var.ingress.storage_class }
     # Chart 43 moved the type under spec: service.type is refused by its schema.
     service   = { spec = { type = "LoadBalancer" } }
     resources = { requests = { cpu = "100m", memory = "128Mi" }, limits = { memory = "512Mi" } }
@@ -189,8 +189,15 @@ output "logins" {
   description = "The tenant's logins."
 }
 
+# Traefik's volume holds one acme.json, but 4 GiB, Hyperdisk Balanced's smallest: GKE's driver rounds a claim
+# up only to 1 GiB, so 128Mi was refused on Hyperdisk, the claim stayed Pending and no tenant on GKE got its
+# ingress (Robin, terraform#591). One size on every cloud, where each disk's smallest is at most 4 GiB.
+locals {
+  ingress_volume = "4Gi"
+}
+
 output "ingress" {
-  value       = var.ingress == null ? null : { namespace = local.ns.ingress, service = "traefik" }
+  value       = var.ingress == null ? null : { namespace = local.ns.ingress, service = "traefik", volume = local.ingress_volume }
   description = "The tenant's own ingress: where its domain must point (the Service's load balancer address); null on a cluster's own controller."
 }
 
