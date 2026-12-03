@@ -68,8 +68,8 @@ run "no_secret_or_token_is_on_the_metadata_server_and_the_pods_never_reach_its_a
     error_message = "the instance should run with no service account: nothing on it calls a Google API."
   }
   assert {
-    condition     = strcontains(google_compute_instance.this.metadata["user-data"], "-s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP") && !strcontains(google_compute_instance.this.metadata["user-data"], "PRIVATE KEY")
-    error_message = "no private key should be in the instance's metadata: the instance makes its own host key. The pods should be kept from the metadata server's API but not its DNS, which CoreDNS forwards to."
+    condition     = strcontains(google_compute_instance.this.metadata["user-data"], "-s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP") && !strcontains(google_compute_instance.this.metadata["user-data"], "PRIVATE KEY") && strcontains(google_compute_instance.this.metadata["user-data"], "-----BEGIN SSH HOST KEY KEYS-----") && strcontains(google_compute_instance.this.metadata["user-data"], "/etc/ssh/ssh_host_ed25519_key.pub") && strcontains(google_compute_instance.this.metadata["user-data"], ">/dev/ttyS0")
+    error_message = "no private key should be in the instance's metadata: the instance makes its own host key and writes its public half to the serial port. The pods should be kept from the metadata server's API but not its DNS, which CoreDNS forwards to."
   }
   assert {
     condition     = google_compute_instance.this.shielded_instance_config[0].enable_secure_boot && google_compute_instance.this.boot_disk[0].initialize_params[0].size == 40

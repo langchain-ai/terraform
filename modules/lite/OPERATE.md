@@ -52,7 +52,7 @@ stores first. A second `make up` changes only what differs.
 
 | | Bare metal (`cloud = "baremetal"`) | AWS (`aws`) | Azure (`azure`) | Google Cloud (`gcp`) |
 |:--|:--|:--|:--|:--|
-| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) | `gcloud auth application-default login` with the box role ([PERMISSIONS.md](PERMISSIONS.md#google-cloud)) on `project` |
+| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) | `gcloud auth application-default login` with [`box/gcp/role.yaml`](box/gcp/role.yaml) ([PERMISSIONS.md](PERMISSIONS.md#google-cloud)) on `project` |
 | **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key | its own network (10.200.0.0/24, or `subnet_id`), an `n4-highmem` instance with Ubuntu 24.04 and no service account, a fixed address, firewall rules, a login key |
 | **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan | Hyperdisk Balanced at the size's IOPS and MiB/s, in `gcp_zone` (the first that offers the machine) with the instance, XFS, sized by the plan |
 | **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) | a snapshot schedule, daily at 03:00 UTC, kept `backup_snapshot_days` (7) in the region |
@@ -116,16 +116,17 @@ to change if not: a new subscription often has none of E-series v5's. With anoth
 ### A box on Google Cloud
 
 `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` naming a service account's
-key, with the box role on `project` ([PERMISSIONS.md](PERMISSIONS.md#google-cloud): the instance, its disks,
-the network, the firewall rules, the address and the snapshot schedule). The Compute Engine API must be on in
-the project. The
+key, with [`box/gcp/role.yaml`](box/gcp/role.yaml) on `project` ([PERMISSIONS.md](PERMISSIONS.md#google-cloud)):
+the instance, its disks, the network, the firewall rules, the address and the snapshot schedule, and the
+instance's serial console. The Compute Engine API must be on in the project. The
 provider reads no gcloud configuration, so `project` is always said, never taken from `gcloud config`.
 
 The instance runs with no service account: nothing on the box calls a Google API. Its login key is the one
 `make up` made, given in the instance's `ssh-keys` metadata with the project's own keys and OS Login turned
 off for it; an organization policy that requires OS Login (`constraints/compute.requireOsLogin`) refuses the
 instance. The instance makes its own ssh host key at first boot (cloud-init; Ubuntu's image keeps Google's
-guest agent from replacing it), and `make up` reads the public key from its serial console through Compute
+guest agent from replacing it), and its boot script writes the public half to the serial port: cloud-init's
+own printout there was cut off by the login prompt on a new instance. `make up` reads it through Compute
 Engine's API (`compute.instances.getSerialPortOutput`), with the application default credentials Terraform
 uses and `gcloud` only to print their token, and checks it from the first ssh. No private host key is in
 Terraform's state or the instance's metadata. The pods are also kept from the metadata server's API

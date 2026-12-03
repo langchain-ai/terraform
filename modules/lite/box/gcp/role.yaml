@@ -1,12 +1,13 @@
-# Least privilege for the identity that runs make up and make down on box/gcp.
+# Least privilege for the identity that runs make up and make down on a box on Google Cloud (box/gcp).
 # Create:  gcloud iam roles create langsmithLiteBoxOperator --project=<project> --file=box/gcp/role.yaml
 # Update:  gcloud iam roles update langsmithLiteBoxOperator --project=<project> --file=box/gcp/role.yaml
 # Bind:    gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteBoxOperator
 title: LangSmith Lite box operator
-description: Makes and destroys a Lite box on Google Cloud, its network, firewall rules, address, instance, data disk and snapshot schedule. It grants no role and makes no service account.
+description: Makes and destroys a Lite box's instance, its data disk and snapshot schedule, its network, firewall rules and address, and reads the instance's serial console for its ssh host key. It grants no role and makes no service account; the instance runs with none.
 stage: GA
 includedPermissions:
-# The network and subnetwork, unless subnet_id names one, and the firewall rules on either.
+# The network, its subnetwork (flow logs, Private Google Access) and the firewall rules, when subnet_id names
+# none. With subnet_id, the subnetwork's get and use, and firewall rules in its network.
 - compute.networks.create
 - compute.networks.delete
 - compute.networks.get
@@ -22,45 +23,54 @@ includedPermissions:
 - compute.firewalls.delete
 - compute.firewalls.get
 - compute.firewalls.update
-# The fixed address.
+# The fixed address, given to the instance. The provider's default labels reach it and the instance.
 - compute.addresses.create
 - compute.addresses.delete
 - compute.addresses.get
+- compute.addresses.setLabels
 - compute.addresses.use
-# The instance: made with no service account; a larger machine type is a stop and start; make up reads its
-# host key from serial port 1.
+# The instance: its metadata (the boot script and the login key), its tags and labels, a machine type changed
+# by a stop and start, the data disk attached and detached, and its serial console, where make up reads the
+# ssh host key the instance made.
+- compute.instances.attachDisk
 - compute.instances.create
 - compute.instances.delete
+- compute.instances.detachDisk
 - compute.instances.get
 - compute.instances.getSerialPortOutput
+- compute.instances.setLabels
 - compute.instances.setMachineType
 - compute.instances.setMetadata
 - compute.instances.setTags
 - compute.instances.start
 - compute.instances.stop
-- compute.instances.attachDisk
-- compute.instances.detachDisk
+- compute.instances.updateShieldedInstanceConfig
 - compute.instances.updateShieldedVmConfig
-# The data disk and its daily snapshot schedule.
+# The system and data disks; a data disk that grows or changes its IOPS and MiB/s; the snapshot schedule
+# attached to it.
+- compute.disks.addResourcePolicies
 - compute.disks.create
 - compute.disks.delete
 - compute.disks.get
-- compute.disks.use
+- compute.disks.removeResourcePolicies
 - compute.disks.resize
 - compute.disks.setLabels
 - compute.disks.update
-- compute.disks.addResourcePolicies
-- compute.disks.removeResourcePolicies
+- compute.disks.use
 - compute.resourcePolicies.create
 - compute.resourcePolicies.delete
 - compute.resourcePolicies.get
 - compute.resourcePolicies.use
-# What the plan reads: the zones that offer the machine type, and the operations it waits on.
-- compute.zones.list
+# What the provider reads: the zones and the machine types they offer, the Ubuntu image's family (a public
+# project's), the project, and the operations it waits on.
 - compute.zones.get
-- compute.regions.get
-- compute.machineTypes.list
+- compute.zones.list
 - compute.machineTypes.get
+- compute.machineTypes.list
+- compute.images.getFromFamily
+- compute.images.useReadOnly
+- compute.projects.get
+- compute.regions.get
 - compute.globalOperations.get
 - compute.regionOperations.get
 - compute.zoneOperations.get
