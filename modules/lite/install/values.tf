@@ -52,7 +52,7 @@ locals {
       # LANGSMITH_URL, the address a person reaches LangSmith at. hostname is empty for localhost and ip, so the
       # Ingress matches any host, and the chart sets LANGSMITH_URL only from a hostname (not from
       # frontendHostname alone): unset, platform-backend refused to open any run (GET /api/v2/runs/{id}, 400,
-      # "cannot render share_url", chart 0.18.10; Dzmitry Dubarau). Given here without its scheme, as the chart
+      # "cannot render share_url", chart 0.18.10; Dzmitry Dubarau, @ddzmitry). Given here without its scheme, as the chart
       # gives it.
       commonEnv            = local.public_url == "" ? [{ name = "LANGSMITH_URL", value = replace(local.url, "/^https?:\\/\\//", "") }] : []
       commonInitContainers = local.wait_for_postgres

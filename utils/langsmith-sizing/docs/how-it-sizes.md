@@ -326,7 +326,7 @@ sandboxes on 16 vCPU hosts at 70% is ceil(100 / 11.2) + 1 = 10 hosts.
 
 The docs' SmithDB tiers stop at large and the scale guide at 1,000 traces a second. From the large band's
 top (10,000 runs/s) to the 202,700 runs/s a LangChain load test held, the `scale-out` regime scales each
-component with the run rate at what that test measured (params `scale_out.measured`, Ben Nagengast):
+component with the run rate at what that test measured (params `scale_out.measured`, Ben Nagengast, [@ben11211](https://github.com/ben11211)):
 
 ```
 ingest-queue vCPU   = the larger of

@@ -142,7 +142,7 @@ store is dual) as `external`, `statefulset` or `operator`; `object_store` as `ex
 |:--|:--|
 | external | an instance to provision: vCPU, GiB, disk, Postgres connections, Redis shards and maxmemory policy, the buckets with their lifecycle rules |
 | statefulset | the pod: the chart's own StatefulSet values, with the model's figure where it sizes one (Redis memory and a volume never below the dataset, ClickHouse disk, Postgres disk per the guide) |
-| operator | the same pod as instances: three where the install must survive a node's loss, one otherwise (Dzmitry Dubarau, 2026-11-03), and three Sentinels with a Redis |
+| operator | the same pod as instances: three where the install must survive a node's loss, one otherwise (Dzmitry Dubarau, [@ddzmitry](https://github.com/ddzmitry), 2026-11-03), and three Sentinels with a Redis |
 
 The SmithDB metastore is sized by the docs' tier table and runs PostgreSQL 18 or later. Every SmithDB cache
 volume needs a StorageClass with at least 7000 IOPS and 1000 MiB/s (`smithdb_cache_volume` in `stores.json`);

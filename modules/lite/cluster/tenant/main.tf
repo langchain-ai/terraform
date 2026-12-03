@@ -191,7 +191,7 @@ output "logins" {
 
 # Traefik's volume holds one acme.json, but 4 GiB, Hyperdisk Balanced's smallest: GKE's driver rounds a claim
 # up only to 1 GiB, so 128Mi was refused on Hyperdisk, the claim stayed Pending and no tenant on GKE got its
-# ingress (Robin, terraform#591). One size on every cloud, where each disk's smallest is at most 4 GiB.
+# ingress (Robin, @robin-agent, terraform#591). One size on every cloud, where each disk's smallest is at most 4 GiB.
 locals {
   ingress_volume = "4Gi"
 }

@@ -23,7 +23,7 @@ locals {
 }
 
 # Every zone of the region, whatever its status: a zone reported down on one plan and up on the next moved
-# the choice, and the instance and its disk with it (Robin, terraform#615).
+# the choice, and the instance and its disk with it (Robin, @robin-agent, terraform#615).
 data "google_compute_zones" "region" {
   region = local.r.region
 }
@@ -232,7 +232,7 @@ resource "google_compute_instance" "this" {
 
 # The stores use a disk of their own, Hyperdisk Balanced, its IOPS and MiB/s provisioned from the size's rating
 # (sizes.yaml, data_disk), as io2 on AWS and Premium SSD v2 on Azure: on pd-ssd, whose IOPS follow its size,
-# box s fell behind at its rating, each object write 33 ms with the disk 6% busy (David Cisneros,
+# box s fell behind at its rating, each object write 33 ms with the disk 6% busy (David Cisneros, @DavoCoder,
 # terraform#615). Replacing the instance is not a data recovery procedure; replacing the disk or running make
 # down deletes it.
 resource "google_compute_disk" "data" {

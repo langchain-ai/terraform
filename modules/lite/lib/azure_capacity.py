@@ -2,7 +2,7 @@
 Premium SSD v2 data disk needs, and vCPUs free in its family's quota and the region's.
 
 Read before the machine is made. A subscription new to E-series v5 has none of its vCPUs, and the VM create
-failed after the plan was asked and agreed to (Dzmitry Dubarau, terraform#591).
+failed after the plan was asked and agreed to (Dzmitry Dubarau, @ddzmitry, terraform#591).
 
 python3 azure_capacity.py SIZE ZONE REGION SKUS_JSON USAGE_JSON: the files are `az vm list-skus --size SIZE`
 and `az vm list-usage`, both for REGION. Prints what it found; exits 1 with what to do when the VM cannot be

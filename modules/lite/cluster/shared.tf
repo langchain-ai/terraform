@@ -1,6 +1,6 @@
 #------------------------------------------------------------------------------
 # The shared pool: enough nodes of its machine for the shared tenants' requests. It was one size-l machine
-# for every four tenants, where one l tenant asks most of a node (David Cisneros, terraform#610). None on a
+# for every four tenants, where one l tenant asks most of a node (David Cisneros, @DavoCoder, terraform#610). None on a
 # cluster of your own, whose nodes are yours to size.
 #------------------------------------------------------------------------------
 

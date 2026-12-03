@@ -15,7 +15,7 @@ when it fails.
 
 | Tool | Version | For |
 |:--|:--|:--|
-| `terraform` | 1.11 or later | every plan and apply |
+| `terraform` | 1.12 or later: the settings' checks need its short-circuit `or` | every plan and apply |
 | `helm` | 3.12 or later | resolving chart versions; a cluster's releases |
 | `kubectl` | 1.28 or later | `status`, `access`, `verify` and `soak` |
 | `python3`, `uv` | 3.9, 0.13.4 or later | the settings questions, the plan summary, the load test |
@@ -200,7 +200,7 @@ holds 6,144 characters, so each policy is parts, every statement as written: mer
 condition let `ec2:RunInstances` reach any subnet. `make check` fails when a part outgrows the limit, when the
 box makes a resource its policy has no statement for, or when a statement that changes something lacks the tag
 beyond the named few (the discovery reads; a launch's AMI and the network interface it creates; the snapshot
-role read by name; the cluster's KMS alias; AWS Backup's `backup-storage:MountCapsule`, which AWS documents only
+role read by name; AWS Backup's `backup-storage:MountCapsule`, which AWS documents only
 on every resource).
 
 ```bash

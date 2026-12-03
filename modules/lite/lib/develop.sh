@@ -133,7 +133,7 @@ cmd_check() {
 # failed, and merging statements to fit would have let RunInstances reach any subnet again. So each policy is
 # parts (iam-policy-N.json), every statement as written. Every resource type the box makes has a statement,
 # its Sid the type in CamelCase; and only the named statements go without a condition: the discovery reads, a
-# launch's AMI and the network interface the launch creates, the DLM role and the cluster's KMS alias by name,
+# launch's AMI and the network interface the launch creates, the DLM role by name,
 # and AWS Backup's backup-storage:MountCapsule, which AWS documents only on every resource.
 # An unconditioned RunInstances on subnet/* and AssociateAddress on network-interface/* let an operator reach
 # another team's network and workloads.
@@ -141,7 +141,7 @@ check_iam_policy() {
   python3 - "$LITE" <<'PY'
 import glob, json, re, sys
 lite, problems = sys.argv[1], []
-allowed = {"box/aws": ["AwsInstanceRunWith", "Read", "ReadTheDlmDefaultRole"], "cluster/aws": ["AwsBackupVaultStorage", "AwsKmsAlias", "Read"]}
+allowed = {"box/aws": ["AwsInstanceRunWith", "Read", "ReadTheDlmDefaultRole"], "cluster/aws": ["AwsBackupVaultStorage", "Read"]}
 for root, open_ok in allowed.items():
     parts = sorted(glob.glob(f"{lite}/{root}/iam-policy-*.json"))
     if not parts:

@@ -266,7 +266,7 @@ run "node_exporter_stays_off_the_hosts_network" {
   }
 }
 
-# health.yaml is the one list: SmithDB's recommended alerts (Steffen Hausmann's page) and the plan's bounds.
+# health.yaml is the one list: SmithDB's recommended alerts (Steffen Hausmann's (@sthm) page) and the plan's bounds.
 run "every_signal_with_a_level_has_an_alert_and_a_tile" {
   command = plan
   assert {

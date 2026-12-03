@@ -119,7 +119,7 @@ anyone's own, a YAML file of the same keys (`tree`, `projects`, `project_skew`, 
 
 **simple.** Each trace is a root run with child runs, `runs_per_trace` of them, built directly with the
 SDK's `RunTree`. Each run draws a size from the payload mix, 70% small (4 KiB in, 4 out), 25% medium (32,
-32) and 5% large (750, 750), from Dzmitry Dubarau's trace payload measurements, its input and output one
+32) and 5% large (750, 750), from Dzmitry Dubarau's ([@ddzmitry](https://github.com/ddzmitry)) trace payload measurements, its input and output one
 field of fresh text each.
 
 **application.** An application's traces, as [`payloads/agent.py`](src/loadtest/payloads/agent.py)
@@ -382,9 +382,9 @@ Every module under `src/loadtest/` is listed here; `tests/test_readme.py` fails 
 
 ## Credits
 
-Hari Narayan wrote this tool and its feedback design. The payload model and its
+Hari Narayan ([@harinarayansrivatsan](https://github.com/harinarayansrivatsan)) wrote this tool and its feedback design. The payload model and its
 measurements are Dzmitry Dubarau's, read through `langsmith-sizing`; his review capped
-the feedback threads. The read mix and heavy filter are Reed Bender's, and the targets Ben Nagengast's, as
+the feedback threads. The read mix and heavy filter are Reed Bender's ([@mrbende](https://github.com/mrbende)), and the targets Ben Nagengast's ([@ben11211](https://github.com/ben11211)), as
 recorded in `langsmith-sizing/params.yaml`.
 
 See [self-hosted API setup](https://docs.langchain.com/langsmith/self-host-usage) and

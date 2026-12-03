@@ -2,7 +2,7 @@
 
 [![Checks](https://github.com/langchain-ai/terraform/actions/workflows/checks.yaml/badge.svg)](https://github.com/langchain-ai/terraform/actions/workflows/checks.yaml)
 ![Status: Preview](https://img.shields.io/badge/status-preview-blue)
-![Terraform >= 1.11](https://img.shields.io/badge/terraform-%3E%3D1.11-844FBA?logo=terraform&logoColor=white)
+![Terraform >= 1.12](https://img.shields.io/badge/terraform-%3E%3D1.12-844FBA?logo=terraform&logoColor=white)
 ![Kubernetes 1.36](https://img.shields.io/badge/kubernetes-1.36-326CE5?logo=kubernetes&logoColor=white)
 ![LangSmith chart 0.18](https://img.shields.io/badge/langsmith%20chart-0.18-1C3C3C)
 ![Clouds](https://img.shields.io/badge/runs%20on-bare%20metal%20%7C%20AWS%20%7C%20Azure%20%7C%20Google%20Cloud-2b2b2b)
@@ -178,7 +178,14 @@ administrators, the license key and one Terraform state; never its processes, st
   on, the trace payload measurements, and the first Azure box run, which found the disk and trace-opening fixes.
 - **David Cisneros** ([@DavoCoder](https://github.com/DavoCoder)): the GKE cluster and the Google Cloud box,
   whose soak moved Google Cloud to Hyperdisk, and the snapshot-role and shared-pool fixes.
-- **Steffen Hausmann**: LangSmith's recommended SmithDB alerts, which the health dashboard and its alerts follow.
-- **Michael Frederick**: terraform#513, the Go services' 2-CPU limit.
-- **Ben Nagengast**: the load test's run metadata shape.
-- **Robin**: the measurement of LangChain's production coding agents behind the coding traffic.
+- **Denis Karabanov** ([@denis-at-langchain](https://github.com/denis-at-langchain)): the review that made a
+  replacing plan ask for the install's name, refused mistyped settings, gave each tenant its own namespaces, held
+  the AWS policies to the install's own tag, kept the host key out of user data, and fixed the datastores chart
+  for every bare-metal install.
+- **Steffen Hausmann** ([@sthm](https://github.com/sthm)): LangSmith's recommended SmithDB alerts, which the
+  health dashboard and its alerts follow.
+- **Michael Frederick** ([@devfreddy-langchain](https://github.com/devfreddy-langchain)): terraform#513, the Go
+  services' 2-CPU limit.
+- **Ben Nagengast** ([@ben11211](https://github.com/ben11211)): the load test's run metadata shape.
+- **Robin** ([robin-agent](https://github.com/apps/robin-agent)), LangChain's coding agent: its production
+  traces calibrate the coding traffic, and its reviews of every change to this module.

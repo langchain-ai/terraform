@@ -305,3 +305,12 @@ run "the_roles_carry_the_permissions_boundary_when_one_is_given" {
     error_message = "the roles the operator makes should carry the boundary it was given."
   }
 }
+
+# EKS encrypts every Kubernetes object at rest by default, as AKS and GKE do; the cluster makes no key of its own.
+run "the_cluster_makes_no_kms_key_of_its_own" {
+  command = plan
+  assert {
+    condition     = module.eks.kms_key_arn == null && module.eks.kms_key_id == null
+    error_message = "the cluster should rely on EKS's default encryption and make no KMS key."
+  }
+}

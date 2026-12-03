@@ -89,7 +89,7 @@ each number from its source. It never runs the load test or touches a cluster.
 
 ## Lineage
 
-The model began as a port of Dzmitry Dubarau's sizing calculator in the LangChain Enterprise Hub, and was
+The model began as a port of Dzmitry Dubarau's ([@ddzmitry](https://github.com/ddzmitry)) sizing calculator in the LangChain Enterprise Hub, and was
 checked case by case against it until it stood on its own; it no longer depends on it. Use the calculator for
 a first estimate with a LangChain architect, and this package for the plan you install and verify. A
 difference between the two is a bug in one of them, reported to either.

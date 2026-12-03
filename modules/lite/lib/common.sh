@@ -44,7 +44,7 @@ fi
 # Each tool a command needs, the oldest version that works, and how to read it: checked up front, as a
 # missing tool used to surface halfway through as "command not found".
 # shellcheck disable=SC2016  # each probe runs later, through bash -c
-TOOLS='terraform 1.11 terraform version -json | python3 -c "import json,sys; print(json.load(sys.stdin)[\"terraform_version\"])"
+TOOLS='terraform 1.12 terraform version -json | python3 -c "import json,sys; print(json.load(sys.stdin)[\"terraform_version\"])"
 helm 3.12 helm version --template "{{.Version}}"
 python3 3.9 python3 -c "import platform; print(platform.python_version())"
 ssh 0 echo 0

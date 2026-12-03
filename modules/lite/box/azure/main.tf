@@ -10,8 +10,9 @@ locals {
   r    = var.request
   tags = merge(local.r.tags, { "langsmith-lite" = local.r.name })
   # Canonical's Ubuntu 24.04 LTS, generation 2; the arm64 SKU for an Arm size (Dpsv5 and the like).
-  image_sku = local.r.arch == "arm64" ? "server-arm64" : "server"
-  user      = "azureuser"
+  image_sku      = local.r.arch == "arm64" ? "server-arm64" : "server"
+  trusted_launch = local.r.arch == "amd64"
+  user           = "azureuser"
 }
 
 # The install's resource group: its own, or one an administrator made and handed the operator's roles at
@@ -80,7 +81,7 @@ resource "azurerm_network_security_group" "this" {
 
 # One rule a port, each listing its sources, as box/gcp's firewall rules do. A rule a CIDR, named and ordered by
 # its place in the list, was renamed and renumbered whenever a CIDR was added before another, and Azure refuses
-# two rules of one priority while the old and new are swapped (Robin, terraform#591).
+# two rules of one priority while the old and new are swapped (Robin, @robin-agent, terraform#591).
 resource "azurerm_network_security_rule" "ssh" {
   name                        = "ssh"
   priority                    = 150
@@ -184,6 +185,10 @@ resource "azurerm_linux_virtual_machine" "this" {
   network_interface_ids           = [azurerm_network_interface.this.id]
   zone                            = local.r.zone
   tags                            = local.tags
+  # Trusted Launch, as box/gcp's shielded instance: a boot chain that is signed and measured. On the Gen2
+  # amd64 image the sizes use; an Arm size boots as before.
+  secure_boot_enabled = local.trusted_launch
+  vtpm_enabled        = local.trusted_launch
 
   admin_ssh_key {
     username   = local.user
@@ -371,6 +376,8 @@ resource "azurerm_linux_virtual_machine" "sender" {
   disable_password_authentication = true
   network_interface_ids           = [azurerm_network_interface.sender[0].id]
   tags                            = local.tags
+  secure_boot_enabled             = true
+  vtpm_enabled                    = true
 
   admin_ssh_key {
     username   = local.user

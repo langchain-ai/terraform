@@ -424,7 +424,7 @@ on average). `make rated` checks a rating on your own install: the rating past o
 half an hour, and an hour with ingest stopped ([OPERATE.md, Proving it works](OPERATE.md#proving-it-works)).
 
 Where each kind of number comes from: the services' costs from Lite's own measurements; the Go services' 2-CPU
-limit from terraform#513 (Michael Frederick); peak factor 3, headroom 1.2 and the connection budget from
+limit from terraform#513 (Michael Frederick, [@devfreddy-langchain](https://github.com/devfreddy-langchain)); peak factor 3, headroom 1.2 and the connection budget from
 LangChain's sizing calculator ([`utils/langsmith-sizing`](../../utils/langsmith-sizing)); SmithDB's memory shares
 and merge settings from its source; Redis's record a run from Lite's runs and LangChain's own load test at 20,000
 to 200,000 runs a second; each cloud's prices from `install/sizes.yaml`, each with its source and date.

@@ -257,3 +257,12 @@ run "no_sender_unless_asked_for" {
     error_message = "a plain install should make no sender."
   }
 }
+
+# Trusted Launch, as the Google Cloud box's shielded instance.
+run "the_box_boots_with_trusted_launch" {
+  command = plan
+  assert {
+    condition     = azurerm_linux_virtual_machine.this.secure_boot_enabled && azurerm_linux_virtual_machine.this.vtpm_enabled
+    error_message = "the box should boot with secure boot and a vTPM."
+  }
+}

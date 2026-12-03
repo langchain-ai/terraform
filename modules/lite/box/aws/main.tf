@@ -202,7 +202,7 @@ resource "aws_volume_attachment" "data" {
 # as AWS's default DLM role, which an administrator makes once an account (OPERATE.md, Permissions). The
 # operator used to make a role of its own: no IAM condition can limit a trust policy, so CreateRole and
 # UpdateAssumeRolePolicy on *-snapshots let it make a role trusting itself with DLM's account-wide
-# snapshot rights (David Cisneros, terraform#609). Read by name, so the operator needs GetRole on this one
+# snapshot rights (David Cisneros, @DavoCoder, terraform#609). Read by name, so the operator needs GetRole on this one
 # role, not a list of every role in the account; a plan without it names the role it could not find.
 data "aws_iam_role" "dlm" {
   count = var.request.backup_snapshot_days > 0 ? 1 : 0

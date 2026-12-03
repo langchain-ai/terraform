@@ -85,13 +85,15 @@ names no chart setting says why in `chart_has_no_key`, or the same check fails.
 
 ## Credits
 
-The model began as Dzmitry Dubarau's sizing calculator, with SmithDB's tiers by Dariel Dato-on, the scale
-guide's interpolation by Dzmitry Dubarau, devfreddy-langchain, Denis Karabanov, Hari Narayan and David
-Cisneros, and the bare-metal module's sizing by Reed Bender. Each parameter names its author.
+The model began as the sizing calculator of Dzmitry Dubarau ([@ddzmitry](https://github.com/ddzmitry)), with SmithDB's tiers by Dariel
+Dato-on, the scale guide's interpolation by Dzmitry Dubarau, Michael Frederick ([@devfreddy-langchain](https://github.com/devfreddy-langchain)),
+Denis Karabanov ([@denis-at-langchain](https://github.com/denis-at-langchain)), Hari Narayan ([@harinarayansrivatsan](https://github.com/harinarayansrivatsan)) and David Cisneros
+([@DavoCoder](https://github.com/DavoCoder)), and the bare-metal module's sizing by Reed Bender ([@mrbende](https://github.com/mrbende)). Each parameter names its
+author.
 
 Hari Narayan wrote the load test this package's profile feeds, and his SmithDB guide for self-hosted
 installs set the backfill sizing, the cache volume's StorageClass and the metastore's PostgreSQL version
-the plan carries, each cited from the public docs. Ben Nagengast set the targets `compare` checks and ran the
-20k to 200k runs/s load test the scale-out regime follows; its guide's watch list shaped what the load test
-reads from an install. Emil Filipov's v18 load test found the runs a request that S3 tolerates. Quentin
-Brosse proposed the queue partitions for a Redis cluster.
+the plan carries, each cited from the public docs. Ben Nagengast ([@ben11211](https://github.com/ben11211)) set the targets `compare`
+checks and ran the 20k to 200k runs/s load test the scale-out regime follows; its guide's watch list shaped what
+the load test reads from an install. Emil Filipov's v18 load test found the runs a request that S3 tolerates.
+Quentin Brosse ([@QuentinBrosse](https://github.com/QuentinBrosse)) proposed the queue partitions for a Redis cluster.

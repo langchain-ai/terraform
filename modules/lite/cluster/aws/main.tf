@@ -159,8 +159,11 @@ module "vpc" {
 }
 
 # Nodes must pull images from external registries. The operator reaches the public API from admin_cidrs only.
+# Secrets are envelope-encrypted by EKS itself from Kubernetes 1.28 (EKS API reference, EncryptionConfig); the
+# check counts only a key of the operator's own.
 #trivy:ignore:AWS-0104
 #trivy:ignore:AWS-0040
+#trivy:ignore:AWS-0039
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "21.24.0"
@@ -178,6 +181,12 @@ module "eks" {
   endpoint_public_access       = true
   endpoint_private_access      = true
   endpoint_public_access_cidrs = var.request.admin_cidrs
+
+  # EKS encrypts every Kubernetes object at rest by default from 1.28, as AKS and GKE do theirs; the module's
+  # own KMS key added a second key the other clouds do not have, and five IAM statements to make and keep it.
+  create_kms_key           = false
+  encryption_config        = null
+  attach_encryption_policy = false
 
   # The identity that runs Terraform is the one the cluster root installs with.
   enable_cluster_creator_admin_permissions = true

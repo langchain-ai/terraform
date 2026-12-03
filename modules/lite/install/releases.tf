@@ -54,7 +54,7 @@ locals {
   # LangSmith's services. Egress stays open for the registries and license server.
   # Only the namespaces this Lite has, each matched by its name and this Lite's instance label: by name alone,
   # LangSmith admitted <namespace>-observe and -tunnel even where this Lite had neither, a name another
-  # tenant could take (Robin, terraform#591). The cluster's own ingress namespace is not this Lite's, so it is
+  # tenant could take (Robin, @robin-agent, terraform#591). The cluster's own ingress namespace is not this Lite's, so it is
   # matched by name.
   own_namespaces = [for n in local.namespaces : n.name]
   allowed_in = {

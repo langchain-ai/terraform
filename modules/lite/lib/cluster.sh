@@ -240,7 +240,7 @@ cluster_prove() {
   mkdir -p "$work"
   start_log "$BUILD/logs"
   # The load test reads the tenant's pods as kube() does: without the context it read whichever cluster was
-  # current, on a kubeconfig holding several (Robin, terraform#591).
+  # current, on a kubeconfig holding several (Robin, @robin-agent, terraform#591).
   [[ -z "$KUBE_CONTEXT" ]] || context=(--kube-context "$KUBE_CONTEXT")
   # With a sender (sender = true) the load test runs in a pod on the sender's node, reading the cluster as the
   # sender's ServiceAccount; without one, from here.

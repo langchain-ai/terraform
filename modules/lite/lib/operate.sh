@@ -118,7 +118,7 @@ for name, l in json.load(sys.stdin).items():
 
 # One ssh session holding the tunnels, opened again when it drops after it was up: ServerAliveCountMax ends a
 # session that hears nothing for 2 minutes, right for a box that vanished and wrong for a network blip, and the
-# tunnels went with it (Dzmitry Dubarau, terraform#591). A session that fails in its first 30 s (a local port
+# tunnels went with it (Dzmitry Dubarau, @ddzmitry, terraform#591). A session that fails in its first 30 s (a local port
 # in use, a box not reachable) ends the command, and Ctrl-C ends it however long it has run.
 access_session() {
   local remote="$1" started status

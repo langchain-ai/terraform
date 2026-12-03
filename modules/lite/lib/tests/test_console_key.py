@@ -35,6 +35,11 @@ class ConsoleKey(unittest.TestCase):
         self.assertIsNone(console_key.host_key("[   3.2] booting\nGenerating public/private ed25519 key pair.\n"))
         self.assertIsNone(console_key.host_key("ssh-ed25519 AAAAoutsidetheblock root@x\n"))
 
+    def test_a_block_still_being_written_is_not_read(self) -> None:
+        cut = "-----BEGIN SSH HOST KEY KEYS-----\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHo"
+        self.assertIsNone(console_key.host_key(cut))
+        self.assertEqual(console_key.host_key(EC2 + cut), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKey")
+
 
 def known(before: dict | None, made: dict) -> str:
     script = 'source ui.sh; source common.sh; source deploy.sh; known_host_key "$1" "$2"'

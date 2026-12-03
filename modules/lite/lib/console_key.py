@@ -17,17 +17,22 @@ BEGIN, END = "-----BEGIN SSH HOST KEY KEYS-----", "-----END SSH HOST KEY KEYS---
 
 
 def host_key(console: str) -> str | None:
-    inside, found = False, None
+    """The key of the last block that closed. A block still being written is not read: a console fetched part
+    way through a line returned a key cut short, which make up pinned and the first ssh then refused (Robin, @robin-agent,
+    terraform#615)."""
+    inside, pending, found = False, None, None
     for raw in console.splitlines():
         line = raw.strip().replace("\r", "")
         # A serial log can prefix each line with the time or the source ("[  12.3] cloud-init[812]: ...").
         if line.endswith(BEGIN):
-            inside, found = True, None
+            inside, pending = True, None
         elif line.endswith(END):
+            if inside and pending:
+                found = pending
             inside = False
         elif inside and (start := line.find("ssh-ed25519 ")) >= 0:
             parts = line[start:].split()
-            found = " ".join(parts[:2]) if len(parts) >= 2 else found
+            pending = " ".join(parts[:2]) if len(parts) >= 2 else pending
     return found
 
 

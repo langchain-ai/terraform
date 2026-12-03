@@ -21,7 +21,7 @@ run "a_long_ttl_under_the_charts_minimum_is_refused" {
 }
 
 # LANGSMITH_URL is set on every access, even where hostname is left empty for the Ingress: without it the
-# platform-backend refuses to open a run (Dzmitry Dubarau).
+# platform-backend refuses to open a run (Dzmitry Dubarau, @ddzmitry).
 run "localhost_access_still_names_the_frontend" {
   command = plan
   variables {
