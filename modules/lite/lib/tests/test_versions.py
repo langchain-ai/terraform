@@ -124,6 +124,36 @@ echo "changes=$N guarded=$GUARDED"
             self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
             self.assertIn("changes=1 guarded=helm_release.datastores", read.stdout)
 
+    def test_a_failed_tenant_replan_summary_stops_cluster_up(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            result = self.run_script('''
+source ui.sh
+source common.sh
+BUILD="$1"
+PLAN_FILE="$BUILD/install.plan"
+source cluster.sh
+cluster_plan() { CLOUD=aws CLUSTER_NAME=demo TENANTS_PLANNED=1 PROVIDER_CHANGES=1 PLAN_CHANGES=1; }
+apply_provider() { :; }
+plan_install() { :; }
+run() { shift 2; "$@"; }
+tf() {
+  if [[ "$1" == show ]]; then
+    printf '%s\n' '{"planned_values":{"outputs":{}},"resource_changes":[{"change":{"actions":["update"]}}]}'
+  else
+    echo applied
+  fi
+}
+begin_upgrade() { echo started-upgrade; }
+save_upgraded_versions() { echo saved-upgrade; }
+cluster_dns() { :; }
+YES=1 cmd_cluster_up
+''', work)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("the plan has no tenants output", result.stdout + result.stderr)
+            self.assertNotIn("started-upgrade", result.stdout)
+            self.assertNotIn("applied", result.stdout)
+            self.assertNotIn("saved-upgrade", result.stdout)
+
     def test_yes_is_not_destructive_confirmation(self) -> None:
         with tempfile.TemporaryDirectory() as work:
             script = '''
