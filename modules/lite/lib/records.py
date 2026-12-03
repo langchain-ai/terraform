@@ -10,8 +10,10 @@ load balancer has none yet, or "<name> gone" when its Service no longer exists; 
 file. A tenant still waiting keeps the address it had, so a slow load balancer never deletes a record; a gone
 one loses its own.
 
-python3 records.py changes < plan.json: prints the tenants whose record is made or moved, one a line; exits 1,
-naming them, when the plan would change anything but a record.
+python3 records.py changes < plan.json: prints "apply" when the plan changes any record, deletes included, then
+the tenants whose record is made or moved, whose Traefik is restarted, one a line; exits 1, naming them, when
+the plan would change anything but a record. A delete alone was never applied, and a removed tenant's record
+stayed at its released load balancer (Robin, @robin-agent, terraform#591).
 """
 
 from __future__ import annotations
@@ -37,18 +39,21 @@ def addresses(old: dict[str, str], seen: list[tuple[str, str]]) -> dict[str, str
     return out
 
 
-def changes(plan: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """The tenants whose record is made or moved, and every other change the plan holds, by address."""
-    moved, other = [], []
+def changes(plan: dict[str, Any]) -> tuple[bool, list[str], list[str]]:
+    """Whether any record changes, the tenants whose record is made or moved, and every other change the plan
+    holds, by address."""
+    records, moved, other = False, [], []
     for change in plan.get("resource_changes", []):
         actions = change["change"]["actions"]
         if actions in (["no-op"], ["read"]):
             continue
         if change["type"] not in RECORD_TYPES or change.get("mode") == "data":
             other.append(change["address"])
-        elif "create" in actions or "update" in actions:
+            continue
+        records = True
+        if "create" in actions or "update" in actions:
             moved.append(str(change["index"]))
-    return sorted(moved), sorted(other)
+    return records, sorted(moved), sorted(other)
 
 
 def main(argv: list[str]) -> int:
@@ -62,11 +67,11 @@ def main(argv: list[str]) -> int:
         print(json.dumps({"tenant_addresses": addresses(old, seen)}, indent=2, sort_keys=True))
         return 0
     if argv[1:2] == ["changes"]:
-        moved, other = changes(json.load(sys.stdin))
+        records, moved, other = changes(json.load(sys.stdin))
         if other:
             print("the records' pass would also change: " + ", ".join(other), file=sys.stderr)
             return 1
-        print("\n".join(moved))
+        print("\n".join((["apply"] if records else []) + moved))
         return 0
     print(__doc__, file=sys.stderr)
     return 2

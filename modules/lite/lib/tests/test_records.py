@@ -38,14 +38,16 @@ class Addresses(unittest.TestCase):
 
 
 class Changes(unittest.TestCase):
-    def test_made_and_moved_records_are_named_and_a_deleted_one_is_not(self) -> None:
+    def test_made_and_moved_records_are_restarted_and_a_deleted_one_is_applied_alone(self) -> None:
         plan = {"resource_changes": [
             change('aws_route53_record.tenant["acme"]', "aws_route53_record", ["create"], "acme"),
             change('aws_route53_record.tenant["beta"]', "aws_route53_record", ["update"], "beta"),
             change('aws_route53_record.tenant["gone"]', "aws_route53_record", ["delete"], "gone"),
             change("module.eks.aws_eks_cluster.this[0]", "aws_eks_cluster", ["no-op"]),
         ]}
-        self.assertEqual(records.changes(plan), (["acme", "beta"], []))
+        self.assertEqual(records.changes(plan), (True, ["acme", "beta"], []))
+        delete_only = {"resource_changes": [change('aws_route53_record.tenant["gone"]', "aws_route53_record", ["delete"], "gone")]}
+        self.assertEqual(records.changes(delete_only), (True, [], []))
 
     def test_anything_but_a_record_is_refused(self) -> None:
         plan = {"resource_changes": [
@@ -62,7 +64,7 @@ class Changes(unittest.TestCase):
         out = io.StringIO()
         with mock.patch("sys.stdin", io.StringIO(json.dumps(plan))), redirect_stdout(out):
             self.assertEqual(records.main(["records.py", "changes"]), 0)
-        self.assertEqual(out.getvalue().split(), ["acme"])
+        self.assertEqual(out.getvalue().split(), ["apply", "acme"])
 
     def test_no_verb_prints_the_usage(self) -> None:
         with redirect_stderr(io.StringIO()):
@@ -108,6 +110,13 @@ cat "$ROOT/aws/addresses.auto.tfvars.json"
             self.assertIn("applied", result.stdout)
             self.assertIn("restarted -n acme-ingress rollout restart deployment/traefik", result.stdout)
             self.assertIn('"acme": "lb-1.elb.amazonaws.com"', result.stdout)
+
+    def test_a_removed_tenant_s_record_is_deleted_with_no_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            result = self.run_pass(work, {"resource_changes": [change('aws_route53_record.tenant["gone"]', "aws_route53_record", ["delete"], "gone")]})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("applied", result.stdout)
+            self.assertNotIn("restarted", result.stdout)
 
     def test_a_plan_changing_more_than_records_applies_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as work:

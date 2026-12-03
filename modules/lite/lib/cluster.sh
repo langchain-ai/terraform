@@ -146,12 +146,13 @@ RECORDS_PLAN_FILE="$BUILD/cluster-records.plan.out"
 
 tenant_records() {
   [[ "$CLOUD" != existing && -n "$(tf_eval var.dns_zone)" ]] || return 0
-  local moved name
+  local out moved name
   run addresses "read each tenant's load balancer address (5 minutes at most for a new one)" write_tenant_addresses
   run records "plan each tenant's record" provider_tf plan -input=false -out="$RECORDS_PLAN_FILE"
-  moved="$(provider_tf show -json "$RECORDS_PLAN_FILE" | python3 "$LITE/lib/records.py" changes)" ||
+  out="$(provider_tf show -json "$RECORDS_PLAN_FILE" | python3 "$LITE/lib/records.py" changes)" ||
     { rm -f "$RECORDS_PLAN_FILE"; fail "the records' pass would change more than records: nothing was applied" "make plan shows the cluster's changes; make up applies them with a question."; }
-  [[ -z "$moved" ]] || run records-apply "write each tenant's record" provider_tf apply -input=false "$RECORDS_PLAN_FILE"
+  moved="$(sed 1d <<<"$out")"
+  [[ "$(head -n1 <<<"$out")" != apply ]] || run records-apply "write, move or delete each tenant's record" provider_tf apply -input=false "$RECORDS_PLAN_FILE"
   rm -f "$RECORDS_PLAN_FILE"
   for name in $moved; do
     run "dns-$name" "wait for $name's domain to resolve to its load balancer, then restart its Traefik" restart_when_resolved "$name"
