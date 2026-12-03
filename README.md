@@ -66,6 +66,8 @@ infrastructure these examples add.
 >
 > On AWS, Azure, and GCP, `clickhouse_source` is either `in-cluster` (deployed by the LangSmith chart) or `external` (a ClickHouse endpoint you provide). This choice is independent of `enable_insights`.
 
+> **AWS and GCP upgrade:** If you set `clickhouse_source = "external"` with Insights off, your deployment may still be using in-cluster ClickHouse. Before redeploying, verify that the external endpoint contains the data you need. Redeploying switches the connection; it does not copy data.
+
 > In-cluster ClickHouse is for dev / POC only. Production deployments should use external ClickHouse.
 
 ## Getting started

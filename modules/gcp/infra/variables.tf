@@ -774,7 +774,7 @@ variable "clickhouse_source" {
 
   validation {
     condition     = contains(["in-cluster", "external"], var.clickhouse_source)
-    error_message = "clickhouse_source must be one of: in-cluster, external"
+    error_message = var.clickhouse_source == "langsmith-managed" ? "Set clickhouse_source to external and keep your existing ClickHouse connection settings." : "clickhouse_source must be one of: in-cluster, external"
   }
 }
 
