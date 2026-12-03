@@ -1084,7 +1084,7 @@ variable "keyvault_private_dns_zone_id" {
 #   + ingestQueue×3 (3 vCPU/6Gi) + frontend + playground + aceBackend + system pods
 #   → Standard_D8s_v5 × 3 nodes (24 vCPU / 96 GiB) comfortably fits Pass 2.
 #
-# Pass 3–5 (LangGraph Platform, Agent Builder, Insights): add ~3 vCPU / 5 GiB.
+# For add-on capacity, see helm/values/examples/SIZING.md.
 #   Total with autoscale headroom: max_count = 12 (Standard_D8s_v5).
 #
 # ClickHouse: 3.5 vCPU / 15 GiB request — always scheduled to the large pool
@@ -1114,7 +1114,7 @@ variable "default_node_pool_min_count" {
 
 variable "default_node_pool_max_count" {
   type        = number
-  description = "Max node count for the default pool. Pass 2: 4–6 nodes. Pass 3 (LangGraph Platform): 6. Pass 4 (Agent Builder): 8. Pass 5 (Insights): 10–12. Autoscaler scales within this limit — increasing max_count takes effect immediately with no node restarts."
+  description = "Max node count for the default pool. Pass 2: 4–6 nodes. Pass 3 (LangGraph Platform): 6. Pass 4 (Fleet): 8. Pass 5 (Insights): 10–12. Autoscaler scales within this limit — increasing max_count takes effect immediately with no node restarts."
   default     = 10
 }
 
@@ -1289,7 +1289,7 @@ variable "additional_node_pools" {
     zones             = optional(list(string))
     os_disk_size_gb   = optional(number)
   }))
-  description = "Additional node pools. The 'large' pool (Standard_D16s_v5, 16 vCPU / 64 GiB) is required for ClickHouse (requests 3.5 vCPU / 15 GiB) and LangGraph Platform agent pods. min_count = 0 means it scales to zero when idle. Increase max_count to 3+ for Pass 4 (Agent Builder) with multiple simultaneous deployments. os_sku takes the same values as aks_os_sku and falls back to it when unset; a change between those values updates the pool in place. zones is the pool's availability zones, each \"1\", \"2\" or \"3\"; unset (default) means availability_zones. Set it for a pool whose VM size is not offered in every zone, or [] for a regional pool under a zoned availability_zones. Zones apply at creation only: an existing pool keeps the zones it was created with, and plan warns when they differ from the request. A pool with zones of its own satisfies the SmithDB zone requirement on a cluster whose default pool is nonzonal (see SMITHDB.md). os_disk_size_gb sets the OS disk in GB; unset means the AKS default for the VM size, and a change rotates the pool through a temporary pool."
+  description = "Additional node pools. The 'large' pool (Standard_D16s_v5, 16 vCPU / 64 GiB) is required for ClickHouse (requests 3.5 vCPU / 15 GiB) and LangGraph Platform agent pods. min_count = 0 means it scales to zero when idle. Increase max_count for multiple simultaneous agent deployments. os_sku takes the same values as aks_os_sku and falls back to it when unset; a change between those values updates the pool in place. zones is the pool's availability zones, each \"1\", \"2\" or \"3\"; unset (default) means availability_zones. Set it for a pool whose VM size is not offered in every zone, or [] for a regional pool under a zoned availability_zones. Zones apply at creation only: an existing pool keeps the zones it was created with, and plan warns when they differ from the request. A pool with zones of its own satisfies the SmithDB zone requirement on a cluster whose default pool is nonzonal (see SMITHDB.md). os_disk_size_gb sets the OS disk in GB; unset means the AKS default for the VM size, and a change rotates the pool through a temporary pool."
   default = {
     large = {
       vm_size   = "Standard_D16s_v5" # 16 vCPU, 64 GiB — ClickHouse (3.5 vCPU/15Gi request) + dataplane agent pods
@@ -2469,13 +2469,6 @@ variable "enable_deployments" {
 }
 
 # tflint-ignore: terraform_unused_declarations
-variable "enable_agent_builder" {
-  type        = bool
-  description = "Pass 4 — enable Agent Builder UI. Read by deploy.sh — Terraform ignores this value."
-  default     = false
-}
-
-# tflint-ignore: terraform_unused_declarations
 variable "enable_insights" {
   type        = bool
   description = "Pass 5 — enable Insights. Read by deploy.sh — Terraform ignores this value."
@@ -2518,13 +2511,10 @@ variable "enable_gateway_pii_redaction" {
 variable "enable_fleet" {
   type        = bool
   description = <<-EOT
-    Pass 4 — enable standalone Fleet (chart v0.15+), the re-architected successor to
-    Agent Builder. Unlike the other enable_* flags, this one BOTH drives Terraform
-    resources (a dedicated langsmith_fleet Postgres database and the langsmith-fleet-postgres
-    K8s secret) AND is read by deploy.sh/init-values.sh. Requires enable_deployments = true
-    (host-backend serves Fleet's OAuth provider/token endpoints) and postgres_source = "external".
-    Reuses langsmith_agent_builder_encryption_key. Mutually exclusive with enable_agent_builder
-    (the legacy config.agentBuilder path). Fleet's Redis is the chart's in-cluster bundled pod.
+    Pass 4 — deploy Fleet. Terraform provisions its langsmith_fleet Postgres database and
+    langsmith-fleet-postgres Kubernetes Secret. Requires enable_deployments = true for the
+    host backend that serves Fleet's OAuth endpoints, and postgres_source = "external".
+    Fleet reads agent_builder_encryption_key from langsmith-config-secret and uses the chart's in-cluster Redis.
   EOT
   default     = false
 }

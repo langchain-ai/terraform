@@ -114,27 +114,21 @@ All passes verified during production deploy (external Postgres + Redis).
 
 ---
 
-## Pass 4 — Agent Builder
+## Pass 4 — Fleet
 
-### `langsmith-agent-builder-tool-server`
-- **What**: MCP (Model Context Protocol) tool server — executes tools called by the Agent Builder agent
+### `langsmith-fleet-tool-server`
+- **What**: MCP (Model Context Protocol) tool server — executes tools called by Fleet
 - **Depends on**: `backend`, Blob Storage
 - **WI**: Yes
 
-### `langsmith-agent-builder-trigger-server`
+### `langsmith-fleet-trigger-server`
 - **What**: Webhook + scheduled trigger server — invokes agents on external events or schedule
 - **Depends on**: `backend`, Redis
 - **WI**: Yes
 
-### Dynamic Agent Builder pods (operator-managed)
-| Pod | What |
-|-----|------|
-| `agent-builder-<hash>` | Main Agent Builder agent — handles agent generation and assistants |
-| `agent-builder-<hash>-queue` | Queue worker for the agent deployment |
-| `agent-builder-<hash>-redis` | Redis sidecar for the agent deployment |
-| `lg-<hash>-0` | StatefulSet for the agent deployment |
+### Standalone Fleet workloads
 
-> `<hash>` = agent deployment ID assigned by the operator (e.g. `4b07f64a340b58ce989b88f2f367a76f`)
+`langsmith-standalone-fleet-api-server` and `langsmith-standalone-fleet-queue` use the `langsmith_fleet` database on Azure PostgreSQL and a bundled Redis StatefulSet. They do not run as operator-managed agent deployments.
 
 ---
 

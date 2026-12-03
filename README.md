@@ -49,7 +49,7 @@ infrastructure these examples add.
 - **Sizing:** on AWS, one sizing for every install, the scale guide's medium reads, medium writes pattern. Azure and GCP keep the `minimum`, `dev`, `production`, and `production-large` profiles, selected with `sizing_profile`; `"default"` skips the sizing overlay.
 - **Enterprise feature toggles:**
   - LangGraph Platform / Deployments
-  - Agent Builder
+  - Fleet
   - Insights (ClickHouse-backed analytics)
   - Polly (AI evaluation & monitoring)
 - **Optional hardening (AWS today):** AWS Network Firewall (FQDN egress), WAFv2, CloudTrail, private EKS API endpoint with SSM bastion.

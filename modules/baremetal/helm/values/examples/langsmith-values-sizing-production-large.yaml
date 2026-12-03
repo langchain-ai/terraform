@@ -14,7 +14,7 @@
 # monitoring shows sustained pressure.
 #
 # Covers ALL chart components including infrastructure (ClickHouse, operator,
-# agent-builder servers) — not just the application pods.
+# Fleet servers) — not just the application pods.
 #
 # Monitor actual usage with:
 #   kubectl top pods -n langsmith
@@ -159,8 +159,6 @@ listener:
       maxReplicas: 10
       targetCPUUtilizationPercentage: 50
       targetMemoryUtilizationPercentage: 80
-
-# -- Agent Builder infrastructure ----------------------------------------------
 
 # -- In-cluster ClickHouse (dev/POC only — production should use external) -----
 # High/High pattern: 14+ CPU / 24+ Gi per node, 3-node cluster recommended.

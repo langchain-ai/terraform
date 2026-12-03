@@ -189,7 +189,7 @@ operator:
         cpu: "250m"
         memory: "256Mi"
 
-# -- Agent Builder infrastructure ----------------------------------------------
+# -- Fleet servers ------------------------------------------------------------
 
 fleetToolServer:
   deployment:

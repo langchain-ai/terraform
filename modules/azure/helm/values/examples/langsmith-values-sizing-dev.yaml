@@ -133,7 +133,7 @@ operator:
         cpu: "500m"
         memory: "1Gi"
 
-# -- Fleet infrastructure (was Agent Builder; renamed in chart 0.15.0) ---------
+# -- Fleet infrastructure -------------------------------------------------
 
 fleetToolServer:
   deployment:

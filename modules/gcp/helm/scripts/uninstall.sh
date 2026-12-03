@@ -240,7 +240,7 @@ fi
 echo ""
 
 # ── Clean up operator-managed resources ──────────────────────────────────────
-# platform-backend creates agent-builder and LangGraph resources at runtime with
+# platform-backend creates LangGraph resources at runtime with
 # no Helm owner reference. Target only LangSmith resources by label so workloads
 # from other teams sharing this namespace are not affected.
 # Bound deletion so one stuck pod cannot block teardown. Force-clear leftovers

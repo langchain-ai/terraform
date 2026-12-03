@@ -199,7 +199,7 @@ locals {
   # Feature pods (requests). "full" = chart 0.17.6 defaults / cloud example
   # sizes measured with helm template; "slim" for minimum and lab. Keyed by
   # component so shared ones (host-backend: deployments + fleet) are counted
-  # once. Agent Builder is gone: Fleet replaces it.
+  # once.
   #----------------------------------------------------------------------------
   feature_pod_size_tiers = {
     slim = {

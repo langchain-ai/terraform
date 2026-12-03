@@ -94,7 +94,7 @@ metallb_addresses = ["10.20.0.51-10.20.0.59"]
 
 # enable_deployments         = true # LangGraph Platform Deployments (+ KEDA)
 # expected_agent_deployments = 1    # budget reserve per agent deployment (0-20)
-# enable_fleet               = true # Fleet (replaces Agent Builder): db langsmith_fleet, Redis DB 1
+# enable_fleet               = true # db langsmith_fleet, Redis DB 1
 # enable_standalone_polly    = true # db langsmith_polly, Redis DB 2
 # enable_standalone_insights = true # db langsmith_insights, Redis DB 3
 # enable_sso_oidc            = true # enable only after the first admin login works

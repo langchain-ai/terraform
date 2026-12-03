@@ -923,16 +923,6 @@ variable "enable_deployments" {
   default     = false
 }
 
-variable "enable_agent_builder" {
-  type        = bool
-  description = "Enable Agent Builder (visual agent building UI). Requires enable_deployments = true and Agent Builder entitlement in license."
-  default     = false
-}
-
-# No Terraform resource reads this one, and unlike enable_deployments and
-# enable_agent_builder above it is not referenced in a precondition either (the
-# "enable_agent_builder requires enable_deployments" precondition in main.tf is
-# what keeps those two out of this rule), so tflint sees nothing using it.
 # helm/scripts/deploy.sh and init-values.sh parse it out of terraform.tfvars to
 # pick the values overlay.
 # tflint-ignore: terraform_unused_declarations
@@ -996,7 +986,7 @@ variable "langsmith_deployments_encryption_key" {
 # tflint-ignore: terraform_unused_declarations
 variable "langsmith_agent_builder_encryption_key" {
   type        = string
-  description = "Fernet key for Agent Builder. Generate once and keep stable — changing requires re-encrypting all Agent Builder configs."
+  description = "Fernet key for Fleet. Keep it stable so existing Fleet data remains readable."
   sensitive   = true
   default     = ""
 }
@@ -1060,7 +1050,7 @@ variable "enable_polly" {
 
 variable "enable_fleet" {
   type        = bool
-  description = "Enable Fleet standalone deployment (chart v0.15+). Does NOT require enable_deployments. Reuses langsmith_agent_builder_encryption_key when migrating from enable_agent_builder."
+  description = "Enable standalone Fleet. Does not require enable_deployments."
   default     = false
 }
 

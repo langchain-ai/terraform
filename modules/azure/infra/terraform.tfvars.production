@@ -54,14 +54,7 @@ redis_high_availability = true   # required for the AMR SLA; unsupported on Bala
 # AKS — Standard_D8s_v5 (8 vCPU, 32 GiB), 3 nodes minimum
 #------------------------------------------------------------------------------
 # 3× Standard_D8s_v5 = 18,870m allocatable vCPU.
-# Pass 2–5 (all features) requires ~17.9 vCPU — fits at 95% utilization.
-# Autoscaler handles burst; increase min_count to 5 if enabling Pass 3+.
-#
-# CPU requests at production sizing (all passes):
-#   backend ×3 (3.0) + platformBackend ×2 (1.0) + ingestQueue ×3 (3.0)
-#   + queue ×3 (3.0) + frontend ×2 (1.0) + playground (0.5) + aceBackend (0.2)
-#   + hostBackend ×2 (1.0) + listener ×2 (1.0) + operator (0.5)
-#   + agentBuilder ×2 (1.0) + clickhouse (2.0) + system (0.65) = ~17.9 vCPU
+# See helm/values/examples/SIZING.md for core, Deployments and Fleet requests.
 default_node_pool_vm_size   = "Standard_D8s_v5"
 default_node_pool_min_count = 3     # minimum 3 for Pass 2; set 5 for Pass 3+
 default_node_pool_max_count = 10
@@ -121,8 +114,8 @@ sizing_profile = "production"
 # Pass 3 — LangGraph Platform
 # enable_deployments = true
 
-# Pass 4 — Agent Builder
-# enable_agent_builder = true
+# Pass 4 — Fleet (requires external Postgres and make apply)
+# enable_fleet = true
 
 # Pass 5 — Insights / Polly
 # enable_insights = true

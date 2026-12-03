@@ -335,7 +335,7 @@ AMR_SKU REDIS_HA KV_PURGE_PROTECTION SIZING_PROFILE UNIQUE_NAMES
 BLOB_TTL_ENABLED BLOB_TTL_SHORT_DAYS BLOB_TTL_LONG_DAYS
 NETWORK_MODE AKS_SKU_TIER
 CREATE_WAF CREATE_DIAGNOSTICS CREATE_BASTION
-ENABLE_DEPLOYMENTS ENABLE_AGENT_BUILDER ENABLE_INSIGHTS ENABLE_POLLY
+ENABLE_DEPLOYMENTS ENABLE_INSIGHTS ENABLE_POLLY
 PRESERVE_UNKNOWN"
 
 # Sections the user has actually been through. Profile-driven defaults apply
@@ -559,7 +559,7 @@ _load_tfvars() {
   _TF_VAL=$(_parse_tfvar default_node_pool_max_count) && NODE_MAX="$_TF_VAL"
   _TF_VAL=$(_parse_tfvar default_node_pool_max_pods)  && NODE_MAX_PODS="$_TF_VAL"
   # The generated file tells operators to edit the feature flags by hand. Reading
-  # them back is what makes that work: the writer emits all four every time, so
+  # them back is what makes that work: the writer emits them every time, so
   # an unloaded flag is written false and turns off a deployed pass.
   # A map the parser cannot read exactly stays in the file as written: the
   # prompt is skipped and the rewrite copies the whole assignment over.
@@ -569,7 +569,6 @@ _load_tfvars() {
     TAGS_KEPT="true"
   fi
   _TF_VAL=$(_parse_tfvar enable_deployments)   && ENABLE_DEPLOYMENTS="$_TF_VAL"
-  _TF_VAL=$(_parse_tfvar enable_agent_builder) && ENABLE_AGENT_BUILDER="$_TF_VAL"
   _TF_VAL=$(_parse_tfvar enable_insights)      && ENABLE_INSIGHTS="$_TF_VAL"
   _TF_VAL=$(_parse_tfvar enable_polly)         && ENABLE_POLLY="$_TF_VAL"
   # Absent means an existing deployment predating the hash, or one that opted
@@ -1622,7 +1621,6 @@ SIZING_PROFILE="dev"
 # turned on by hand. Held as variables so a re-run writes back what is deployed
 # instead of a hardcoded false.
 ENABLE_DEPLOYMENTS="false"
-ENABLE_AGENT_BUILDER="false"
 ENABLE_INSIGHTS="false"
 ENABLE_POLLY="false"
 
@@ -2166,7 +2164,7 @@ postgres_admin_username postgres_database_name
 amr_sku redis_high_availability keyvault_purge_protection
 blob_ttl_enabled blob_ttl_short_days blob_ttl_long_days
 langsmith_namespace langsmith_release_name sizing_profile
-enable_deployments enable_agent_builder enable_insights enable_polly
+enable_deployments enable_insights enable_polly
 create_waf create_diagnostics create_bastion"
 
 PRESERVED=""
@@ -2360,15 +2358,15 @@ langsmith_release_name = "langsmith"
 
 #------------------------------------------------------------------------------
 # Helm Sizing + Feature Flags
-# Change flags and re-run: make init-values && make deploy  (no terraform apply needed)
+# Change flags and re-run: make init-values && make deploy  (for Fleet, run make apply first)
 #------------------------------------------------------------------------------
 sizing_profile = "${SIZING_PROFILE}"
 
-# Pass 3 — LangGraph Platform (required before agent_builder, insights, polly)
+# Pass 3 — LangGraph Platform (required by Fleet and Polly)
 enable_deployments   = ${ENABLE_DEPLOYMENTS}
 
-# Pass 4 — Agent Builder UI
-enable_agent_builder = ${ENABLE_AGENT_BUILDER}
+# Pass 4 — Fleet (requires external Postgres and make apply)
+# enable_fleet = true
 
 # Pass 5 — Insights (ClickHouse-backed analytics)
 enable_insights      = ${ENABLE_INSIGHTS}
@@ -2464,6 +2462,6 @@ if [[ "$TLS_SOURCE" == "dns01" && -n "$LANGSMITH_DOMAIN" ]]; then
 fi
 
 printf "  Check status at any time: ${CYAN}make status${RESET}\n"
-printf "  ${DIM}Pass 3+ (Deployments / Agent Builder / Insights / Polly):${RESET}\n"
-printf "  ${DIM}  Set enable_* flags in terraform.tfvars → make init-values && make deploy${RESET}\n"
+printf "  ${DIM}Pass 3+ (Deployments / Fleet / Insights / Polly):${RESET}\n"
+printf "  ${DIM}  Set enable_* flags in terraform.tfvars (run make apply for Fleet) → make init-values && make deploy${RESET}\n"
 echo ""

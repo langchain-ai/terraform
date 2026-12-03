@@ -97,7 +97,7 @@ make k8s-secrets
 
 **Prerequisite:** Pass 2 healthy — all core pods Running/Completed.
 
-LangSmith Deployments adds `host-backend`, `listener`, and `operator`. The `operator` spawns agent deployment pods on demand into the `langsmith` namespace. Required before enabling Agent Builder or Insights.
+LangSmith Deployments adds `host-backend`, `listener`, and `operator`. The `operator` spawns agent deployment pods on demand into the `langsmith` namespace. Fleet and Polly require Deployments.
 
 **Before enabling:** bump `default_node_pool_min_count` to at least `5` in `terraform.tfvars` — operator-spawned pods need headroom. Then re-apply infra:
 
@@ -126,38 +126,29 @@ kubectl get crd | grep langchain      # operator CRDs registered
 
 ---
 
-## Pass 4 — Agent Builder
+## Pass 4 — Fleet
 
-**Prerequisite:** Pass 3 healthy — `listener` and `operator` pods Running.
+Fleet needs a healthy Pass 3 (the host backend serves its OAuth endpoints) and external PostgreSQL.
 
-Agent Builder adds `agent-builder-tool-server` and `agent-builder-trigger-server`. Chart 0.16 removed the `agentBootstrap` Job that used to register the built-in Polly agent URL in a ConfigMap; the standalone `polly` deployment handles that now.
-
-```bash
+```hcl
 # infra/terraform.tfvars
-enable_agent_builder = true
+enable_fleet = true
 ```
 
 ```bash
-make init-values    # picks up enable_agent_builder = true
+make apply          # provision the Fleet database and its connection Secret
+make init-values
 make deploy
+kubectl get pods -n langsmith | grep fleet
 ```
 
-**Verify:**
-
-```bash
-kubectl get pods -n langsmith | grep agent-builder
-# Expected: tool-server Running, trigger-server Running
-
-kubectl get pods -n langsmith | grep -E "tool-server|trigger-server"
-```
+Expect the standalone Fleet API server, queue and Redis, plus the Fleet tool and trigger servers.
 
 ---
 
 ## Pass 5 — Insights + Polly
 
-**Prerequisite:** Pass 4 healthy — Agent Builder pods Running.
-
-Insights enables ClickHouse-backed trace analytics. Polly is the AI eval/monitoring agent (requires Deployments + Agent Builder). Enable both together.
+Insights enables ClickHouse-backed trace analytics. Polly is the AI evaluation and monitoring agent. Polly needs Deployments; neither needs Fleet.
 
 ```bash
 # infra/terraform.tfvars
@@ -210,7 +201,7 @@ Then re-run `make init-values && make deploy`.
 | **1.5** | Cluster credentials + K8s secrets from Key Vault | `make kubeconfig && make k8s-secrets` |
 | **2** | LangSmith base (~25 pods production) — frontend, backend, platform-backend, ingest, queue, clickhouse | `make init-values && make deploy` |
 | **3** | LangSmith Deployments — host-backend, listener, operator. Scale nodes to min 5 first. | `make apply && make init-values && make deploy` |
-| **4** | Agent Builder — tool-server, trigger-server | `make init-values && make deploy` |
+| **4** | Fleet — API server, queue, Redis, tool and trigger servers | `make apply && make init-values && make deploy` |
 | **5** | Insights + Polly — standalone-insights and standalone-polly api-server + queue pods | `make init-values && make deploy` |
 
 ---
@@ -254,7 +245,7 @@ tls_certificate_source = "none"
 # ── Sizing + addon flags ───────────────────────────────────────────────────────
 sizing_profile = "production"
 # enable_deployments   = true
-# enable_agent_builder = true
+# enable_fleet         = true
 # enable_insights      = true
 # enable_polly         = true
 ```
@@ -336,10 +327,13 @@ langsmith-listener-xxxxxxxxx-xxxxx                 1/1     Running     0        
 langsmith-operator-xxxxxxxxx-xxxxx                 1/1     Running     0          5m
 ```
 
-**Pass 4 adds** (after `enable_agent_builder = true`):
+**Fleet pods** (with `enable_fleet = true`; the chart also runs the tool server by default when Fleet is off):
 ```
-langsmith-agent-builder-tool-server-xxxxx          1/1     Running     0          5m
-langsmith-agent-builder-trigger-server-xxxxx       1/1     Running     0          5m
+langsmith-standalone-fleet-api-server-xxxxx         1/1     Running     0          5m
+langsmith-standalone-fleet-queue-xxxxx              1/1     Running     0          5m
+langsmith-standalone-fleet-redis-0                  1/1     Running     0          5m
+langsmith-fleet-tool-server-xxxxx                   1/1     Running     0          5m
+langsmith-fleet-trigger-server-xxxxx                1/1     Running     0          5m
 ```
 
 **Pass 5 adds** (after `enable_insights = true`, `enable_polly = true`):

@@ -123,8 +123,7 @@ _ensure_secret JWT_SECRET "" false "" _secret_gen_b64
 _ensure_secret LANGSMITH_SIGNING_JWKS "" false "" _signing_jwks_gen
 
 # Fernet keys, only for the features that need them. Fleet's key keeps the
-# legacy name: chart 0.17.6 stores fleet.encryptionKey in the Secret key
-# agent_builder_encryption_key (Agent Builder itself is gone; Fleet replaced it).
+# historical Secret key name agent_builder_encryption_key.
 if _tfvar_is_true enable_fleet; then
   _ensure_secret AGENT_BUILDER_ENCRYPTION_KEY "" false "" _secret_gen_fernet
 fi
