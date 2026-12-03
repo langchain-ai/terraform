@@ -229,7 +229,7 @@ ssh_from_outputs() {
   s="$(tf_output ssh)"
   ssh_to "$(json_get user <<<"$s" | sed 's/^None$//')" "$(json_get host <<<"$s")" "$(json_get port <<<"$s")"
   pin_host_key "$(json_get host <<<"$s")" "$(json_get host_key <<<"$s" | sed 's/^None$//')"
-  # A machine Lite made logs in with the key it made (box/aws, box/azure), and no other.
+  # A machine Lite made logs in with the key it made (box/aws, box/azure, box/gcp), and no other.
   [[ -n "$INSTALL" && -f "$INSTALL_DIR/login_key" ]] && SSH_OPTS+=(-i "$INSTALL_DIR/login_key" -o IdentitiesOnly=yes)
   return 0
 }

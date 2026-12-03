@@ -1,25 +1,28 @@
 #------------------------------------------------------------------------------
-# The box's machine: one named by ssh_host, or one box/<cloud> makes. A provider's machine is its own
-# Terraform, applied by make up before this one: azurerm signs in when it is configured, even with nothing
-# to make, so a bare-metal plan here would have needed an Azure login (checked 2026-11-30). This side says
-# what machine it needs (host_request); that side makes it and make up writes what it made into var.host.
+# The box's machine: one named by ssh_host, or one box/<cloud> makes (AWS, Azure, Google Cloud). A
+# provider's machine is its own Terraform, applied by make up before this one: azurerm signs in when it is
+# configured, even with nothing to make, so a bare-metal plan here would have needed an Azure login (checked
+# 2026-11-30). This side says what machine it needs (host_request); that side makes it and make up writes
+# what it made into var.host.
 #------------------------------------------------------------------------------
 
 locals {
   # ip serves HTTPS only; dns also needs 80 for Let's Encrypt's HTTP challenge and the redirect.
   web_ports = { localhost = [], tunnel = [], ip = [443], dns = [80, 443] }[local.settings.access]
 
+  # Arm: Graviton (r7g), Azure's Ampere and Cobalt sizes (E4ps_v5), Google's Tau T2A, Axion C4A and N4A.
   host_request = var.cloud == "baremetal" ? null : {
     cloud                = var.cloud
     name                 = local.name
-    region               = coalesce(var.region, { aws = "us-east-1", azure = "eastus" }[var.cloud])
+    region               = coalesce(var.region, { aws = "us-east-1", azure = "eastus", gcp = "us-central1" }[var.cloud])
+    project              = var.cloud == "gcp" ? var.project : null
     instance_type        = local.instance_type
-    arch                 = can(regex("^[a-z][0-9]+g", local.instance_type)) || can(regex("^Standard_[A-Z][0-9]+p", local.instance_type)) ? "arm64" : "amd64"
+    arch                 = can(regex("^[a-z][0-9]+g", local.instance_type)) || can(regex("^Standard_[A-Z][0-9]+p", local.instance_type)) || can(regex("^(t2a|c4a|n4a)-", local.instance_type)) ? "arm64" : "amd64"
     system_disk_gi       = local.system_disk_gi
     data_disk_gi         = local.data_disk_gi
     data_disk_iops       = local.data_disk_iops
     data_disk_mbps       = var.cloud == "azure" ? local.data_disk_mbps : null
-    zone                 = var.cloud == "azure" ? var.azure_zone : null
+    zone                 = var.cloud == "azure" ? var.azure_zone : var.cloud == "gcp" ? var.gcp_zone : null
     backup_snapshot_days = var.backup_snapshot_days
     backup_soft_delete   = var.cloud == "azure" ? var.azure_backup_soft_delete : null
     subnet_id            = var.subnet_id
@@ -61,6 +64,11 @@ resource "terraform_data" "host" {
     precondition {
       condition     = local.host_request == null || var.data_disk_gi == null || var.data_disk_gi >= local.data_disk_now_gi
       error_message = "data_disk_gi = ${coalesce(var.data_disk_gi, 0)} is smaller than the data disk the box has (${local.data_disk_now_gi} GiB), and a disk cannot shrink: set it to ${local.data_disk_now_gi} or more, or remove it."
+    }
+    # The google provider reads no gcloud configuration: the project is said, never guessed.
+    precondition {
+      condition     = var.cloud != "gcp" || (var.project == null ? false : var.project != "")
+      error_message = "cloud = gcp needs project: the Google Cloud project the box is made in."
     }
     precondition {
       condition     = local.host_request == null || length(var.admin_cidrs) > 0

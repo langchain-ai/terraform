@@ -97,7 +97,7 @@ plan_and_summarise() {
 }
 
 #--- A provider's machine ---------------------------------------------------------------------------------
-# On AWS and Azure the machine is box/<cloud>'s own Terraform (box/hosts.tf says why). The install's
+# On AWS, Azure and Google Cloud the machine is box/<cloud>'s own Terraform (box/hosts.tf says why). The install's
 # plan says what machine it needs (host_request, known before any machine exists); that Terraform plans
 # and makes it; what it made (its address, ssh user, host key, data disk's paths) goes back into the
 # install as var.host. Each file is written from an output, never by hand.
@@ -282,6 +282,10 @@ cmd_down() {
     confirm_delete "$name" "the VM, its data disk with every trace, its backups, its resource group, and the generated credentials" \
       "Azure soft-deleted backups if the vault has soft delete enabled" ||
       fail "nothing deleted" "the name did not match."
+  elif [[ "$cloud" == gcp ]]; then
+    confirm_delete "$name" "the instance, its data disk with every trace, its network and address, and the generated credentials" \
+      "the snapshots already taken, as the last copy of the data (make down prints how to delete them)" ||
+      fail "nothing deleted" "the name did not match."
   else
     confirm_delete "$name" "k3s, every trace and volume of $name on the box, and the generated credentials" \
       "the box itself, and anything on it Lite did not install" ||
@@ -307,8 +311,12 @@ cmd_down() {
       || { status=$?; ((status == 1)) || root_failed "$status" down; fail "the uninstall on $SSH_TARGET failed: the Terraform state is kept" "make down again once the box's reason is fixed."; }
     printf '  %-18s %sk3s and every volume removed from %s%s %sok%s\n' uninstall "$DIM" "$SSH_TARGET" "$OFF" "$GREEN" "$OFF"
   fi
-  local volume=""
+  local volume="" disk="" project=""
   [[ "$cloud" == aws ]] && volume="$(host_tf output -raw data_volume_id 2>/dev/null || true)"
+  if [[ "$cloud" == gcp ]]; then
+    disk="$(host_tf output -raw data_disk 2>/dev/null || true)"
+    project="$(tf_eval var.project)"
+  fi
   run destroy "terraform destroy" tf destroy -input=false -auto-approve
   # The machine after the install: its state holds the host key the install's ssh trusted.
   if [[ "$cloud" != baremetal ]]; then
@@ -322,6 +330,13 @@ cmd_down() {
     warn "the data volume's snapshots are kept, the last copy of every trace, and billed until deleted:"
     field "list them" "aws ec2 describe-snapshots --owner-ids self --filters Name=volume-id,Values=$volume --query 'Snapshots[].SnapshotId'"
     field "delete each" "aws ec2 delete-snapshot --snapshot-id <id>"
+  fi
+  # A snapshot schedule's snapshots are kept when their disk is deleted (box/gcp, KEEP_AUTO_SNAPSHOTS).
+  if [[ -n "$disk" ]]; then
+    printf '\n'
+    warn "the data disk's snapshots are kept, the last copy of every trace, and billed until deleted:"
+    field "list them" "gcloud compute snapshots list --project $project --filter='sourceDisk~/disks/$disk\$' --format='value(name)'"
+    field "delete each" "gcloud compute snapshots delete <name> --project $project"
   fi
   printf '\n'
 }

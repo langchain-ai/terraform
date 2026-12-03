@@ -1,0 +1,218 @@
+# The Google Cloud host from the install's host_request: the machine type it asks for in its zone, a data
+# disk of its own attached by name and snapshotted daily, ssh from the operator only, the web ports only for
+# the access modes that serve LangSmith on the address, no service account, and a network of its own outside
+# k3s's ranges. No Google credentials: every call is mocked.
+
+mock_provider "google" {
+  mock_data "google_compute_zones" {
+    defaults = { names = ["us-central1-c", "us-central1-a", "us-central1-b"] }
+  }
+  mock_data "google_compute_image" {
+    defaults = { self_link = "https://www.googleapis.com/compute/v1/projects/ubuntu-os-cloud/global/images/ubuntu-2404-noble-amd64-v20261201" }
+  }
+  mock_data "google_compute_subnetwork" {
+    defaults = {
+      id      = "projects/shared-net/regions/us-central1/subnetworks/apps"
+      network = "https://www.googleapis.com/compute/v1/projects/shared-net/global/networks/shared"
+    }
+  }
+  mock_resource "google_compute_network" {
+    defaults = { id = "projects/lite-test-project/global/networks/lite-test" }
+  }
+  mock_resource "google_compute_subnetwork" {
+    defaults = { id = "projects/lite-test-project/regions/us-central1/subnetworks/lite-test" }
+  }
+  mock_resource "google_compute_address" {
+    defaults = { address = "198.51.100.4" }
+  }
+  mock_resource "google_compute_instance" {
+    defaults = { id = "projects/lite-test-project/zones/us-central1-a/instances/lite-test" }
+  }
+  mock_resource "google_compute_disk" {
+    defaults = { id = "projects/lite-test-project/zones/us-central1-a/disks/lite-test-data" }
+  }
+}
+
+variables {
+  request = {
+    cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
+    system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+    admin_cidrs    = ["203.0.113.7/32"]
+    web_ports      = [], access_cidrs = ["0.0.0.0/0"]
+  }
+}
+
+run "the_instance_is_the_type_asked_for_in_the_first_zone_reached_as_ubuntu" {
+  command = apply
+  assert {
+    condition     = output.machine_type == "n2-highmem-4" && output.instance.zone == "us-central1-a" && output.host.user == "ubuntu" && output.host.address == "198.51.100.4" && startswith(output.host.host_key, "ssh-ed25519 ") && startswith(nonsensitive(output.login_key), "-----BEGIN OPENSSH PRIVATE KEY-----")
+    error_message = "the instance should be the type asked for, in the region's first zone, at its fixed address, reached as ubuntu with its generated host key."
+  }
+  assert {
+    condition     = output.host.data_devices == ["/dev/disk/by-id/google-lite-data"] && output.host.data_disk_gi == 130
+    error_message = "the data disk should be looked for by the name it is attached under, at the size asked for."
+  }
+  assert {
+    condition     = google_compute_instance.this.metadata["ssh-keys"] == "ubuntu:${trimspace(tls_private_key.login.public_key_openssh)}" && google_compute_instance.this.metadata["block-project-ssh-keys"] == "TRUE" && google_compute_instance.this.metadata["enable-oslogin"] == "FALSE"
+    error_message = "only the login key made here should reach the instance: not the project's keys, not OS Login."
+  }
+}
+
+run "nothing_on_the_box_holds_a_google_token_and_the_pods_never_reach_the_metadata_server" {
+  command = plan
+  assert {
+    condition     = length(google_compute_instance.this.service_account) == 0
+    error_message = "the instance should run with no service account: nothing on it calls a Google API."
+  }
+  assert {
+    condition     = strcontains(google_compute_instance.this.metadata["user-data"], "-s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP") && strcontains(google_compute_instance.this.metadata["user-data"], "set_host_keys = false")
+    error_message = "the pods should be kept from the metadata server's API, which holds the host key, but not its DNS, which CoreDNS forwards to; and the guest agent from replacing that key."
+  }
+  assert {
+    condition     = google_compute_instance.this.shielded_instance_config[0].enable_secure_boot && google_compute_instance.this.boot_disk[0].initialize_params[0].size == 40
+    error_message = "the instance should boot shielded, from a system disk of the size asked for."
+  }
+}
+
+run "the_data_disk_is_its_own_ssd_snapshotted_daily_and_kept_after_the_disk" {
+  command = plan
+  assert {
+    condition     = google_compute_disk.data.type == "pd-ssd" && google_compute_disk.data.size == 130 && google_compute_disk.data.zone == "us-central1-a" && google_compute_attached_disk.data.device_name == "lite-data"
+    error_message = "the data disk should be its own pd-ssd in the instance's zone, attached as lite-data."
+  }
+  assert {
+    condition = (
+      google_compute_resource_policy.snapshots[0].snapshot_schedule_policy[0].retention_policy[0].max_retention_days == 7 &&
+      google_compute_resource_policy.snapshots[0].snapshot_schedule_policy[0].retention_policy[0].on_source_disk_delete == "KEEP_AUTO_SNAPSHOTS" &&
+      google_compute_disk_resource_policy_attachment.snapshots[0].disk == "lite-test-data"
+    )
+    error_message = "the data disk should be snapshotted daily, kept seven days, and the snapshots outlive the disk."
+  }
+}
+
+run "a_zone_asked_for_is_the_instances_and_the_disks" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", zone = "us-central1-f", instance_type = "n2-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
+    }
+  }
+  assert {
+    condition     = google_compute_instance.this.zone == "us-central1-f" && google_compute_disk.data.zone == "us-central1-f"
+    error_message = "a zonal disk attaches only in its zone: the instance and the disk should both be in the zone asked for."
+  }
+}
+
+run "backups_can_be_turned_off" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 0, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
+    }
+  }
+  assert {
+    condition     = length(google_compute_resource_policy.snapshots) == 0 && length(google_compute_disk_resource_policy_attachment.snapshots) == 0
+    error_message = "backup_snapshot_days = 0 should make no snapshot schedule."
+  }
+}
+
+run "localhost_opens_only_ssh_and_the_network_is_outside_k3s" {
+  command = plan
+  assert {
+    condition     = length(google_compute_firewall.web) == 0 && google_compute_firewall.ssh.source_ranges == toset(["203.0.113.7/32"]) && google_compute_firewall.ssh.target_tags == toset(["langsmith-lite-lite-test"])
+    error_message = "localhost should open ssh from admin_cidrs, to this instance's tag, and nothing else."
+  }
+  assert {
+    condition     = google_compute_subnetwork.this[0].ip_cidr_range == "10.200.0.0/24"
+    error_message = "the install's own network should sit outside k3s's 10.42 and 10.43 ranges."
+  }
+}
+
+run "dns_opens_80_publicly_and_limits_443_to_access_cidrs" {
+  command = apply
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"]
+      web_ports      = [80, 443], access_cidrs = ["198.51.100.0/24", "203.0.113.0/24"]
+    }
+  }
+  assert {
+    condition     = output.web_rules == tolist(["443-198.51.100.0/24", "443-203.0.113.0/24", "80-0.0.0.0/0"])
+    error_message = "dns should open 80 for Let's Encrypt but limit 443 to access_cidrs."
+  }
+}
+
+run "ip_with_no_access_cidrs_opens_nothing" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [443], access_cidrs = []
+    }
+  }
+  assert {
+    condition     = length(google_compute_firewall.web) == 0
+    error_message = "443 with no access_cidrs should make no rule: nobody but make access, as on AWS and Azure."
+  }
+}
+
+run "a_given_subnet_is_used_and_no_network_is_made" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = "projects/shared-net/regions/us-central1/subnetworks/apps"
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
+    }
+  }
+  assert {
+    condition     = length(google_compute_network.this) == 0 && google_compute_instance.this.network_interface[0].subnetwork == "projects/shared-net/regions/us-central1/subnetworks/apps" && google_compute_firewall.ssh.network == "https://www.googleapis.com/compute/v1/projects/shared-net/global/networks/shared"
+    error_message = "a given subnet should hold the instance, its network the firewall rules, and no network be made."
+  }
+}
+
+run "an_arm_machine_boots_the_arm_image" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "lite-test-project", region = "us-central1", instance_type = "t2a-standard-4", arch = "arm64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
+    }
+  }
+  assert {
+    condition     = data.google_compute_image.ubuntu.family == "ubuntu-2404-lts-arm64"
+    error_message = "an Arm machine should boot Ubuntu's arm64 image."
+  }
+}
+
+run "an_azure_request_is_refused_here" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "azure", name = "lite-test", project = "lite-test-project", region = "eastus", instance_type = "Standard_E4s_v5", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
+    }
+  }
+  expect_failures = [var.request]
+}
+
+run "a_request_without_a_project_is_refused" {
+  command = plan
+  variables {
+    request = {
+      cloud          = "gcp", name = "lite-test", project = "", region = "us-central1", instance_type = "n2-highmem-4", arch = "amd64"
+      system_disk_gi = 40, data_disk_gi = 130, backup_snapshot_days = 7, subnet_id = ""
+      admin_cidrs    = ["203.0.113.7/32"], web_ports = [], access_cidrs = []
+    }
+  }
+  expect_failures = [var.request]
+}

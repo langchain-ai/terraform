@@ -30,13 +30,13 @@ locals {
     local.volumes + local.sizes.system_disk_gi <= local.machine.disk_gi * local.fill ? "" : "the volumes and the system need ${local.volumes + local.sizes.system_disk_gi} GiB, which may fill the disk to ${local.fill * 100}%: it needs ${ceil((local.volumes + local.sizes.system_disk_gi) / local.fill)} GiB, and has ${local.machine.disk_gi} (the object store alone ${local.plan.volumes_gi.object_store} GiB for ${local.plan.data.runs_a_day} runs a day kept ${local.plan.retention.short_days} days)"
   )
   # The data disk's provisioned IOPS (io2, Premium SSD v2) and MB/s (Premium SSD v2), from the size's rating
-  # (sizes.yaml, data_disk).
+  # (sizes.yaml, data_disk). Google Cloud's pd-ssd provisions neither: its IOPS follow its size.
   data_disk_spec = try(local.sizes.data_disk[var.cloud], null)
-  data_disk_iops = local.data_disk_spec == null ? 0 : max(local.data_disk_spec.iops_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.iops_per_run))
+  data_disk_iops = try(max(local.data_disk_spec.iops_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.iops_per_run)), 0)
   data_disk_mbps = try(max(local.data_disk_spec.mbps_min, ceil(local.plan.rated.runs_per_second * local.data_disk_spec.mbps_per_run)), 0)
-  # The largest single disk each provider makes: io2 and Premium SSD v2, 64 TiB. Past it the apply would fail
-  # after the machine was made.
-  disk_max_gi      = { aws = local.sizes.data_disk.aws.max_gi, azure = local.sizes.data_disk.azure.max_gi }
+  # The largest single disk each provider makes: io2, Premium SSD v2 and pd-ssd, 64 TiB. Past it the apply
+  # would fail after the machine was made.
+  disk_max_gi      = { for cloud, d in local.sizes.data_disk : cloud => d.max_gi }
   disk_max_problem = local.provider_machine && local.data_disk_gi > local.disk_max_gi[var.cloud] ? "the data disk needs ${local.data_disk_gi} GiB, past ${var.cloud}'s largest single disk (${local.disk_max_gi[var.cloud]} GiB): shorten short_ttl_days or query_hot_days, or use a smaller size" : ""
   fit_problems     = compact(concat(local.plan.fit_problems, [local.disk_problem, local.disk_max_problem]))
 }
@@ -60,6 +60,7 @@ locals {
   cost_usd_a_month = local.price == null ? null : {
     instance = local.hourly == null ? null : local.hourly * local.hours
     disks = var.cloud == "aws" ? local.sizes.system_disk_gi * local.price.gp3_gb_month_usd + local.data_disk_gi * local.price.io2_gb_month_usd + local.data_disk_iops * local.price.io2_iops_month_usd : (
+      var.cloud == "gcp" ? local.sizes.system_disk_gi * local.price.pd_balanced_gb_month_usd + local.data_disk_gi * local.price.pd_ssd_gb_month_usd :
       local.azure_system_disk_usd + local.azure_data_disk_usd
     )
     # Snapshots are incremental: the first holds the data in use, the rest what changed. The volumes'

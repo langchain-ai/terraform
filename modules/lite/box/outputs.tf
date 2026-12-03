@@ -46,7 +46,7 @@ output "plan" {
       instance_type = local.instance_type
     })
   })
-  description = "The sizing: every pod, the requests against what the machine allows, the disks and volumes, the data it keeps, the retention, the features, the cost on AWS or Azure and the versions."
+  description = "The sizing: every pod, the requests against what the machine allows, the disks and volumes, the data it keeps, the retention, the features, the cost on AWS, Azure or Google Cloud and the versions."
 }
 
 output "values" {
@@ -68,7 +68,7 @@ output "logins" {
 
 output "host_request" {
   value       = local.host_request
-  description = "cloud = aws or azure: the machine this box needs, which make up hands to box/<cloud>: its type, its disks, who may reach it. Known at plan time, before any machine exists."
+  description = "cloud = aws, azure or gcp: the machine this box needs, which make up hands to box/<cloud>: its type, its disks, who may reach it. Known at plan time, before any machine exists."
 }
 
 output "box" {

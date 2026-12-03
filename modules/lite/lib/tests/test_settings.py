@@ -73,6 +73,14 @@ class Answers(unittest.TestCase):
         self.assertIn('lite = {\n  size = "xs"', text)
         self.assertNotIn("ssh_host", text)
 
+    def test_gcp_asks_for_its_project_and_refuses_one_that_is_not_an_id(self) -> None:
+        typed = iter(["gcp", "Not A Project", "lite-test-project", "", "203.0.113.7/32", "xs", "", "", "", ""])
+        with mock.patch("builtins.input", lambda _: next(typed)):
+            self.assertEqual(self.settle(interactive=True), 0)
+        saved = settings.read_tfvars(self.path)
+        self.assertEqual((saved["cloud"], saved["project"], saved["region"]), ("gcp", "lite-test-project", ""))
+        self.assertNotIn("ssh_host", Path(self.path).read_text())
+
     def test_a_one_line_lite_block_keeps_every_field_when_one_is_added(self) -> None:
         Path(self.path).write_text('ssh_host = "lab1"\nlite = { size = "s", resources = { queue = { cpu_m = 150, mem_mi = 1200, lim_cpu_m = 1000, lim_mem_mi = 2400 } }, short_ttl_days = 7 }\n')
         with mock.patch.dict(os.environ, {"long_ttl_days": "90"}):

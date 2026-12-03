@@ -1,0 +1,265 @@
+#------------------------------------------------------------------------------
+# One Compute Engine instance for Lite: Ubuntu 24.04 LTS, an SSD persistent disk of its own for the stores,
+# a fixed public address, and firewall rules that admit ssh from the operator and HTTPS only when LangSmith
+# is served on the address. k3s and everything on it are installed over ssh, so this root makes a machine
+# and nothing more. Its own Terraform, applied by make up before the install's (../hosts.tf says why), from
+# the install's host_request.
+#------------------------------------------------------------------------------
+
+locals {
+  r = var.request
+  # The firewall rules reach the instance by this network tag, so they admit nothing else on a network
+  # that subnet_id names.
+  tag  = "langsmith-lite-${local.r.name}"
+  user = "ubuntu"
+  # The name the data disk is attached under: the guest's udev rules link it as
+  # /dev/disk/by-id/google-<name>, on SCSI and NVMe machines alike (outputs.tf).
+  data_device_name = "lite-data"
+  zone             = coalesce(local.r.zone, sort(data.google_compute_zones.up.names)[0])
+}
+
+# The region's first zone unless one is asked for (gcp_zone): the instance and its data disk are zonal, and
+# the disk attaches only in its own zone.
+data "google_compute_zones" "up" {
+  region = local.r.region
+  status = "UP"
+}
+
+# Canonical's Ubuntu 24.04 LTS, the newest image of its family at the first apply. ignore_changes below
+# keeps a newer image from replacing the instance, and its data, on a later apply.
+data "google_compute_image" "ubuntu" {
+  project = "ubuntu-os-cloud"
+  family  = "ubuntu-2404-lts-${local.r.arch}"
+}
+
+#--- The network: the install's own unless subnet_id names one ----------------------------------------------
+
+# One instance needs a handful of addresses, outside k3s's pod and service ranges (10.42.0.0/16,
+# 10.43.0.0/16), which the node routes itself. The instance has a public address, so no NAT.
+resource "google_compute_network" "this" {
+  count                   = local.r.subnet_id == "" ? 1 : 0
+  name                    = local.r.name
+  auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "this" {
+  count         = local.r.subnet_id == "" ? 1 : 0
+  name          = local.r.name
+  network       = google_compute_network.this[0].id
+  region        = local.r.region
+  ip_cidr_range = "10.200.0.0/24"
+}
+
+data "google_compute_subnetwork" "given" {
+  count     = local.r.subnet_id != "" ? 1 : 0
+  self_link = local.r.subnet_id
+}
+
+locals {
+  subnet = local.r.subnet_id != "" ? {
+    id = data.google_compute_subnetwork.given[0].id, network = data.google_compute_subnetwork.given[0].network
+    } : {
+    id = google_compute_subnetwork.this[0].id, network = google_compute_network.this[0].id
+  }
+}
+
+# A VPC denies every ingress it is not told to allow and allows every egress: k3s's installer, the charts
+# and the images come from the internet.
+resource "google_compute_firewall" "ssh" {
+  name          = "${local.r.name}-ssh"
+  network       = local.subnet.network
+  description   = "LangSmith Lite: ssh from the operator"
+  direction     = "INGRESS"
+  source_ranges = local.r.admin_cidrs
+  target_tags   = [local.tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+# 443 from access_cidrs for ip and dns; 80 from anywhere for dns, for Let's Encrypt's HTTP challenge and
+# the redirect. A rule with no source is refused, so 443 with no access_cidrs makes none: nobody but make
+# access, as on AWS and Azure.
+resource "google_compute_firewall" "web" {
+  for_each = merge(
+    contains(local.r.web_ports, 443) && length(local.r.access_cidrs) > 0 ? { "443" = local.r.access_cidrs } : {},
+    contains(local.r.web_ports, 80) ? { "80" = ["0.0.0.0/0"] } : {},
+  )
+  name          = "${local.r.name}-web-${each.key}"
+  network       = local.subnet.network
+  description   = "LangSmith Lite over ${each.key == "443" ? "HTTPS" : "HTTP (redirected to HTTPS, and the ACME HTTP challenge)"}"
+  direction     = "INGRESS"
+  source_ranges = each.value
+  target_tags   = [local.tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = [each.key]
+  }
+}
+
+# A fixed address: a DNS record and the operator's ssh config outlive a stop and start.
+resource "google_compute_address" "this" {
+  name   = local.r.name
+  region = local.r.region
+}
+
+#--- The instance --------------------------------------------------------------------------------------------
+
+# The instance's ssh host key, made here and given to it at boot, so the first ssh, which carries every
+# credential, checks the key it is shown. The private key is readable in Terraform state and in the
+# instance's metadata, which the pods are kept from (below).
+resource "tls_private_key" "host" {
+  algorithm = "ED25519"
+}
+
+# The login key for the ssh user, made here (../aws/main.tf says why).
+resource "tls_private_key" "login" {
+  algorithm = "ED25519"
+}
+
+locals {
+  host_public = trimspace(tls_private_key.host.public_key_openssh)
+
+  # The guest agent makes host keys of its own on an instance's first boot, which would replace the key
+  # above: told not to, and should it have run first, the key is put back at the end of the boot.
+  # The pods (k3s's 10.42.0.0/16) are kept from the metadata server's API, which holds this file and so the
+  # host key's private half: dropped in the raw table, before k3s's or kube-router's own rules, on every boot.
+  # Its DNS (53) stays open: the same address is the VM's resolver, and CoreDNS forwards to it. Dropping
+  # everything left the cluster resolving nothing, and the first install failed pulling its charts.
+  cloud_config = "#cloud-config\n${yamlencode({
+    ssh_deletekeys  = true
+    ssh_genkeytypes = []
+    ssh_keys        = { ed25519_private = tls_private_key.host.private_key_openssh, ed25519_public = local.host_public }
+    write_files = [
+      { path = "/etc/default/instance_configs.cfg", permissions = "0644", content = "[InstanceSetup]\nset_host_keys = false\n" },
+      {
+        path        = "/etc/systemd/system/langsmith-lite-metadata.service"
+        permissions = "0644"
+        content     = <<-UNIT
+          [Unit]
+          Description=LangSmith Lite: the pods never reach the metadata server's API
+          Before=k3s.service
+          After=network-pre.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/sh -c 'iptables -t raw -C PREROUTING -s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP 2>/dev/null || iptables -t raw -I PREROUTING -s 10.42.0.0/16 -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP'
+
+          [Install]
+          WantedBy=multi-user.target
+        UNIT
+      },
+    ]
+    runcmd = [
+      ["systemctl", "enable", "--now", "langsmith-lite-metadata.service"],
+      ["sh", "-c", "[ \"$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)\" = '${local.host_public}' ] || { cloud-init single --name ssh --frequency always && systemctl restart ssh; }"],
+    ]
+  })}"
+}
+
+resource "google_compute_instance" "this" {
+  name         = local.r.name
+  machine_type = local.r.instance_type
+  zone         = local.zone
+  tags         = [local.tag]
+  # A larger machine type is a stop and start, not a new instance.
+  allow_stopping_for_update = true
+
+  boot_disk {
+    auto_delete = true
+    initialize_params {
+      image = data.google_compute_image.ubuntu.self_link
+      size  = local.r.system_disk_gi
+      type  = "pd-balanced"
+    }
+  }
+
+  network_interface {
+    subnetwork = local.subnet.id
+    access_config {
+      nat_ip = google_compute_address.this.address
+    }
+  }
+
+  # No service account: nothing on the box calls a Google API, so a pod that reached the metadata server
+  # would find no token there.
+  metadata = {
+    user-data = local.cloud_config
+    # The login key is the instance's alone: the project's keys and OS Login, which would replace them,
+    # are off for it. An organization policy that requires OS Login refuses this instance.
+    ssh-keys               = "${local.user}:${trimspace(tls_private_key.login.public_key_openssh)}"
+    block-project-ssh-keys = "TRUE"
+    enable-oslogin         = "FALSE"
+  }
+
+  shielded_instance_config {
+    enable_secure_boot          = true
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+
+  # A newer image or a changed boot script would replace the instance; the data disk is attached apart.
+  lifecycle {
+    ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"], attached_disk]
+  }
+}
+
+#--- The data disk -------------------------------------------------------------------------------------------
+
+# The stores use a separate SSD persistent disk. Replacing the instance is not a data recovery procedure;
+# replacing the disk or running make down deletes it. pd-ssd, not pd-balanced: a store's write is a chain of
+# syncs, and on AWS's gp3 that chain held ingest under s's rating (EVIDENCE.md, On a cloud disk). Hyperdisk
+# Balanced, Google's provisioned-IOPS disk, attaches to N2 only after the account team allows it.
+# ponytail: pd-ssd's sync latency against the ratings is not measured; the upgrade path is a soak of box s on
+# GCP, and Hyperdisk Balanced on a machine series that takes it.
+resource "google_compute_disk" "data" {
+  name   = "${local.r.name}-data"
+  type   = "pd-ssd"
+  zone   = local.zone
+  size   = local.r.data_disk_gi
+  labels = { "langsmith-lite-data" = local.r.name }
+}
+
+resource "google_compute_attached_disk" "data" {
+  disk        = google_compute_disk.data.id
+  instance    = google_compute_instance.this.id
+  device_name = local.data_device_name
+  mode        = "READ_WRITE"
+}
+
+# Daily snapshots of the data disk: crash-consistent copies Postgres and RustFS recover from, kept
+# backup_snapshot_days in the disk's region. They outlive the disk (KEEP_AUTO_SNAPSHOTS), as on AWS: the
+# last copy of the data after make down, which says how to delete them.
+resource "google_compute_resource_policy" "snapshots" {
+  count  = local.r.backup_snapshot_days > 0 ? 1 : 0
+  name   = "${local.r.name}-snapshots"
+  region = local.r.region
+
+  snapshot_schedule_policy {
+    schedule {
+      daily_schedule {
+        days_in_cycle = 1
+        start_time    = "03:00"
+      }
+    }
+    retention_policy {
+      max_retention_days    = local.r.backup_snapshot_days
+      on_source_disk_delete = "KEEP_AUTO_SNAPSHOTS"
+    }
+    snapshot_properties {
+      labels            = { "langsmith-lite-data" = local.r.name }
+      storage_locations = [local.r.region]
+    }
+  }
+}
+
+resource "google_compute_disk_resource_policy_attachment" "snapshots" {
+  count = local.r.backup_snapshot_days > 0 ? 1 : 0
+  name  = google_compute_resource_policy.snapshots[0].name
+  disk  = google_compute_disk.data.name
+  zone  = local.zone
+}
