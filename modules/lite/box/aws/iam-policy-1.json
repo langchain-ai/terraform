@@ -208,7 +208,8 @@
             "Action": "ec2:RunInstances",
             "Resource": [
                 "arn:aws:ec2:*:*:key-pair/*",
-                "arn:aws:ec2:*:*:security-group/*"
+                "arn:aws:ec2:*:*:security-group/*",
+                "arn:aws:ec2:*:*:network-interface/*"
             ],
             "Condition": {
                 "StringEquals": {
@@ -221,8 +222,7 @@
             "Effect": "Allow",
             "Action": "ec2:RunInstances",
             "Resource": [
-                "arn:aws:ec2:*::image/*",
-                "arn:aws:ec2:*:*:network-interface/*"
+                "arn:aws:ec2:*::image/*"
             ]
         },
         {
@@ -254,7 +254,8 @@
                         "CreateVpc",
                         "CreateInternetGateway",
                         "CreateSubnet",
-                        "CreateRouteTable"
+                        "CreateRouteTable",
+                        "CreateNetworkInterface"
                     ],
                     "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
                 }

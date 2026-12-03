@@ -151,7 +151,7 @@ run "a_named_subnet_is_used_and_no_network_is_made" {
     }
   }
   assert {
-    condition     = length(aws_vpc.this) == 0 && aws_instance.this.subnet_id == "subnet-0fedcba9876543210" && aws_ebs_volume.data.availability_zone == "us-east-1c"
+    condition     = length(aws_vpc.this) == 0 && aws_network_interface.this.subnet_id == "subnet-0fedcba9876543210" && aws_ebs_volume.data.availability_zone == "us-east-1c"
     error_message = "a named subnet should hold the box, with no network of its own."
   }
 }
@@ -186,7 +186,7 @@ run "an_experiment_s_sender_sits_beside_the_box_and_reaches_it_on_ssh_alone" {
     }
   }
   assert {
-    condition     = aws_instance.sender[0].instance_type == "c7i.xlarge" && aws_instance.sender[0].associate_public_ip_address && keys(aws_vpc_security_group_ingress_rule.sender_ssh) == ["203.0.113.7/32"]
+    condition     = aws_instance.sender[0].instance_type == "c7i.xlarge" && length(aws_eip.sender) == 1 && keys(aws_vpc_security_group_ingress_rule.sender_ssh) == ["203.0.113.7/32"]
     error_message = "the sender should be its own instance with a public address, ssh only from the operator."
   }
   assert {
@@ -254,4 +254,14 @@ run "an_azure_request_is_refused_here" {
     }
   }
   expect_failures = [var.request]
+}
+
+# The instance launches with an interface the box made in its own subnet and security group, never one the
+# launch makes: the policy lets a launch use only an interface carrying the install's tag.
+run "the_box_launches_with_its_own_network_interface" {
+  command = plan
+  assert {
+    condition     = aws_network_interface.this.subnet_id == aws_subnet.this[0].id && one(aws_instance.this.primary_network_interface).network_interface_id == aws_network_interface.this.id
+    error_message = "the box should launch with its own network interface, in its own subnet."
+  }
 }

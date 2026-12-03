@@ -133,7 +133,7 @@ cmd_check() {
 # failed, and merging statements to fit would have let RunInstances reach any subnet again. So each policy is
 # parts (iam-policy-N.json), every statement as written. Every resource type the box makes has a statement,
 # its Sid the type in CamelCase; and only the named statements go without a condition: the discovery reads, a
-# launch's AMI and the network interface the launch creates, the DLM role by name,
+# launch's AMI, the DLM role by name,
 # and AWS Backup's backup-storage:MountCapsule, which AWS documents only on every resource.
 # An unconditioned RunInstances on subnet/* and AssociateAddress on network-interface/* let an operator reach
 # another team's network and workloads.
@@ -163,9 +163,11 @@ for root, open_ok in allowed.items():
         missing = sorted(t for t in types if "".join(w.capitalize() for w in t.split("_")) not in sids)
         if missing:
             problems.append("box/aws: no statement for: " + ", ".join(missing))
+        # The AMI alone: an untagged network-interface/* let a launch take another network's interface and
+        # skip the subnet and security group it is held to (Corridor, terraform#591).
         launch = next((s["Resource"] for s in statements if s["Sid"] == "AwsInstanceRunWith"), None)
-        if launch != ["arn:aws:ec2:*::image/*", "arn:aws:ec2:*:*:network-interface/*"]:
-            problems.append(f"box/aws: the unconditioned launch reaches more than the AMI and its own network interface: {launch}")
+        if launch != ["arn:aws:ec2:*::image/*"]:
+            problems.append(f"box/aws: the unconditioned launch reaches more than the AMI: {launch}")
 print("\n".join(problems) or "each policy fits as managed policies; every box resource has its statement; every statement that changes something is held to its install")
 sys.exit(1 if problems else 0)
 PY

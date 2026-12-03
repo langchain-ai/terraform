@@ -137,12 +137,24 @@ resource "aws_vpc_security_group_egress_rule" "all" {
   ip_protocol       = "-1"
 }
 
+# The instance's network interface, made in the install's subnet and security group and tagged for it, then
+# given to the launch. A launch that made its own interface needed ec2:RunInstances on any interface, untagged:
+# given an existing one from another network, a launch skips the subnet and security group it would have been
+# checked against, and lands wherever that interface is (Corridor, on terraform#591).
+resource "aws_network_interface" "this" {
+  subnet_id       = local.subnet.id
+  security_groups = [aws_security_group.this.id]
+  tags            = { Name = var.request.name }
+}
+
 resource "aws_instance" "this" {
-  ami                    = data.aws_ami.ubuntu.id
-  instance_type          = var.request.instance_type
-  subnet_id              = local.subnet.id
-  key_name               = aws_key_pair.this.key_name
-  vpc_security_group_ids = [aws_security_group.this.id]
+  ami           = data.aws_ami.ubuntu.id
+  instance_type = var.request.instance_type
+  key_name      = aws_key_pair.this.key_name
+
+  primary_network_interface {
+    network_interface_id = aws_network_interface.this.id
+  }
 
   root_block_device {
     volume_type           = "gp3"
@@ -278,15 +290,22 @@ resource "aws_vpc_security_group_ingress_rule" "box_from_sender" {
   to_port                      = 22
 }
 
+resource "aws_network_interface" "sender" {
+  count           = var.request.sender_instance_type != "" ? 1 : 0
+  subnet_id       = local.subnet.id
+  security_groups = [aws_security_group.sender[0].id]
+  tags            = { Name = "${var.request.name}-sender" }
+}
+
 resource "aws_instance" "sender" {
-  count                  = var.request.sender_instance_type != "" ? 1 : 0
-  ami                    = data.aws_ami.ubuntu.id
-  instance_type          = var.request.sender_instance_type
-  subnet_id              = local.subnet.id
-  key_name               = aws_key_pair.this.key_name
-  vpc_security_group_ids = [aws_security_group.sender[0].id]
-  # A public address of its own, not an Elastic IP: it lives for one experiment, and the account's are few.
-  associate_public_ip_address = true
+  count         = var.request.sender_instance_type != "" ? 1 : 0
+  ami           = data.aws_ami.ubuntu.id
+  instance_type = var.request.sender_instance_type
+  key_name      = aws_key_pair.this.key_name
+
+  primary_network_interface {
+    network_interface_id = aws_network_interface.sender[0].id
+  }
 
   root_block_device {
     volume_type           = "gp3"
@@ -306,4 +325,14 @@ resource "aws_instance" "sender" {
   lifecycle {
     ignore_changes = [ami, user_data]
   }
+}
+
+# An interface made before the launch takes no public address at it, and the sender needs one, for ssh from
+# the laptop and to fetch its tools: an Elastic IP for the life of the sender, released with it.
+resource "aws_eip" "sender" {
+  count      = var.request.sender_instance_type != "" ? 1 : 0
+  instance   = aws_instance.sender[0].id
+  domain     = "vpc"
+  tags       = { Name = "${var.request.name}-sender" }
+  depends_on = [aws_internet_gateway.this, aws_route_table_association.this]
 }

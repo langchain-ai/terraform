@@ -18,7 +18,7 @@ output "host" {
 # private address.
 output "sender" {
   value = var.request.sender_instance_type == "" ? null : {
-    address     = aws_instance.sender[0].public_ip
+    address     = aws_eip.sender[0].public_ip
     user        = "ubuntu"
     id          = aws_instance.sender[0].id
     box_address = aws_instance.this.private_ip

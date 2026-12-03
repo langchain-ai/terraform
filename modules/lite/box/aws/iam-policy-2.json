@@ -48,7 +48,10 @@
             "Sid": "AwsEipToLiteInstance",
             "Effect": "Allow",
             "Action": "ec2:AssociateAddress",
-            "Resource": "arn:aws:ec2:*:*:instance/*",
+            "Resource": [
+                "arn:aws:ec2:*:*:instance/*",
+                "arn:aws:ec2:*:*:network-interface/*"
+            ],
             "Condition": {
                 "StringEquals": {
                     "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
@@ -222,6 +225,48 @@
             "Condition": {
                 "StringEquals": {
                     "iam:PassedToService": "dlm.amazonaws.com"
+                }
+            }
+        },
+        {
+            "Sid": "AwsNetworkInterface",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DeleteNetworkInterface",
+                "ec2:ModifyNetworkInterfaceAttribute"
+            ],
+            "Resource": [
+                "arn:aws:ec2:*:*:network-interface/*",
+                "arn:aws:ec2:*:*:security-group/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsNetworkInterfaceCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateNetworkInterface",
+            "Resource": "arn:aws:ec2:*:*:network-interface/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsNetworkInterfaceIn",
+            "Effect": "Allow",
+            "Action": "ec2:CreateNetworkInterface",
+            "Resource": [
+                "arn:aws:ec2:*:*:subnet/*",
+                "arn:aws:ec2:*:*:security-group/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
                 }
             }
         }

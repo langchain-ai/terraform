@@ -199,7 +199,7 @@ own with that tag set to its name, and keep operators from overriding it with se
 holds 6,144 characters, so each policy is parts, every statement as written: merging statements that share a
 condition let `ec2:RunInstances` reach any subnet. `make check` fails when a part outgrows the limit, when the
 box makes a resource its policy has no statement for, or when a statement that changes something lacks the tag
-beyond the named few (the discovery reads; a launch's AMI and the network interface it creates; the snapshot
+beyond the named few (the discovery reads; a launch's AMI; the snapshot
 role read by name; AWS Backup's `backup-storage:MountCapsule`, which AWS documents only
 on every resource).
 
@@ -217,8 +217,9 @@ terraform#609). Its snapshots run as AWS's default Data Lifecycle Manager role, 
 once; in an account that refuses an untagged role, make `AWSDataLifecycleManagerDefaultRole` by hand with the
 required tags, trusting `dlm.amazonaws.com`, with `AWSDataLifecycleManagerServiceRole` attached. That role
 reaches every volume in the account: give each Lite an account of its own, or scope the role to the tag.
-`backup_snapshot_days = 0` needs no role. The instance launches only in a subnet carrying the tag, the one the
-box makes; with `subnet_id`, add a statement allowing `ec2:RunInstances` on that subnet's ARN and
+`backup_snapshot_days = 0` needs no role. The instance launches only with a network interface carrying the tag,
+which the box makes in a subnet and security group carrying it, so a launch cannot reach another network; with
+`subnet_id`, add a statement allowing `ec2:CreateNetworkInterface` on that subnet's ARN and
 `ec2:CreateSecurityGroup` on its VPC's.
 
 **A cluster** runs the `terraform-aws-modules` EKS and VPC modules, which make IAM roles and an OIDC
