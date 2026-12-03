@@ -70,6 +70,60 @@ resolve_versions
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("traefik ~43.0.0 (this install runs none)", missing.stdout + missing.stderr)
 
+    def test_an_upgrade_that_stopped_part_way_carries_on_and_a_declined_one_is_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            setup = '''
+source ui.sh
+source versions.sh
+SHAPE=cluster
+RESOLVED_FILE="$1/resolved.auto.tfvars.json"
+run() { shift 2; "$@"; }
+package_datastores() { printf 'local-chart-digest' >"$1/name"; }
+resolve_chart_versions() { printf '%s' '{"resolved":{"charts":{"langsmith":"0.18.3"},"app_versions":{},"scrape_values":""}}' >"$3"; }
+pins_json() { echo '{"charts":{"langsmith":{"version":"~0.18.0"}}}'; }
+chart() { python3 -c 'import json,sys; print(json.load(sys.stdin)["resolved"]["charts"]["langsmith"])' <"$RESOLVED_FILE"; }
+'''
+            held = '''printf '%s' '{"resolved":{"charts":{"langsmith":"0.18.2"},"app_versions":{},"scrape_values":""}}' >"$RESOLVED_FILE"\n'''
+            declined = self.run_script(setup + held + '''
+UPGRADE=1 resolve_versions
+UPGRADE= resolve_versions
+[[ "$(chart)" == 0.18.2 ]]
+''', work)
+            self.assertEqual(declined.returncode, 0, declined.stdout + declined.stderr)
+            self.assertEqual(sorted(p.name for p in Path(work).iterdir()), ["resolved.auto.tfvars.json"])
+            stopped = self.run_script(setup + held + '''
+UPGRADE=1 resolve_versions
+begin_upgrade
+false
+''', work)
+            self.assertNotEqual(stopped.returncode, 0)
+            self.assertIn("resolved.auto.tfvars.json.pending", [p.name for p in Path(work).iterdir()])
+            carried = self.run_script(setup + '''
+resolve_versions
+[[ "$(chart)" == 0.18.3 ]]
+''', work)
+            self.assertEqual(carried.returncode, 0, carried.stdout + carried.stderr)
+            self.assertIn("carries it on", carried.stderr)
+            self.assertEqual(sorted(p.name for p in Path(work).iterdir()), ["resolved.auto.tfvars.json"])
+
+    def test_a_summary_that_fails_stops_make_up(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            script = '''
+source ui.sh
+source common.sh
+LITE="$(cd .. && pwd)"
+plan_changes N <<<"$PLAN"
+echo "changes=$N guarded=$GUARDED"
+'''
+            failed = self.run_script("PLAN='not json'\n" + script, work)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("could not read the plan's changes", failed.stdout + failed.stderr)
+            self.assertNotIn("changes=", failed.stdout)
+            plan = '{"resource_changes":[{"address":"helm_release.datastores","type":"helm_release","change":{"actions":["delete"]}}]}'
+            read = self.run_script(f"PLAN='{plan}'\n" + script, work)
+            self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
+            self.assertIn("changes=1 guarded=helm_release.datastores", read.stdout)
+
     def test_yes_is_not_destructive_confirmation(self) -> None:
         with tempfile.TemporaryDirectory() as work:
             script = '''

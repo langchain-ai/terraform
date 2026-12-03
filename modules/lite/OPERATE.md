@@ -112,9 +112,12 @@ could create, it could make trust itself (David Cisneros, terraform#609).
 `backup_snapshot_days = 0` needs no snapshot role. If the account rejects untagged role creation,
 an administrator can create `AWSDataLifecycleManagerDefaultRole` with the required tags, trust
 `dlm.amazonaws.com`, and attach `arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole`.
-Pass any account-required resource tags in `tags`. The operator still has account-wide discovery
-reads and permissions to use an existing subnet. The default DLM role reaches every volume in the
-account; use an account per Lite or scope the role to the install's tag.
+Pass any account-required resource tags in `tags`. The operator keeps account-wide discovery reads, and
+launches an instance or makes a security group only in a subnet and VPC tagged with its install's name,
+the network the box makes. With `subnet_id`, that subnet and its VPC carry no such tag: an administrator
+adds a statement allowing `ec2:RunInstances` on the subnet's ARN and `ec2:CreateSecurityGroup` on its
+VPC's ARN. The default DLM role reaches every volume in the account; use an account per Lite or scope the
+role to the install's tag.
 
 Terraform makes the box's ssh host key, and the sender's, and gives each to its instance at boot in its user
 data, so the first ssh checks the key it is shown. The private key is therefore in Terraform's state and in

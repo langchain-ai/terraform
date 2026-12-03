@@ -54,9 +54,9 @@ plan_provider() {
   tf_eval local.cluster_request | python3 -c 'import json,sys; json.dump({"request": json.load(sys.stdin)}, open(sys.argv[1], "w"), indent=2)' "$ROOT/$CLOUD/request.auto.tfvars.json" ||
     fail "could not read the cluster's request" "check cluster/terraform.tfvars."
   run provider "plan the $CLOUD cluster and its node pools" provider_tf plan -input=false -out="$PROVIDER_PLAN_FILE"
-  local guarded
-  read -r PROVIDER_CHANGES guarded <<<"$(provider_tf show -json "$PROVIDER_PLAN_FILE" | python3 "$LITE/lib/summary.py" --destructive)"
-  guard "$guarded"
+  local json
+  json="$(provider_tf show -json "$PROVIDER_PLAN_FILE")"
+  plan_changes PROVIDER_CHANGES <<<"$json"
   field "cluster" "cluster/$CLOUD: $( ((PROVIDER_CHANGES)) && echo "$PROVIDER_CHANGES to make or change" || echo "as it is")"
 }
 
@@ -93,12 +93,11 @@ cluster_plan() {
 }
 
 plan_tenants() {
-  local json guarded
+  local json
   run plan "plan the shared ingress and every tenant" plan_install
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" --cluster <<<"$json"
-  read -r PLAN_CHANGES guarded <<<"$(python3 "$LITE/lib/summary.py" --destructive <<<"$json")"
-  guard "$guarded"
+  plan_changes PLAN_CHANGES <<<"$json"
   TENANTS_PLANNED=1
 }
 
@@ -125,6 +124,7 @@ cmd_cluster_up() {
   # The tenants are planned again against the cluster as it now is: on a first up they were not planned at
   # all, and a cluster made or changed hands back new facts.
   if ((TENANTS_PLANNED == 0 || PROVIDER_CHANGES > 0)); then plan_tenants && confirm_destructive "$CLUSTER_NAME"; fi
+  begin_upgrade
   ((PLAN_CHANGES == 0)) || run apply "install the shared ingress and every tenant" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
   rm -f "$PLAN_FILE"

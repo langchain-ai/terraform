@@ -221,9 +221,19 @@
       "Action": "ec2:RunInstances",
       "Resource": [
         "arn:aws:ec2:*::image/*",
-        "arn:aws:ec2:*:*:subnet/*",
         "arn:aws:ec2:*:*:network-interface/*"
       ]
+    },
+    {
+      "Sid": "AwsInstanceRunInLiteSubnet",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:*:subnet/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
     },
     {
       "Sid": "TagOnCreate",
@@ -416,7 +426,12 @@
       "Sid": "AwsSecurityGroupIn",
       "Effect": "Allow",
       "Action": "ec2:CreateSecurityGroup",
-      "Resource": "arn:aws:ec2:*:*:vpc/*"
+      "Resource": "arn:aws:ec2:*:*:vpc/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
     },
     {
       "Sid": "AwsVpcSecurityGroupIngressRule",

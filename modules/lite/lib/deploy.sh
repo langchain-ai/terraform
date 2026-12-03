@@ -89,10 +89,8 @@ plan_and_summarise() {
   local json
   json="$(tf show -json "$PLAN_FILE")"
   python3 "$LITE/lib/summary.py" <<<"$json"
-  local guarded
-  read -r PLAN_CHANGES guarded <<<"$(python3 "$LITE/lib/summary.py" --destructive <<<"$json")"
   reset_guard
-  guard "$guarded"
+  plan_changes PLAN_CHANGES <<<"$json"
   CLOUD="$(tf_eval var.cloud)"
   HOST_CHANGES=0
   [[ "$CLOUD" == baremetal ]] || plan_host "$json"
@@ -125,9 +123,9 @@ r = json.load(sys.stdin)["planned_values"]["outputs"]["host_request"]["value"]
 json.dump({"request": r}, open(sys.argv[1], "w"), indent=2)' "$INSTALL_DIR/$CLOUD/request.auto.tfvars.json" <<<"$1" ||
     fail "the plan has no host_request" "make plan VERBOSE=1 shows the plan."
   run host "plan the $CLOUD machine" host_tf plan -input=false -out="$HOST_PLAN_FILE"
-  local guarded
-  read -r HOST_CHANGES guarded <<<"$(host_tf show -json "$HOST_PLAN_FILE" | python3 "$LITE/lib/summary.py" --destructive)"
-  guard "$guarded"
+  local json
+  json="$(host_tf show -json "$HOST_PLAN_FILE")"
+  plan_changes HOST_CHANGES <<<"$json"
   field "machine" "box/$CLOUD: $( ((HOST_CHANGES)) && echo "$HOST_CHANGES to make or change" || echo "as it is")"
 }
 
@@ -148,9 +146,9 @@ apply_host() {
   if [[ "$(cat "$facts")" != "$before" ]]; then
     run replan "plan again with the machine's address and host key" plan_install "$@"
     PLAN_CHANGES=1
-    local guarded
-    read -r _ guarded <<<"$(tf show -json "$PLAN_FILE" | python3 "$LITE/lib/summary.py" --destructive)"
-    guard "$guarded"
+    local json
+    json="$(tf show -json "$PLAN_FILE")"
+    plan_changes PLAN_CHANGES <<<"$json"
     confirm_destructive "$(tf_eval local.name)"
   fi
 }
@@ -183,6 +181,7 @@ cmd_up() {
   fi
   printf '\n'
   [[ "$CLOUD" == baremetal ]] || apply_host "$@"
+  begin_upgrade
   ((PLAN_CHANGES == 0)) || run apply "terraform apply" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
   rm -f "$PLAN_FILE"

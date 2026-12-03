@@ -167,6 +167,18 @@ guard() {
   for a in "${list[@]}"; do [[ ",$GUARDED," == *",$a,"* ]] || GUARDED+="${GUARDED:+,}$a"; done
 }
 
+# plan_changes VAR < PLAN_JSON: VAR gets the plan's count of changes, and what it would lose joins GUARDED.
+# Captured apart from read: inside read's here-string a failed summary read as no changes, so the guard asked
+# nothing, make up skipped the apply, and an upgrade's versions were saved as applied.
+plan_changes() {
+  local out count guarded
+  out="$(python3 "$LITE/lib/summary.py" --destructive)" || fail "could not read the plan's changes" "make plan VERBOSE=1 shows the plan."
+  read -r count guarded <<<"$out"
+  [[ "$count" =~ ^[0-9]+$ && -n "$guarded" ]] || fail "could not read the plan's changes: $out" "make plan VERBOSE=1 shows the plan."
+  printf -v "$1" '%s' "$count"
+  guard "$guarded"
+}
+
 confirm_destructive() {
   local name="$1" other_plan="${2:-}"
   [[ -n "$GUARDED" && "$GUARDED" != "$CONFIRMED" ]] || return 0
