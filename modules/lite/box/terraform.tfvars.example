@@ -15,10 +15,11 @@ ssh_host = "lite.example.internal"
 # The machine as it is, when it is not the size's. make preflight and the install refuse less.
 # machine = { cpu = 8, memory_gi = 32, disk_gi = 256 }
 
-# Or an EC2 instance (reached as ubuntu) or an Azure VM (reached as azureuser), each made by its own
-# Terraform in box/<cloud>, which make up applies first.
-# cloud          = "aws"                # or "azure"
-# region         = "us-east-1"          # unset: us-east-1 on AWS, eastus on Azure
+# Or an EC2 instance (reached as ubuntu), an Azure VM (reached as azureuser) or a Compute Engine instance
+# (reached as ubuntu), each made by its own Terraform in box/<cloud>, which make up applies first.
+# cloud          = "aws"                # or "azure", or "gcp"
+# region         = "us-east-1"          # unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud
+# project        = "my-project-123"     # Google Cloud only, and required there
 # admin_cidrs    = ["203.0.113.7/32"]   # your address
 # subnet_id      = "subnet-..."         # unset: use a network of the box's own; set: OPERATE.md, A box on AWS, says what the policy needs
 # instance_type  = "r7i.4xlarge"        # a machine of another shape: set it with machine
@@ -26,6 +27,7 @@ ssh_host = "lite.example.internal"
 # backup_snapshot_days = 7   # daily snapshots of the data disk kept; 0 for none
 # azure_backup_soft_delete = "On" # Azure only, if required by policy; defaults to Off
 # azure_zone = "2"               # Azure only: the VM and its Premium SSD v2 disk; defaults to 1
+# gcp_zone   = "us-central1-b"   # Google Cloud only: the instance and its data disk; defaults to the region's first
 
 # Or a data disk of its own on a machine you ssh to: its mount point and its size.
 # data_path = "/srv/langsmith"
@@ -33,8 +35,8 @@ ssh_host = "lite.example.internal"
 
 # With lite.access = dns: the email Let's Encrypt registers the certificate to, and who may reach it.
 # acme_email   = "ops@example.com"
-# access_cidrs = ["0.0.0.0/0"] # HTTPS on AWS or Azure with ip or dns; dns makes port 80 public
-# tags = { owner = "you", environment = "test", product = "langsmith" } # aws or azure: tags an account's policies require
+# access_cidrs = ["0.0.0.0/0"] # HTTPS on AWS, Azure or Google Cloud with ip or dns; dns makes port 80 public
+# tags = { owner = "you", environment = "test", product = "langsmith" } # aws, azure or gcp (labels, lowercase): tags an account's policies require
 
 # The Lite on the box.
 lite = {

@@ -11,8 +11,8 @@ one it is, and how it differs from the other modules.
 
 During an install nothing on the laptop talks to the box's Kubernetes API (later, `status`, `access`,
 `verify` and `soak` reach it through ssh). Terraform has no Kubernetes or Helm
-provider: it sizes the box, renders the bundle and generates the credentials. With `cloud = aws` or
-`azure`, `box/<cloud>`, a Terraform of its own applied first, makes the machine ([OPERATE.md, A box](OPERATE.md#a-box)). `install/releases.tf` says what each release is (chart, namespace, values, order);
+provider: it sizes the box, renders the bundle and generates the credentials. With `cloud = aws`,
+`azure` or `gcp`, `box/<cloud>`, a Terraform of its own applied first, makes the machine ([OPERATE.md, A box](OPERATE.md#a-box)). `install/releases.tf` says what each release is (chart, namespace, values, order);
 `box/bundle.tf` how they reach a k3s box; a cluster (`cluster/tenant`) applies the same releases with Helm, once a tenant. The
 box installs itself with k3s's own controllers: k3s applies whatever is in
 `/var/lib/rancher/k3s/server/manifests`, and its helm-controller installs each `HelmChart` there. The
@@ -63,8 +63,8 @@ CPU, SmithDB and the disk by bytes a second, ingest-queue's memory by the larges
 
 On a box the stores' volumes use `local-path-retain`, so a deleted claim never deletes data;
 SmithDB's cache and Prometheus use k3s's `local-path`, since both rebuild.
-Every volume is a folder on one data disk, with no cloud disk per volume and no CSI driver. On AWS and
-Azure that disk is the machine's own, formatted XFS; on bare metal it is `data_path` or the system disk
+Every volume is a folder on one data disk, with no cloud disk per volume and no CSI driver. On AWS,
+Azure and Google Cloud that disk is the machine's own, formatted XFS; on bare metal it is `data_path` or the system disk
 ([SIZING.md, The disk](SIZING.md#the-disk) says why the disk's latency matters as much as its size). The plan keeps every disk at most 80% full once
 the stores hold their retention: on a one-disk box that disk also holds the images, and k3s's kubelet
 evicts pods under 15% free.
@@ -99,7 +99,7 @@ renamed a value fails there, before it reaches a box.
 | The cluster | The ssh user's kubeconfig is the operator ServiceAccount's: read the install, its logs, tunnels and exec in its own namespaces, a tunnel to Traefik, and ingest-queue's replica count (`make rated`'s stall step stops and starts it); not cluster-admin and not `nodes/proxy` (whose GET opens a kubelet exec). k3s's admin kubeconfig stays root-only. |
 | The network | Every namespace refuses traffic but from where it is needed (the namespace table in [What runs](#what-runs-and-why-each-piece)); Grafana, Prometheus, Mission Control and the stores have no port on the box; Prometheus runs without its unauthenticated lifecycle API. |
 | Logins | LangSmith's first admin, Grafana's admin and Mission Control's are generated passwords; Grafana has no anonymous access; Mission Control is strictly read-only. `make verify` and `make soak` make an API key for the run and revoke it, pass or fail. |
-| Data at rest | k3s's Secrets encrypted; on AWS both volumes and their snapshots encrypted, instance metadata reachable only from the instance (IMDSv2, one hop); on Azure, managed disks encrypted at rest by the platform. |
+| Data at rest | k3s's Secrets encrypted; on AWS both volumes and their snapshots encrypted, instance metadata reachable only from the instance (IMDSv2, one hop); on Azure, managed disks encrypted at rest by the platform; on Google Cloud, persistent disks and snapshots encrypted at rest by the platform, the instance with no service account and its metadata server's API dropped for the pods (its DNS kept). |
 | What is Lite's | k3s is marked (`/etc/rancher/k3s/installed-by-langsmith-lite`): the checks refuse a k3s server someone else installed, `make down` removes only a marked one, and k3s will not start without the data disk mounted. |
 
 Known limits, each a deliberate corner cut:
@@ -133,7 +133,7 @@ ingress, the machine its pods are fitted to, the nodes they are held to), and in
 | | Box (`box/`) | Cluster (`cluster/`) |
 |:--|:--|:--|
 | Kubernetes | k3s, installed on the machine over ssh | the cluster's own: EKS (`cloud = aws`), AKS (`azure`), GKE (`gcp`), or one you run (`existing`); the minor k3s runs on a box (`cluster_kubernetes`), GKE on its Stable channel |
-| Where it comes from | your machine; `box/aws` or `box/azure`, each a Terraform of its own, applied first | `cluster/aws`, `cluster/azure` or `cluster/gcp`, each a Terraform of its own, applied first; or your kubeconfig |
+| Where it comes from | your machine; `box/aws`, `box/azure` or `box/gcp`, each a Terraform of its own, applied first | `cluster/aws`, `cluster/azure` or `cluster/gcp`, each a Terraform of its own, applied first; or your kubeconfig |
 | How releases go on | k3s's helm-controller, from a bundle sent over ssh | Helm, from the laptop through the cluster's API: per tenant its objects (namespaces, network policies, Secrets), its stores, LangSmith (`cluster/tenant`) |
 | Ingress | k3s's Traefik on the box | a Traefik a tenant, in its own `<namespace>-ingress`, behind its own load balancer, with its own Let's Encrypt certificate (`cluster/tenant`); on `existing`, the cluster's own controller if `ingress_class` names it |
 | Storage | k3s's local-path on the data disk, with Retain for the stores | the box's disk on its cloud, a Retain class a size Lite makes from the cluster's CSI driver (`lite-retain-<size>`, XFS), or yours on `existing` |

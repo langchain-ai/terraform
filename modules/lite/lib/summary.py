@@ -66,7 +66,7 @@ def retention(ret: dict) -> None:
 
 
 def the_rest(p: dict, outputs: dict, cloud: str) -> None:
-    """The cost on AWS or Azure, what is not running, the versions, and where LangSmith answers."""
+    """The cost on AWS, Azure or Google Cloud, what is not running, the versions, and where LangSmith answers."""
     cost = p.get("cost_usd_a_month")
     if cost and cost["instance"] is None:
         field("cost", f"{YELLOW}about ${cost['total']:,} a month without the machine{OFF}: no list price for {cost['instance_type']} "
@@ -106,7 +106,8 @@ def changes(plan: dict) -> dict:
 GUARDED = {
     "aws_instance", "aws_ebs_volume", "aws_subnet", "aws_eks_cluster", "aws_eks_node_group",
     "azurerm_linux_virtual_machine", "azurerm_managed_disk", "azurerm_kubernetes_cluster",
-    "azurerm_kubernetes_cluster_node_pool", "google_container_cluster", "google_container_node_pool",
+    "azurerm_kubernetes_cluster_node_pool", "google_compute_instance", "google_compute_disk", "google_compute_subnetwork",
+    "google_container_cluster", "google_container_node_pool",
     "azurerm_data_protection_backup_vault", "azurerm_data_protection_backup_instance_disk",
     "azurerm_data_protection_backup_instance_kubernetes_cluster",
     "kubernetes_namespace_v1", "helm_release", "random_password",

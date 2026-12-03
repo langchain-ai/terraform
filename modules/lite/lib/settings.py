@@ -41,14 +41,17 @@ class Question:
 
 
 
-PROVIDER = ("aws", "azure")
+PROVIDER = ("aws", "azure", "gcp")
 
 QUESTIONS = [
-    Question("cloud", "where the box comes from", "baremetal", ("baremetal", "aws", "azure"),
-             note="baremetal: a Linux machine you ssh to; aws: an EC2 instance this makes; azure: a VM this makes"),
+    Question("cloud", "where the box comes from", "baremetal", ("baremetal", "aws", "azure", "gcp"),
+             note="baremetal: a Linux machine you ssh to; aws: an EC2 instance this makes; azure: a VM this makes; "
+                  "gcp: a Compute Engine instance this makes"),
     Question("ssh_host", "the machine's address, or an alias in ~/.ssh/config", when=lambda a: a["cloud"] == "baremetal"),
     Question("ssh_user", "the ssh user, with sudo (Enter: your ssh config's, or your own name)", "", when=lambda a: a["cloud"] == "baremetal", optional=True),
-    Question("region", "the region (Enter: us-east-1 on AWS, eastus on Azure)", "", when=lambda a: a["cloud"] in PROVIDER, optional=True),
+    Question("project", "the Google Cloud project ID", when=lambda a: a["cloud"] == "gcp", pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"),
+    Question("region", "the region (Enter: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud)", "",
+             when=lambda a: a["cloud"] in PROVIDER, optional=True),
     Question("admin_cidrs", "addresses allowed to ssh, comma-separated CIDRs", when=lambda a: a["cloud"] in PROVIDER, kind="list"),
     Question("size", "the size", "s", ("xs", "s", "m", "l", "xl"), lite=True,
              note="rated: xs 2 vCPU 16 GiB 2.5 traces/s (25 runs/s); s 4/32 5 (50); m 8/64 12 (125); l 16/128 25 (250); xl 32/256 50 (500) (SIZING.md, What each size carries)"),

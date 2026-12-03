@@ -18,7 +18,7 @@ state, even when they use dedicated nodes. What it gives up is in [What Lite is 
 
 | | Bare metal | AWS | Azure | Google Cloud |
 |:--|:--|:--|:--|:--|
-| **Box**, `box/` | a Linux machine you have | an EC2 instance Lite makes | a VM Lite makes | a VM of the size's shape, as bare metal |
+| **Box**, `box/` | a Linux machine you have | an EC2 instance Lite makes | a VM Lite makes | a Compute Engine instance Lite makes |
 | **Cluster**, `cluster/` | a cluster you run (`existing`) | EKS, which Lite makes | AKS, which Lite makes | GKE, which Lite makes |
 
 A box is for one team or one customer that wants its own LangSmith on one machine, or anyone who needs
@@ -27,12 +27,12 @@ namespaces, stores, credentials and domain, on a node of its own or a shared poo
 
 ## Sizes
 
-| Size | Machine | Rated, busiest minute | AWS, a month | Azure, a month |
-|:--|:--|--:|--:|--:|
-| `xs` | 2 vCPU, 16 GiB | 25 runs/s (2.5 traces/s) | $439 | $208 |
-| `s` | 4 vCPU, 32 GiB | 50 runs/s (5 traces/s) | $674 | $402 |
-| `m` | 8 vCPU, 64 GiB | 125 runs/s (12.5 traces/s) | $1,283 | $889 |
-| `l` | 16 vCPU, 128 GiB | 250 runs/s (25 traces/s) | $2,496 | $1,777 |
+| Size | Machine | Rated, busiest minute | AWS, a month | Azure, a month | Google Cloud, a month |
+|:--|:--|--:|--:|--:|--:|
+| `xs` | 2 vCPU, 16 GiB | 25 runs/s (2.5 traces/s) | $439 | $208 | $282 |
+| `s` | 4 vCPU, 32 GiB | 50 runs/s (5 traces/s) | $674 | $402 | $554 |
+| `m` | 8 vCPU, 64 GiB | 125 runs/s (12.5 traces/s) | $1,283 | $889 | $1,275 |
+| `l` | 16 vCPU, 128 GiB | 250 runs/s (25 traces/s) | $2,496 | $1,777 | $2,544 |
 | `xl` | 32 vCPU, 256 GiB | 500 runs/s (50 traces/s) | $4,984 | $3,560 |
 
 Pick the smallest size rated at or above your busiest minute:
@@ -61,7 +61,7 @@ How every pod and volume follows from the rating, and what each layer costs a ru
 ## Run a box
 
 You need a LangSmith license key from your LangChain account team, and one of: a Linux machine your
-laptop reaches by ssh as a user with sudo, AWS credentials, or Azure credentials
+laptop reaches by ssh as a user with sudo, AWS credentials, Azure credentials, or Google Cloud credentials
 ([OPERATE.md](OPERATE.md) lists the tools and the permissions each cloud needs).
 
 ```bash
@@ -75,7 +75,7 @@ make verify          # ten traces in and back out, hop by hop (2 minutes)
 The first `make up` asks where the machine comes from, the size, the two TTLs, how LangSmith is reached
 and the first admin's email, and saves the answers in `box/installs/acme/terraform.tfvars`. To decide them
 up front, copy `terraform.tfvars.example` there and edit it; `make up` then asks only for what is
-missing. On AWS and Azure it makes the machine, its network and its login key itself.
+missing. On AWS, Azure and Google Cloud it makes the machine, its network and its login key itself.
 
 ## Run a cluster
 
@@ -130,7 +130,7 @@ lists every verb; [OPERATE.md](OPERATE.md) is the runbook for each cloud.
 | Path | Holds |
 |:--|:--|
 | `install/` | one Lite as data: its settings, `sizes.yaml` and `sizing.tf`, its releases and values, its alerts, its pins |
-| `box/` | a box: its Terraform, `aws/` and `azure/` (the machine, applied first), `machine/` (what runs on it) |
+| `box/` | a box: its Terraform, `aws/`, `azure/` and `gcp/` (the machine, applied first), `machine/` (what runs on it) |
 | `cluster/` | a cluster: its Terraform, `aws/`, `azure/` and `gcp/` (the cluster, applied first), `tenant/` |
 | `lib/`, `bin/lite` | what every `make` verb runs |
 | `experiments/`, `diagrams/` | `make rated` and `make ceiling` as data; the figures and `draw.py`, which draws them from the docs' own tables |

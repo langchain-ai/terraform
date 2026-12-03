@@ -57,10 +57,11 @@ install -d -m 700 "$LITE_HOME" "$LITE_HOME/logs"
 start_log "$LITE_HOME/logs"
 
 #--- 2. The data volume -------------------------------------------------------------------------------
-# On AWS and Azure the data disk is mounted at k3s's storage folder before k3s starts. It is formatted only
+# On AWS, Azure and Google Cloud the data disk is mounted at k3s's storage folder before k3s starts. It is formatted only
 # if it has no filesystem: a reattached disk keeps its data. Found at the paths the machine's own
 # Terraform names (DATA_DEVICES: AWS's by the volume's id, as Nitro names NVMe devices in attach order;
-# Azure's by its LUN), never by a device name, which neither provider keeps.
+# Azure's by its LUN, Google Cloud's by the name it was attached under), never by a device name, which no
+# provider keeps.
 # XFS, as RustFS asks (docs.rustfs.com, Linux prerequisites): on ext4 every store's fsync waited on one
 # journal commit at a time, and box s on AWS stalled near 200 object writes a second with its volume 14 to
 # 27% busy (2026-12-02). A disk already formatted ext4 is refused, not reformatted: it holds the stores.

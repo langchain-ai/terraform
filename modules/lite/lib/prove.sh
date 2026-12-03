@@ -139,7 +139,7 @@ stall_ingest() {
 minutes() { python3 -c "s = $1; print(f'{s / 60:g} minutes' if s % 60 == 0 else f'{s:g} s')"; }
 
 # Every size measured the same way, for sizing from runs rather than from a model: for each size, a clean
-# install on that size's machine (on bare metal held to it, emulate_machine; on AWS or Azure the
+# install on that size's machine (on bare metal held to it, emulate_machine; on AWS, Azure or Google Cloud the
 # installed size alone, on its own instance), verify, then the load at each multiple of its
 # rated rate in turn, every run kept in one folder with its report. Each step is a verb of its own in a
 # process of its own, so a size that fails is recorded and the next one still runs. Each definition in
@@ -165,7 +165,7 @@ run_experiment() {
   out="$(experiment_folder)" || exit 1
   sizes="$(experiment_setting "$out" SIZES)" steps="$(experiment_setting "$out" STEPS)" traffic="$(experiment_setting "$out" TRAFFIC)"
   until="$(experiment_setting "$out" UNTIL)" hold="$(experiment_setting "$out" HOLD)"
-  # On AWS or Azure the instance is its size's machine, so an experiment runs on that size alone, as
+  # On AWS, Azure or Google Cloud the instance is its size's machine, so an experiment runs on that size alone, as
   # installed: another size would be another instance. On bare metal each size is held to its machine.
   CLOUD="$(tf_eval var.cloud)"
   if [[ "$CLOUD" != baremetal ]]; then

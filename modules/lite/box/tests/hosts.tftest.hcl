@@ -1,4 +1,4 @@
-# cloud = aws or azure, the install's side: the machine it asks hosts/<cloud> for (host_request), the data
+# cloud = aws, azure or gcp, the install's side: the machine it asks hosts/<cloud> for (host_request), the data
 # on a disk of its own with daily snapshots, the cost, and the box reached as hosts/<cloud> says. The
 # machine itself is hosts/<cloud>'s Terraform and is tested there. No cloud credentials: this root has
 # no cloud provider.
@@ -30,6 +30,51 @@ run "azure_asks_for_the_vm_with_the_same_vcpus_and_memory" {
   assert {
     condition     = output.host_request.instance_type == "Standard_E4s_v5" && output.host_request.region == "eastus"
     error_message = "box s on Azure should ask for Standard_E4s_v5 (4 vCPU, 32 GiB) in eastus."
+  }
+}
+
+run "gcp_asks_for_the_machine_with_the_same_vcpus_and_memory_in_its_project" {
+  command = plan
+  variables {
+    cloud   = "gcp"
+    project = "lite-test-project"
+  }
+  assert {
+    condition     = output.host_request.instance_type == "n2-highmem-4" && output.host_request.region == "us-central1" && output.host_request.project == "lite-test-project" && output.host_request.zone == null && output.host_request.arch == "amd64"
+    error_message = "box s on Google Cloud should ask for n2-highmem-4 (4 vCPU, 32 GiB) in us-central1, in its project, in the region's first zone."
+  }
+}
+
+run "gcp_passes_the_zone_asked_for_and_an_arm_machine_is_arm64" {
+  command = plan
+  variables {
+    cloud         = "gcp"
+    project       = "lite-test-project"
+    gcp_zone      = "us-central1-f"
+    instance_type = "c4a-highmem-4"
+  }
+  assert {
+    condition     = output.host_request.zone == "us-central1-f" && output.host_request.arch == "arm64"
+    error_message = "the zone asked for should reach the machine, and an Axion machine should boot arm64."
+  }
+}
+
+run "gcp_without_a_project_is_refused" {
+  command = plan
+  variables {
+    cloud = "gcp"
+  }
+  expect_failures = [terraform_data.host]
+}
+
+run "an_aws_request_carries_no_project_or_zone" {
+  command = plan
+  variables {
+    project = "lite-test-project"
+  }
+  assert {
+    condition     = output.host_request.project == null && output.host_request.zone == null
+    error_message = "the project and zone are Google Cloud's: an AWS request carries neither."
   }
 }
 
@@ -176,6 +221,35 @@ run "the_azure_cost_prices_the_system_disk_by_its_tier_and_the_data_disk_by_what
     condition     = output.host_request.data_disk_iops == 3000 && output.host_request.data_disk_mbps == 125 && output.host_request.zone == "1"
     error_message = "box s on Azure should ask for the free 3,000 IOPS and 125 MB/s, in zone 1."
   }
+}
+
+# n2-highmem-4 at $0.2620 x 730 h ($191), the 40 GiB system on pd-balanced at $0.10 ($4), the 1,690 GiB data disk
+# on pd-ssd at $0.17 ($287), snapshots of 1,352 GiB at $0.05 ($68), an address ($4): about $554.
+run "the_gcp_cost_is_the_machine_the_disks_the_snapshots_and_the_address" {
+  command = plan
+  variables {
+    cloud   = "gcp"
+    project = "lite-test-project"
+  }
+  assert {
+    condition     = output.plan.cost_usd_a_month.total >= 545 && output.plan.cost_usd_a_month.total <= 560 && output.plan.cost_usd_a_month.disks > 291.2 && output.plan.cost_usd_a_month.disks < 291.4
+    error_message = "box s on Google Cloud should cost about $554 a month, $291.30 of it the disks; got ${output.plan.cost_usd_a_month.total}."
+  }
+  assert {
+    condition     = output.host_request.data_disk_iops == 0
+    error_message = "pd-ssd provisions no IOPS: its IOPS follow its size."
+  }
+}
+
+# pd-ssd holds 64 TiB in one disk: past it, the plan says so before any machine is made.
+run "a_gcp_data_disk_past_64_tib_is_refused_at_plan" {
+  command = plan
+  variables {
+    cloud        = "gcp"
+    project      = "lite-test-project"
+    data_disk_gi = 70000
+  }
+  expect_failures = [terraform_data.fit]
 }
 
 # l's rating asks past the free baseline, and pays for it: 5,000 IOPS and 188 MB/s.

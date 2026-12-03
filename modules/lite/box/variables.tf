@@ -14,11 +14,11 @@ variable "lite" {
 variable "cloud" {
   type        = string
   default     = "baremetal"
-  description = "Where the box comes from. baremetal: a machine you have, reached over ssh. aws: an EC2 instance, azure: a VM, each made by its own Terraform in box/<cloud>, which make up applies first. Everything after the machine is the same on all three. Many Lites on one Kubernetes cluster are cluster/'s; gcp is to come, until then a VM there with baremetal."
+  description = "Where the box comes from. baremetal: a machine you have, reached over ssh. aws: an EC2 instance, azure: a VM, gcp: a Compute Engine instance, each made by its own Terraform in box/<cloud>, which make up applies first. Everything after the machine is the same on all four. Many Lites on one Kubernetes cluster are cluster/'s."
 
   validation {
-    condition     = contains(["baremetal", "aws", "azure"], var.cloud)
-    error_message = "cloud must be baremetal, aws or azure."
+    condition     = contains(["baremetal", "aws", "azure", "gcp"], var.cloud)
+    error_message = "cloud must be baremetal, aws, azure or gcp."
   }
 }
 
@@ -40,7 +40,7 @@ variable "emulate_machine" {
 
   validation {
     condition     = !var.emulate_machine || var.cloud == "baremetal"
-    error_message = "emulate_machine is for cloud = baremetal: an AWS instance or Azure VM is already the size's machine."
+    error_message = "emulate_machine is for cloud = baremetal: a provider's machine is already the size's."
   }
 }
 
@@ -49,13 +49,13 @@ variable "emulate_machine" {
 variable "ssh_host" {
   type        = string
   default     = ""
-  description = "cloud = baremetal: the box's address or ssh alias. Ignored for aws and azure, which use the address their machine was given."
+  description = "cloud = baremetal: the box's address or ssh alias. Ignored for aws, azure and gcp, which use the address their machine was given."
 }
 
 variable "ssh_user" {
   type        = string
   default     = ""
-  description = "The ssh user. Empty: ~/.ssh/config's User for ssh_host on bare metal, the machine's own user on AWS and Azure. It needs sudo to install and remove k3s (make up, make down), asked once per command; make status and make access run without it."
+  description = "The ssh user. Empty: ~/.ssh/config's User for ssh_host on bare metal, the machine's own user on AWS, Azure and Google Cloud. It needs sudo to install and remove k3s (make up, make down), asked once per command; make status and make access run without it."
 }
 
 variable "ssh_port" {
@@ -90,36 +90,36 @@ variable "data_path" {
   }
 }
 
-#--- AWS and Azure ------------------------------------------------------------
+#--- AWS, Azure and Google Cloud -----------------------------------------------
 
 variable "region" {
   type        = string
   default     = null
-  description = "cloud = aws or azure: the region. Unset: us-east-1 on AWS, eastus on Azure, whose list prices the plan's cost uses; elsewhere set hourly_usd."
+  description = "cloud = aws, azure or gcp: the region. Unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud, whose list prices the plan's cost uses; elsewhere set hourly_usd."
 }
 
 variable "subnet_id" {
   type        = string
   default     = ""
-  description = "cloud = aws or azure: a subnet with a route to the internet for the machine. Empty: a network of the install's own on either (on AWS a VPC, a public subnet in a zone offering the instance type, an internet gateway), made and removed with the box."
+  description = "cloud = aws, azure or gcp: a subnet with a route to the internet for the machine (on Google Cloud a subnetwork's id, projects/<project>/regions/<region>/subnetworks/<name>, in the box's region). Empty: a network of the install's own on each (on AWS a VPC, a public subnet in a zone offering the instance type, an internet gateway), made and removed with the box."
 }
 
 variable "instance_type" {
   type        = string
   default     = ""
-  description = "cloud = aws or azure: the EC2 instance type or Azure VM size. Empty: the box preset's (sizes.yaml). One with the preset's vCPUs and memory or more."
+  description = "cloud = aws, azure or gcp: the EC2 instance type, Azure VM size or Compute Engine machine type. Empty: the box preset's (sizes.yaml). One with the preset's vCPUs and memory or more."
 }
 
 variable "data_disk_gi" {
   type        = number
   default     = null
-  description = "cloud = aws or azure: GiB of the data disk, which holds every store's volume apart from the system disk and outlives the machine. Unset: the plan's volumes plus a fifth."
+  description = "cloud = aws, azure or gcp: GiB of the data disk, which holds every store's volume apart from the system disk and outlives the machine. Unset: the plan's volumes plus a fifth."
 }
 
 variable "backup_snapshot_days" {
   type        = number
   default     = 7
-  description = "cloud = aws or azure: days of daily snapshots of the data disk kept (AWS Data Lifecycle Manager; Azure Backup's disk backup). 0 turns them off."
+  description = "cloud = aws, azure or gcp: days of daily snapshots of the data disk kept (AWS Data Lifecycle Manager; Azure Backup's disk backup; a Compute Engine snapshot schedule). 0 turns them off."
 
   validation {
     condition     = var.backup_snapshot_days >= 0 && floor(var.backup_snapshot_days) == var.backup_snapshot_days
@@ -151,16 +151,33 @@ variable "azure_backup_soft_delete" {
   }
 }
 
+variable "project" {
+  type        = string
+  default     = null
+  description = "cloud = gcp: the Google Cloud project the box is made in. Required there: the google provider reads no gcloud configuration, so it is never guessed."
+}
+
+variable "gcp_zone" {
+  type        = string
+  default     = null
+  description = "cloud = gcp: the zone of the instance and its data disk, which attaches only in its own zone. Unset: the region's first zone; set one that offers the machine type if that one does not."
+
+  validation {
+    condition     = var.gcp_zone == null || can(regex("^[a-z]+-[a-z]+[0-9]+-[a-z]$", var.gcp_zone))
+    error_message = "gcp_zone must be a zone, such as us-central1-a."
+  }
+}
+
 variable "hourly_usd" {
   type        = number
   default     = null
-  description = "cloud = aws or azure: the machine's price an hour, for the plan's cost estimate, when it is not the list price sizes.yaml holds (another region, a reservation, a discount)."
+  description = "cloud = aws, azure or gcp: the machine's price an hour, for the plan's cost estimate, when it is not the list price sizes.yaml holds (another region, a reservation, a discount)."
 }
 
 variable "admin_cidrs" {
   type        = list(string)
   default     = []
-  description = "cloud = aws or azure: who may reach ssh (port 22). Your address, as a /32."
+  description = "cloud = aws, azure or gcp: who may reach ssh (port 22). Your address, as a /32."
 
   validation {
     condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
@@ -178,7 +195,7 @@ variable "host" {
     data_disk_gi = optional(number)
   })
   default     = null
-  description = "cloud = aws or azure: the machine box/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, the device paths its data disk may appear at, and that disk's size."
+  description = "cloud = aws, azure or gcp: the machine box/<cloud> made, which make up writes to host.auto.tfvars.json from that Terraform's outputs. Never set by hand: its address, ssh user and host key, the device paths its data disk may appear at, and that disk's size."
 
   # The device paths reach a shell on the box (make preflight, the install's lite.env), so only a path
   # under /dev of plain characters and the glob AWS's needs is accepted: a tampered host.auto.tfvars.json
@@ -194,7 +211,7 @@ variable "host" {
 variable "access_cidrs" {
   type        = list(string)
   default     = []
-  description = "Who may reach HTTPS on an aws or azure box with access = ip or dns. Empty: nobody but through make access. Let's Encrypt's HTTP challenge needs port 80 open to 0.0.0.0/0."
+  description = "Who may reach HTTPS on an aws, azure or gcp box with access = ip or dns. Empty: nobody but through make access. Let's Encrypt's HTTP challenge needs port 80 open to 0.0.0.0/0."
 
   validation {
     condition     = alltrue([for c in var.access_cidrs : can(cidrhost(c, 0))])
@@ -211,7 +228,7 @@ variable "sender" {
 variable "tags" {
   type        = map(string)
   default     = {}
-  description = "cloud = aws or azure: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace. Use this for any tags required by your cloud account."
+  description = "cloud = aws, azure or gcp: tags on everything the machine's Terraform makes, beside langsmith-lite, which Lite's permissions key on and these cannot replace (on Google Cloud labels: lowercase keys and values). Use this for any tags required by your cloud account."
 
   validation {
     condition     = !contains(keys(var.tags), "langsmith-lite")

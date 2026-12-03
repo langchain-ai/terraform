@@ -1,7 +1,7 @@
 #------------------------------------------------------------------------------
 # A box: one Lite (install/) on one machine running k3s. This root says what the box gives the Lite (its
 # platform), renders the Lite into k3s's bundle (bundle.tf), sizes the disks (disks.tf), and says what
-# machine it needs (hosts.tf); box/<cloud> makes that machine on AWS or Azure.
+# machine it needs (hosts.tf); box/<cloud> makes that machine on AWS, Azure or Google Cloud.
 #------------------------------------------------------------------------------
 
 module "lite" {

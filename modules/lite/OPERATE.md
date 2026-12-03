@@ -17,7 +17,7 @@ own (`check`, `render`, `pins`, `report`) in `modules/lite`. Each prints one lin
 | `kubectl` | 1.28 or later | `status`, `access`, `verify` and `soak` |
 | `python3`, `uv` | 3.9, 0.13.4 or later | the settings questions, the plan summary, the load test |
 | `ssh`, `curl`, `tar`, `lsof` | any | reaching a box and sending it the bundle |
-| `aws`, `az` | any | a box on AWS or Azure: its host key from the console; on Azure, its VM size's quota |
+| `aws`, `az`, `gcloud` | any | a box on AWS, Azure or Google Cloud: its host key from the console; on Azure, its VM size's quota |
 
 Each verb checks for what it uses. `make plan` also needs the network: it resolves each chart line to an
 exact version against the live Helm repositories.
@@ -40,7 +40,7 @@ make verify          # ten traces in and back out
 ```
 
 Each install keeps its settings in `box/installs/<name>/` and its Terraform state in a workspace of the
-same name, so boxes on bare metal, AWS and Azure live side by side. `NAME=<name>` on any one command acts
+same name, so boxes on bare metal, AWS, Azure and Google Cloud live side by side. `NAME=<name>` on any one command acts
 on that install alone. Settings come from the install's `terraform.tfvars`, from `make up`'s questions,
 or from the command line (`make up size=m`); every one is in `box/variables.tf` and
 `install/variables.tf`, and `terraform.tfvars.example` explains each. `YES=1` skips ordinary prompts
@@ -50,18 +50,18 @@ and fails on missing settings; destructive changes still require name confirmati
 disk, k3s at the pinned version, then each release in order through k3s's own helm-controller, the
 stores first. A second `make up` changes only what differs.
 
-| | Bare metal (`cloud = "baremetal"`) | AWS (`aws`) | Azure (`azure`) |
-|:--|:--|:--|:--|
-| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) |
-| **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key |
-| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan |
-| **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) |
-| **ssh user** | `ssh_user` | `ubuntu` | `azureuser` |
-| **Asked** | `ssh_host`, `ssh_user` | `region` (us-east-1), `admin_cidrs` | `region` (eastus), `admin_cidrs` |
-| **Costs** | what the machine costs you | [SIZING.md, The cost](SIZING.md#the-cost): $439 to $4,984 a month | the same: $208 to $3,560 a month |
-| **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the install, the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group unless backup soft delete blocks removal |
+| | Bare metal (`cloud = "baremetal"`) | AWS (`aws`) | Azure (`azure`) | Google Cloud (`gcp`) |
+|:--|:--|:--|:--|:--|
+| **Needs** | a Linux machine your laptop reaches by ssh key, as a user with sudo | credentials allowed `box/aws/iam-policy-*.json` ([PERMISSIONS.md](PERMISSIONS.md#aws)); AWS's default snapshot role in the account (below) | `az login` with Contributor; Owner or User Access Administrator for the snapshots (below) | `gcloud auth application-default login` with Compute Admin on `project` (below) |
+| **Makes** | nothing: k3s and the install on your machine | its own network (10.200.0.0/24, or `subnet_id`), an `r7i` instance with Ubuntu 24.04, a fixed address, a security group, a login key | one resource group: its own network (or `subnet_id`), an `Esv5` VM with Ubuntu 24.04, a fixed address, a security group, a login key | its own network (10.200.0.0/24, or `subnet_id`), an `n2-highmem` instance with Ubuntu 24.04 and no service account, a fixed address, firewall rules, a login key |
+| **Data disk** | `data_path`, or the system disk | encrypted io2, XFS, sized by the plan | Premium SSD v2 at LUN 0, in `azure_zone` (1) with the VM, XFS, sized by the plan | SSD persistent disk (pd-ssd), in `gcp_zone` (the region's first) with the instance, XFS, sized by the plan |
+| **Backups** | yours | a daily snapshot at 03:00 UTC, kept `backup_snapshot_days` (7) | Azure Backup, daily at 03:00 UTC, kept `backup_snapshot_days` (7) | a snapshot schedule, daily at 03:00 UTC, kept `backup_snapshot_days` (7) in the region |
+| **ssh user** | `ssh_user` | `ubuntu` | `azureuser` | `ubuntu` |
+| **Asked** | `ssh_host`, `ssh_user` | `region` (us-east-1), `admin_cidrs` | `region` (eastus), `admin_cidrs` | `project`, `region` (us-central1), `admin_cidrs` |
+| **Costs** | what the machine costs you | [SIZING.md, The cost](SIZING.md#the-cost): $439 to $4,984 a month | the same: $208 to $3,560 a month | the same: $282 to $5,079 a month |
+| **`make down`** | runs k3s's uninstaller if Lite installed it; removes every volume, the bundle and the kubeconfig | destroys the install, the instance, its disks, its network and its snapshot policy; keeps the snapshots taken and prints how to delete them | destroys the resource group unless backup soft delete blocks removal | destroys the install, the instance, its disks, its network and its snapshot schedule; keeps the snapshots taken and prints how to delete them |
 
-On AWS and Azure the machine is a Terraform of its own (`box/aws`, `box/azure`), planned and applied
+On AWS, Azure and Google Cloud the machine is a Terraform of its own (`box/aws`, `box/azure`, `box/gcp`), planned and applied
 before the install's, and its login key is written to `box/installs/<name>/login_key` (mode 600), so no
 key is asked for. `admin_cidrs` are the addresses allowed ssh, never the whole internet; `access_cidrs`
 those allowed on port 443 when LangSmith is served on the machine's address. With `access = "dns"`, port
@@ -112,6 +112,36 @@ The data disk is Premium SSD v2, which attaches only to a VM in its zone, so the
 zone and whether the subscription's quota for its family and the region holds its vCPUs, and stops with what
 to change if not: a new subscription often has none of E-series v5's. With another `instance_type`, set
 `hourly_usd`, or the plan says the machine is unpriced.
+
+### A box on Google Cloud
+
+`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` naming a service account's
+key, with Compute Admin on `project` (`roles/compute.admin`: the instance, its disks, the network, the
+firewall rules, the address and the snapshot schedule). The Compute Engine API must be on in the project. The
+provider reads no gcloud configuration, so `project` is always said, never taken from `gcloud config`.
+
+The instance runs with no service account: nothing on the box calls a Google API. Its login key is the one
+`make up` made, given in the instance's `ssh-keys` metadata with the project's own keys and OS Login turned
+off for it; an organization policy that requires OS Login (`constraints/compute.requireOsLogin`) refuses the
+instance. The instance makes its own ssh host key at first boot (cloud-init; Ubuntu's image keeps Google's
+guest agent from replacing it), and `make up` reads the public key from its serial console through Compute
+Engine's API (`compute.instances.getSerialPortOutput`), with the application default credentials Terraform
+uses and `gcloud` only to print their token, and checks it from the first ssh. No private host key is in
+Terraform's state or the instance's metadata. The pods are also kept from the metadata server's API
+(169.254.169.254, every TCP port but 53), dropped before k3s's own rules; its DNS stays open, since the same
+address is the VM's resolver and CoreDNS forwards to it.
+
+The data disk is an SSD persistent disk (pd-ssd), zonal, made in `gcp_zone` with the instance (the region's
+first zone unless set; set one that offers the machine type if that one does not). Its IOPS follow its size;
+Hyperdisk Balanced, Google's disk with IOPS provisioned as io2's and Premium SSD v2's are, attaches to N2 only
+after Google's account team allows it. Whether pd-ssd holds each size's rating is not measured: soak the size
+before relying on it ([Proving it works](#proving-it-works)). The machines' prices in the plan's cost are N2's
+rate a vCPU and a GiB in us-central1; elsewhere, or with another `instance_type`, set `hourly_usd`.
+
+The snapshot schedule keeps its snapshots when the disk is deleted, so `make down` leaves the last copy of
+the data and prints the `gcloud` commands to list and delete it. `subnet_id` takes a subnetwork's id
+(`projects/<project>/regions/<region>/subnetworks/<name>`) in the box's region; the firewall rules are made in
+its network, reaching only the instance's network tag.
 
 ## A cluster
 
@@ -190,14 +220,14 @@ opens the session again if it drops after it was up.
 | `access` | LangSmith at | Before `make up` |
 |:--|:--|:--|
 | `localhost` (default) | http://localhost:8080, while `make access` runs | nothing |
-| `ip` | `https://<address>`, a self-signed certificate | `access_cidrs` on AWS and Azure |
-| `dns` | `https://<domain>`, Let's Encrypt | an A record for `domain` at the box's address (on AWS and Azure, after the first apply prints it), and port 80 open to the internet |
+| `ip` | `https://<address>`, a self-signed certificate | `access_cidrs` on AWS, Azure and Google Cloud |
+| `dns` | `https://<domain>`, Let's Encrypt | an A record for `domain` at the box's address (on AWS, Azure and Google Cloud, after the first apply prints it), and port 80 open to the internet |
 | `tunnel` | `https://<domain>` through a Cloudflare Tunnel | a tunnel with `domain` as its public hostname and `http://traefik.kube-system.svc.cluster.local:80` as its service; its token, which `make up` asks for |
 
 Grafana (http://localhost:3000) and Mission Control (http://localhost:3001) are reached only through
 `make access`, with `admin` and a generated password; size `xs` runs neither. On the box's address
 listen ssh (22), k3s's API (6443, client certificates), the kubelet (10250, authenticated), flannel's
-overlay (8472/udp, which the AWS and Azure rules close), and Traefik on 80 and 443 for `ip` and `dns`. A
+overlay (8472/udp, which the AWS, Azure and Google Cloud rules close), and Traefik on 80 and 443 for `ip` and `dns`. A
 cluster's tenant is always `https://<domain>`.
 
 **Sending traces.** Set `LANGSMITH_ENDPOINT` to LangSmith's address with `/api/v1`, `LANGSMITH_API_KEY` to
@@ -222,7 +252,7 @@ in front of the hostname, because LangSmith's login is then on the internet.
 | `make verify` | Do traces flow? Ten traces followed hop by hop: accepted, Redis drained, SmithDB flushed, readable. Where they stop, that workload's last log lines | box; cluster with `TENANT=` |
 | `make soak` | Does it hold its rated load, with readers? `RATE=` sets another rate in runs/s, `DURATION=` the seconds (900) | box; cluster with `TENANT=` |
 | `STEP=1 make soak` | What does it hold? 0.5, 1, 1.5, 2, 3 and 4 times the rating, until a step does not | box |
-| `make rated`, `make ceiling` | An experiment: does each size hold its rating for hours; where does each stop ([EVIDENCE.md, The experiments](EVIDENCE.md#the-experiments)) | box: on bare metal every size, each held to its machine; on AWS or Azure the installed size |
+| `make rated`, `make ceiling` | An experiment: does each size hold its rating for hours; where does each stop ([EVIDENCE.md, The experiments](EVIDENCE.md#the-experiments)) | box: on bare metal every size, each held to its machine; on AWS, Azure or Google Cloud the installed size |
 
 A run holds when the load test's judge says so ([its
 README](../../utils/langsmith-load-test/README.md#does-it-work-and-what-does-it-hold)). Each logs in as the
@@ -255,7 +285,7 @@ list of signals and levels to alert on.
 ## Changing and upgrading it
 
 Change a setting in the install's `terraform.tfvars` or on the command line, then `make up`: it shows the
-plan, asks, and reinstalls only the releases whose values changed. On AWS and Azure the data disk grows
+plan, asks, and reinstalls only the releases whose values changed. On AWS, Azure and Google Cloud the data disk grows
 and never shrinks, and the plan refuses a size whose volumes it cannot hold.
 
 An install keeps the exact chart versions it last applied, so changing a setting never upgrades a chart.
@@ -282,7 +312,7 @@ the data disk's filesystem; a disk formatted before Lite moved to XFS needs `mak
 
 | What | Where | Copy |
 |:--|:--|:--|
-| traces, payloads, SmithDB's segments; users, projects, the metastore | the box's data disk; a tenant's Retain volumes | a box on AWS or Azure: its daily snapshots; a tenant on EKS, AKS or GKE: its daily backup (above); elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
+| traces, payloads, SmithDB's segments; users, projects, the metastore | the box's data disk; a tenant's Retain volumes | a box on AWS, Azure or Google Cloud: its daily snapshots; a tenant on EKS, AKS or GKE: its daily backup (above); elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
 | every credential | Terraform's state on the laptop | beside the backups |
 | the license key | `.secrets.env` on the laptop | where licenses live |
 
