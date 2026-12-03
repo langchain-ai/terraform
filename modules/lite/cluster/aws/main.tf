@@ -277,3 +277,32 @@ resource "aws_backup_selection" "cluster" {
   iam_role_arn = local.role_arns.backup
   resources    = [module.eks.cluster_arn]
 }
+
+# Each tenant's record at its own load balancer (request.dns, from dns_zone). The address exists only once the
+# tenant's Traefik Service does, after the cluster's own root has installed it, so make up applies this root a
+# second time with tenant_addresses; a tenant without an address yet has no record, and one removed loses its
+# own (a record left at a released address sent Let's Encrypt's challenge to whoever holds it next, 2026-12-03).
+locals {
+  tenant_records = var.request.dns == null ? {} : { for name, domain in var.request.dns.domains : name => {
+    domain  = domain
+    address = var.tenant_addresses[name]
+  } if domain != "" && try(var.tenant_addresses[name], "") != "" }
+}
+
+# EKS gives a tenant's Service a Classic Load Balancer, reached by name: an alias A record follows its addresses
+# and, unlike a CNAME, can sit at a zone's apex. allow_overwrite takes over a record made by hand before.
+data "aws_elb_hosted_zone_id" "this" {}
+
+resource "aws_route53_record" "tenant" {
+  for_each        = local.tenant_records
+  zone_id         = var.request.dns.zone
+  name            = each.value.domain
+  type            = "A"
+  allow_overwrite = true
+
+  alias {
+    name                   = each.value.address
+    zone_id                = data.aws_elb_hosted_zone_id.this.id
+    evaluate_target_health = false
+  }
+}

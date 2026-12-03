@@ -344,3 +344,23 @@ resource "google_gke_backup_backup_plan" "tenant" {
     }
   }
 }
+
+# Each tenant's record at its own load balancer (request.dns, from dns_zone). The address exists only once the
+# tenant's Traefik Service does, after the cluster's own root has installed it, so make up applies this root a
+# second time with tenant_addresses; a tenant without an address yet has no record, and one removed loses its
+# own (a record left at a released address sent Let's Encrypt's challenge to whoever holds it next, 2026-12-03).
+locals {
+  tenant_records = local.r.dns == null ? {} : { for name, domain in local.r.dns.domains : name => {
+    domain  = domain
+    address = var.tenant_addresses[name]
+  } if domain != "" && try(var.tenant_addresses[name], "") != "" }
+}
+
+resource "google_dns_record_set" "tenant" {
+  for_each     = local.tenant_records
+  managed_zone = local.r.dns.zone
+  name         = "${each.value.domain}."
+  type         = "A"
+  ttl          = 60
+  rrdatas      = [each.value.address]
+}

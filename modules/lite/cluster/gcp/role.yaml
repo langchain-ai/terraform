@@ -3,7 +3,7 @@
 # Update:  gcloud iam roles update langsmithLiteClusterOperator --project=<project> --file=cluster/gcp/role.yaml
 # Bind:    gcloud projects add-iam-policy-binding <project> --member=<operator> --role=projects/<project>/roles/langsmithLiteClusterOperator
 title: LangSmith Lite cluster operator
-description: Makes and destroys the Lite GKE cluster, its network, router, NAT, node service account and backup plans. It cannot grant a role; the node account's one grant comes from Project IAM Admin, bound with the condition in cluster/gcp/role-grant-condition.yaml (OPERATE.md, Permissions).
+description: Makes and destroys the Lite GKE cluster, its network, router, NAT, node service account and backup plans, and with dns_zone each tenant's A record. It cannot grant a role; the node account's one grant comes from Project IAM Admin, bound with the condition in cluster/gcp/role-grant-condition.yaml (OPERATE.md, Permissions).
 stage: GA
 includedPermissions:
 # The network, subnetwork, router and Cloud NAT. Firewall rules and the peering of a private cluster are made by GKE's own service agent, so this role only reads firewalls.
@@ -75,3 +75,12 @@ includedPermissions:
 - gkebackup.backupPlans.update
 - gkebackup.locations.get
 - gkebackup.operations.get
+# With dns_zone, each tenant's A record in the project's Cloud DNS managed zone, once its load balancer has an address.
+- dns.changes.create
+- dns.changes.get
+- dns.managedZones.get
+- dns.resourceRecordSets.create
+- dns.resourceRecordSets.delete
+- dns.resourceRecordSets.get
+- dns.resourceRecordSets.list
+- dns.resourceRecordSets.update

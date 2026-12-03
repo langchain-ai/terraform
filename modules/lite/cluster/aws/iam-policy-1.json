@@ -55,6 +55,9 @@
                 "logs:DescribeLogGroups",
                 "logs:ListTagsForResource",
                 "logs:ListTagsLogGroup",
+                "route53:GetChange",
+                "route53:GetHostedZone",
+                "route53:ListResourceRecordSets",
                 "sts:GetCallerIdentity"
             ],
             "Resource": "*"

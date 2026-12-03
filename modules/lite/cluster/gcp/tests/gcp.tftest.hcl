@@ -214,3 +214,26 @@ run "each_tenant_gets_its_own_backup_plan" {
     error_message = "each tenant should have a daily Backup for GKE plan of its own namespaces and volumes, kept 7 days, through the cluster's backup agent."
   }
 }
+
+run "a_tenant_with_an_address_gets_its_record_and_one_without_none_yet" {
+  command = plan
+  variables {
+    request          = merge(var.request, { dns = { zone = "lite-zone", domains = { acme = "acme.lite.example.com", beta = "beta.lite.example.com" } } })
+    tenant_addresses = { acme = "198.51.100.10" }
+  }
+  assert {
+    condition     = length(google_dns_record_set.tenant) == 1 && google_dns_record_set.tenant["acme"].name == "acme.lite.example.com." && one(google_dns_record_set.tenant["acme"].rrdatas) == "198.51.100.10"
+    error_message = "a tenant whose load balancer has an address should get a record there; one without an address, none yet."
+  }
+}
+
+run "no_records_without_a_dns_zone" {
+  command = plan
+  variables {
+    tenant_addresses = { acme = "198.51.100.10" }
+  }
+  assert {
+    condition     = length(google_dns_record_set.tenant) == 0
+    error_message = "without dns_zone the records are the operator's."
+  }
+}

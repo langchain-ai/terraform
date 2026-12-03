@@ -140,6 +140,30 @@ run "aws_is_asked_for_a_pool_for_each_dedicated_tenant" {
   }
 }
 
+# dns_zone hands the cluster's Terraform the zone and every tenant's domain, which writes each record once the
+# tenant's load balancer has an address.
+run "a_dns_zone_hands_the_cluster_every_tenant_s_domain" {
+  command = plan
+  variables {
+    cloud            = "aws"
+    admin_cidrs      = ["203.0.113.7/32"]
+    dns_zone         = "Z0123456789ABCDEFGHIJ"
+    provider_cluster = { name = "langsmith-lite", endpoint = "https://example", csi_provisioner = "ebs.csi.aws.com", tenant_pools = { acme = "acme" } }
+  }
+  assert {
+    condition     = output.cluster_request.dns.zone == "Z0123456789ABCDEFGHIJ" && output.cluster_request.dns.domains.acme == "acme.langsmith.example.com" && output.cluster_request.dns.domains.globex == "globex.langsmith.example.com"
+    error_message = "the request should carry dns_zone and each tenant's domain."
+  }
+}
+
+run "a_dns_zone_on_a_cluster_of_your_own_is_refused" {
+  command = plan
+  variables {
+    dns_zone = "Z0123456789ABCDEFGHIJ"
+  }
+  expect_failures = [var.dns_zone]
+}
+
 # A cluster of your own on a cloud Lite knows: the box's disk, made on that cloud's CSI driver, as on a cluster
 # Lite makes, in place of the classes you would name.
 run "a_cluster_of_your_own_on_a_known_cloud_gets_the_box_s_disk" {

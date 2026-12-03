@@ -315,3 +315,37 @@ resource "azurerm_data_protection_backup_instance_kubernetes_cluster" "tenant" {
 
   depends_on = [azurerm_role_assignment.backup, azurerm_kubernetes_cluster_trusted_access_role_binding.backup]
 }
+
+# Each tenant's record at its own load balancer (request.dns, from dns_zone). The address exists only once the
+# tenant's Traefik Service does, after the cluster's own root has installed it, so make up applies this root a
+# second time with tenant_addresses; a tenant without an address yet has no record, and one removed loses its
+# own (a record left at a released address sent Let's Encrypt's challenge to whoever holds it next, 2026-12-03).
+locals {
+  tenant_records = local.r.dns == null ? {} : { for name, domain in local.r.dns.domains : name => {
+    domain  = domain
+    address = var.tenant_addresses[name]
+  } if domain != "" && try(var.tenant_addresses[name], "") != "" }
+}
+
+# The zone is <resource group>/<zone>; a record's name is the domain within it, @ at its apex.
+locals {
+  dns_zone_group = local.r.dns == null ? "" : split("/", local.r.dns.zone)[0]
+  dns_zone_name  = local.r.dns == null ? "" : split("/", local.r.dns.zone)[1]
+}
+
+resource "azurerm_dns_a_record" "tenant" {
+  for_each            = local.tenant_records
+  name                = each.value.domain == local.dns_zone_name ? "@" : trimsuffix(each.value.domain, ".${local.dns_zone_name}")
+  zone_name           = local.dns_zone_name
+  resource_group_name = local.dns_zone_group
+  ttl                 = 60
+  records             = [each.value.address]
+  tags                = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = each.value.domain == local.dns_zone_name || endswith(each.value.domain, ".${local.dns_zone_name}")
+      error_message = "tenant ${each.key}'s domain ${each.value.domain} is not inside the dns_zone ${local.dns_zone_name}."
+    }
+  }
+}

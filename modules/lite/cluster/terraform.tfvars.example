@@ -10,6 +10,7 @@ cloud       = "azure"
 region      = "eastus"
 admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your address
 # tags     = { owner = "you", environment = "test" } # any tags your account requires; on every resource and volume
+# dns_zone = "<resource group>/langsmith.example.com" # the zone holding every tenant's domain, so make up keeps each record: a Route 53 zone id on aws, a Cloud DNS zone's name on gcp
 # aws_roles_made = true                             # AWS: an administrator made the cluster's roles (OPERATE.md, Permissions)
 # azure_zone = "1"                                   # Azure: the zone of the tenants' pools and their disks
 # backup_snapshot_days = 7                          # each tenant's daily backup, by the cloud's own service; 0 turns it off
@@ -35,7 +36,7 @@ admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your 
 # sender = true
 
 # Each tenant: a Lite of its own, on its own domain and its own ingress (an A record to that ingress's load
-# balancer, which make up prints). nodes = "dedicated" puts it on a node pool of its size's machine, tainted for it alone; on an
+# balancer, which make up prints, or keeps itself with dns_zone). nodes = "dedicated" puts it on a node pool of its size's machine, tainted for it alone; on an
 # existing cluster name the node: node = "worker-7".
 tenants = {
   customer-a = { size = "xs", nodes = "dedicated", domain = "a.langsmith.example.com", short_ttl_days = 30, long_ttl_days = 90 }

@@ -221,3 +221,26 @@ run "the_shared_pool_is_labelled_and_the_system_pool_rotates_in_the_tenants_zone
     error_message = "the shared pool should carry langsmith-lite/pool = shared, every pool rotate through a temporary one of its own, and the system pool sit in zone 1."
   }
 }
+
+run "a_tenant_with_an_address_gets_its_record_and_one_without_none_yet" {
+  command = plan
+  variables {
+    request          = merge(var.request, { dns = { zone = "dns-rg/lite.example.com", domains = { acme = "acme.lite.example.com", beta = "beta.lite.example.com" } } })
+    tenant_addresses = { acme = "198.51.100.10" }
+  }
+  assert {
+    condition     = length(azurerm_dns_a_record.tenant) == 1 && azurerm_dns_a_record.tenant["acme"].name == "acme" && azurerm_dns_a_record.tenant["acme"].zone_name == "lite.example.com" && azurerm_dns_a_record.tenant["acme"].resource_group_name == "dns-rg" && one(azurerm_dns_a_record.tenant["acme"].records) == "198.51.100.10"
+    error_message = "a tenant whose load balancer has an address should get a record there; one without an address, none yet."
+  }
+}
+
+run "no_records_without_a_dns_zone" {
+  command = plan
+  variables {
+    tenant_addresses = { acme = "198.51.100.10" }
+  }
+  assert {
+    condition     = length(azurerm_dns_a_record.tenant) == 0
+    error_message = "without dns_zone the records are the operator's."
+  }
+}

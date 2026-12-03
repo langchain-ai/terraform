@@ -111,7 +111,11 @@ Many Lites on one Kubernetes cluster, each a tenant ([ARCHITECTURE.md, Every ten
 apart](ARCHITECTURE.md#every-tenant-is-held-apart)). The settings are `cluster/terraform.tfvars`, from
 `cluster/terraform.tfvars.example`: `cloud`, `admin_cidrs` (who may reach the API server), `acme_email`
 (Let's Encrypt), and `tenants`, each a Lite's settings plus `domain` and `nodes` (`dedicated` for a node of
-its size's machine, `shared` for the shared pool).
+its size's machine, `shared` for the shared pool). On EKS, AKS or GKE, `dns_zone` names the zone holding every
+tenant's domain, and `make up` keeps each tenant's record itself: once the tenants are installed it waits for
+each load balancer's address, writes the records in a second pass of the cloud's Terraform that may change
+nothing else, then restarts the Traefik of any tenant whose record it made or moved, so its certificate is
+asked for again. `make down TENANT=<name>` deletes that tenant's record, and `make down` every one.
 
 ```bash
 cd modules/lite/cluster
@@ -130,7 +134,7 @@ make status                # the node pools, and each tenant's pods
 | **Dedicated tenant** | a node group of one, the size's `r7i` | a pool of one, the size's `Esv5` | a pool of one, the size's `n4-highmem` | the node you name |
 | **Shared pool** | one-node `r7i.4xlarge` groups, as many as the requests fill | `Standard_E16s_v5`, autoscaled from what the requests fill to one more | `n4-highmem-16`, the same | yours |
 | **Storage** | io2 at each size's IOPS, a class a size | Premium SSD v2 at each size's IOPS and MB/s, the tenants' pools in `azure_zone` (1) | Hyperdisk Balanced at each size's IOPS and MiB/s, every pool N4 | your classes |
-| **Point each domain at** | its ingress's load balancer name (CNAME) | its ingress's address (A) | its ingress's address (A) | its ingress's load balancer, or your controller's |
+| **Point each domain at** | its ingress's load balancer name (CNAME; with `dns_zone`, an alias A record Lite keeps) | its ingress's address (A; with `dns_zone`, Lite keeps it) | its ingress's address (A; with `dns_zone`, Lite keeps it) | its ingress's load balancer, or your controller's |
 | **Backups** | AWS Backup for EKS, daily at 03:00 UTC, kept `backup_snapshot_days` (7); a tenant restores alone | Azure Backup for AKS, a backup instance a tenant, the same | Backup for GKE, a plan a tenant, the same | yours: the cluster's backup service, or Velero with `--include-namespaces` |
 | **Checked at plan** | 30 node groups (a raisable quota) | 100 node pools | | |
 | **Left after `make down`** | Retain volumes, tagged with the cluster's name; the backup vault `<name>-tenants`, until its backups expire | Retain disks; the backups go with the snapshots' resource group when the cluster made it, and stay in one you gave until deleted | Retain disks; each tenant's backup plan and backups, until they expire | Retain volumes |
@@ -233,7 +237,8 @@ provider, and passes each of the five only to its own service. An operator that 
 their policies could make one its own pods, or itself, could take on, and reach past the install; a
 permissions boundary limited that only as far as its list of actions on every resource (Robin, terraform#591).
 Left `false`, `make up` makes the roles itself with the same module, which the identity running it must be
-allowed to do.
+allowed to do. With `dns_zone`, tag the identity `langsmith-lite-domain=<parent>` too, where every tenant's
+domain is `<parent>` or a name under it: the record statement writes A records there and nowhere else.
 
 ```bash
 cd modules/lite
@@ -286,7 +291,8 @@ backup vault, its storage account, the backup extension, Trusted Access, and the
 lists for Azure Backup for AKS (Reader and Contributor on the snapshots' group for the cluster's identity,
 Storage Account Contributor for the extension, Disk Snapshot Contributor, Data Operator for Managed Disks and
 Storage Blob Data Contributor for the vault), the six roles its condition allows. Assign both roles on the
-cluster's group and on the snapshots' group, the commands above once for each. The cluster's nodes and disks
+cluster's group and on the snapshots' group, the commands above once for each, and with `dns_zone` the
+custom role on the DNS zone as well, which reaches every A record in it. The cluster's nodes and disks
 live in the node resource group AKS makes and manages itself; the operator reaches it only through AKS.
 `backup_soft_delete` sets the tenants' vault's soft delete as `azure_backup_soft_delete` does a box's.
 
@@ -313,8 +319,9 @@ Google allows in a custom role; `compute.addresses.setLabels` is marked testing.
 `make down` are deleted by hand (`compute.snapshots.delete`, not in the role). With `dns_zone`, the managed
 zone is in the same project, and `dns.googleapis.com` is enabled there too.
 
-**A cluster** makes its network, router, Cloud NAT, the GKE cluster and pools, a node service account, and a
-Backup for GKE plan a tenant. Binding the node account's one role (`roles/container.defaultNodeServiceAccount`)
+**A cluster** makes its network, router, Cloud NAT, the GKE cluster and pools, a node service account, a
+Backup for GKE plan a tenant, and with `dns_zone` each tenant's record in the project's managed zone
+(`dns.googleapis.com` enabled). Binding the node account's one role (`roles/container.defaultNodeServiceAccount`)
 takes `resourcemanager.projects.setIamPolicy`, which the custom role leaves out: holding it, the operator could
 grant itself Owner. Project IAM Admin, bound with the condition beside the role, makes that grant and no other
 ([Set limits on granting roles](https://cloud.google.com/iam/docs/setting-limits-on-granting-roles)), and no

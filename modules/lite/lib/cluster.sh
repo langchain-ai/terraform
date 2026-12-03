@@ -131,17 +131,85 @@ cmd_cluster_up() {
   ((PLAN_CHANGES == 0)) || run apply "install every tenant and its ingress" tf apply -input=false "$PLAN_FILE"
   save_upgraded_versions
   rm -f "$PLAN_FILE"
+  tenant_records
   cluster_dns
   next "make access, then make verify TENANT=<name>"
 }
 
+#--- Each tenant's record (dns_zone) ---------------------------------------------------------------------------
+# A tenant's load balancer has an address only once its Traefik Service exists, after the tenants are installed,
+# so cluster/<cloud> is applied a second time with tenant_addresses (lib/records.py). That pass asks nothing, so
+# it changes records and nothing else: a plan holding anything more stops here. A record a tenant gets or moves
+# is waited for, then its Traefik restarted: it asked Let's Encrypt for its certificate as it started, before
+# the record existed, and a failed challenge is not asked again until it restarts (aws-s, 2026-12-03).
+RECORDS_PLAN_FILE="$BUILD/cluster-records.plan.out"
+
+tenant_records() {
+  [[ "$CLOUD" != existing && -n "$(tf_eval var.dns_zone)" ]] || return 0
+  local moved name
+  run addresses "read each tenant's load balancer address (5 minutes at most for a new one)" write_tenant_addresses
+  run records "plan each tenant's record" provider_tf plan -input=false -out="$RECORDS_PLAN_FILE"
+  moved="$(provider_tf show -json "$RECORDS_PLAN_FILE" | python3 "$LITE/lib/records.py" changes)" ||
+    { rm -f "$RECORDS_PLAN_FILE"; fail "the records' pass would change more than records: nothing was applied" "make plan shows the cluster's changes; make up applies them with a question."; }
+  [[ -z "$moved" ]] || run records-apply "write each tenant's record" provider_tf apply -input=false "$RECORDS_PLAN_FILE"
+  rm -f "$RECORDS_PLAN_FILE"
+  for name in $moved; do
+    run "dns-$name" "wait for $name's domain to resolve to its load balancer, then restart its Traefik" restart_when_resolved "$name"
+  done
+}
+
+# Each tenant's Traefik Service: "<name> <address>", "<name> -" while the cloud has given it none, or
+# "<name> gone" when it no longer exists (a tenant removed by make down TENANT=<name>).
+tenant_lb_addresses() {
+  local name ns svc out
+  while read -r name ns svc; do
+    if ! out="$(kube -n "$ns" get svc "$svc" -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}' 2>&1)"; then
+      [[ "$out" == *NotFound* ]] && echo "$name gone" || echo "$name -"
+    else
+      echo "$name ${out:--}"
+    fi
+  done < <(tf_output ingress | python3 -c '
+import json, sys
+for name, i in sorted(json.load(sys.stdin).items()):
+    if i: print(name, i["namespace"], i["service"])
+')
+}
+
+write_tenant_addresses() {
+  local file="$ROOT/$CLOUD/addresses.auto.tfvars.json" seen deadline=$((SECONDS + 300))
+  until seen="$(tenant_lb_addresses)" && ! grep -q ' -$' <<<"$seen"; do
+    ((SECONDS < deadline)) || { echo "still without an address, kept as before: $(grep ' -$' <<<"$seen" | cut -d' ' -f1 | tr '\n' ' ')"; break; }
+    sleep 10
+  done
+  echo "$seen"
+  python3 "$LITE/lib/records.py" addresses "$file" <<<"$seen" >"$file.new" && mv "$file.new" "$file"
+}
+
+restart_when_resolved() {
+  local name="$1" domain address ns deadline=$((SECONDS + 900))
+  read -r domain address ns < <(python3 -c '
+import json, sys
+t, i, a = json.loads(sys.argv[1]), json.loads(sys.argv[2]), json.load(open(sys.argv[3]))["tenant_addresses"]
+n = sys.argv[4]
+print(t[n]["url"].removeprefix("https://"), a[n], i[n]["namespace"])
+' "$(tf_output tenants)" "$(tf_output ingress)" "$ROOT/$CLOUD/addresses.auto.tfvars.json" "$name")
+  until dns_points "$domain" "$address"; do
+    ((SECONDS < deadline)) || { echo "$domain does not resolve to $address after 15 minutes"; return 1; }
+    sleep 10
+  done
+  kube -n "$ns" rollout restart deployment/traefik && kube -n "$ns" rollout status deployment/traefik --timeout=300s
+}
+
 # Whether a tenant's domain resolves to its load balancer, as text for its line: its Traefik is installed before
 # the load balancer has an address, so this can only report, and the record is set once the address is known.
+# With dns_zone (DNS_ZONE) the record is Lite's, and a domain not there yet is resolvers holding the old answer.
 tenant_dns() {
   local have
   [[ -n "$2" ]] || return 0
   if have="$(dns_points "$1" "$2")"; then
     echo ", which it resolves to"
+  elif [[ -n "$DNS_ZONE" ]]; then
+    echo "; it resolves to ${have:-nothing} until resolvers see the record make up wrote in $DNS_ZONE"
   else
     echo "; it resolves to ${have:-nothing}: set its record there before Let's Encrypt can issue its certificate"
   fi
@@ -151,7 +219,8 @@ tenant_dns() {
 # ingress's load balancer, or Let's Encrypt cannot issue its certificate. A tenant on the cluster's own
 # controller points where that controller says.
 cluster_dns() {
-  local name ns svc url address
+  local name ns svc url address DNS_ZONE
+  DNS_ZONE="$(tf_eval var.dns_zone)"
   printf '\n'
   while read -r name ns svc url; do
     address=""
@@ -178,6 +247,7 @@ cmd_cluster_down() {
       "its volumes (Retain: delete them with the cluster's own tools), every other tenant, and the cluster" ||
       fail "nothing deleted" "the name did not match."
     run destroy "remove tenant $TENANT" tf destroy -input=false -auto-approve -target="module.tenant[\"$TENANT\"]"
+    tenant_records
     printf '\n'
     next "take $TENANT out of tenants in cluster/terraform.tfvars, then make plan"
     return
@@ -202,7 +272,7 @@ cmd_cluster_down() {
       warn "the tenants' backups are kept in AWS Backup vault $CLUSTER_NAME-tenants until they expire: aws backup list-recovery-points-by-backup-vault --backup-vault-name $CLUSTER_NAME-tenants"
     fi
     run provider-destroy "destroy the $CLOUD cluster" provider_tf destroy -input=false -auto-approve
-    rm -f "$ROOT/$CLOUD/request.auto.tfvars.json" "$ROOT/provider_cluster.auto.tfvars.json" "$KUBECONFIG"
+    rm -f "$ROOT/$CLOUD/request.auto.tfvars.json" "$ROOT/$CLOUD/addresses.auto.tfvars.json" "$ROOT/provider_cluster.auto.tfvars.json" "$KUBECONFIG"
   fi
   rm -f "$PLAN_FILE" "$ROOT/resolved.auto.tfvars.json"
   printf '\n'

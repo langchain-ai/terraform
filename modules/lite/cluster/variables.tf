@@ -193,6 +193,21 @@ variable "acme_email" {
   description = "The email Let's Encrypt registers every tenant's certificate to."
 }
 
+variable "dns_zone" {
+  type        = string
+  default     = ""
+  description = "cloud = aws, azure or gcp: the zone that holds every tenant's domain, so make up writes each tenant's record at its load balancer once the cloud gives it an address, and deletes it with the tenant. aws: the Route 53 hosted zone's id; azure: <resource group>/<zone>; gcp: the Cloud DNS managed zone's name, in project. Empty: the records are yours, and make up says where each must point (OPERATE.md, Reaching it)."
+
+  validation {
+    condition = var.dns_zone == "" || (
+      var.cloud == "aws" ? can(regex("^Z[A-Z0-9]{1,31}$", var.dns_zone)) :
+      var.cloud == "azure" ? can(regex("^[A-Za-z0-9._()-]{1,90}/[a-z0-9.-]{1,253}$", var.dns_zone)) :
+      var.cloud == "gcp" ? can(regex("^[a-z][a-z0-9-]{0,62}$", var.dns_zone)) : false
+    )
+    error_message = "dns_zone is a Route 53 hosted zone id on aws (Z...), <resource group>/<zone> on azure, or a Cloud DNS managed zone's name on gcp; on a cluster of your own the records are yours."
+  }
+}
+
 variable "provider_cluster" {
   type = object({
     name            = string

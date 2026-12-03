@@ -328,3 +328,26 @@ run "the_cluster_makes_no_kms_key_of_its_own" {
     error_message = "the cluster should rely on EKS's default encryption and make no KMS key."
   }
 }
+
+run "a_tenant_with_an_address_gets_its_record_and_one_without_none_yet" {
+  command = plan
+  variables {
+    request          = merge(var.request, { dns = { zone = "Z0123456789ABCDEFGHIJ", domains = { acme = "acme.lite.example.com", beta = "beta.lite.example.com" } } })
+    tenant_addresses = { acme = "a1b2-123.us-east-1.elb.amazonaws.com" }
+  }
+  assert {
+    condition     = length(aws_route53_record.tenant) == 1 && aws_route53_record.tenant["acme"].name == "acme.lite.example.com" && one(aws_route53_record.tenant["acme"].alias).name == "a1b2-123.us-east-1.elb.amazonaws.com"
+    error_message = "a tenant whose load balancer has an address should get a record there; one without an address, none yet."
+  }
+}
+
+run "no_records_without_a_dns_zone" {
+  command = plan
+  variables {
+    tenant_addresses = { acme = "a1b2-123.us-east-1.elb.amazonaws.com" }
+  }
+  assert {
+    condition     = length(aws_route53_record.tenant) == 0
+    error_message = "without dns_zone the records are the operator's."
+  }
+}

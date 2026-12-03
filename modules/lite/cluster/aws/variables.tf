@@ -7,6 +7,7 @@ variable "request" {
     admin_cidrs        = list(string)
     tags               = optional(map(string), {})
     roles_made         = optional(bool, false)
+    dns                = optional(object({ zone = string, domains = map(string) }))
     backup             = optional(object({ days = number, namespaces = map(list(string)), soft_delete = optional(string, "Off") }), { days = 0, namespaces = {} })
     system_pool        = object({ instance_type = string, min = number, max = number })
     shared_pool        = object({ instance_type = string, nodes = number, min = number, max = number })
@@ -40,4 +41,10 @@ variable "max_node_groups" {
   type        = number
   default     = 30
   description = "EKS's quota of managed node groups a cluster (Service Quotas, 'Managed node groups per cluster'); raise it here after raising the quota."
+}
+
+variable "tenant_addresses" {
+  type        = map(string)
+  default     = {}
+  description = "Each tenant's load balancer address (an IP, or on EKS a hostname), read from its Traefik Service once the cloud gives one: written by make up to addresses.auto.tfvars.json after the tenants are installed. Never set by hand."
 }

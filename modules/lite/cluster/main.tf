@@ -137,6 +137,9 @@ locals {
       labels        = { (local.sender_key) = "true" }
       taint         = { key = local.sender_key, value = "true", effect = "NoSchedule" }
     } } : {})
+    # dns_zone: the zone and each tenant's domain; the cluster's Terraform writes a tenant's record once its
+    # load balancer has an address (tenant_addresses), which is only after the tenant is installed.
+    dns = var.dns_zone == "" ? null : { zone = var.dns_zone, domains = { for name, t in local.tenants : name => try(t.settings.domain, "") } }
   }, var.cloud == "gcp" ? { project = var.project } : {}, var.cloud == "azure" ? { zone = var.azure_zone, resource_group = var.azure_resource_group, snapshot_resource_group = var.azure_snapshot_resource_group } : {})
 }
 

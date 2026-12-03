@@ -13,6 +13,7 @@ variable "request" {
     shared_pool             = object({ instance_type = string, nodes = number, min = number, max = number })
     tenant_pools            = map(object({ instance_type = string, labels = map(string), taint = object({ key = string, value = string, effect = string }) }))
     zone                    = optional(string, "1")
+    dns                     = optional(object({ zone = string, domains = map(string) }))
   })
   description = "The cluster Lite needs: written by the cluster root to request.auto.tfvars.json. Never set by hand."
 
@@ -27,4 +28,10 @@ variable "request" {
     condition     = !contains(var.request.admin_cidrs, "0.0.0.0/0") && length(var.request.admin_cidrs) > 0
     error_message = "request.admin_cidrs must name who may reach the API server and never 0.0.0.0/0."
   }
+}
+
+variable "tenant_addresses" {
+  type        = map(string)
+  default     = {}
+  description = "Each tenant's load balancer address (an IP, or on EKS a hostname), read from its Traefik Service once the cloud gives one: written by make up to addresses.auto.tfvars.json after the tenants are installed. Never set by hand."
 }
