@@ -101,6 +101,8 @@ class LoadOutcome:
     lag_sampled: int
     stored: Stored
     read_mix: dict[str, Any] = field(default_factory=dict)
+    open_errors: int = 0
+    first_open_error: str | None = None
 
 
 def trace_metadata(test_id: str, number: int, keys: int) -> dict[str, Any]:
@@ -173,7 +175,9 @@ class _Run:
         self.total_seconds = settings.ramp_up_seconds + settings.duration_seconds
         self.pool = TracePool(settings.read_min_age_seconds)
         self.lag = LagTracker(settings.lag_deadline_seconds)
-        self.lag_sampled = self.lag_poll_errors = 0
+        self.lag_sampled = self.lag_poll_errors = self.open_errors = 0
+        self.first_open_error: str | None = None
+        self.lag_projects: dict[str, str] = {}
         self.gone: str | None = None
         self.pick_project = random.Random(settings.data_seed)
         self.reader: Reader | None = None
@@ -221,6 +225,7 @@ class _Run:
         self.pool.add(str(trace_id), sent_at, datetime.datetime.now(datetime.UTC), str(self.projects.ids[at]))
         if share_due(self.settings.lag_sample, number):
             self.lag.add(str(trace_id), sent_at)
+            self.lag_projects[str(trace_id)] = str(self.projects.ids[at])
             self.lag_sampled += 1
         if self.feedback is not None:
             self.feedback.send(trace_id, number, self.projects.ids[at])
@@ -246,7 +251,25 @@ class _Run:
             self.lag_poll_errors += 1
             self.counts.first_error = self.counts.first_error or f"lag check: {error}"
             return set()
-        return {str(run.id) for run in page.items or []}
+        found = [str(run.id) for run in page.items or []]
+        opened = await asyncio.gather(*(self._opens(run_id) for run_id in found))
+        return {run_id for run_id, ok in zip(found, opened, strict=True) if ok}
+
+    async def _opens(self, run_id: str) -> bool:
+        """Whether the trace's root run opens as the UI opens it (GET /api/v2/runs/{id}, its share URL
+        included). A run the query returns can still fail there: with no LANGSMITH_URL, platform-backend
+        answered 400 "cannot render share_url" to every trace a person opened, while verify passed."""
+        assert self.client is not None
+        try:
+            # What a trace's page asks of its root run, the share URL among them.
+            await self.client.runs.retrieve(run_id, project_id=self.lag_projects[run_id], selects=[
+                "ID", "NAME", "RUN_TYPE", "STATUS", "START_TIME", "END_TIME", "INPUTS", "OUTPUTS", "SHARE_URL",
+            ])
+        except Exception as error:  # noqa: BLE001 - a run that does not open stays pending; never readable at its deadline
+            self.open_errors += 1
+            self.first_open_error = self.first_open_error or results.short_error(f"{type(error).__name__}: {error}")
+            return False
+        return True
 
     async def report_progress(self) -> None:
         assert self.on_progress is not None
@@ -338,6 +361,7 @@ class _Run:
         return LoadOutcome(
             self.test_id, self.started_at, datetime.datetime.now(datetime.UTC), self.counts, self.reader, read_dropped, read_lags,
             self.lag, self.lag_poll_errors, self.lag_sampled, stored,
+            open_errors=self.open_errors, first_open_error=self.first_open_error,
         )
 
     async def _close(self, finished: asyncio.Event, tasks: tuple[asyncio.Task[None] | None, ...]) -> None:
@@ -425,7 +449,8 @@ def build_report(
         lag={
             "sample_share": settings.lag_sample, "sampled": outcome.lag_sampled, "readable": len(outcome.lag.lags_seconds),
             "never_readable": outcome.lag.never_readable, "deadline_seconds": settings.lag_deadline_seconds,
-            "poll_errors": outcome.lag_poll_errors, "p50_seconds": lag["p50"], "p95_seconds": lag["p95"],
+            "poll_errors": outcome.lag_poll_errors, "open_errors": outcome.open_errors, "first_open_error": outcome.first_open_error,
+            "p50_seconds": lag["p50"], "p95_seconds": lag["p95"],
             "p99_seconds": lag["p99"], "max_seconds": lag["max"],
         },
         stored=_stored_section(outcome, settings),

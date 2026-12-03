@@ -118,7 +118,7 @@ cmd_check() {
   run validate "validate and tflint (scripts/check.sh)" bash "$LITE/../../scripts/check.sh" modules/lite
   run tests "the plan tests of every root: install, box and its machines, cluster and its clusters" root_tests
   run shell "shellcheck" shellcheck -S style -x "$LITE/bin/lite" "$LITE"/lib/*.sh "$LITE"/box/machine/*.sh
-  run iam "the AWS policy covers every resource the AWS host makes" check_iam_policy
+  run iam "the AWS policy covers every resource the AWS host makes, each held to its install" check_iam_policy
   run quality "Python: tests, cc < 15, crap < 30, no dead code" check_python
   # A figure draws its numbers from SIZING.md and its steps from box/machine/install.sh: one whose source moved
   # is stale, and the docs would show the old number.
@@ -131,15 +131,30 @@ cmd_check() {
 # box/aws/iam-policy.json has one statement a resource type, its Sid the type in CamelCase
 # (aws_ebs_volume -> AwsEbsVolume): a resource added to the host without its permissions would fail
 # only at an apply, with someone else's credentials.
+# Every resource type the AWS box makes has a statement, and every statement that changes something is held
+# to what this install tagged. An unconditioned RunInstances on subnet/* with CreateSecurityGroup on vpc/* let
+# an operator launch into another team's network, and an unconditioned AssociateAddress on
+# network-interface/* let it point its address at another workload. The three left without a condition: the
+# discovery reads, a launch's AMI and the network interface the launch itself creates, the DLM role by name.
 check_iam_policy() {
   python3 - "$LITE/box/aws" <<'PY'
 import json, re, sys
 d = sys.argv[1]
-sids = {s["Sid"] for s in json.load(open(f"{d}/iam-policy.json"))["Statement"]}
+statements = json.load(open(f"{d}/iam-policy.json"))["Statement"]
+sids = {s["Sid"] for s in statements}
 types = set(re.findall(r'^resource "(aws_\w+)"', open(f"{d}/main.tf").read(), re.M))
 missing = sorted(t for t in types if "".join(w.capitalize() for w in t.split("_")) not in sids)
-print("every resource type has its statement" if not missing else "no statement for: " + ", ".join(missing))
-sys.exit(1 if missing else 0)
+unconditioned = sorted(s["Sid"] for s in statements if "Condition" not in s)
+launch = next((s["Resource"] for s in statements if s["Sid"] == "AwsInstanceRunWith"), None)
+problems = []
+if missing:
+    problems.append("no statement for: " + ", ".join(missing))
+if unconditioned != ["AwsInstanceRunWith", "Read", "ReadTheDlmDefaultRole"]:
+    problems.append(f"statements without a condition beyond the three allowed: {unconditioned}")
+if launch != ["arn:aws:ec2:*::image/*", "arn:aws:ec2:*:*:network-interface/*"]:
+    problems.append(f"the unconditioned launch reaches more than the AMI and its own network interface: {launch}")
+print("\n".join(problems) or "every resource type has its statement; every statement that changes something is held to the install's tag")
+sys.exit(1 if problems else 0)
 PY
 }
 

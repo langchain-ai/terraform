@@ -110,6 +110,14 @@ class Summary(unittest.TestCase):
         self.assertIn("daily snapshots kept 7 days", text)
         self.assertIn("about $464 a month", text)
 
+    def test_a_machine_with_no_list_price_is_said_unpriced_not_free(self) -> None:
+        doc = plan(cloud="azure", cost=True)
+        doc["planned_values"]["outputs"]["plan"]["value"]["cost_usd_a_month"].update({"instance": None, "instance_type": "Standard_E4s_v3", "total": 78})
+        _, text = printed(doc)
+        self.assertIn("about $78 a month without the machine", text)
+        self.assertIn("no list price for Standard_E4s_v3", text)
+        self.assertIn("hourly_usd", text)
+
     def test_azure_names_its_own_list_prices(self) -> None:
         _, text = printed(plan(cloud="azure", cost=True))
         self.assertIn("azure's on-demand list prices", text)

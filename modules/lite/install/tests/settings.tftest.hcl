@@ -20,6 +20,43 @@ run "a_long_ttl_under_the_charts_minimum_is_refused" {
   expect_failures = [var.settings]
 }
 
+# LANGSMITH_URL is set on every access, even where hostname is left empty for the Ingress: without it the
+# platform-backend refuses to open a run (Dzmitry Dubarau).
+run "localhost_access_still_names_the_frontend" {
+  command = plan
+  variables {
+    settings = { access = "localhost" }
+  }
+  assert {
+    condition = (
+      output.releases.each.langsmith.values.config.hostname == "" &&
+      jsonencode(output.releases.each.langsmith.values.commonEnv) == jsonencode([{ name = "LANGSMITH_URL", value = "localhost:8080" }])
+    )
+    error_message = "access = localhost: hostname stays empty for the Ingress, and LANGSMITH_URL is localhost:8080 through commonEnv."
+  }
+}
+
+# With a domain the chart sets LANGSMITH_URL from hostname itself; a second one in commonEnv would duplicate it.
+run "dns_access_leaves_langsmith_url_to_the_chart" {
+  command = plan
+  variables {
+    settings = { access = "dns", domain = "acme.langsmith.example.com" }
+  }
+  assert {
+    condition     = output.releases.each.langsmith.values.config.hostname == "https://acme.langsmith.example.com" && length(output.releases.each.langsmith.values.commonEnv) == 0
+    error_message = "access = dns: hostname is the domain and commonEnv adds no LANGSMITH_URL."
+  }
+}
+
+# Traefik is the one way in: the chart's LoadBalancer frontend would give every tenant a public HTTP endpoint.
+run "the_frontend_is_reached_only_through_traefik" {
+  command = plan
+  assert {
+    condition     = output.releases.each.langsmith.values.frontend.service.type == "ClusterIP"
+    error_message = "the frontend Service should be ClusterIP, never the chart's LoadBalancer."
+  }
+}
+
 run "a_merge_timeout_past_an_hour_is_refused" {
   command = plan
   variables {

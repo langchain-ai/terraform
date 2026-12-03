@@ -26,10 +26,12 @@ class FakeClient(Client):
         self.queries: list[dict[str, Any]] = []
         self.stats_calls: list[dict[str, Any]] = []
         self.readable = True
+        self.open_error: Exception | None = None
+        self.opened: list[dict[str, Any]] = []
         self.create_run_error: Exception | None = None
         self.stats_error: Exception | None = None
         self.on_feedback: Callable[[int], None] = lambda number: None
-        self.runs_resource = SimpleNamespace(query=self._runs_query)
+        self.runs_resource = SimpleNamespace(query=self._runs_query, retrieve=self._runs_retrieve)
         self.traces_resource = SimpleNamespace(query=self._unused, list_runs=self._unused)
         self.info_reads = 0
         self.api_url = ""
@@ -49,6 +51,12 @@ class FakeClient(Client):
 
     async def _unused(self, *args: Any, **kwargs: Any) -> Any:
         raise AssertionError("not used by the write path")
+
+    async def _runs_retrieve(self, run_id: str, **kwargs: Any) -> Any:
+        self.opened.append({"run_id": run_id, **kwargs})
+        if self.open_error:
+            raise self.open_error
+        return SimpleNamespace(id=run_id)
 
     async def _runs_query(self, **kwargs: Any) -> Any:
         self.queries.append(kwargs)

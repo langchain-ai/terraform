@@ -195,6 +195,17 @@ run "a_data_disk_past_the_largest_volume_is_refused" {
   expect_failures = [terraform_data.fit]
 }
 
+run "an_instance_type_with_no_list_price_is_unpriced_not_free" {
+  command = plan
+  variables {
+    instance_type = "r6i.xlarge"
+  }
+  assert {
+    condition     = output.plan.cost_usd_a_month.instance == null && output.plan.cost_usd_a_month.total > 400 && output.plan.cost_usd_a_month.instance_type == "r6i.xlarge"
+    error_message = "an instance_type sizes.yaml does not price has no instance cost, and the total counts only what is priced."
+  }
+}
+
 run "a_negotiated_price_replaces_the_list_price" {
   command = plan
   variables {

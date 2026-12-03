@@ -89,8 +89,10 @@ change that number, renaming or moving one does. `<class>` repeats once per read
 | `reads.target_requests_per_second` | null | requests/s | the rate asked for, or null |
 | `lag` | object | - | how long a sampled trace took to become readable, measured from the start of its send |
 | `lag.deadline_seconds` | number | seconds | the deadline |
+| `lag.first_open_error` | null | - | the first such error, or null |
 | `lag.max_seconds` | number | seconds | largest lag; null when none was readable |
 | `lag.never_readable` | number | traces | sampled traces not readable by the deadline |
+| `lag.open_errors` | number | errors | sampled traces the query returned whose root run did not open as the UI opens it (GET /api/v2/runs/{id}) |
 | `lag.p50_seconds` | number | seconds | median lag; null when none was readable |
 | `lag.p95_seconds` | number | seconds | 95th-percentile lag; null when none was readable |
 | `lag.p99_seconds` | number | seconds | 99th-percentile lag; null when none was readable |

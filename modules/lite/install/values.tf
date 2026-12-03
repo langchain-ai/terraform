@@ -48,7 +48,13 @@ locals {
     # (3 platform-backends, 3 ingest-queues, 2 backends; found rendering 0.18.2, 2026-11-24).
     { for c in local.services : c => { deployment = jsondecode(contains(keys(local.k8s), c) ? jsonencode(merge({ replicas = 1, resources = local.k8s[c], extraEnv = lookup(local.service_env, c, []) }, local.pin)) : jsonencode({ replicas = 0 })) } },
     {
-      commonLabels         = local.instance_label
+      commonLabels = local.instance_label
+      # LANGSMITH_URL, the address a person reaches LangSmith at. hostname is empty for localhost and ip, so the
+      # Ingress matches any host, and the chart sets LANGSMITH_URL only from a hostname (not from
+      # frontendHostname alone): unset, platform-backend refused to open any run (GET /api/v2/runs/{id}, 400,
+      # "cannot render share_url", chart 0.18.10; Dzmitry Dubarau). Given here without its scheme, as the chart
+      # gives it.
+      commonEnv            = local.public_url == "" ? [{ name = "LANGSMITH_URL", value = replace(local.url, "/^https?:\\/\\//", "") }] : []
       commonInitContainers = local.wait_for_postgres
       # A hash of LangSmith's Secrets on every pod, so a changed Secret rolls them: the pods read the
       # license key and credentials at start. A hash of random secrets, never the secrets.
@@ -84,6 +90,10 @@ locals {
         authBootstrap = local.pin
       }
       frontend = {
+        # The chart makes it a LoadBalancer: on a box servicelb left it Pending beside Traefik's ports, and on
+        # EKS, AKS or GKE each tenant would get a public load balancer serving plain HTTP around the shared
+        # Traefik and its certificate. Traefik is the one way in.
+        service     = { type = "ClusterIP" }
         maxBodySize = "${local.s.max_payload_mb}M"
         deployment  = merge({ replicas = 1, resources = local.k8s.frontend }, local.pin)
       }

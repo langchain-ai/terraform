@@ -370,15 +370,6 @@
       }
     },
     {
-      "Sid": "AwsEipTo",
-      "Effect": "Allow",
-      "Action": [
-        "ec2:AssociateAddress",
-        "ec2:DisassociateAddress"
-      ],
-      "Resource": "arn:aws:ec2:*:*:network-interface/*"
-    },
-    {
       "Sid": "AwsKeyPair",
       "Effect": "Allow",
       "Action": "ec2:DeleteKeyPair",

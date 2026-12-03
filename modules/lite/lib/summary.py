@@ -68,7 +68,10 @@ def retention(ret: dict) -> None:
 def the_rest(p: dict, outputs: dict, cloud: str) -> None:
     """The cost on AWS or Azure, what is not running, the versions, and where LangSmith answers."""
     cost = p.get("cost_usd_a_month")
-    if cost:
+    if cost and cost["instance"] is None:
+        field("cost", f"{YELLOW}about ${cost['total']:,} a month without the machine{OFF}: no list price for {cost['instance_type']} "
+              f"in sizes.yaml; set hourly_usd. Disks ${cost['disks']:.0f}, snapshots ${cost['snapshots']:.0f}, address ${cost['address']:.0f}")
+    elif cost:
         field("cost", f"about ${cost['total']:,} a month: {cost['instance_type']} ${cost['instance']:.0f}, disks ${cost['disks']:.0f}, "
               f"snapshots ${cost['snapshots']:.0f}, address ${cost['address']:.0f}  {DIM}({cloud}'s on-demand list prices, sizes.yaml){OFF}")
     off = [name.replace("_", " ") for name, on in p["features"].items() if not on and name not in ("tunnel", "k3s")]

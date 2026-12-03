@@ -42,7 +42,7 @@ output "plan" {
     }
     fit_problems = local.fit_problems
     cost_usd_a_month = local.cost_usd_a_month == null ? null : merge(local.cost_usd_a_month, {
-      total         = ceil(sum(values(local.cost_usd_a_month)))
+      total         = ceil(sum([for usd in values(local.cost_usd_a_month) : coalesce(usd, 0)]))
       instance_type = local.instance_type
     })
   })

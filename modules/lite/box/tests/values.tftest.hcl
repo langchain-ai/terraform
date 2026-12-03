@@ -44,13 +44,15 @@ run "one_ttl_pair_drives_langsmith_smithdb_and_the_bucket" {
   }
 }
 
+# The install's name, not "langsmith-lite": terraform test in box/ after make use NAME=<x> runs in that
+# install's workspace, and its name is the workspace's, so three literals failed on a branch that was fine.
 run "the_stores_run_at_their_priority_and_carry_the_instance" {
   command = plan
   assert {
     condition = (
-      output.values.datastores.values.priorityClassName == "langsmith-lite-stores-langsmith-lite" &&
-      output.values.langsmith.values.smithdb.unified.deployment.priorityClassName == "langsmith-lite-stores-langsmith-lite" &&
-      output.values.datastores.values.datastoreLabel["langsmith-lite/instance"] == "langsmith-lite"
+      output.values.datastores.values.priorityClassName == "langsmith-lite-stores-${output.instance.name}" &&
+      output.values.langsmith.values.smithdb.unified.deployment.priorityClassName == "langsmith-lite-stores-${output.instance.name}" &&
+      output.values.datastores.values.datastoreLabel["langsmith-lite/instance"] == output.instance.name
     )
     error_message = "the stores and SmithDB should run at the stores' priority, labelled with the instance."
   }
@@ -239,11 +241,11 @@ run "the_operator_may_scale_ingest_queue_in_langsmiths_namespace" {
 run "each_namespace_refuses_traffic_from_other_installs" {
   command = plan
   assert {
-    condition     = alltrue([for ns in ["langsmith-lite", "langsmith-lite-observe"] : contains(output.box.objects, "NetworkPolicy/${ns}/langsmith-lite-ingress")])
+    condition     = alltrue([for ns in [output.instance.name, "${output.instance.name}-observe"] : contains(output.box.objects, "NetworkPolicy/${ns}/langsmith-lite-ingress")])
     error_message = "LangSmith's and observability's namespaces should each have a default-deny ingress policy."
   }
   assert {
-    condition     = output.namespaces.langsmith == "langsmith-lite"
+    condition     = output.namespaces.langsmith == output.instance.name
     error_message = "the namespace should default to the install's name."
   }
 }

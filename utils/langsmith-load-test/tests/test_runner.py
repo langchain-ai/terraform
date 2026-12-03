@@ -65,6 +65,23 @@ class ClosedLoopTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(report["passed"])
         self.assertEqual(client.info_reads, 1)
 
+    async def test_a_readable_trace_is_opened_as_the_ui_opens_it(self) -> None:
+        client = FakeClient()
+        project = uuid4()
+        config = settings()
+        await run_load_test(config, small_profile(), client, Projects(("p",), (project,)))
+        self.assertEqual(len(client.opened), 10)
+        self.assertTrue(all(call["project_id"] == str(project) and "SHARE_URL" in call["selects"] for call in client.opened))
+
+    async def test_a_run_the_query_returns_but_that_will_not_open_is_never_readable(self) -> None:
+        client = FakeClient()
+        client.open_error = RuntimeError("400 cannot render share_url: LANGSMITH_URL is not configured on the server")
+        outcome, report = await run(client)
+        self.assertEqual((report["lag"]["readable"], report["lag"]["never_readable"]), (0, 10))
+        self.assertGreaterEqual(report["lag"]["open_errors"], 10)
+        self.assertIn("cannot render share_url", report["lag"]["first_open_error"])
+        self.assertFalse(report["passed"])
+
     async def test_every_run_carries_the_test_id_and_the_profile_size(self) -> None:
         client = FakeClient()
         outcome, _ = await run(client, small_profile(size_kib=2), run_limit=4, users=1)

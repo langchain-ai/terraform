@@ -74,7 +74,8 @@ def hops(results: dict[str, Any], series: Sequence[dict[str, Any]]) -> list[Hop]
         ("drained", "Redis's ingestion queue emptied", *_drained(pending, readable)),
         ("flushed", "SmithDB wrote them", None if flushed is None else flushed > 0, "not read" if flushed is None else f"{flushed:g} rows"),
         ("readable", "every run sent can be queried", readable,
-         stored.get("error") or f"{stored.get('runs_stored')} of {stored['runs_sent']} stored, {lag['never_readable']} never readable, p95 {_seconds(lag.get('p95_seconds'))}"),
+         stored.get("error") or (f"{lag.get('open_errors')} queried but would not open: {lag['first_open_error']}" if lag.get("first_open_error") else
+                                 f"{stored.get('runs_stored')} of {stored['runs_sent']} stored, {lag['never_readable']} never readable, p95 {_seconds(lag.get('p95_seconds'))}")),
     ]
 
 

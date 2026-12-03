@@ -106,6 +106,8 @@ DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "lag.never_readable": ("traces", "sampled traces not readable by the deadline"),
     "lag.deadline_seconds": ("seconds", "the deadline"),
     "lag.poll_errors": ("errors", "polls that failed"),
+    "lag.open_errors": ("errors", "sampled traces the query returned whose root run did not open as the UI opens it (GET /api/v2/runs/{id})"),
+    "lag.first_open_error": ("", "the first such error, or null"),
     "lag.p50_seconds": ("seconds", "median lag; null when none was readable"),
     "lag.p95_seconds": ("seconds", "95th-percentile lag; null when none was readable"),
     "lag.p99_seconds": ("seconds", "99th-percentile lag; null when none was readable"),

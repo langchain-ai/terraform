@@ -43,13 +43,15 @@ locals {
   hours         = local.sizes.prices.hours_a_month
   price         = try(local.sizes.prices[var.cloud], null)
   instance_type = var.instance_type != "" ? var.instance_type : try(local.sizes.sizes[local.plan.size][var.cloud], "")
-  hourly        = coalesce(var.hourly_usd, try(local.price.instance_hourly_usd[local.instance_type], null), 0)
+  # No list price (an instance_type sizes.yaml does not price) is unknown, not free: read as 0, the estimate
+  # silently dropped the machine, $341 a month against about $525 for an Azure box on E4s_v3.
+  hourly = try(coalesce(var.hourly_usd, local.price.instance_hourly_usd[local.instance_type]), null)
   # Azure bills a Premium SSD by the smallest tier at least its size. A disk past the largest tier has no
   # price: the plan fails here rather than read it as free.
   # Keyed by role, not size: a data disk the system's size made both the same key and stopped every plan.
   azure_disk_usd = { for role, gi in { system = local.sizes.system_disk_gi, data = local.data_disk_gi } : role => var.cloud != "azure" ? 0 : [for t in local.price.premium_ssd_tiers : t[1] if t[0] >= gi][0] }
   cost_usd_a_month = local.price == null ? null : {
-    instance = local.hourly * local.hours
+    instance = local.hourly == null ? null : local.hourly * local.hours
     disks = var.cloud == "aws" ? local.sizes.system_disk_gi * local.price.gp3_gb_month_usd + local.data_disk_gi * local.price.io2_gb_month_usd + local.data_disk_iops * local.price.io2_iops_month_usd : (
       local.azure_disk_usd.system + local.azure_disk_usd.data
     )
