@@ -105,11 +105,11 @@ Each provider then has its own secret and cluster-access steps, so follow its RE
 |---|---|
 | **1 — All internal** | Everything runs in-cluster (dev/POC only) |
 | **2 — External services** | External Redis + Postgres + Blob, internal ClickHouse (dev/POC only) |
-| **3 — All external** | Production recommended — uses [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse) |
+| **3 — All external** | Production recommended — uses external ClickHouse |
 
 > Blob storage is always required — payloads in ClickHouse cause cluster issues.
 >
-> **In-cluster ClickHouse is for dev/POC only.** For production deployments, use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+> **In-cluster ClickHouse is for dev/POC only.** For production deployments, use external ClickHouse.
 
 ## Per-provider guides
 

@@ -51,7 +51,7 @@ All passes verified during production deploy (external Postgres + Redis).
 ### `langsmith-clickhouse`
 - **What**: Columnar database — trace spans, run metadata, eval results
 - **Type**: StatefulSet · large node pool · CPU/RAM scale by sizing profile (see [SIZING.md](helm/values/examples/SIZING.md))
-- **Notes**: In-cluster is for dev/POC only (single pod, no replication, no backups). For production, use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+- **Notes**: In-cluster is for dev/POC only (single pod, no replication, no backups). For production, use external ClickHouse.
 
 ### One-time Jobs (Pass 2)
 | Job | Purpose |

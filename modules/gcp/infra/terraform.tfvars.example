@@ -21,8 +21,7 @@
 # Tier 3 — All external (production recommended)
 #   postgres_source   = "external"
 #   redis_source      = "external"
-#   clickhouse_source = "external"  (LangChain-managed or self-managed)
-#   See: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
+#   clickhouse_source = "external"  (provide your own ClickHouse endpoint)
 #
 # ── Sensitive variables ───────────────────────────────────────────────────────
 # Do NOT put passwords or keys directly in terraform.tfvars.
@@ -244,12 +243,11 @@ storage_force_destroy  = false # Prevent bucket deletion with objects
 
 #------------------------------------------------------------------------------
 # Optional: ClickHouse Configuration
-# Reference: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
 #------------------------------------------------------------------------------
 # ClickHouse deployment type:
 #   "in-cluster"        — (default) Deployed as a pod in the cluster via Helm.
 #                         ⚠  Dev/POC only — single pod, no replication, no backups.
-#   "external"          — LangChain-managed or self-managed ClickHouse
+#   "external"          — a ClickHouse endpoint you provide
 clickhouse_source = "in-cluster"
 
 # --- For external ClickHouse ---

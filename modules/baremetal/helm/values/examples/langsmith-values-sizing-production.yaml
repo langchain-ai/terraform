@@ -165,7 +165,6 @@ listener:
 
 # -- In-cluster ClickHouse (dev/POC only — production should use external) -----
 # Bare metal: StatefulSets use the default StorageClass (local-path on node NVMe).
-# For production, use LangChain Managed ClickHouse instead of in-cluster.
 
 clickhouse:
   statefulSet:

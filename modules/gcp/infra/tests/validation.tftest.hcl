@@ -48,7 +48,7 @@ run "enums_reject_an_unlisted_value" {
     postgres_ssl_mode                         = "REQUIRED"
     redis_source                              = "memorystore"
     ingress_type                              = "unsupported"
-    clickhouse_source                         = "langsmith-managed"
+    clickhouse_source                         = "invalid-source"
     tls_certificate_source                    = "acm"
     sizing_profile                            = "small"
     smithdb_metastore_source                  = "import"

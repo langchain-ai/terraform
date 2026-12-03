@@ -766,10 +766,9 @@ variable "gateway_load_balancer_type" {
 
 #------------------------------------------------------------------------------
 # ClickHouse Configuration
-# Reference: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
 #------------------------------------------------------------------------------
 variable "clickhouse_source" {
-  description = "ClickHouse deployment type: 'in-cluster' (dev/POC only), or 'external' (LangChain-managed or self-managed)"
+  description = "ClickHouse deployment type: 'in-cluster' (dev/POC only), or 'external' (provide your own ClickHouse endpoint)"
   type        = string
   default     = "in-cluster"
 

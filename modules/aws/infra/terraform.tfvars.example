@@ -41,7 +41,7 @@
 #     clickhouse_source  = "in-cluster"  ← pod in EKS
 #     → Good for: production deployments.
 #
-#   External ClickHouse (fully managed)
+#   External ClickHouse
 #     clickhouse_source  = "external"
 #     → Requires a ClickHouse Cloud subscription or self-managed ClickHouse.
 #       Connection details are configured in Helm values, not here.
@@ -764,7 +764,7 @@ enable_istio_gateway = false
 
 # Domains allowed for outbound internet traffic when create_firewall = true.
 # Add more entries if LangSmith components need additional external endpoints
-# (e.g. LangChain Managed ClickHouse, external model providers, package registries).
+# (e.g. external ClickHouse, external model providers, package registries).
 # Default covers the LangSmith beacon/telemetry endpoint only.
 #
 # With sandbox_runtime_source = "external", langsmith_domain is appended

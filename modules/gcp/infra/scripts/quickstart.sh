@@ -298,7 +298,7 @@ fi
 echo ""
 _ask_choice "ClickHouse:" \
   "In-cluster — single pod, dev/POC only" \
-  "External — LangChain-managed or self-managed"
+  "External — provide your own ClickHouse endpoint"
 
 CH_SOURCE="in-cluster"
 CH_HOST=""
@@ -307,7 +307,6 @@ CH_HOST=""
 if [[ "$PROFILE" == "prod" && "$CH_SOURCE" == "in-cluster" ]]; then
   echo ""
   _yellow "NOTE"; printf ": In-cluster ClickHouse is not recommended for production.\n"
-  printf "  See: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse\n"
 fi
 
 if [[ "$CH_SOURCE" != "in-cluster" ]]; then
