@@ -537,9 +537,6 @@ LLMGW_EOF
   else
     echo "  ✔ LLM Gateway"
   fi
-  if [[ "$_enable_envoy_gateway" == "true" && -z "$_langsmith_domain" ]]; then
-    echo "  WARNING: enable_llm_gateway with Envoy Gateway and no langsmith_domain: Terraform creates the langsmith-fleet-streams route only with a domain, so model calls longer than Envoy's 15 s default fail." >&2
-  fi
 else
   echo "  ✗ LLM Gateway (enable_llm_gateway = false)"
 fi
