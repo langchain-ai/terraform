@@ -163,7 +163,7 @@ The module then creates these service accounts in the project. LangSmith finds t
 
 | Service account | Used by | Project roles |
 |-----------------|---------|---------------|
-| `langsmith-workload` | The LangSmith application | `roles/cloudsql.client`, `roles/cloudsql.instanceUser`, `roles/monitoring.viewer`, `roles/redis.dbConnectionUser`; with [dedicated deployments](#dedicated-deployments), `roles/cloudsql.admin` limited to `lg-` instances |
+| `langsmith-workload` | The LangSmith application | `roles/cloudsql.client`, `roles/cloudsql.instanceUser`, `roles/monitoring.viewer`, `roles/redis.dbConnectionUser`; with [dedicated deployments](#dedicated-deployments), `roles/cloudsql.admin` limited to `lg-` instances; with [deployment observability](#deployment-observability), `roles/logging.viewAccessor` limited to the views of `langsmith-*-logs` buckets |
 | `langsmith-external-secrets` | External Secrets Operator | `roles/secretmanager.secretAccessor`, with a condition limiting it to secrets whose IDs start with `ls-` |
 | `langsmith-cert-manager` | cert-manager | None. LangSmith grants `roles/dns.admin` on each data plane's DNS zones. |
 | `langsmith-postgres-setup` | The job that sets up the Cloud SQL databases | `<prefix>PostgresSetup` (`cloudsql.users.create`, `list`, `update`) on instances with the `managed_by: langsmith` tag, and `roles/cloudsql.viewer` limited to `langsmith-` instances |
@@ -175,8 +175,6 @@ The module then creates these service accounts in the project. LangSmith finds t
 Name any secrets of your own in the project so their IDs don't start with `ls-`. Otherwise External Secrets can read them.
 
 The Cloud SQL and Redis grants above are limited to `langsmith-` resources by name. See [With `byo_iam`](#with-byo_iam).
-
-Deployment observability is not supported with `byo_iam` either. LangSmith would read logs and metrics as `langsmith-workload` before it could confirm that account's grants.
 
 In this mode, the provisioner gets:
 
@@ -192,11 +190,11 @@ Create the data plane with `byoiam_enabled` set to `true`.
 
 ## Deployment observability
 
-Set `deployment_observability = true` before LangSmith turns on deployment observability for a data plane in the project. It is not supported with `byo_iam`. LangSmith then shows Monitoring charts and searchable runtime and build log history for each LangGraph deployment, and reads them from this project:
+Set `deployment_observability = true` before LangSmith turns on deployment observability for a data plane in the project. LangSmith then shows Monitoring charts and searchable runtime and build log history for each LangGraph deployment, and reads them from this project:
 
 - **Metrics:** the data plane's GKE cluster runs Managed Prometheus managed collection, which scrapes the LangGraph deployment pods. Managed Prometheus bills per sample ingested. CPU, memory and restart charts use GKE system metrics, which are free.
 - **Logs:** LangSmith creates a log bucket for each data plane, `langsmith-<hash>-logs`, in the data plane's region, and a sink that routes only the LangGraph deployment and build container logs from the data plane's cluster to it. The bucket keeps them for 30 days unless LangSmith sets another retention; Cloud Logging bills retention past 30 days. The project's `_Default` bucket keeps its copy, so those logs are stored twice, unless [regional container logs](#regional-container-logs) are on. The bucket is kept, with its logs, if observability is turned off.
-- **Reads:** the LangSmith app's service account gets `roles/logging.viewAccessor` on its data plane's log bucket view only, so it reads no other logs in the project. It reads the metrics with `roles/monitoring.viewer`, which it has without this setting too.
+- **Reads:** the LangSmith app's service account gets `roles/logging.viewAccessor` on its data plane's log bucket view only, so it reads no other logs in the project. With `byo_iam`, this module grants `langsmith-workload` the role instead, on the views of the project's `langsmith-*-logs` buckets, since LangSmith can't change the project IAM policy. It reads the metrics with `roles/monitoring.viewer`, which it has without this setting too.
 
 Before you set it back to `false` or remove it, have LangSmith turn observability off or delete the data plane, for every data plane in the project, because the provisioner needs these permissions to remove the sinks and the read grants.
 
@@ -206,7 +204,7 @@ The setting makes these changes:
 |---|---|
 | APIs (with `enable_apis`) | `logging.googleapis.com` |
 | `<prefix>Provisioner` | `logging.buckets.create`, `logging.buckets.get`, `logging.buckets.update`, `logging.sinks.create`, `logging.sinks.delete`, `logging.sinks.get`, `logging.sinks.update` |
-| `<prefix>ProjectIamGranter` condition | `roles/logging.viewAccessor` joins the roles the provisioner may grant. LangSmith grants `roles/logging.viewAccessor` with a condition naming the data plane's log view. Changing the condition replaces the binding. |
+| `<prefix>ProjectIamGranter` condition (not with `byo_iam`) | `roles/logging.viewAccessor` joins the roles the provisioner may grant. LangSmith grants `roles/logging.viewAccessor` with a condition naming the data plane's log view. Changing the condition replaces the binding. |
 
 Sinks do not support IAM conditions, so the sink permissions apply to every sink in the project: the provisioner could route any of the project's logs to another destination, or change or delete the project's other sinks (not `_Required`). Likewise, the project IAM granter's condition limits only which role is granted, so the provisioner could grant itself `roles/logging.viewAccessor` with no condition and read every log view in the project, including the `_Required` bucket's audit logs, as it already can grant itself `roles/secretmanager.secretAccessor` on every secret. LangSmith grants the role only to the data plane's app service account, with a condition naming its log view. Turn it on only in a project that holds only LangSmith resources.
 
@@ -257,7 +255,7 @@ Name your own Cloud SQL instances so they don't start with `lg-`. Before you set
 | `enable_apis` | Enable the GCP APIs that data planes use. | `true` |
 | `custom_role_id_prefix` | Prefix of the custom role IDs the module creates. | `langsmithByoc` |
 | `byo_iam` | Create the data plane service accounts and their project roles. See [Bring your own IAM](#bring-your-own-iam). | `false` |
-| `deployment_observability` | Let LangSmith turn on deployment observability. Not with `byo_iam`. See [Deployment observability](#deployment-observability). | `false` |
+| `deployment_observability` | Let LangSmith turn on deployment observability. See [Deployment observability](#deployment-observability). | `false` |
 | `regional_container_logs` | Let LangSmith keep data plane container logs out of the global `_Default` bucket. Requires `deployment_observability`. See [Regional container logs](#regional-container-logs). | `false` |
 | `dedicated_deployments` | Let LangSmith run dedicated deployments. Only changes anything with `byo_iam`. See [Dedicated deployments](#dedicated-deployments). | `false` |
 | `deployment_builds` | Let LangSmith turn on in-cluster deployment builds. Only changes anything with `byo_iam`. See [Deployment builds](#deployment-builds). | `false` |

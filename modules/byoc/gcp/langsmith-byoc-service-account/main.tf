@@ -869,6 +869,20 @@ resource "google_project_iam_member" "byo_iam_dedicated_deployments" {
   }
 }
 
+resource "google_project_iam_member" "byo_iam_deployment_logs" {
+  count = var.byo_iam && var.deployment_observability ? 1 : 0
+
+  project = var.project_id
+  role    = "roles/logging.viewAccessor"
+  member  = "serviceAccount:${google_service_account.byo_iam["langsmith-workload"].email}"
+
+  condition {
+    title       = "langsmith-deployment-log-views"
+    description = "Log views of LangSmith data plane deployment log buckets"
+    expression  = "resource.name.extract(\"/buckets/{name}/views/\").startsWith(\"langsmith-\") && resource.name.extract(\"/buckets/{name}/views/\").endsWith(\"-logs\")"
+  }
+}
+
 resource "google_project_iam_custom_role" "service_account_iam_manager" {
   count = var.byo_iam ? 1 : 0
 
