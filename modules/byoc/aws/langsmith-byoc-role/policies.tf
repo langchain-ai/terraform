@@ -231,7 +231,7 @@ locals {
       {
         Sid      = "CMKGrants${local.cmk_services[service].label}"
         Effect   = "Allow"
-        Action   = ["kms:CreateGrant", "kms:ListGrants", "kms:RetireGrant"]
+        Action   = ["kms:CreateGrant", "kms:ListGrants"]
         Resource = [local.cmk_keys[service]]
         # ElastiCache's CreateGrant call does not match a kms:ViaService condition.
         Condition = merge(
