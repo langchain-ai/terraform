@@ -148,6 +148,12 @@ variable "dedicated_deployments" {
   default     = false
 }
 
+variable "deployment_observability" {
+  description = "Let LangSmith turn on deployment observability. Creates the byoc-logs-smith-workload-iam-role Fluent Bit role and the byoc-metrics-smith-workload-iam-role metrics collector role, and grants the workload role read access to the deployment log groups and LangSmith's Amazon Managed Prometheus workspaces."
+  type        = bool
+  default     = false
+}
+
 variable "deployment_builds" {
   description = "Let LangSmith build GitHub deployments and langgraph deploy images in the cluster. Creates the byoc-build-smith-workload-iam-role build role and the byoc-push-smith-workload-iam-role push role, and grants the workload role ECR repository management on lsd/* and access to the deployment source buckets."
   type        = bool
