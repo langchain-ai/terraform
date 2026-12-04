@@ -483,20 +483,21 @@ matching. Set `environment = "dev"` explicitly to keep the old tag.
 ### Tags required by Azure Policy
 
 Every resource Terraform creates carries `environment`, `project = "langsmith"`,
-and `managed_by = "terraform"`, plus `owner` and `cost_center` when you set
-them. Put any other key a tag policy requires in `tags`:
+and `managed_by = "terraform"`, plus `owner`, `cost_center`, and `product` when you
+set them. Put any other key a tag policy requires in `tags`:
 
 ```hcl
 owner       = "platform-team@example.com"
 environment = "prod"
-tags        = { team = "platform", product = "langsmith" }
+product     = "langsmith"
+tags        = { team = "platform" }
 ```
 
 A key in `tags` overrides the built-in tag of the same name in any case, so
 `Environment` replaces `environment`, because Azure tag names are
 case-insensitive. `module`, `component`, and `pool` are reserved for the tags
 each sub-module sets. `make quickstart` asks for these as "Other tags" in
-`team=platform,product=langsmith` form, and keeps a `tags` map it cannot parse,
+`team=platform` form, and keeps a `tags` map it cannot parse,
 such as one with comments, exactly as written. Changing tags later updates
 resources in place, except the SmithDB cache StorageClass, which is replaced.
 
