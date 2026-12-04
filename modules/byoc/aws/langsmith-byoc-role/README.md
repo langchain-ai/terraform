@@ -146,8 +146,9 @@ The role may use each key only through its own service: EC2 for `ebs`, EKS for
 `eks`, RDS and Secrets Manager for `rds`, ElastiCache for `elasticache`, and
 Secrets Manager for `secretsmanager`. The `secretsmanager` key encrypts the
 LangSmith application secrets in Secrets Manager. It may create grants only for
-AWS resources, except on the `elasticache` key, where grants need only come
-through ElastiCache. It may also read each key's policy,
+AWS resources, and only through the key's service, except on the `elasticache`
+key: ElastiCache's grant request carries no matching `kms:ViaService`, so that
+grant is limited to AWS resources only. It may also read each key's policy,
 so LangSmith can check the policy before it creates the data plane. The `s3` key
 needs no grant on this role. If you use the [BYOIAM module](../byoiam/README.md), set the same
 `cmk_service_key_arns` there.
