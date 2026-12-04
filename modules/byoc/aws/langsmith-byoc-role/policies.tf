@@ -205,11 +205,11 @@ resource "aws_iam_role_policy" "observability" {
 
 locals {
   cmk_services = {
-    ebs            = { label = "EBS", via = ["ec2"], grant_for_aws_resource = true }
-    eks            = { label = "EKS", via = ["eks"], grant_for_aws_resource = true }
-    rds            = { label = "RDS", via = ["rds", "secretsmanager"], grant_for_aws_resource = true }
-    elasticache    = { label = "ElastiCache", via = ["elasticache", "ec"], grant_for_aws_resource = false }
-    secretsmanager = { label = "SecretsManager", via = ["secretsmanager"], grant_for_aws_resource = true }
+    ebs            = { label = "EBS", via = ["ec2"], grant_via_service = true }
+    eks            = { label = "EKS", via = ["eks"], grant_via_service = true }
+    rds            = { label = "RDS", via = ["rds", "secretsmanager"], grant_via_service = true }
+    elasticache    = { label = "ElastiCache", via = ["elasticache"], grant_via_service = false }
+    secretsmanager = { label = "SecretsManager", via = ["secretsmanager"], grant_via_service = true }
   }
   cmk_keys = { for service, arn in var.cmk_service_key_arns : service => arn if contains(keys(local.cmk_services), service) }
 
@@ -231,11 +231,12 @@ locals {
       {
         Sid      = "CMKGrants${local.cmk_services[service].label}"
         Effect   = "Allow"
-        Action   = ["kms:CreateGrant", "kms:ListGrants", "kms:RetireGrant"]
+        Action   = ["kms:CreateGrant", "kms:ListGrants"]
         Resource = [local.cmk_keys[service]]
+        # ElastiCache's CreateGrant call does not match a kms:ViaService condition.
         Condition = merge(
-          { StringLike = { "kms:ViaService" = [for via in local.cmk_services[service].via : "${via}.*.amazonaws.com"] } },
-          local.cmk_services[service].grant_for_aws_resource ? { Bool = { "kms:GrantIsForAWSResource" = "true" } } : {},
+          local.cmk_services[service].grant_via_service ? { StringLike = { "kms:ViaService" = [for via in local.cmk_services[service].via : "${via}.*.amazonaws.com"] } } : {},
+          { Bool = { "kms:GrantIsForAWSResource" = "true" } },
         )
       },
     ]]),
