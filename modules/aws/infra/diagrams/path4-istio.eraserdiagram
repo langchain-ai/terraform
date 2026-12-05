@@ -123,7 +123,7 @@ VPC [icon: aws-vpc, color: blue] {
     RDSPostgres [icon: aws-rds, color: orange]
     ElastiCacheRedis [icon: aws-elasticache, color: red]
     // ClickHouse: in-cluster StatefulSet for dev/POC only
-    // For production use LangChain Managed ClickHouse (external)
+    // For production use external ClickHouse
     ClickHouseInCluster [icon: database, color: gray]
   }
 

@@ -43,7 +43,7 @@ run "enums_reject_an_unlisted_value" {
     alb_scheme               = "public"
     environment              = "qa"
     tls_certificate_source   = "self-signed"
-    clickhouse_source        = "langsmith-managed"
+    clickhouse_source        = "invalid-source"
     smithdb_metastore_source = "import"
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"

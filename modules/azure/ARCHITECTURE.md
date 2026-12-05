@@ -231,7 +231,7 @@ Four sizing profiles are available. See **[helm/values/examples/SIZING.md](helm/
 | default | Standard_D8s_v5 | 8 | 32 GB | 3 | 10 | Core LangSmith, system pods |
 | large | Standard_D16s_v5 | 16 | 64 GB | 0 | 2 | ClickHouse (in-cluster), LGP agent pods |
 | sandboxhost | Standard_D8ds_v5 (`production`: Standard_D32ds_v5) | 8 (32) | 32 GB (128 GB) | 0 | 5 | sandbox-host and its Firecracker microVMs; tainted, only with `enable_sandboxes = true` |
-> ClickHouse (when in-cluster) requests 2–4 CPU and 8–15 GB RAM depending on profile. If using [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse), the large pool is only needed for LGP operator-spawned agent pods.
+> ClickHouse (when in-cluster) requests 2–4 CPU and 8–15 GB RAM depending on profile. If using external ClickHouse, the large pool is only needed for LGP operator-spawned agent pods.
 >
 > SmithDB workloads schedule on ordinary AKS nodes by default. Cache data uses per-pod Premium SSD v2 volumes rather than node-local temporary disks. Use `additional_node_pools` and chart scheduling overrides when workload isolation is required.
 

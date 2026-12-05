@@ -62,11 +62,15 @@ infrastructure these examples add.
 | Tier | Postgres | Redis | ClickHouse | Use case |
 |---|---|---|---|---|
 | **Dev / POC** | In-cluster | In-cluster | In-cluster | Demos, evaluations |
-| **Production** | Cloud-managed (RDS / Cloud SQL / Azure DB) | Cloud-managed | [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse) | Scalable, persistent |
+| **Production** | Cloud-managed (RDS / Cloud SQL / Azure DB) | Cloud-managed | External ClickHouse | Scalable, persistent |
 
 > Blob storage (S3 / GCS / Azure Blob) is always required — trace payloads must not live in ClickHouse. See [self-host blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage).
 >
-> In-cluster ClickHouse is for dev / POC only. Production deployments should use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+> On AWS, Azure, and GCP, `clickhouse_source` is either `in-cluster` (deployed by the LangSmith chart) or `external` (a ClickHouse endpoint you provide). This choice is independent of `enable_insights`.
+
+> **AWS and GCP upgrade:** If you set `clickhouse_source = "external"` with Insights off, your deployment may still be using in-cluster ClickHouse. Before redeploying, verify that the external endpoint contains the data you need. Redeploying switches the connection; it does not copy data.
+
+> In-cluster ClickHouse is for dev / POC only. Production deployments should use external ClickHouse.
 
 ## Getting started
 
@@ -176,7 +180,6 @@ The per-release history is published in [GitHub Releases](https://github.com/lan
 
 - [LangSmith Self-Hosted overview](https://docs.langchain.com/langsmith/self-hosted)
 - [Kubernetes deployment reference](https://docs.langchain.com/langsmith/kubernetes)
-- [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse)
 - [Self-host blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)
 - [Scaling guidance](https://docs.langchain.com/langsmith/self-host-scale)
 - [Self-Hosted changelog](https://docs.langchain.com/langsmith/self-hosted-changelog)

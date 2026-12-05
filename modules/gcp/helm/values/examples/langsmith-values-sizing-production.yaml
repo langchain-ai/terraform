@@ -203,7 +203,7 @@ fleetTriggerServer:
 
 # -- In-cluster ClickHouse (dev/POC only — production should use external) -----
 # GCP storage class: premium-rwo (zonal SSD PD) — chart default for StatefulSets.
-# For production, use LangChain Managed ClickHouse instead of in-cluster.
+# For production, use external ClickHouse instead of in-cluster.
 
 clickhouse:
   statefulSet:

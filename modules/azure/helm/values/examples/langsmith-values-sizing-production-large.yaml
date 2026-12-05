@@ -207,7 +207,7 @@ fleetTriggerServer:
 # -- In-cluster ClickHouse (dev/POC only — production should use external) -----
 # High/High pattern: 14+ CPU / 24+ Gi per node, 3-node cluster recommended.
 # In-cluster ClickHouse is a single StatefulSet pod — it cannot do 3-node.
-# If you're at this scale, you should be using LangChain Managed ClickHouse.
+# If you're at this scale, you should be using external ClickHouse.
 # These limits are set high to squeeze maximum performance from a single pod.
 
 clickhouse:

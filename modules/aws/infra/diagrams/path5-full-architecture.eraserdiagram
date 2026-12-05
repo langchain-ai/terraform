@@ -26,10 +26,10 @@ LangChain Beacon [icon: globe, color: orange] {
   beacon.langchain.com [icon: globe, color: orange]
 }
 
-// LangChain Managed ClickHouse — OPTIONAL production ClickHouse
+// external ClickHouse — OPTIONAL production ClickHouse
 // Accessed via AWS PrivateLink (preferred) or NAT egress
 // Required for production; in-cluster ClickHouse is dev/POC only
-LangChain Managed ClickHouse [icon: database, color: yellow] {
+external ClickHouse [icon: database, color: yellow] {
   ClickHouse Cloud Endpoint [icon: database, color: yellow]
 }
 
@@ -131,7 +131,7 @@ AWS Account [icon: aws, color: blue] {
       S3 Gateway Endpoint [icon: aws-simple-storage-service, color: green]
 
       // PrivateLink Interface Endpoint — optional
-      // Required only when using LangChain Managed ClickHouse via PrivateLink
+      // Required only when using external ClickHouse via PrivateLink
       // Avoids routing ClickHouse traffic through NAT Gateway
       PrivateLink Endpoint [icon: server, color: yellow]
 

@@ -1144,7 +1144,7 @@ fi
 
 # ── External ClickHouse secret ────────────────────────────────────────────
 # Terraform does not provision ClickHouse, so the connection details come from
-# whoever runs it (Altinity operator, LangChain Managed, Azure Marketplace). The
+# whoever runs it (Altinity operator, Azure Marketplace). The
 # chart resolves all seven fields through secretKeyRef with optional=false, so a
 # missing secret or a missing key leaves every LangSmith pod in
 # CreateContainerConfigError. Collect them here; deploy.sh re-checks before deploy.

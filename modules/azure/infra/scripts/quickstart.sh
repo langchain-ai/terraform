@@ -1476,7 +1476,7 @@ _run_section_7() {
   _hint "              Recommended for production and long-running POCs."
   _hint ""
   _hint "ClickHouse  — in-cluster is a single StatefulSet with no backups."
-  _hint "              For production traces, use LangChain Managed ClickHouse instead."
+  _hint "              For production traces, use external ClickHouse instead."
 
   if [[ "$PROFILE" == "prod" ]]; then
     echo ""
@@ -1553,14 +1553,13 @@ _run_section_7() {
   _answered 7 && { [[ "$CH_SOURCE" == "external" ]] && ch_choice=2 || ch_choice=1; }
   _ask_choice --default "$ch_choice" "ClickHouse:" \
     "In-cluster — single pod, dev/POC only (data lost on pod restart without PV backup)" \
-    "External   — LangChain Managed ClickHouse (production-grade, contact LangChain)"
+    "External   — a ClickHouse endpoint you provide"
 
   [[ "$_CHOICE" == "2" ]] && CH_SOURCE="external" || CH_SOURCE="in-cluster"
 
   if [[ "$PROFILE" == "prod" && "$CH_SOURCE" == "in-cluster" ]]; then
     echo ""
     _yellow "NOTE"; printf ": In-cluster ClickHouse is not recommended for production.\n"
-    printf "  See: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse\n"
   fi
 
   # The retention defaults used to be written into tfvars unasked. A customer
