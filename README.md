@@ -41,12 +41,14 @@ infrastructure these examples add.
 | Example | Guide | Cluster | Status |
 |---|---|---|---|
 | Self-managed Kubernetes | [`modules/baremetal/`](modules/baremetal/README.md) | an existing cluster (tested on kubeadm and k3s) | Example |
+| LangSmith Lite, a tenant's tracing on a box or a cluster of tenants | [`modules/lite/`](modules/lite/README.md) | a box: k3s on a machine of yours, an EC2 instance, an Azure VM or a Compute Engine instance; a cluster: EKS, AKS, GKE or yours, one Lite a tenant | Preview |
 
 ## What you get
 
 - **Two-pass deploy.** `infra/` provisions the cloud foundation; the Helm scripts install the LangSmith chart.
 - **Provider-specific secret handling.** AWS application secrets flow from SSM Parameter Store through [External Secrets Operator](https://external-secrets.io/); Azure application secrets flow from Key Vault through `infra/scripts/create-k8s-secrets.sh`; GCP application secrets flow from Secret Manager into the `langsmith-config` Secret that `make deploy` writes. On every cloud, `make init-values` writes two Helm values files that hold no secret: `helm/values/langsmith-values.yaml` and `helm/values/langsmith-values-overrides.yaml`, and your own changes go in `helm/values/langsmith-values-local.yaml`. Terraform also creates Kubernetes Secrets containing infrastructure credentials on all three clouds, so those values remain in Terraform state — protect the state backend. See the [secret flow and state table](modules/README.md#secret-flow-and-state).
 - **Sizing:** on AWS, one sizing for every install, the scale guide's medium reads, medium writes pattern. Azure and GCP keep the `minimum`, `dev`, `production`, and `production-large` profiles, selected with `sizing_profile`; `"default"` skips the sizing overlay.
+- **Sizing from load:** [`utils/langsmith-sizing`](utils/langsmith-sizing/README.md) turns a load into a plan, chart values, data-store specs and a load profile, and [`utils/langsmith-load-test`](utils/langsmith-load-test/README.md) verifies an install against it. The load test has run against a Lite box (`modules/lite`, `make soak`), not yet against an install made from one of this package's plans, so no plan has been checked end to end. The modules still deploy their own sizing above, not these plans, until a follow-up generates them from the package; a preset's name is not a module profile's, so read [presets/README.md](utils/langsmith-sizing/presets/README.md) before quoting one.
 - **Enterprise feature toggles:**
   - LangGraph Platform / Deployments
   - Agent Builder

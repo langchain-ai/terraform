@@ -367,6 +367,29 @@ locals {
         ]
       },
       {
+        Sid      = "AssumeBulkExportRoles"
+        Effect   = "Allow"
+        Action   = ["sts:AssumeRole"]
+        Resource = ["arn:${local.partition}:iam::*:role/*"]
+        Condition = {
+          StringEquals = { "iam:ResourceTag/LangSmithBulkExport" = "true" }
+          Null         = { "sts:ExternalId" = "false" }
+        }
+      },
+      {
+        Sid      = "TagBulkExportRoleSessions"
+        Effect   = "Allow"
+        Action   = ["sts:TagSession"]
+        Resource = ["arn:${local.partition}:iam::*:role/*"]
+        Condition = {
+          StringEquals = { "iam:ResourceTag/LangSmithBulkExport" = "true" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = [
+            "eks-cluster-arn", "eks-cluster-name", "kubernetes-namespace",
+            "kubernetes-service-account", "kubernetes-pod-name", "kubernetes-pod-uid"
+          ] }
+        }
+      },
+      {
         Sid      = "AssumeSandboxECRRoles"
         Effect   = "Allow"
         Action   = ["sts:AssumeRole"]

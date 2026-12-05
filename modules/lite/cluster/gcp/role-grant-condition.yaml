@@ -1,0 +1,5 @@
+# The condition on the operator's Project IAM Admin binding: it may grant and revoke only the role the GKE
+# nodes' service account takes. Bind with gcloud projects add-iam-policy-binding --condition-from-file.
+title: lite-node-account-role-only
+description: Grants and revokes only roles/container.defaultNodeServiceAccount, the one project grant cluster/gcp makes.
+expression: api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/container.defaultNodeServiceAccount'])

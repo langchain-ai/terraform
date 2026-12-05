@@ -1,0 +1,44 @@
+# A cluster: many Lites on one Kubernetes cluster, each a tenant. Copy to terraform.tfvars. Every other
+# setting, with what it does: variables.tf; every field of a tenant: install/variables.tf.
+
+name       = "acme-langsmith"
+acme_email = "ops@example.com"
+
+# An AKS cluster Lite makes (azure), an EKS one (aws), or a GKE one (gcp), each by its own Terraform in
+# cluster/<cloud>.
+cloud       = "azure"
+region      = "eastus"
+admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your address
+# tags     = { owner = "you", environment = "test" } # any tags your account requires; on every resource and volume
+# dns_zone = "<resource group>/langsmith.example.com" # the zone holding every tenant's domain, so make up keeps each record: a Route 53 zone id on aws, a Cloud DNS zone's name on gcp
+# aws_roles_made = true                             # AWS: an administrator made the cluster's roles (OPERATE.md, Permissions)
+# azure_zone = "1"                                   # Azure: the zone of the tenants' pools and their disks
+# backup_snapshot_days = 7                          # each tenant's daily backup, by the cloud's own service; 0 turns it off
+# existing_cloud       = "azure"                    # existing: make each size's storage classes on that cloud's CSI driver
+
+# On Google Cloud, the project too.
+# cloud   = "gcp"
+# project = "my-project-id"
+# region  = "us-central1"
+
+# Or a cluster you already run, reached by its kubeconfig, on its own storage classes.
+# cloud                 = "existing"
+# kubeconfig            = "~/.kube/config"
+# kube_context          = "prod-east"
+# storage_class         = "managed-csi-retain" # one that keeps a volume when its claim is deleted
+# scratch_storage_class = "managed-csi"
+# ingress_class         = "nginx"         # existing: route the tenants through your own ingress controller
+# ingress_namespace     = "ingress-nginx" # where it runs, which each tenant's network policy admits
+# ingress_annotations   = { "cert-manager.io/cluster-issuer" = "letsencrypt" }
+
+# A throwaway node the load test runs from (make soak TENANT=, the experiments), in a pool of its own
+# (OPERATE.md, Sending from a sender). Off after the run.
+# sender = true
+
+# Each tenant: a Lite of its own, on its own domain and its own ingress (an A record to that ingress's load
+# balancer, which make up prints, or keeps itself with dns_zone). nodes = "dedicated" puts it on a node pool of its size's machine, tainted for it alone; on an
+# existing cluster name the node: node = "worker-7".
+tenants = {
+  customer-a = { size = "xs", nodes = "dedicated", domain = "a.langsmith.example.com", short_ttl_days = 30, long_ttl_days = 90 }
+  customer-b = { size = "xs", domain = "b.langsmith.example.com", short_ttl_days = 14, long_ttl_days = 30 }
+}

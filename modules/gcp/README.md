@@ -452,6 +452,7 @@ make deploy
 | `enable_polly` | `false` | no | Enables Polly without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_polly` is preferred |
 | `owner` | `platform-team` | no | Owner label applied to all resources |
 | `cost_center` | `""` | no | Cost center label for billing attribution |
+| `product` | `""` | no | Product label (e.g. `"langsmith"`); omitted when blank |
 | `labels` | `{}` | no | Additional labels applied to all resources |
 
 ### Optional GCP modules
