@@ -26,7 +26,7 @@
 #   Python application component, however idle the environment is.
 #
 # Covers ALL chart components including infrastructure (ClickHouse, operator,
-# agent-builder servers) — not just the application pods.
+# Fleet servers) — not just the application pods.
 #
 # Kept deliberately in step with the AWS and Azure dev profiles. Divergence
 # here is what produced the GCP-only playground/listener/fleet-tool-server
@@ -152,7 +152,7 @@ operator:
         cpu: "500m"
         memory: "1Gi"
 
-# -- Agent Builder infrastructure ----------------------------------------------
+# -- Fleet servers ------------------------------------------------------------
 
 fleetToolServer:
   deployment:

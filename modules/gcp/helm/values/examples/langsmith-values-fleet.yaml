@@ -1,27 +1,16 @@
-# Fleet — v0.15 standalone counterpart to Agent Builder (chart v0.15+).
-#
-# Uses fleet.enabled (standalone path). Does NOT require enable_deployments = true.
-# Do not combine with langsmith-values-agent-builder.yaml (legacy config.agentBuilder path).
+# Standalone Fleet does not require enable_deployments.
 #
 # init-values.sh merges this file into ../langsmith-values-overrides.yaml when
 # enable_fleet = true in terraform.tfvars. External postgres and redis are wired
 # to the existing Cloud SQL and Memorystore instances provisioned by the infra pass.
 #
 # Prerequisites:
-#   - chart >= 0.15.0
-#   - Agent Builder / Fleet entitlement in your LangSmith license
-#   - A 'fleet' database on Cloud SQL — provisioned automatically by terraform apply
+#   - Fleet entitlement in your LangSmith license
+#   - A 'langsmith_fleet' database on Cloud SQL — provisioned automatically by terraform apply
 #   - TF_VAR_langsmith_agent_builder_encryption_key set (see infra/scripts/setup-env.sh)
-#     (shared with the legacy enable_agent_builder path — same key, same data)
 #
 # Enable via: enable_fleet = true in terraform.tfvars
 # encryptionKey is read from the langsmith-config Secret, which deploy.sh writes.
-
-# Disables the legacy config.agentBuilder path. init-values.sh merges this file
-# after langsmith-values-agent-builder.yaml, so this wins when both are enabled.
-config:
-  agentBuilder:
-    enabled: false
 
 hostBackend:
   enabled: true
@@ -31,7 +20,7 @@ fleet:
   namePrefix: "standalone-fleet"
   # encryptionKey is read from the langsmith-config Secret (agent_builder_encryption_key),
   # which deploy.sh writes from TF_VAR_langsmith_agent_builder_encryption_key.
-  # Shared with the legacy config.agentBuilder path — do not change once data exists.
+  # Keep the key stable once Fleet data exists.
 
   # Explicit resources: the chart defaults these two standalone blocks to {},
   # which leaves the scheduler no requests to place the pods by.
@@ -65,7 +54,7 @@ fleet:
     external:
       enabled: true
       # Secret created by Terraform (infra/main.tf: kubernetes_secret.fleet_postgres).
-      # Contains key: postgres_connection_url = postgresql://<user>:<pass>@<host>:5432/fleet?sslmode=require
+      # Contains key: postgres_connection_url = postgresql://<user>:<pass>@<host>:5432/langsmith_fleet?sslmode=require
       existingSecretName: "langsmith-fleet-postgres"
 
   redis:

@@ -181,7 +181,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights polly clickhouse-external llm-gateway sandboxes smithdb sizing-minimum sizing-production istio istio-addon agic none sso mirror redis-cluster all"
+CASES="default deployments tls-none fleet insights polly clickhouse-external llm-gateway sandboxes smithdb sizing-minimum sizing-production istio istio-addon agic none sso mirror redis-cluster all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -195,7 +195,6 @@ case_tfvars() {
   case "$1" in
     deployments) echo 'enable_deployments = true' ;;
     tls-none) printf '%s\n' 'tls_certificate_source = "none"' 'enable_deployments = true' ;;
-    agent-builder) printf '%s\n' 'enable_deployments = true' 'enable_agent_builder = true' ;;
     fleet) printf '%s\n' 'enable_deployments = true' 'enable_fleet = true' ;;
     insights) echo 'enable_insights = true' ;;
     polly) printf '%s\n' 'enable_deployments = true' 'enable_polly = true' ;;
@@ -376,6 +375,7 @@ check_case() {
 
   case "$name" in
     default)
+      ! has "$out" Deployment langsmith-fleet-trigger-server || echo "Fleet is off, but its trigger server is rendered"
       has "$out" HTTPRoute langsmith || echo "Envoy Gateway: no HTTPRoute rendered"
       ! has "$out" Ingress langsmith-ingress || echo "Envoy Gateway: an Ingress is still rendered"
       has "$out" StatefulSet langsmith-clickhouse || echo "in-cluster ClickHouse: no StatefulSet rendered"
@@ -386,11 +386,8 @@ check_case() {
       [[ "$(value "$dir" config deployment tlsEnabled || true)" == "$([[ "$name" == tls-none ]] && echo false || echo true)" ]] ||
         echo "config.deployment.tlsEnabled does not follow tls_certificate_source"
       ;;
-    agent-builder)
-      [[ "$(value "$dir" config agentBuilder enabled || true)" == true ]] || echo "config.agentBuilder.enabled is not true"
-      ;;
     fleet)
-      [[ "$(value "$dir" config agentBuilder enabled || true)" == false ]] || echo "Fleet is on, but config.agentBuilder.enabled is not false"
+      has "$out" Deployment langsmith-fleet-trigger-server || echo "Fleet is on, but its trigger server is missing"
       grep -q 'name: langsmith-fleet-postgres$' "$out" || echo "nothing reads the Secret langsmith-fleet-postgres"
       ;;
     clickhouse-external)

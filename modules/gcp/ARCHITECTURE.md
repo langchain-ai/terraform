@@ -11,14 +11,14 @@ type: "reference"
 
 ## Platform Layers
 
-LangSmith is deployed in three passes. Each pass adds a capability layer on top of the previous one. All layers share the same GKE cluster and namespace.
+The infrastructure and base release are required. The remaining passes add optional features in the same GKE cluster and namespace.
 
 | Pass | Layer | What's added |
 |------|-------|-------------|
 | 1 | GCP Infrastructure | VPC, GKE, Cloud SQL, Memorystore, GCS, K8s bootstrap, cert-manager, KEDA, Envoy Gateway |
-| 2 | LangSmith Base | frontend, backend, platform-backend, queue, ace-backend, clickhouse, playground |
+| 2 | LangSmith Base | frontend, backend, platform-backend, queue, ace-backend, clickhouse, playground, fleet-tool-server |
 | 3 | LangSmith Deployments | host-backend, listener, operator + per-deployment pods |
-| 4 | Agent Builder | fleet-tool-server, fleet-trigger-server (agent-builder-tool-server/trigger-server on chart < 0.15) + deep-agent LGP |
+| 4 | Fleet | Standalone Fleet API server and queue, fleet-trigger-server |
 | 5 | Insights + Polly | standalone-insights (ClickHouse-backed analytics), standalone-polly eval agent |
 
 ---

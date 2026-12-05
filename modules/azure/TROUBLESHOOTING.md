@@ -986,11 +986,11 @@ config:
 Changing `deployments_encryption_key`, `agent_builder_encryption_key`, or `insights_encryption_key` after their first use permanently corrupts the data they protect. There is no recovery path.
 
 - Do not rotate these keys.
-- Do not set `config.agentBuilder.encryptionKey` or `insights.encryptionKey` inline in `langsmith-values-local.yaml` — the chart reads them from `langsmith-config-secret` via `existingSecretName`. Setting inline overrides the secret reference.
+- Do not set `fleet.encryptionKey` or `insights.encryptionKey` inline in `langsmith-values-local.yaml` — the chart reads them from `langsmith-config-secret` via `existingSecretName`.
 
 ---
 
-### `agent-builder-tool-server` or `polly` in CrashLoopBackOff — child processes die silently
+### Fleet tool server in CrashLoopBackOff — child processes die silently
 
 **Symptom:**
 ```
@@ -1009,23 +1009,11 @@ Pod restarts indefinitely. No traceback is printed to the container log.
 - `BASIC_AUTH_ENABLED = true` but `BASIC_AUTH_JWT_SECRET` is empty (key missing from `langsmith-config-secret`)
 - A required feature-flag key is absent from the `langsmith-config` ConfigMap (populated by Helm)
 
-**How to diagnose — run the server in a debug pod:**
+**How to diagnose:** Get the previous container log and the pod events before restarting it:
 ```bash
-# Get the image version
-IMAGE=$(kubectl get deployment langsmith-agent-builder-tool-server -n langsmith \
-  -o jsonpath='{.spec.template.spec.containers[0].image}')
-
-# Create a debug pod (sleep so you can exec in)
-kubectl run ts-debug --image="$IMAGE" --restart=Never -n langsmith \
-  --overrides='{"spec":{"containers":[{"name":"ts-debug","image":"'"$IMAGE"'","command":["sleep","300"],"envFrom":[{"configMapRef":{"name":"langsmith-config"}}],"resources":{"requests":{"cpu":"100m","memory":"256Mi"},"limits":{"cpu":"500m","memory":"512Mi"}}}]}}'
-
-kubectl wait --for=condition=Ready pod/ts-debug -n langsmith --timeout=60s
-
-# Now run the server — the traceback will be visible
-kubectl exec -n langsmith ts-debug -- \
-  /bin/sh -c 'cd /code/agent-builder-tool-server && PYTHONUNBUFFERED=1 python server.py 2>&1 | head -40'
-
-kubectl delete pod ts-debug -n langsmith
+kubectl get pods -n langsmith | grep fleet-tool-server
+kubectl logs -n langsmith <pod> --previous
+kubectl describe pod -n langsmith <pod>
 ```
 
 **Fix:** Add the missing key to `langsmith-config-secret`:
@@ -1037,7 +1025,7 @@ az keyvault secret set --vault-name <kv-name> --name <missing-key> --value "<val
 make k8s-secrets
 
 # Restart the failing pod:
-kubectl rollout restart deployment/langsmith-agent-builder-tool-server -n langsmith
+kubectl rollout restart deployment/langsmith-fleet-tool-server -n langsmith
 ```
 
 ---
@@ -1065,10 +1053,10 @@ service_accounts_for_workload_identity = [
   "${var.langsmith_release_name}-platform-backend",
   "${var.langsmith_release_name}-queue",
   "${var.langsmith_release_name}-ingest-queue",
-  "${var.langsmith_release_name}-host-backend",                 # Pass 3
-  "${var.langsmith_release_name}-listener",                     # Pass 3
-  "${var.langsmith_release_name}-agent-builder-tool-server",    # Pass 4
-  "${var.langsmith_release_name}-agent-builder-trigger-server", # Pass 4
+  "${var.langsmith_release_name}-host-backend",        # Pass 3
+  "${var.langsmith_release_name}-listener",            # Pass 3
+  "${var.langsmith_release_name}-fleet-tool-server",   # Enabled by default
+  "${var.langsmith_release_name}-fleet-trigger-server", # Pass 4
 ]
 ```
 ```bash

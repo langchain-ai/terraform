@@ -77,7 +77,7 @@ This directory contains the Terraform configuration to deploy LangSmith on Azure
 | **Pass 1.5** | App secrets into Key Vault, then cluster credentials + K8s secrets | `make seed-secrets && make kubeconfig && make k8s-secrets` | ~2 min |
 | **Pass 2** | LangSmith Helm chart (~25 pods production) | `make init-values` → `make deploy` | ~10 min |
 | **Pass 3** | + LangSmith Deployments (`enable_deployments = true`) — scale nodes to min 5 first | `make apply && make init-values && make deploy` | ~5 min |
-| **Pass 4** | Fleet (`enable_fleet = true`) — Agent Builder (`enable_agent_builder = true`) is the deprecated legacy path | `make init-values && make deploy` | ~5 min |
+| **Pass 4** | Fleet (`enable_fleet = true`) | `make apply && make init-values && make deploy` | ~5 min |
 | **Optional** | SmithDB Azure infrastructure (`enable_smithdb = true`) — needs a stable chart release on the 0.18 line; see [SMITHDB.md](SMITHDB.md#version-requirements) | `terraform -chdir=infra apply` | ~15–30 min |
 | **Optional** | Sandboxes (`enable_sandboxes = true`), chart 0.17; see [Sandboxes](#sandboxes) | `make apply && make seed-secrets && make init-values && make deploy` | ~15–30 min |
 | **Pass 5** | Insights + Polly (`enable_insights = true`, `enable_polly = true`) | `make init-values && make deploy` | ~5 min |
@@ -558,7 +558,7 @@ staged `-target` addresses gain the wrapper's module prefix; run
 | **1.5** | App secrets into Key Vault, then cluster credentials + K8s secrets | `make seed-secrets && make kubeconfig && make k8s-secrets` |
 | **2** | LangSmith Helm (17 pods) via shell scripts | `make init-values && make deploy` |
 | **3** | + LangSmith Deployments (`enable_deployments = true`) — bump `min_count` to 5 first | `make apply && make init-values && make deploy` |
-| **4** | + Fleet (`enable_fleet = true`) — or the deprecated Agent Builder (`enable_agent_builder = true`) | `make init-values && make deploy` |
+| **4** | + Fleet (`enable_fleet = true`) | `make apply && make init-values && make deploy` |
 | **5** | + Insights + Polly (`enable_insights = true`, `enable_polly = true`) | `make init-values && make deploy` |
 
 ---
@@ -883,7 +883,7 @@ Writes the two Helm values files from Terraform outputs and `terraform.tfvars`. 
 - Determines hostname in priority order: `langsmith_domain` → `dns_label` (→ `<label>.<region>.cloudapp.azure.com`) → AGIC: `terraform output agw_public_ip_fqdn` → existing value in file → interactive prompt
 - Sets `ingressClassName` based on `ingress_controller`: `istio`/`istio-addon`→`"istio"`, `agic`→`"azure-application-gateway"`, `envoy-gateway`→Gateway API (`ingress.enabled: false`, `gateway.enabled: true`, `gateway.name: langsmith-gateway`)
 - Copies `helm/values/examples/langsmith-values.yaml` to `helm/values/langsmith-values.yaml`
-- Merges into `helm/values/langsmith-values-overrides.yaml`, in the order 0.17 layered the files: the values from the outputs (hostname, auth, Blob Workload Identity, Postgres/Redis, ingress/TLS), the example of each enabled feature (`agent-deploys` with `url` and `tlsEnabled`, `agent-builder`, `fleet`, `insights`, `polly`), the LLM Gateway, sandboxes, the `sizing_profile` example, SmithDB, then `langsmith-values-local.yaml`. See [Helm values](#helm-values)
+- Merges into `helm/values/langsmith-values-overrides.yaml`, in the order 0.17 layered the files: the values from the outputs (hostname, auth, Blob Workload Identity, Postgres/Redis, ingress/TLS), the example of each enabled feature (`agent-deploys` with `url` and `tlsEnabled`, `fleet`, `insights`, `polly`), the LLM Gateway, sandboxes, the `sizing_profile` example, SmithDB, then `langsmith-values-local.yaml`. See [Helm values](#helm-values)
 
 ---
 
@@ -900,7 +900,7 @@ The main deploy command. Handles everything from pre-checks to post-deploy verif
 - Creates the `letsencrypt-prod` cert-manager `ClusterIssuer` if `tls_certificate_source = "letsencrypt"` (idempotent — skipped if it already exists)
 - Runs `preflight-check.sh`: confirms kubectl, helm, az, terraform are on PATH; tests cluster connectivity; updates the `langchain` Helm repo
 - Verifies `langsmith-config-secret` exists — auto-creates it from Key Vault if missing
-- Reads `enable_*` feature flags from tfvars and validates addon dependencies (agent builder requires deployments)
+- Reads `enable_*` feature flags from tfvars and validates addon dependencies (Fleet requires Deployments and external PostgreSQL)
 - Applies exactly two values files: `langsmith-values.yaml`, then `langsmith-values-overrides.yaml`
 - Guards against a stuck Helm release: auto-rolls back `pending-upgrade` state before proceeding
 - Runs `helm upgrade --install langsmith langchain/langsmith --timeout 20m`
@@ -955,7 +955,6 @@ Addon passes (3–5) are controlled by flags in `infra/terraform.tfvars`:
 sizing_profile       = "production"   # minimum | dev | production | production-large
 enable_deployments   = true           # Pass 3 — LangSmith Deployments (listener + operator + host-backend)
 enable_fleet         = true           # Pass 4 — Fleet, standalone (chart v0.15+; requires enable_deployments)
-enable_agent_builder = false          # Pass 4 — Agent Builder UI, LEGACY (superseded by enable_fleet; mutually exclusive)
 enable_insights      = true           # Pass 5 — Insights (ClickHouse-backed analytics)
 enable_polly         = true           # Pass 5 — Polly AI evaluation (requires enable_deployments)
 enable_llm_gateway   = false          # LLM Gateway, private beta (chart 0.17)
@@ -965,7 +964,7 @@ enable_sandboxes     = false          # Sandboxes (chart 0.17); needs make apply
 
 **Pass 3** requires a node pool scale-up before deploying — operator-spawned pods need headroom. Set `default_node_pool_min_count = 5` and run `make apply` first, then `make init-values && make deploy`.
 
-**Passes 4–5** only need `make init-values && make deploy` — no `terraform apply` required.
+**Pass 4** needs `make apply` before `make init-values && make deploy` to provision Fleet’s database and connection Secret. **Pass 5** only needs `make init-values && make deploy`.
 
 #### LLM Gateway
 
@@ -1415,15 +1414,9 @@ Enables the LangGraph Platform: the Deployments nav item in the UI, the `listene
 
 **`langsmith-values-fleet.yaml`** — Pass 4 (`enable_fleet = true`)
 
-Enables standalone Fleet, the re-architected successor to Agent Builder (chart v0.15+). Deploys as its own service via the top-level `fleet.*` values with a dedicated `langsmith_fleet` Postgres database (created by the infra pass, wired via the `langsmith-fleet-postgres` secret) and the chart's in-cluster bundled Redis. Also enables `fleetToolServer` (tool registry) and `fleetTriggerServer` (execution triggers). The `fleetToolServer` gets a relaxed startup probe — its 0.15.x image CPU-pegs on startup and can't bind its port within the chart's default 60s probe window, so it CrashLoopBackOffs without a longer window. (No resources override: the chart's default 2 CPU / 4Gi is adequate, and the namespace LimitRange sets only defaults — not a `max` — so it never reduces a chart-sized container.) The encryption key is reused from `langsmith-config-secret` (`agent_builder_encryption_key`); it is never set inline.
+Deploys Fleet as its own service via the top-level `fleet.*` values with a dedicated `langsmith_fleet` Postgres database (created by the infra pass, wired via the `langsmith-fleet-postgres` secret) and the chart's in-cluster bundled Redis. Fleet uses `fleetToolServer` (tool registry) and enables `fleetTriggerServer` (execution triggers). The `fleetToolServer` gets a relaxed startup probe — its 0.15.x image CPU-pegs on startup and can't bind its port within the chart's default 60s probe window, so it CrashLoopBackOffs without a longer window. (No resources override: the chart's default 2 CPU / 4Gi is adequate, and the namespace LimitRange sets only defaults — not a `max` — so it never reduces a chart-sized container.) The encryption key is reused from `langsmith-config-secret` (`agent_builder_encryption_key`); it is never set inline.
 
-> Requires `enable_deployments = true`. Mutually exclusive with `enable_agent_builder`.
-
-**`langsmith-values-agent-builder.yaml`** — Pass 4 (`enable_agent_builder = true`) — **legacy, superseded by `enable_fleet`**
-
-Enables the visual agent builder UI and its two supporting services: `fleetToolServer` (exposes the tool registry) and `fleetTriggerServer` (handles agent execution triggers). Sets conservative agent worker pod resources (1 CPU / 1 Gi) instead of the chart's default 4 CPU / 8 Gi. Chart 0.16 removed the `backend.agentBootstrap` job that used to register Agent Builder as an LGP deployment; the standalone `fleet` deployment replaces it.
-
-> Requires `enable_deployments = true`. Prefer `enable_fleet` for new deployments.
+> Requires `enable_deployments = true` and `postgres_source = "external"`.
 
 **`langsmith-values-insights.yaml`** — Pass 5 (`enable_insights = true`)
 
@@ -1489,7 +1482,6 @@ azure/
             ├── langsmith-values-sizing-production.yaml   # Production (multi-replica + HPA)
             ├── langsmith-values-sizing-production-large.yaml  # High-volume (~1000 traces/sec)
             ├── langsmith-values-agent-deploys.yaml            # Pass 3 — LangGraph Platform
-            ├── langsmith-values-agent-builder.yaml            # Pass 4 — Agent Builder (legacy)
             ├── langsmith-values-fleet.yaml                    # Pass 4 — Fleet (standalone, chart v0.15+)
             ├── langsmith-values-insights.yaml                 # Pass 5 — Insights
             ├── langsmith-values-polly.yaml                    # Pass 5 — Polly
@@ -1517,7 +1509,7 @@ azure/
 | `diagnostics` | optional | Log Analytics workspace + diagnostic settings for AKS, Key Vault, and Blob. |
 | `bastion` | optional | Azure Bastion (Standard tier) for private SSH/RDP to cluster nodes. |
 
-> **Workload Identity** is centralized in `k8s-cluster`. Federated credentials for blob-accessing pods (backend, platform-backend, queue, ingest-queue, host-backend, listener, agent-builder-tool-server, agent-builder-trigger-server) are registered there. Adding a new pod that needs Blob access requires updating `service_accounts_for_workload_identity` in `k8s-cluster` and running `terraform apply -target=module.aks`.
+> **Workload Identity** is centralized in `k8s-cluster`. Federated credentials for blob-accessing pods (backend, platform-backend, queue, ingest-queue, host-backend, listener, fleet-tool-server, fleet-trigger-server) are registered there. Adding a new pod that needs Blob access requires updating `service_accounts_for_workload_identity` in `k8s-cluster` and running `terraform apply -target=module.aks`.
 >
 > **AGIC Workload Identity** uses a separate managed identity (`<cluster>-agic-identity`) with Contributor on the App Gateway and Reader on the resource group. The federated credential binds to `system:serviceaccount:ingress-basic:ingress-azure`.
 

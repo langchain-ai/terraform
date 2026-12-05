@@ -424,7 +424,6 @@ fi
 # The features: they pick the keys of the langsmith-config Secret and the
 # rollouts checked below. Their values are in the overrides file.
 _enable_deployments=false
-_enable_agent_builder=false
 _enable_insights=false
 _enable_polly=false
 _enable_fleet=false
@@ -433,7 +432,6 @@ _enable_standalone_insights=false
 _enable_sandboxes=false
 _enable_sso_oidc=false
 _tfvar_is_true "enable_deployments"         && _enable_deployments=true
-_tfvar_is_true "enable_agent_builder"       && _enable_agent_builder=true
 _tfvar_is_true "enable_insights"            && _enable_insights=true
 _tfvar_is_true "enable_polly"               && _enable_polly=true
 _tfvar_is_true "enable_fleet"               && _enable_fleet=true
@@ -443,28 +441,9 @@ _tfvar_is_true "enable_sandboxes"           && _enable_sandboxes=true
 _tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
 
 # Validate legacy addon dependencies (standalone flags do not require enable_deployments).
-if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]]; then
-  echo "ERROR: enable_agent_builder requires enable_deployments = true in terraform.tfvars." >&2
-  exit 1
-fi
 if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
   echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
   exit 1
-fi
-
-# Fleet is the standalone successor to Agent Builder. Chart 0.16 removed the bundled
-# agent-bootstrap Job, so config.agentBuilder on its own now renders the tool/trigger
-# servers and the UI nav item but no agent runtime behind them. The two paths also
-# manage the same data with different schemas, so they must not run together.
-if [[ "$_enable_fleet" == "true" && "$_enable_agent_builder" == "true" ]]; then
-  echo "ERROR: enable_fleet and enable_agent_builder are mutually exclusive — Fleet replaces the legacy Agent Builder path." >&2
-  echo "       Set enable_agent_builder = false in terraform.tfvars." >&2
-  exit 1
-fi
-if [[ "$_enable_agent_builder" == "true" && "$_enable_fleet" != "true" ]]; then
-  echo "WARNING: enable_agent_builder without enable_fleet deploys the Agent Builder UI and its" >&2
-  echo "         tool/trigger servers, but chart 0.16 removed the bundled agent-bootstrap Job that" >&2
-  echo "         used to register the agent itself. Set enable_fleet = true for a working runtime." >&2
 fi
 
 # With config.existingSecretName set, the chart reads the OIDC client ID, secret,
@@ -485,7 +464,7 @@ if ! _langsmith_config_env=$(
   printf 'api_key_salt=%s\n' "${TF_VAR_langsmith_api_key_salt:?}"
   printf 'jwt_secret=%s\n' "${TF_VAR_langsmith_jwt_secret:?}"
   printf 'initial_org_admin_password=%s\n' "${TF_VAR_langsmith_admin_password:?}"
-  if [[ "$_enable_agent_builder" == "true" || "$_enable_fleet" == "true" ]]; then
+  if [[ "$_enable_fleet" == "true" ]]; then
     printf 'agent_builder_encryption_key=%s\n' "${TF_VAR_langsmith_agent_builder_encryption_key:?}"
   fi
   if [[ "$_enable_insights" == "true" || "$_enable_standalone_insights" == "true" ]]; then

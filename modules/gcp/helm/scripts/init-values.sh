@@ -345,7 +345,6 @@ echo ""
 # An unset flag is off. terraform.tfvars is the only input, so a re-run writes the
 # same file and make deploy can tell when a flag changed.
 _enable_deployments=false
-_enable_agent_builder=false
 _enable_insights=false
 _enable_polly=false
 _enable_fleet=false
@@ -354,7 +353,6 @@ _enable_standalone_insights=false
 _enable_sandboxes=false
 _enable_sso_oidc=false
 _tfvar_is_true "enable_deployments"         && _enable_deployments=true
-_tfvar_is_true "enable_agent_builder"       && _enable_agent_builder=true
 _tfvar_is_true "enable_insights"            && _enable_insights=true
 _tfvar_is_true "enable_polly"               && _enable_polly=true
 _tfvar_is_true "enable_fleet"               && _enable_fleet=true
@@ -391,26 +389,13 @@ if [[ "$_enable_sandboxes" == "true" ]]; then
   fi
 fi
 
-if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]]; then
-  echo "ERROR: enable_agent_builder requires enable_deployments = true in terraform.tfvars." >&2
-  exit 1
-fi
 if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
   echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
-  exit 1
-fi
-# Fleet is the standalone successor to Agent Builder. Chart 0.16 removed the
-# bundled agent-bootstrap Job, so the two paths can no longer be combined and
-# the legacy one has no agent runtime of its own.
-if [[ "$_enable_fleet" == "true" && "$_enable_agent_builder" == "true" ]]; then
-  echo "ERROR: enable_fleet and enable_agent_builder are mutually exclusive — Fleet replaces the legacy Agent Builder path." >&2
-  echo "       Set enable_agent_builder = false in terraform.tfvars." >&2
   exit 1
 fi
 
 echo "Product addons (from terraform.tfvars):"
 for _addon in "Deployments:$_enable_deployments:enable_deployments" \
-  "Agent Builder:$_enable_agent_builder:enable_agent_builder" \
   "Insights:$_enable_insights:enable_insights" \
   "Polly:$_enable_polly:enable_polly" \
   "Fleet:$_enable_fleet:enable_fleet" \
@@ -888,9 +873,6 @@ if [[ "$_enable_deployments" == "true" ]]; then
     _values_plan_file generated "$_frag_dir/agent-deploys-tls.yaml" "config.deployment.tlsEnabled from tls_certificate_source"
   fi
 fi
-if [[ "$_enable_agent_builder" == "true" ]]; then
-  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-agent-builder.yaml"
-fi
 if [[ "$_enable_insights" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-insights.yaml"
   if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
@@ -916,7 +898,7 @@ fi
 # Recorded in the header, so make deploy stops when one of them changes.
 _values_plan_tfvars project_id name_prefix environment region tls_certificate_source \
   langsmith_domain postgres_source redis_source clickhouse_source sizing_profile \
-  langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
+  langsmith_admin_email enable_deployments enable_insights \
   enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
   enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \
   smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url

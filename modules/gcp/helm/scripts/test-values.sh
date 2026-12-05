@@ -167,7 +167,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
+CASES="default deployments tls-none fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -181,7 +181,6 @@ case_tfvars() {
   case "$1" in
     deployments) echo 'enable_deployments = true' ;;
     tls-none) printf '%s\n' 'tls_certificate_source = "none"' 'enable_deployments = true' ;;
-    agent-builder) printf '%s\n' 'enable_deployments = true' 'enable_agent_builder = true' ;;
     fleet) echo 'enable_fleet = true' ;;
     insights) echo 'enable_insights = true' ;;
     clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
@@ -367,6 +366,8 @@ check_case() {
       has "$out" HTTPRoute langsmith || echo "Envoy Gateway: no HTTPRoute rendered"
       has "$out" StatefulSet langsmith-clickhouse || echo "in-cluster ClickHouse: no StatefulSet rendered"
       ! has "$out" Deployment langsmith-host-backend || echo "Deployments are off, but host-backend is rendered"
+      ! has "$out" Deployment langsmith-fleet-trigger-server || echo "Fleet is off, but its trigger server is rendered"
+      ! grep -q 'key: agent_builder_encryption_key$' "$out" || echo "Fleet is off, but its encryption key is referenced"
       [[ "$(value "$dir" postgres external existingSecretName || true)" == langsmith-postgres-credentials ]] ||
         echo "postgres.external.existingSecretName is not langsmith-postgres-credentials"
       [[ "$(value "$dir" config blobStorage bucketName || true)" == values-test-blob ]] || echo "config.blobStorage.bucketName is not values-test-blob"
@@ -377,10 +378,12 @@ check_case() {
       [[ "$(value "$dir" config deployment tlsEnabled || true)" == "$([[ "$name" == tls-none ]] && echo false || echo true)" ]] ||
         echo "config.deployment.tlsEnabled does not follow tls_certificate_source"
       ;;
-    agent-builder)
-      [[ "$(value "$dir" config agentBuilder enabled || true)" == true ]] || echo "config.agentBuilder.enabled is not true"
-      ;;
     fleet)
+      for spec in fleet-tool-server fleet-trigger-server standalone-fleet-queue; do
+        has "$out" Deployment "langsmith-$spec" || echo "Fleet is on, but langsmith-$spec is not rendered"
+      done
+      grep -q 'name: langsmith-config$' <<< "$(manifest "$out" Deployment langsmith-standalone-fleet-api-server | grep -B1 -A1 'key: agent_builder_encryption_key$')" ||
+        echo "Fleet does not read its encryption key from langsmith-config"
       [[ "$(value "$dir" hostBackend enabled || true)" == true ]] || echo "Fleet is on, but hostBackend.enabled is not true"
       has "$out" Deployment langsmith-host-backend || echo "Fleet is on, but host-backend is not rendered"
       grep -q 'set hostBackend.enabled' <<< "$(_values_notes "$dir/values/$_VALUES_OVERRIDES" set)" ||

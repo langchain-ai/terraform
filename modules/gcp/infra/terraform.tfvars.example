@@ -381,9 +381,8 @@ enable_langsmith_deployment = true
 # Requires: KEDA (enable_langsmith_deployment = true)
 enable_deployments = false
 
-# Agent Builder — build, test, and iterate on agents in the LangSmith UI
-# Requires: enable_deployments = true
-enable_agent_builder = false
+# Standalone Fleet does not require Deployments.
+enable_fleet = false
 
 # Insights — advanced trace analytics powered by ClickHouse
 # Requires: ClickHouse (in-cluster or external)

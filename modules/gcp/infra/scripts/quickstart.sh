@@ -371,10 +371,10 @@ INSTALL_INGRESS="true"
 # 6. Product Features
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "6. Product Features (LangGraph Platform)"
+_section "6. Product Features"
 
 ENABLE_DEPLOYMENTS="false"
-ENABLE_AGENT_BUILDER="false"
+ENABLE_FLEET="false"
 ENABLE_INSIGHTS="false"
 ENABLE_SMITHDB="false"
 SMITHDB_SIZING_LINES=""
@@ -395,9 +395,11 @@ if [[ "$PROFILE" == "prod" ]]; then
   printf "  ${DIM}Each feature requires the matching license entitlement.${RESET}\n"
   _ask_yn "Enable Deployments? (deploy agents from LangSmith UI)" "n" \
     && ENABLE_DEPLOYMENTS="true" || true
-  if [[ "$ENABLE_DEPLOYMENTS" == "true" ]]; then
-    _ask_yn "Enable Agent Builder? (requires Deployments)" "n" \
-      && ENABLE_AGENT_BUILDER="true" || true
+  if [[ "$PG_SOURCE" == "external" && "$REDIS_SOURCE" == "external" ]]; then
+    _ask_yn "Enable standalone Fleet?" "n" \
+      && ENABLE_FLEET="true" || true
+  else
+    printf "  %s\n" "Skipping Fleet: its defaults use Cloud SQL and Memorystore."
   fi
   _ask_yn "Enable Insights? (ClickHouse-backed analytics)" "n" \
     && ENABLE_INSIGHTS="true" || true
@@ -578,9 +580,9 @@ enable_langsmith_deployment  = true
 # Set to true to enable addons. Each requires the matching license entitlement.
 # Run setup-env.sh to auto-generate and store the required encryption keys.
 #------------------------------------------------------------------------------
-enable_deployments   = ${ENABLE_DEPLOYMENTS}
-enable_agent_builder = ${ENABLE_AGENT_BUILDER}
-enable_insights      = ${ENABLE_INSIGHTS}
+enable_deployments = ${ENABLE_DEPLOYMENTS}
+enable_fleet       = ${ENABLE_FLEET}
+enable_insights    = ${ENABLE_INSIGHTS}
 
 #------------------------------------------------------------------------------
 # SmithDB
@@ -623,7 +625,7 @@ printf "  %-22s %s\n" "Redis:"      "$REDIS_SOURCE"
 printf "  %-22s %s\n" "ClickHouse:" "$CH_SOURCE"
 printf "  %-22s %s\n" "TLS:"        "$TLS_SOURCE"
 [[ -n "$DOMAIN" ]] && printf "  %-22s %s\n" "Domain:" "$DOMAIN"
-printf "  %-22s %s\n" "Features:"   "deployments=${ENABLE_DEPLOYMENTS}  agent_builder=${ENABLE_AGENT_BUILDER}  insights=${ENABLE_INSIGHTS}"
+printf "  %-22s %s\n" "Features:"   "deployments=${ENABLE_DEPLOYMENTS}  fleet=${ENABLE_FLEET}  insights=${ENABLE_INSIGHTS}"
 printf "  %-22s %s\n" "SmithDB:"    "$ENABLE_SMITHDB${_smithdb_sizing:+ (${_smithdb_sizing}, ${_smithdb_cache}, dual write)}"
 
 echo ""

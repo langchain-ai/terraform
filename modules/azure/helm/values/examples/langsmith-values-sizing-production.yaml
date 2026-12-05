@@ -6,7 +6,7 @@
 #   kubectl top pods -n langsmith
 #
 # Covers ALL chart components including infrastructure (ClickHouse, operator,
-# agent-builder servers) — not just the application pods.
+# Fleet servers) — not just the application pods.
 
 # -- Application components ----------------------------------------------------
 
@@ -175,7 +175,7 @@ operator:
         cpu: "1"
         memory: "2Gi"
 
-# -- Fleet infrastructure (was Agent Builder; renamed in chart 0.15.0) ---------
+# -- Fleet infrastructure -------------------------------------------------
 
 fleetToolServer:
   deployment:

@@ -10,7 +10,7 @@
 # monitoring shows sustained pressure.
 #
 # The profile covers ALL chart components including infrastructure (ClickHouse,
-# operator, agent-builder servers) — not just the application pods.
+# operator, Fleet servers) — not just the application pods.
 #
 # Monitor actual usage with:
 #   kubectl top pods -n langsmith
@@ -182,7 +182,7 @@ operator:
         cpu: "2"
         memory: "4Gi"
 
-# -- Fleet infrastructure (was Agent Builder; renamed in chart 0.15.0) ---------
+# -- Fleet infrastructure -------------------------------------------------
 
 fleetToolServer:
   deployment:

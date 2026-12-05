@@ -478,7 +478,7 @@ if [[ "$_enable_sandboxes" == "true" ]]; then
 fi
 echo "  admin_password    = (hidden — SM: ${_sm_prefix}-admin-password)"
 echo "  deploy_key        = (hidden — SM: ${_sm_prefix}-deployments-encryption-key)"
-echo "  ab_key            = (hidden — SM: ${_sm_prefix}-agent-builder-encryption-key)"
+echo "  fleet_key         = (hidden — SM: ${_sm_prefix}-agent-builder-encryption-key)"
 echo "  insights_key      = (hidden — SM: ${_sm_prefix}-insights-encryption-key)"
 echo "  polly_key         = (hidden — SM: ${_sm_prefix}-polly-encryption-key)"
 echo "  sm_prefix         = ${_sm_prefix}"
