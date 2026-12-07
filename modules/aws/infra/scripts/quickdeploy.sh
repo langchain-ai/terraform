@@ -93,12 +93,13 @@ pass "terraform.tfvars found"
 # ─────────────────────────────────────────────────────────────────────────────
 if [[ ! -d "$INFRA_DIR/.terraform" ]]; then
   warn ".terraform/ not found — running terraform init automatically..."
-  env "${_AWS_STALE_VARS[@]/#/-u }" "$SCRIPT_DIR/tf-init.sh"
+  "$SCRIPT_DIR/tf-init.sh"
   echo ""
-elif [[ -f "$INFRA_DIR/backend.hcl" && ! -f "$INFRA_DIR/backend_override.tf" ]]; then
-  # Initialized before backend.hcl was added: apply would silently keep using local state.
-  printf "${RED}[ERROR]${NC} infra/backend.hcl exists, but this directory was initialized without it.\n"
-  printf "Terraform would keep using local state. Move it into the bucket first:\n"
+elif [[ -f "$INFRA_DIR/backend.hcl" && ( ! -f "$INFRA_DIR/backend_override.tf" || "$INFRA_DIR/backend.hcl" -nt "$INFRA_DIR/backend_override.tf" ) ]]; then
+  # Initialized before backend.hcl was added, or backend.hcl was edited since the last
+  # init: apply would silently keep using the old state location.
+  printf "${RED}[ERROR]${NC} infra/backend.hcl exists, but this directory was initialized without it, or it changed since.\n"
+  printf "Terraform would keep using the old state location. Initialize again first:\n"
   printf "  ${CYAN}make init ARGS=\"-migrate-state\"${NC}\n"
   printf "Then re-run: ${CYAN}make quickdeploy${NC}\n"
   exit 1

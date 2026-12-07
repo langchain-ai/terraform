@@ -1,7 +1,7 @@
 # Remote Terraform state in an S3 bucket you create and own. The module does not
 # create it. Copy this file to backend.hcl (git-ignored), fill it in, and run:
 #
-#   cp backend.hcl.example backend.hcl
+#   cp infra/backend.hcl.example infra/backend.hcl     # from modules/aws
 #   make init                           # new deployment
 #   make init ARGS="-migrate-state"     # move existing local state into the bucket
 #
@@ -14,10 +14,15 @@
 #   s3:GetObject, s3:PutObject, s3:DeleteObject
 #                                          on  arn:aws:s3:::<bucket>/<key>.tflock
 #   kms:GenerateDataKey, kms:Decrypt       on  the key, only if you set kms_key_id
+# Anyone who runs only the Helm steps needs s3:ListBucket on the bucket and
+# s3:GetObject on the key, because those scripts run `terraform output`.
+# The state holds the RDS master password and the connection URLs. Read access to
+# the key is read access to those secrets.
 # Turn on bucket versioning so an earlier state can be recovered.
 
 bucket       = "my-terraform-state-bucket"
-key          = "langsmith/aws/terraform.tfstate"
+# One key per install. Two installs that share a key share one state.
+key          = "langsmith/<name_prefix>-<environment>/terraform.tfstate"
 region       = "us-east-1"
 encrypt      = true
 use_lockfile = true

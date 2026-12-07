@@ -266,9 +266,10 @@ make init ARGS="-migrate-state"                   # move existing local state in
 `make init` detects `infra/backend.hcl` and runs
 `terraform init -backend-config=backend.hcl`, so `make plan` and `make apply` use
 the bucket from then on. `make quickdeploy` does the same when it has to initialize;
-if the directory was already initialized without `backend.hcl`, it stops and tells
-you to run `make init ARGS="-migrate-state"` first. Locking uses S3 itself (`use_lockfile = true`), so no
-DynamoDB table is needed, and a second concurrent run is refused while the first
+if the directory was already initialized without `backend.hcl`, or `backend.hcl` changed
+after the last init, it stops and tells you to run `make init` first (with
+`ARGS="-migrate-state"` to move existing state). Locking uses S3 itself
+(`use_lockfile = true`), so no DynamoDB table is needed, and a second concurrent run is refused while the first
 holds the lock. Without `backend.hcl`, nothing changes.
 
 The identity that runs Terraform needs:
@@ -280,11 +281,28 @@ The identity that runs Terraform needs:
 | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `arn:aws:s3:::<bucket>/<key>.tflock` |
 | `kms:GenerateDataKey`, `kms:Decrypt` | the KMS key, only if you set `kms_key_id` |
 
+Anyone who runs only the Helm steps (`make init-values`, `make deploy`, `make status`)
+still needs read access, because those scripts run `terraform output`. Give them
+`s3:ListBucket` on the bucket and `s3:GetObject` on the key. The S3 backend lists the
+bucket on every state read, and without it the scripts hide the error and report empty
+outputs.
+
+The state holds the RDS master password and the Postgres and Redis connection URLs,
+and the bucket keeps earlier versions. Read access to the key is read access to those
+secrets, so grant it only to people who may have the database password.
+
+Use one key per install (`langsmith/<name_prefix>-<environment>/terraform.tfstate`).
+Two installs that share a key share one state, and the second install's plan would
+replace the first one's resources. `make init` refuses an unedited
+`backend.hcl.example`.
+
 To go back to local state, delete `infra/backend.hcl` and run
 `make init ARGS="-migrate-state"`.
 
-If you already copied `backend.tf.example` into `backend.tf`, that keeps working.
-To get S3 lockfile locking there, set `use_lockfile = true` in its backend block.
+If you set up S3 state earlier by editing `infra/backend.tf`, that still works, but
+`git pull` stops on your local edit. Move the settings into `infra/backend.hcl`,
+restore the file with `git checkout infra/backend.tf`, and run
+`make init ARGS="-migrate-state"`.
 
 ### Move an in-cluster PostgreSQL to RDS
 

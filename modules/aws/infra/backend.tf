@@ -6,7 +6,7 @@
 # backend.hcl.example to backend.hcl (git-ignored), fill in your bucket, key, and
 # region, and run `make init`. Locking uses S3 itself, with no DynamoDB table.
 #
-#   cp backend.hcl.example backend.hcl
+#   cp infra/backend.hcl.example infra/backend.hcl     # from modules/aws
 #   make init                           # new deployment
 #   make init ARGS="-migrate-state"     # move existing local state into the bucket
 #
