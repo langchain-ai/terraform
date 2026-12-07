@@ -16,11 +16,18 @@ locals {
   base_name                  = "${var.name_prefix}-${var.environment}"
   vpc_name                   = "${local.base_name}-vpc"
   cluster_name               = "${local.base_name}-eks"
+  sandbox_cluster_name       = "${local.base_name}-sandbox-eks"
   redis_name                 = "${local.base_name}-redis"
   sandbox_juicefs_redis_name = "${local.base_name}-jfs-redis"
-  bucket_name                = "${local.base_name}-traces-${random_id.bucket_suffix.hex}"
-  postgres_name              = "${local.base_name}-pg"
-  alb_name                   = "${local.base_name}-alb"
+
+  in_cluster_sandbox_runtime = var.enable_sandboxes && var.sandbox_runtime_source == "in-cluster"
+  external_sandbox_runtime   = var.enable_sandboxes && var.sandbox_runtime_source == "external"
+  # One exact chart version (SemVer, optional prerelease) on 0.18 or later.
+  # Keep in step with helm/scripts/deploy.sh.
+  external_runtime_chart_version_pattern = "^(0\\.(1[89]|[2-9][0-9])|[1-9][0-9]*\\.[0-9]+)\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+  bucket_name                            = "${local.base_name}-traces-${random_id.bucket_suffix.hex}"
+  postgres_name                          = "${local.base_name}-pg"
+  alb_name                               = "${local.base_name}-alb"
 
   common_tags = merge(
     {
@@ -31,6 +38,7 @@ locals {
       owner       = var.owner
     },
     var.cost_center != "" ? { "cost-center" = var.cost_center } : {},
+    var.product != "" ? { product = var.product } : {},
     var.tags
   )
 
@@ -61,14 +69,24 @@ locals {
   engine_alb_egress_cidr_blocks = var.enable_engine && var.create_vpc && !contains(var.alb_allowed_cidr_blocks, "0.0.0.0/0") ? [
     for ip in module.vpc[0].nat_public_ips : "${ip}/32"
   ] : []
-  alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.pod_cidr_blocks, local.engine_alb_egress_cidr_blocks))
+  # sandbox_nat_egress_cidrs is empty unless separate-cluster sandboxes opt in
+  # (see below).
+  alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.pod_cidr_blocks, local.engine_alb_egress_cidr_blocks, local.sandbox_nat_egress_cidrs))
+
+  # Who reaches the LangSmith Postgres and Redis. Separate-cluster sandbox nodes
+  # share the private subnets, so a CIDR rule would admit them: those stores
+  # admit the LangSmith node security group instead, which pod ENIs carry too
+  # (see the ENIConfig in modules/eks). The sandbox JuiceFS
+  # Redis keeps the CIDR rule, because the sandbox nodes are its clients.
+  data_store_ingress_cidrs              = local.external_sandbox_runtime ? [] : concat([local.vpc_cidr_block], local.pod_cidr_blocks)
+  data_store_ingress_security_group_ids = !local.external_sandbox_runtime ? [] : [module.eks.node_security_group_id]
 
   # Envoy Gateway is the default ingress mode, but a bare default of `true` would
-  # silently add a second gateway controller to every existing Istio/NGINX tfvars
+  # silently add a second gateway controller to every existing Istio tfvars
   # that never mentioned Envoy. Deriving it instead means "Envoy unless you already
   # chose something else", so only configurations with no gateway controller at all
-  # change behaviour. An explicit true/false in terraform.tfvars still wins.
-  enable_envoy_gateway = var.enable_envoy_gateway != null ? var.enable_envoy_gateway : !(var.enable_istio_gateway || var.enable_nginx_ingress)
+  # change behavior. An explicit true/false in terraform.tfvars still wins.
+  enable_envoy_gateway = var.enable_envoy_gateway != null ? var.enable_envoy_gateway : !var.enable_istio_gateway
 
   # A bare-metal type (*.metal, *.metal-*) keeps local NVMe bootstrap and does
   # not get nested virtualization, which AWS rejects on bare metal. Any other
@@ -181,7 +199,28 @@ locals {
 
   # Passed outside the typed eks_managed_node_groups input, which would drop
   # metadata_options and any override attribute the object type doesn't declare.
-  extra_eks_managed_node_groups = var.enable_sandboxes ? { sandbox_host = local.sandbox_host_node_group } : {}
+  # With an external runtime the same group goes to module.sandbox_eks instead.
+  extra_eks_managed_node_groups = merge(
+    local.in_cluster_sandbox_runtime ? { sandbox_host = local.sandbox_host_node_group } : {},
+    var.enable_smithdb ? { smithdb = local.smithdb_node_group } : {},
+  )
 
   sandbox_juicefs_bucket_url = "https://${module.storage.bucket_name}.s3.${var.region}.amazonaws.com"
+
+  # ── Sandbox cluster reachability to the LangSmith API ───────────────────────
+  # With the in-cluster runtime the sandbox host talks to the platform backend over
+  # in-cluster Service DNS, so none of this applies. With an external runtime it
+  # calls https://<langsmith_domain>/api, which is fronted by the public ALB, so
+  # the request exits through the NAT gateway and comes back as public traffic:
+  # only alb_allowed_cidr_blocks can match it. An allowlist left at 0.0.0.0/0
+  # already admits it; a narrowed one does not, and we refuse to widen it
+  # implicitly because the NAT address is shared with untrusted sandbox
+  # workloads. See variables.tf (sandbox_alb_allow_nat_egress).
+  alb_allowlist_is_open = contains(var.alb_allowed_cidr_blocks, "0.0.0.0/0")
+
+  sandbox_nat_egress_cidrs = (
+    local.external_sandbox_runtime
+    && var.sandbox_alb_allow_nat_egress
+    && var.create_vpc
+  ) ? [for ip in module.vpc[0].nat_public_ips : "${ip}/32"] : []
 }

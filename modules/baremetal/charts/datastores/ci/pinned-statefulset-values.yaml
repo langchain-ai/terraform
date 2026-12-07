@@ -1,0 +1,19 @@
+# The statefulset runtime with every pod and hook Job held to one tenant's nodes.
+runtime: statefulset
+nodeSelector:
+  tenant: ci
+tolerations:
+  - key: tenant
+    operator: Equal
+    value: ci
+    effect: NoSchedule
+postgres:
+  instances:
+    langsmith: { password: ciPassword, databases: [langsmith_polly] }
+    smithdb: { password: ciPassword }
+redis:
+  instances:
+    langsmith: { password: ciPassword }
+rustfs:
+  accessKey: ciAccessKey
+  secretKey: ciSecretKey
