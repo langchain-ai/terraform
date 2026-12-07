@@ -6,7 +6,7 @@ typeface clean
 // ============================================================
 // PATH 5: FULL AWS LangSmith Architecture — All Deployment Paths
 // Macro view: all components, all gateway options, all opt-ins
-// Shows direct frontend, Envoy (default), Istio, and the legacy NGINX path
+// Shows direct frontend, Envoy (default), and Istio as parallel options
 // Use this diagram when presenting to a customer CTO or architect
 // ============================================================
 
@@ -64,7 +64,7 @@ AWS Account [icon: aws, color: blue] {
   AWS Secrets Manager [icon: aws-systems-manager, color: green]
 
   // S3 Traces Bucket — ALWAYS REQUIRED
-  // All LangSmith trace payloads must go to S3 (not ClickHouse)
+  // Blob storage is required as of LangSmith v0.18
   // Accessed via VPC Gateway Endpoint — no NAT cost, no public route
   S3 Traces Bucket [icon: aws-simple-storage-service, color: green]
 
@@ -170,18 +170,11 @@ AWS Account [icon: aws, color: blue] {
         }
 
         // ── GATEWAY OPTIONS — choose one per deployment ────
-        // All four are shown as parallel options; only one is active at a time
+        // All three are shown as parallel options; only one is active at a time
 
         // Path 1: No gateway — ALB targets langsmith-frontend (NGINX) directly
         // enable_envoy_gateway = false, other controllers disabled
         // Agent deployment endpoints require a gateway
-
-        // Path 2: Legacy NGINX Ingress Controller
-        // ALB → TargetGroupBinding → NGINX pods → LangSmith services
-        // Enable with: enable_nginx_ingress = true
-        ingress-nginx [color: purple] {
-          nginx-ingress-controller [icon: server, color: purple]
-        }
 
         // Path 3: Envoy Gateway (default, recommended)
         // ALB (Terraform-pre-provisioned) → TargetGroupBinding → Envoy proxy
@@ -265,17 +258,9 @@ AWS Account [icon: aws, color: blue] {
 
           // ── In-cluster data stores (dev/POC ONLY) ─────
           // NOT for production — single pod, no HA, no backups
-          // Replace with RDS + ElastiCache + Managed ClickHouse for prod
+          // Replace with Managed ClickHouse for prod
           In-Cluster Data Stores [color: red] {
             langsmith-clickhouse [icon: database, color: red]
-            langsmith-redis [icon: database, color: red]
-            langsmith-postgres [icon: database, color: red]
-            langsmith-standalone-fleet-postgres [icon: database, color: red]
-            langsmith-standalone-fleet-redis [icon: database, color: red]
-            langsmith-standalone-polly-postgres [icon: database, color: red]
-            langsmith-standalone-polly-redis [icon: database, color: red]
-            langsmith-standalone-insights-postgres [icon: database, color: red]
-            langsmith-standalone-insights-redis [icon: database, color: red]
           }
 
         }
@@ -313,8 +298,6 @@ ACM DNS Validation Record > ALB Internet-Facing: cert bound to ALB listener
 ALB Internet-Facing > Frontend TargetGroupBinding: Path 1 — frontend target group
 aws-load-balancer-controller --> Frontend TargetGroupBinding: watches and reconciles
 
-// Path 2: Legacy NGINX — ALB targets proxy pods
-ALB Internet-Facing > nginx-ingress-controller: Path 2 — HTTP :80 (pod IP)
 
 // Path 3: Envoy — ALB TGB forwards to Envoy proxy pod IPs
 ALB Internet-Facing > TargetGroupBinding: Path 3 — HTTP :10080 (TLS offloaded)
@@ -329,7 +312,6 @@ istiod --> istio-ingressgateway: xDS programs data plane
 istiod --> VirtualService langsmith: reconciles traffic rules
 
 // ── Gateway → frontend ──────────────────────────────────────
-nginx-ingress-controller > langsmith-frontend: Ingress backend
 envoy-langsmith-proxy Pods > langsmith-frontend: HTTPRoute backendRef
 istio-ingressgateway > langsmith-frontend: VirtualService destination
 Frontend TargetGroupBinding > langsmith-frontend: HTTP :8080 (pod IP)

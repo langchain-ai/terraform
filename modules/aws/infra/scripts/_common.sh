@@ -10,8 +10,10 @@
 #
 # Provides:
 #   _parse_tfvar <key>        — Read a value, honoring TFVARS_OVERRIDE_FILE
-#   _read_gateway_flag <key>  — Resolve an applied gateway flag from Terraform outputs
+#   _read_applied_flag <key> <default> — Resolve an applied boolean flag from Terraform outputs
+#   _stop_if_nginx_applied    — Return 1, with the reason, while the last apply ran NGINX ingress
 #   _use_cluster_kubeconfig <cluster> <region> — Export KUBECONFIG for one cluster
+#   _wait_for_eso_webhook     — Wait for a ready External Secrets webhook endpoint
 #   _set_tfvar <key> <value>  — Set one key in terraform.tfvars, editing only its line
 #   _ssm_exists / _ssm_put    — Check or write an SSM parameter in $_region
 #   _confirm <prompt>         — Yes/no prompt that defaults to no
@@ -120,21 +122,36 @@ _confirm() {
   [[ "$_answer" =~ ^[Yy] ]]
 }
 
-# Resolve a gateway controller flag (enable_envoy_gateway / enable_istio_gateway /
-# enable_nginx_ingress) for post-apply scripts.
+# Resolve a boolean flag as applied, for post-apply scripts: the gateway
+# controllers (enable_envoy_gateway / enable_istio_gateway)
+# and the SmithDB gates.
 #
-# enable_envoy_gateway is derived in Terraform — unset means "on unless Istio or
-# NGINX was chosen" — so terraform.tfvars text alone cannot tell you which mode was
-# applied. Read the Terraform output instead, and fall back to tfvars only when no
+# Neither is readable from terraform.tfvars text alone. enable_envoy_gateway is
+# derived in Terraform (unset means "on unless Istio was chosen"), and a
+# SmithDB gate left out of tfvars takes a variable default of true. Read the
+# Terraform output instead; fall back to tfvars, then to <default>, only when no
 # state exists yet (pre-apply callers such as preflight).
-_read_gateway_flag() {
-  local key="$1" val
+_read_applied_flag() {
+  local key="$1" default="$2" val
   val=$(terraform -chdir="$INFRA_DIR" output -raw "$key" 2>/dev/null) || val=""
   if [[ "$val" != "true" && "$val" != "false" ]]; then
-    val=false
-    _tfvar_is_true "$key" && val=true
+    val=$(_parse_tfvar "$key") || val="$default"
   fi
   echo "$val"
+}
+
+# 0.18 removed NGINX ingress. An enable_nginx_ingress output of true, left in
+# the state by an earlier release's apply, means the install still serves
+# through ingress-nginx: init-values.sh would write routing for a mode Terraform
+# has not built, and deploy.sh would apply it. The first 0.18 apply drops the
+# output, and terraform.tfvars then reads false or nothing.
+# Prints the reason and returns 1 when the install still runs NGINX.
+_stop_if_nginx_applied() {
+  [[ "$(_read_applied_flag "enable_nginx_ingress" false)" == "true" ]] || return 0
+  echo "ERROR: this install still runs NGINX ingress, which 0.18 removed." >&2
+  echo "       Keep the previous release until it has moved to Envoy Gateway, Istio, or ALB." >&2
+  echo "       See README.md, \"Moving off NGINX ingress\"." >&2
+  return 1
 }
 
 # Point kubectl and helm at one cluster without touching ~/.kube/config: write
@@ -143,6 +160,51 @@ _use_cluster_kubeconfig() {
   local cluster="$1" region="$2"
   export KUBECONFIG="$HOME/.kube/langsmith-${cluster}"
   aws eks update-kubeconfig --name "$cluster" --region "$region" --alias "$cluster" --kubeconfig "$KUBECONFIG"
+}
+
+# The API server rejects every ClusterSecretStore and ExternalSecret while the
+# External Secrets webhook has no ready endpoint ("failed calling webhook ... no
+# endpoints available"), and the webhook can lose its endpoint after its Helm
+# release reported ready. Only kubectl's stdout counts as an answer: while an
+# aggregated API such as metrics.k8s.io is down, kubectl exits 0 and prints
+# discovery errors on stderr. Returns 1, with kubectl's last answer and the state of
+# the namespace, when no endpoint is ready within ESO_WEBHOOK_WAIT_SECONDS.
+_wait_for_eso_webhook() {
+  local timeout="${ESO_WEBHOOK_WAIT_SECONDS:-300}" interval="${ESO_WEBHOOK_POLL_SECONDS:-5}"
+  local start=$SECONDS deadline=$((SECONDS + timeout)) ready last err waited=""
+  err="$(mktemp)"
+  while :; do
+    if ready=$(kubectl get endpointslices -n external-secrets --request-timeout=10s \
+        -l kubernetes.io/service-name=external-secrets-webhook \
+        -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[*]}' 2>"$err"); then
+      if [[ -n "$ready" ]]; then
+        rm -f "$err"
+        [[ -z "$waited" ]] || echo "  External Secrets webhook ready after $((SECONDS - start))s."
+        return 0
+      fi
+      last="no ready endpoint"
+    else
+      last="$(<"$err")"
+    fi
+    if (( SECONDS >= deadline )); then
+      rm -f "$err"
+      {
+        echo "ERROR: the External Secrets webhook was not ready after ${timeout}s, so its resources cannot be created: $last"
+        echo "       Pods and EndpointSlices in external-secrets:"
+        kubectl get pods,endpointslices -n external-secrets -o wide --request-timeout=10s 2>&1 \
+          | sed 's/^/         /' || true
+        echo "       Recent events in external-secrets:"
+        kubectl get events -n external-secrets --sort-by=.metadata.creationTimestamp --request-timeout=10s 2>&1 \
+          | tail -n 15 | sed 's/^/         /' || true
+      } >&2
+      return 1
+    fi
+    if [[ -z "$waited" ]]; then
+      echo "  Waiting up to ${timeout}s for the External Secrets webhook to have a ready endpoint..."
+      waited=1
+    fi
+    sleep "$interval"
+  done
 }
 
 # ── AWS credential helpers ───────────────────────────────────────────────────
