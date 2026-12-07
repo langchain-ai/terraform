@@ -332,6 +332,30 @@ Remove `flow_logs` before you delete the data plane.
 
 </details>
 
+<details>
+<summary>
+
+### Use your own hostname and certificate (optional)
+
+</summary>
+
+Set `custom_hostname` (for example `langsmith.example.com`) when you create the data plane. LangSmith then creates no DNS records and no certificate for the data plane. You cannot change the hostname later.
+
+1. Make one PEM file: the certificate, the intermediate certificates, and the private key in unencrypted PKCS#8 form (`-----BEGIN PRIVATE KEY-----`). The certificate must cover the hostname, and `*.<hostname>` if you use scale-to-zero deployments.
+2. Write the file as the secret `langsmith-tls` in the data plane Key Vault. The vault is private, so use Azure Resource Manager:
+
+   ```bash
+   az rest --method put \
+     --url "https://management.azure.com/<key_vault_id>/secrets/langsmith-tls?api-version=2023-07-01" \
+     --body "$(jq -n --rawfile v tls.pem '{properties: {value: $v, contentType: "application/x-pem-file"}}')"
+   ```
+
+3. Point the hostname, and `*.<hostname>` for scale-to-zero, at the data plane ingress address.
+
+To renew the certificate, write the secret again. The data plane reads it within one hour.
+
+</details>
+
 ### Remove a data plane
 
 > **CAUTION:** Delete the data plane in LangSmith before you remove its entry. LangSmith needs its role assignments to delete the resources.
@@ -375,7 +399,7 @@ A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and
 | Output | Description |
 |--------|-------------|
 | `azure_entra_tenant_id` | Entra tenant ID of the subscription. |
-| `data_planes` | Map of data plane key to `resource_group_id`, `region`, and `key_vault_name`. |
+| `data_planes` | Map of data plane key to `resource_group_id`, `region`, `key_vault_name`, and `key_vault_id`. |
 
 ## Security model
 
