@@ -3,7 +3,7 @@
 This module provides GCP reference infrastructure and Helm values for SmithDB on
 LangSmith chart 0.17. SmithDB is optional and runs alongside ClickHouse, in the
 same namespace and Helm release. To upgrade an install that ran SmithDB on chart
-0.16, read [Upgrade from chart 0.16](#upgrade-from-chart-016) first.
+0.16, read [Version upgrades](#version-upgrades) first.
 
 ## What is provisioned
 
@@ -16,11 +16,12 @@ With `enable_smithdb = true`, the infrastructure pass creates:
   public access prevention;
 - a GCP service account for SmithDB, bound through Workload Identity, with
   `roles/storage.objectAdmin` on that bucket only;
-- one general-purpose GKE SmithDB pool, separate from LangSmith;
-- a Hyperdisk Balanced cache StorageClass;
-- the `smithdb-metastore` and `smithdb-taskdb` Kubernetes Secrets;
-- the output `smithdb_helm_values`, which `make init-values` writes to
-  `helm/values/langsmith-values-smithdb-sizing.yaml`.
+- one general-purpose GKE SmithDB pool, separate from LangSmith (with an
+  explicit `local-ssd` cache, the two legacy cache and compute pools instead);
+- a Hyperdisk Balanced cache StorageClass in `network-disk` mode;
+- the `smithdb-metastore` Kubernetes Secret;
+- the output `smithdb_helm_values`, which `make init-values` merges into
+  `helm/values/langsmith-values-overrides.yaml`.
 
 Object-store traffic uses Private Google Access, not Cloud NAT. SmithDB requires
 GKE Standard: `enable_smithdb = true` with `gke_use_autopilot = true` fails at
@@ -29,8 +30,7 @@ plan time.
 ## Configure infrastructure
 
 New GKE Standard setups created by `make quickstart` enable SmithDB and
-ingestion (dual write) automatically. Historical migration and SmithDB queries
-start disabled. Regenerating an existing file preserves its SmithDB settings.
+ingestion (dual write) automatically. SmithDB queries start disabled. Regenerating an existing file preserves its SmithDB settings.
 
 QuickStart asks for SmithDB's size, cache mode, and minimum/maximum node counts,
 independently of LangSmith. The machine type follows the selected SmithDB size
@@ -39,7 +39,6 @@ or sizing profile automatically. For example:
 ```hcl
 enable_smithdb            = true
 smithdb_ingestion_enabled = true
-smithdb_migration_enabled = false
 smithdb_query_enabled     = false
 smithdb_sizing            = "small"
 smithdb_node_min_count    = 2
@@ -68,8 +67,7 @@ use the LangSmith application database or blob-storage bucket.
 shape, and default metastore tier. An unset value follows `sizing_profile`:
 `minimum`, `dev`, and `default` use Small; `production` uses Medium;
 `production-large` uses Large. `minimal` remains a compatibility name for Small,
-without reduced service resource overrides. Its existing migration Job resource
-overrides remain.
+without reduced service resource overrides.
 
 | Chart tier | SmithDB machine | Minimum nodes | Maximum nodes |
 |---|---|---|---|
@@ -102,7 +100,7 @@ limit.
 
 SmithDB services, TaskDB, and the metastore hook use
 `langsmith-nodepool/smithdb=true` with a matching `NoSchedule` toleration.
-Migration Job settings are preserved.
+Migration and TaskDB settings that you add are preserved.
 
 ### local-ssd
 
@@ -186,7 +184,7 @@ smithdb_metastore_use_ssl           = false
 ```
 
 Add the sidecar to `smithdb.commonInitContainers` in
-`helm/values/langsmith-values-smithdb.yaml`. The chart example
+`helm/values/langsmith-values-local.yaml`, then run `make init-values`. The chart example
 `examples/smithdb_alloydb_auth_proxy.yaml` has the container, the probes, and the
 security context. Its positional argument is the full instance path
 `projects/PROJECT/locations/REGION/clusters/CLUSTER/instances/INSTANCE`. The
@@ -196,55 +194,38 @@ grant for an external instance.
 ## Deploy
 
 `make deploy-all` runs `make apply`, `make init-values`, and `make deploy`.
-`deploy.sh` loads the SmithDB values files in this order, and a
-later file wins:
+`make init-values` merges three SmithDB sources into
+`helm/values/langsmith-values-overrides.yaml`, in this order, and a later
+source wins:
 
-1. `langsmith-values-smithdb-sizing.yaml`: generated from
-   `terraform output smithdb_helm_values`. Do not edit it.
-2. `langsmith-values-smithdb.yaml`: copied once from `helm/values/examples/`.
-   Your edits go here. Helm replaces lists, so write a complete `volumes` list.
-3. `langsmith-values-smithdb-overrides.yaml`: generated with the bucket,
-   Workload Identity, metastore mapping, Auth Proxy, and gates.
-4. `langsmith-values-smithdb-migration.yaml`: written by
-   `make smithdb-migration-job-start` with the TaskDB source and the migration
-   pod count. `deploy.sh` loads it only while `smithdb_migration_enabled = true`.
-   `helm/values/examples/langsmith-values-smithdb-migration.yaml` shows the
-   layout.
+1. `terraform output smithdb_helm_values`: the tier, resources, HPA minimum
+   replicas, cache volumes, and node placement. Change it through
+   `smithdb_sizing` and `smithdb_cache_storage`.
+2. `helm/values/examples/langsmith-values-smithdb.yaml`, the SmithDB example.
+3. The bucket, Workload Identity, metastore mapping, Auth Proxy, and gates,
+   from the other Terraform outputs.
+
+`helm/values/langsmith-values-local.yaml` merges after all three, so your own
+SmithDB changes go there. Helm replaces lists, so write a complete `volumes`
+list. `make deploy` stops before Helm when a values file is missing, was
+edited by hand, or was written for other inputs; the message tells you to run
+`make init-values`.
 
 For network mode, `make deploy` then replaces pool selectors and tolerations,
 removes legacy service resource and local-cache volume overrides, and keeps
 unrelated customer settings. Manual Helm commands must supply equivalent
 values themselves.
 
-`deploy.sh` stops before Helm in these cases:
-
-- A SmithDB values file is missing. `deploy.sh` tells you to run
-  `init-values.sh`.
-- The overlay has the chart 0.16 values `local-ssd-storage` or
-  `smithdb.migration.deployment`. `deploy.sh` names each value.
-- `smithdb_migration_enabled = true`, and
-  `langsmith-values-smithdb-migration.yaml` is missing. `deploy.sh` tells you
-  to run `make smithdb-migration-job-start`.
-- The migration gate in `langsmith-values-smithdb-overrides.yaml` is not equal
-  to `smithdb_migration_enabled`. `deploy.sh` tells you to run
-  `make init-values`.
-- The backfill Job differs from the render. `deploy.sh` names the Job and the
-  differences, and prints the `kubectl delete job` command.
-
 ## Staged rollout
 
 Keep ClickHouse enabled in every stage. Set the gates in
-`infra/terraform.tfvars`, and run `make deploy-all` after each stage. The
-backfill is the one stage with its own make targets. They set
-`smithdb_migration_enabled` for you.
+`infra/terraform.tfvars`, and run `make deploy-all` after each stage.
 
-| Stage | How | ingestion / migration / query |
+| Stage | How | ingestion / query |
 |---|---|---|
-| Off | The defaults | false / false / false |
-| Dual write | Set `smithdb_ingestion_enabled = true` | true / false / false |
-| Backfill | `make smithdb-migration-job-start` | true / true / false |
-| End of backfill | `make smithdb-migration-job-end` | true / false / false |
-| Cutover | Set `smithdb_query_enabled = true` | true / false / true |
+| Off | The defaults | false / false |
+| Dual write | Set `smithdb_ingestion_enabled = true` | true / false |
+| Cutover | Set `smithdb_query_enabled = true` | true / true |
 
 `smithdb_ingestion_enabled` defaults to `false`, so a chart upgrade does not
 start dual write. `make quickstart` writes `true` for a new install.
@@ -253,82 +234,15 @@ start dual write. `make quickstart` writes `true` for a new install.
 ClickHouse. The query Deployment serves the mutations path, so it must be
 healthy. Confirm that segments arrive in the bucket.
 
-2) Backfill, to copy the ClickHouse history:
+Historical backfill is customer-managed, including Helm values, TaskDB, and
+source-storage permissions. Follow the
+[SmithDB migration guide](https://docs.langchain.com/langsmith/self-host-smithdb-migrate)
+before switching queries.
 
-```sh
-make smithdb-migration-job-start
-make deploy-all
-```
-
-`make smithdb-migration-job-start` asks about TaskDB and about the size of the
-migration:
-
-- TaskDB is a temporary Postgres that holds the task state. A chart-managed
-  TaskDB runs on the SmithDB pool and uses the
-  `smithdb-taskdb` Secret that Terraform creates. An external TaskDB is a
-  Postgres that you supply. The script writes its connection settings to the
-  `smithdb-taskdb-external` Secret. Do not use the LangSmith Postgres or the
-  SmithDB metastore.
-- For the size, the script asks for the number of historical runs and the
-  target days. It suggests a migration pod count from the docs formula (runs /
-  5,000,000 / days / 8 vCPU per pod), plus 50%, with a maximum of 20. For
-  `minimal`, it suggests 1.
-
-The script writes `helm/values/langsmith-values-smithdb-migration.yaml`. It
-sets `smithdb_migration_enabled = true` in `infra/terraform.tfvars`.
-`make apply` then grants the read access in
-[Backfill access](#backfill-access-to-the-traces-bucket). `make deploy` starts
-the migration Job.
-
-Finish any migration pods using the old pools before removing those pools.
-
-- Time window. An empty `smithdb_migration_start_time` keeps the chart default
-  window. On chart 0.17.0-rc.42, the default window is 400 days, and the
-  migration Job log shows the window. To copy all history, set
-  `smithdb_migration_start_time` in `infra/terraform.tfvars` to a time before
-  the oldest trace, before `make deploy-all`.
-- Pod count. Each migration pod keeps its chart-default 8 vCPU, 32 GiB, and
-  100 GiB of node ephemeral storage. For `minimal`, the existing overrides are
-  1 vCPU, 4 GiB, and 10 GiB. Above about 20 pods, raise the TaskDB resources
-  instead of adding pods.
-- Resources. Existing migration Job resource settings remain; TaskDB uses
-  chart-default CPU and memory or your settings.
-  The migration values file does not set resources. See
-  [OOMKilled migration pods](#oomkilled-migration-pods).
-- Duration. On a test cluster, about 10,000 rows took about 2 hours, with more
-  than 30 minutes near 95%. That plateau is not a stall. A task whose window
-  includes the last hour stays `pending` by design. For in-cluster ClickHouse,
-  see [Slow backfill on in-cluster ClickHouse](#slow-backfill-on-in-cluster-clickhouse).
-- Progress. With a chart-managed TaskDB, read the TaskDB table
-  `migration_jobs`. The backfill is complete when every row has `promoted_at`.
-  Do not use the percent or the pod phase.
-
-```sh
-kubectl exec -n langsmith langsmith-smithdb-taskdb-postgres-0 -c taskdb-postgres -- \
-  psql -U postgres -d smithdb_migration -A -t \
-  -c 'SELECT count(*), count(migrated_at), count(validated_at), count(promoted_at) FROM migration_jobs'
-```
-
-3) End of backfill. When every `migration_jobs` row has `promoted_at` and the
-migration Job is `Complete`:
-
-```sh
-make smithdb-migration-job-end
-make deploy-all
-```
-
-`make smithdb-migration-job-end` checks that the Job is `Complete`. When the Job
-is not `Complete`, or is not found, it asks before it continues. The chart
-deletes a finished Job after 7 days. The script sets
-`smithdb_migration_enabled = false` and deletes the `smithdb-taskdb-external`
-Secret. The deploy removes the migration Job and the chart-managed TaskDB, with
-its PVC and task state. An external TaskDB Postgres is not deleted. On a test
-cluster, an early cutover showed fewer runs than ClickHouse.
-
-4) Cutover. Set `smithdb_query_enabled = true`, then run `make deploy-all`.
+2) Cutover. Set `smithdb_query_enabled = true`, then run `make deploy-all`.
 Reads move to SmithDB.
 
-5) Rollback. Set `smithdb_query_enabled = false` to move reads back to
+3) Rollback. Set `smithdb_query_enabled = false` to move reads back to
 ClickHouse, which has all the data. Set `smithdb_ingestion_enabled = false` to
 stop the writes to SmithDB. SmithDB then misses the traces written while it is
 off, so run a backfill before the next cutover.
@@ -351,78 +265,31 @@ gcloud storage ls "gs://$(terraform -chdir=infra output -raw smithdb_object_stor
 - `network-disk`: one `<pod>-cache` PVC for each cache pod, on
   `smithdb-cache`.
 
-## Backfill access to the traces bucket
+## Version upgrades
 
-The backfill reads the large run payloads that LangSmith keeps in the traces
-bucket. The migration Job follows `config.blobStorage.engine`, so a GCS engine renders
-`SMITHDB_MIGRATION__BLOB_STORE_DEFAULT__TYPE: gcs` with no credential fields,
-and the Job uses Workload Identity. `modules/smithdb` grants the SmithDB service
-account `roles/storage.objectViewer` on the traces bucket while
-`smithdb_migration_enabled = true`. Do not use a GCS HMAC key: it puts a static
-credential into Terraform state and a Kubernetes Secret.
+For version upgrades, follow the [official LangSmith upgrade guide](https://docs.langchain.com/langsmith/self-host-upgrades) and contact [LangChain Support](https://support.langchain.com) for assistance.
 
-When this access fails, the Job is `Running`, the pod is `2/2 Running`, and
-progress stays at 0%. Check the task state:
+For existing chart 0.16 installations, check these GCP module settings before
+applying Terraform or deploying the chart:
 
-```sh
-POD=$(kubectl get pod -n langsmith -l job-name=langsmith-smithdb-migration -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n langsmith "$POD" -c migration -- ./smithdb migrate --self-hosted diagnose status
-kubectl exec -n langsmith "$POD" -c migration -- ./smithdb migrate --self-hosted diagnose failures
-# Failures are non-retryable. After you correct the access, reset them:
-kubectl exec -n langsmith "$POD" -c migration -- ./smithdb migrate --self-hosted diagnose retry-failed --all --yes
-```
-
-## Upgrade from chart 0.16
-
-Do steps 1 to 4 before `make apply`. With the upgrade path in
-`MIGRATION-0.16-to-0.17.md`, do them before its step 3. Its steps 3 to 5 then
-run `make apply`, `make init-values`, and `make deploy`.
-
-1) Select the size. An unset `smithdb_sizing` follows `sizing_profile` as
-shown in [Sizing](#sizing). Keep the prior tier and pool settings while moving
-nodes, using [the transition steps](#move-an-existing-deployment-to-the-new-pool).
-To stay on the Small tier and retain the old Local SSD pools instead, set:
-
-```hcl
-smithdb_sizing        = "small"
-smithdb_cache_storage = "local-ssd"
-```
-
-These lines do not keep the metastore tier. See the next paragraph.
-
-An unset `smithdb_metastore_tier` now also follows the size. For `small`,
-`medium`, and `large`, `make apply` changes a created metastore from
-`db-custom-2-8192` to the tier in the [sizing table](#sizing). The change takes
-the instance offline for less than 60 seconds. To keep the old tier, set this
-line in `infra/terraform.tfvars`:
-
-```hcl
-smithdb_metastore_tier = "db-custom-2-8192"
-```
-
-If `terraform.tfvars` already sets `smithdb_metastore_tier`, the tier does not
-change. `minimal` and an external metastore do not change.
-
-2) Check the metastore TLS values. The proxy is now the default for a created
-metastore. Remove `smithdb_metastore_use_ssl = true`. To keep mode 2, set
-`smithdb_metastore_use_auth_proxy = false`.
-
-3) Replace the overlay. `make init-values` copies
-`langsmith-values-smithdb.yaml` only when it is missing, and the 0.16 copy has
-`local-ssd-storage` and `smithdb.migration.deployment`. Save your edits and
-delete the file. The next `make init-values` creates it again. Then put back
-only the edits that do not set `nodeSelector`, `tolerations`, `volumes`,
-`volumeMounts`, or `resources`.
-
-4) Delete a completed backfill Job. The chart keeps a finished Job for 7 days,
-and a chart upgrade changes its pod template. See
-[Immutable migration Job](#immutable-migration-job).
-
-5) Run `make apply`, `make init-values`, and `make deploy`. For a release
-candidate, use `CHART_VERSION=0.17.0-rc.N make deploy`. Then do the checks in
-[Verification](#verification). If `smithdb_migration_enabled = true`, run
-`make smithdb-migration-job-start` before `make deploy`. See
-[Staged rollout](#staged-rollout), step 2.
+- **Node pools.** An unset `smithdb_sizing` follows `sizing_profile`, as in
+  [Sizing](#sizing). Network cache is now the default, with one general-purpose
+  SmithDB pool and Hyperdisk Balanced volumes. For an existing deployment,
+  follow the [transition steps](#move-an-existing-deployment-to-the-new-pool)
+  before the old pools are removed. To keep local SSD and the 0.16 pool
+  configuration, explicitly set `smithdb_cache_storage = "local-ssd"` and
+  `smithdb_sizing = "small"`.
+- **Metastore.** An unset `smithdb_metastore_tier` follows the selected
+  SmithDB size for a module-created metastore. A tier change briefly takes
+  the metastore offline. To retain the old tier, set
+  `smithdb_metastore_tier = "db-custom-2-8192"` explicitly. Review the
+  [metastore TLS settings](#metastore-tls-on-gcp) if you previously configured
+  TLS explicitly. The Cloud SQL Auth Proxy is now the default for a
+  module-created metastore.
+- **Helm values.** Chart 0.16 overlays can contain stale cache volume and
+  mount settings and the obsolete `smithdb.migration.deployment` key.
+  Review existing overrides against the generated values, including the
+  cache configuration for query, ingestion, and compaction.
 
 ### Direct Helm upgrades
 
@@ -435,7 +302,7 @@ last to apply the selected [cache and scheduling settings](#cache-storage):
 
 ```sh
 terraform -chdir=infra output -raw smithdb_helm_values > smithdb-sizing.yaml
-helm upgrade langsmith langchain/langsmith -n langsmith --version <0.17 version> -f current-values.yaml -f smithdb-sizing.yaml
+helm upgrade langsmith langchain/langsmith -n langsmith --version <chart version> -f current-values.yaml -f smithdb-sizing.yaml
 ```
 
 ## Troubleshooting
@@ -455,56 +322,13 @@ Add that zone to `smithdb_node_locations`, or increase
 `smithdb_node_max_count` (or `smithdb_compute_max_nodes` for local SSD), then
 run `make apply`.
 
-### Immutable migration Job
-
-`helm upgrade` fails with `field is immutable`. A Job's pod template cannot
-change, and a chart version change (the `helm.sh/chart` label), a values change,
-or a new proxy image changes it. `deploy.sh` finds the difference first and prints:
-
-```sh
-kubectl delete job langsmith-smithdb-migration -n langsmith --cascade=foreground --wait=true
-```
-
-The taskdb keeps the task state, so a new Job continues the backfill.
-
-### OOMKilled migration pods
-
-Very large traces can make a migration pod run out of memory. Add the
-resources to `helm/values/langsmith-values-smithdb.yaml`, and keep requests
-equal to limits:
-
-```yaml
-smithdb:
-  migration:
-    job:
-      resources:
-        requests: {cpu: "8", memory: "48Gi"}
-        limits: {cpu: "8", memory: "48Gi"}
-```
-
-Keep TaskDB and its PVC. Delete only the failed migration Job, then run
-`make deploy`. The new Job continues from the progress in TaskDB.
-
-### Slow backfill on in-cluster ClickHouse
-
-The migration Job logs `ClickHouse telemetry degraded; reducing migration
-concurrency`, with an error about `system.asynchronous_metric_log`. The
-in-cluster ClickHouse does not have that table. The Job then runs with
-`crawl_limit: 1`, and tasks can stay unclaimed for a long time. On a test
-cluster with chart 0.17.0-rc.42, 2 tasks stayed unclaimed for 57 minutes.
-No module variable changes this behavior.
-
-```sh
-kubectl logs job/langsmith-smithdb-migration -n langsmith | grep 'telemetry degraded'
-```
-
 ### UnknownIssuer
 
 The rendered values have `useSsl: true` without the Auth Proxy. Terraform
 rejects that mode for a created metastore, so run `make apply`,
-`make init-values`, and `make deploy`. For a direct Helm upgrade, add
-`-f helm/values/langsmith-values-smithdb-overrides.yaml` after the current
-values. For an external Cloud SQL instance, use mode 2, or add a proxy as in
+`make init-values`, and `make deploy`. For a direct Helm upgrade, apply
+`helm/values/langsmith-values.yaml` and `helm/values/langsmith-values-overrides.yaml`
+after `make init-values`. For an external Cloud SQL instance, use mode 2, or add a proxy as in
 [AlloyDB](#alloydb). See [Metastore TLS on GCP](#metastore-tls-on-gcp).
 
 ### Shared Cloud SQL instance: cloudsqlsuperuser
@@ -556,5 +380,5 @@ gcloud container node-pools create smithdb-lssd \
 - Set `smithdb_bucket_kms_key` to use CMEK. The module grants the Cloud Storage
   service agent `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that key.
 - Do not put object-store credentials in Helm values. Pods use Workload Identity.
-- Terraform writes the metastore and taskdb passwords only into Kubernetes
-  Secrets. They are not root outputs.
+- Terraform writes the metastore password only into a Kubernetes
+  Secret. It is not a root output.

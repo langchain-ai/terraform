@@ -7,7 +7,7 @@
 # quickstart.sh — Interactive setup wizard for LangSmith on GCP
 #
 # Generates infra/terraform.tfvars from a guided questionnaire. New GKE Standard
-# setups enable SmithDB and ingestion; migration and queries remain disabled.
+# setups enable SmithDB and ingestion; queries remain disabled.
 # Run from the gcp/ directory:
 #
 #   ./infra/scripts/quickstart.sh
@@ -381,7 +381,6 @@ ENABLE_AGENT_BUILDER="false"
 ENABLE_INSIGHTS="false"
 ENABLE_SMITHDB="true"
 SMITHDB_INGESTION_ENABLED="true"
-SMITHDB_MIGRATION_ENABLED="false"
 SMITHDB_QUERY_ENABLED="false"
 SMITHDB_SIZING_LINES=""
 
@@ -417,8 +416,6 @@ if [[ "$_update" == true ]]; then
   ENABLE_SMITHDB="${ENABLE_SMITHDB:-false}"
   SMITHDB_INGESTION_ENABLED=$(_parse_tfvar smithdb_ingestion_enabled)
   SMITHDB_INGESTION_ENABLED="${SMITHDB_INGESTION_ENABLED:-false}"
-  SMITHDB_MIGRATION_ENABLED=$(_parse_tfvar smithdb_migration_enabled)
-  SMITHDB_MIGRATION_ENABLED="${SMITHDB_MIGRATION_ENABLED:-false}"
   SMITHDB_QUERY_ENABLED=$(_parse_tfvar smithdb_query_enabled)
   SMITHDB_QUERY_ENABLED="${SMITHDB_QUERY_ENABLED:-false}"
   _existing_protection=$(_parse_tfvar smithdb_metastore_deletion_protection)
@@ -429,7 +426,7 @@ if [[ "$_update" == true ]]; then
     /^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=/ {
       key = $0; sub(/^[[:space:]]*/, "", key); sub(/[[:space:]]*=.*/, "", key)
       keep = (key ~ /^smithdb_/ || key == "sizing_profile") &&
-        key !~ /^smithdb_(ingestion_enabled|migration_enabled|query_enabled|metastore_deletion_protection|bucket_force_destroy)$/
+        key !~ /^smithdb_(ingestion_enabled|migration_enabled|migration_start_time|query_enabled|metastore_deletion_protection|bucket_force_destroy)$/
     }
     keep && $0 !~ /^[[:space:]]*(#|$)/ { print }
   ' "$OUTPUT")
@@ -442,7 +439,7 @@ elif [[ "$USE_AUTOPILOT" == "true" ]]; then
   printf "  $(_dim "SmithDB requires GKE Standard; disabled for Autopilot.")\n"
 else
   echo ""
-  printf "  $(_dim "SmithDB and ingestion are enabled. Migration and queries start disabled.")\n"
+  printf "  $(_dim "SmithDB and ingestion are enabled. Queries start disabled.")\n"
   printf "  $(_dim "SmithDB uses a dedicated general-purpose node pool with network-disk cache by default.")\n"
   printf "  $(_dim "The smithdb-cache storage class provisions Hyperdisk Balanced volumes with 7,000 IOPS and 1,000 MiB/s per volume.")\n"
   printf "  $(_dim "The selected SmithDB size determines the machine type automatically.")\n"
@@ -638,13 +635,12 @@ enable_insights      = ${ENABLE_INSIGHTS}
 
 #------------------------------------------------------------------------------
 # SmithDB
-# The three gates below are a staged rollout, and a new install starts with
-# ingestion (dual write). For the backfill, run make smithdb-migration-job-start;
-# for cutover, set smithdb_query_enabled = true. ClickHouse stays enabled throughout.
+# The gates below are a staged rollout, and a new install starts with
+# ingestion (dual write). For cutover, set smithdb_query_enabled = true.
+# ClickHouse stays enabled throughout.
 #------------------------------------------------------------------------------
 enable_smithdb            = ${ENABLE_SMITHDB}
 smithdb_ingestion_enabled = ${SMITHDB_INGESTION_ENABLED}
-smithdb_migration_enabled = ${SMITHDB_MIGRATION_ENABLED}
 smithdb_query_enabled     = ${SMITHDB_QUERY_ENABLED}${SMITHDB_SIZING_LINES}
 
 # Teardown controls for the metastore and object store. Production keeps both
@@ -679,7 +675,7 @@ printf "  %-22s %s\n" "ClickHouse:" "$CH_SOURCE"
 printf "  %-22s %s\n" "TLS:"        "$TLS_SOURCE"
 [[ -n "$DOMAIN" ]] && printf "  %-22s %s\n" "Domain:" "$DOMAIN"
 printf "  %-22s %s\n" "Features:"   "deployments=${ENABLE_DEPLOYMENTS}  agent_builder=${ENABLE_AGENT_BUILDER}  insights=${ENABLE_INSIGHTS}"
-printf "  %-22s %s\n" "SmithDB:"    "$ENABLE_SMITHDB (ingestion=${SMITHDB_INGESTION_ENABLED}, migration=${SMITHDB_MIGRATION_ENABLED}, query=${SMITHDB_QUERY_ENABLED})"
+printf "  %-22s %s\n" "SmithDB:"    "$ENABLE_SMITHDB (ingestion=${SMITHDB_INGESTION_ENABLED}, query=${SMITHDB_QUERY_ENABLED})"
 
 echo ""
 printf "${BOLD}── Next Steps ──${RESET}\n"
@@ -697,9 +693,4 @@ printf "     ${CYAN}make apply${RESET}\n"
 echo ""
 printf "  4. Deploy LangSmith:\n"
 printf "     ${CYAN}make init-values && make deploy${RESET}\n"
-if [[ "$ENABLE_SMITHDB" == "true" ]]; then
-  echo ""
-  printf "  ${DIM}SmithDB historical migration (backfill), after the deploy:${RESET}\n"
-  printf "     ${CYAN}make smithdb-migration-job-start${RESET}\n"
-fi
 echo ""

@@ -19,13 +19,14 @@ for scenario in small medium local-ssd disabled standby active older autopilot; 
   case "$scenario" in
     older) printf 'project_id = "langsmith-fixture"\n' > "$INFRA_DIR/terraform.tfvars" ;;
     disabled|standby|active)
-      _enabled=true; _ingestion=false; _migration=false; _query=false
+      _enabled=true; _ingestion=false; _query=false
       [[ "$scenario" != disabled ]] || _enabled=false
-      if [[ "$scenario" == active ]]; then _ingestion=true; _migration=true; _query=true; fi
+      if [[ "$scenario" == active ]]; then _ingestion=true; _query=true; fi
       cat > "$INFRA_DIR/terraform.tfvars" <<VALUES
 enable_smithdb = $_enabled
 smithdb_ingestion_enabled = $_ingestion
-smithdb_migration_enabled = $_migration
+smithdb_migration_enabled = false
+smithdb_migration_start_time = "2026-01-01T00:00:00Z"
 smithdb_query_enabled = $_query
 smithdb_sizing = "large"
 smithdb_cache_storage = "local-ssd"
@@ -64,7 +65,6 @@ VALUES
     small|medium|local-ssd)
       [[ "$(_parse_tfvar enable_smithdb)" == true ]]
       [[ "$(_parse_tfvar smithdb_ingestion_enabled)" == true ]]
-      [[ "$(_parse_tfvar smithdb_migration_enabled)" == false ]]
       [[ "$(_parse_tfvar smithdb_query_enabled)" == false ]]
       [[ -z "$(_parse_tfvar smithdb_node_machine_type)" ]]
       if [[ "$scenario" == local-ssd ]]; then
@@ -85,7 +85,8 @@ VALUES
     disabled|standby|active)
       [[ "$(_parse_tfvar enable_smithdb)" == "$_enabled" ]]
       [[ "$(_parse_tfvar smithdb_ingestion_enabled)" == "$_ingestion" ]]
-      [[ "$(_parse_tfvar smithdb_migration_enabled)" == "$_migration" ]]
+      # Variables that main removed are dropped when the file is regenerated.
+      ! grep -q "smithdb_migration" "$INFRA_DIR/terraform.tfvars"
       [[ "$(_parse_tfvar smithdb_query_enabled)" == "$_query" ]]
       [[ "$(_parse_tfvar smithdb_sizing)" == large ]]
       [[ "$(_parse_tfvar smithdb_cache_storage)" == local-ssd ]]
@@ -102,7 +103,6 @@ VALUES
     older|autopilot)
       [[ "$(_parse_tfvar enable_smithdb)" == false ]]
       [[ "$(_parse_tfvar smithdb_ingestion_enabled)" == false ]]
-      [[ "$(_parse_tfvar smithdb_migration_enabled)" == false ]]
       [[ "$(_parse_tfvar smithdb_query_enabled)" == false ]]
       ;;
   esac

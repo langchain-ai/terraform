@@ -353,8 +353,6 @@ run "smithdb_local_ssd_retains_legacy_pools" {
   assert {
     condition = (
       yamldecode(output.smithdb_helm_values).smithdb.compaction.deployment.nodeSelector == { "smithdb-local/compute" = "true" } &&
-      yamldecode(output.smithdb_helm_values).smithdb.migration.job.nodeSelector == { "smithdb-local/instance-store" = "true" } &&
-      yamldecode(output.smithdb_helm_values).smithdb.migration.taskdb.postgres.statefulSet.nodeSelector == { "smithdb-local/compute" = "true" } &&
       !contains(keys(yamldecode(output.smithdb_helm_values).smithdb), "cache") &&
       module.k8s_bootstrap.smithdb_cache_storage_class_name == null
     )
@@ -372,10 +370,6 @@ run "smithdb_local_ssd_retains_legacy_pools" {
   assert {
     condition     = output.smithdb_metastore_tier == "db-custom-4-16384"
     error_message = "SmithDB small did not give the created metastore the tier db-custom-4-16384"
-  }
-  assert {
-    condition     = !strcontains(output.smithdb_helm_values, "startTime")
-    error_message = "An empty smithdb_migration_start_time still wrote smithdb.migration.startTime"
   }
 }
 
@@ -405,29 +399,29 @@ run "smithdb_minimal_uses_the_small_tier_on_its_own_pool" {
     condition = alltrue([
       for c in ["query", "ingestion", "compactionWorker", "compaction", "clusterManager"] :
       !contains(keys(yamldecode(output.smithdb_helm_values).smithdb[c].deployment), "resources")
-      ]) && yamldecode(output.smithdb_helm_values).smithdb.migration.job.resources == {
-      requests = { cpu = "1", memory = "4Gi", "ephemeral-storage" = "10Gi" }
-      limits   = { cpu = "2", memory = "8Gi", "ephemeral-storage" = "20Gi" }
-    }
-    error_message = "Minimum must retain chart service resources and its existing migration Job resources."
+    ])
+    error_message = "Minimum must retain chart service resources."
+  }
+  assert {
+    condition     = output.smithdb_metastore_tier == "db-custom-2-8192"
+    error_message = "SmithDB minimal did not keep the created metastore on the tier db-custom-2-8192"
   }
 }
 
 # The taskdb keeps the chart default resources (2 / 4Gi requests, 4 / 8Gi
-# limits).
-run "smithdb_minimal_backfill_keeps_the_chart_taskdb" {
+# limits), and the generated values only pin it to the SmithDB pool.
+run "smithdb_minimal_keeps_the_chart_taskdb_resources" {
   command = plan
 
   variables {
     enable_smithdb            = true
     sizing_profile            = "minimum"
     smithdb_ingestion_enabled = true
-    smithdb_migration_enabled = true
   }
 
   assert {
     condition     = !contains(keys(yamldecode(output.smithdb_helm_values).smithdb.migration.taskdb.postgres.statefulSet), "resources")
-    error_message = "SmithDB minimal with the backfill sets taskdb resources"
+    error_message = "SmithDB minimal sets taskdb resources"
   }
 }
 
@@ -447,12 +441,10 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
   command = plan
 
   variables {
-    enable_smithdb               = true
-    sizing_profile               = "dev"
-    smithdb_cache_storage        = "network-disk"
-    smithdb_ingestion_enabled    = true
-    smithdb_migration_enabled    = true
-    smithdb_migration_start_time = "2026-01-01T08:30:00.5+02:00"
+    enable_smithdb            = true
+    sizing_profile            = "dev"
+    smithdb_cache_storage     = "network-disk"
+    smithdb_ingestion_enabled = true
   }
 
   assert {
@@ -462,13 +454,12 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
       min_count    = 2
       max_count    = 5
     }
-    error_message = "SmithDB Small must use its C3 pool and existing 300 GB boot disk with migration."
+    error_message = "SmithDB Small must use its C3 pool and existing 300 GB boot disk."
   }
   assert {
     condition = (
       module.k8s_bootstrap.smithdb_cache_storage_class_name == "smithdb-cache" &&
       yamldecode(output.smithdb_helm_values).smithdb.cache == { storageClassName = "smithdb-cache" } &&
-      yamldecode(output.smithdb_helm_values).smithdb.migration.startTime == "2026-01-01T08:30:00.5+02:00" &&
       alltrue([
         for c in ["query", "ingestion", "compactionWorker"] :
         keys(yamldecode(output.smithdb_helm_values).smithdb[c].deployment) == ["nodeSelector", "replicas", "tolerations"] &&
@@ -476,7 +467,7 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
         yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
       ])
     )
-    error_message = "SmithDB network-disk did not select the created StorageClass and the start time, or a cache pod carries more than the pool pins, 1 replica, and an HPA minimum of 1"
+    error_message = "SmithDB network-disk did not select the created StorageClass, or a cache pod carries more than the pool pins, 1 replica, and an HPA minimum of 1"
   }
 }
 
@@ -584,7 +575,7 @@ run "smithdb_medium_network_disk_uses_the_c3_pool" {
   }
 }
 
-# The largest figure: 10 cache pods and 2 compute pods, with the backfill.
+# The largest figure: 10 cache pods and 2 compute pods.
 # k8s-bootstrap bounds the extra at 1024 CPU and 2048 GiB.
 run "smithdb_sizing_follows_sizing_profile_production_large" {
   command = plan
@@ -593,7 +584,6 @@ run "smithdb_sizing_follows_sizing_profile_production_large" {
     enable_smithdb            = true
     sizing_profile            = "production-large"
     smithdb_ingestion_enabled = true
-    smithdb_migration_enabled = true
   }
 
   assert {
@@ -658,7 +648,6 @@ run "smithdb_explicit_sizing_wins_over_sizing_profile" {
     sizing_profile            = "production-large"
     smithdb_sizing            = "medium"
     smithdb_ingestion_enabled = true
-    smithdb_migration_enabled = true
   }
 
   assert {

@@ -1,0 +1,294 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "AwsVolumeAttachment",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AttachVolume",
+                "ec2:DetachVolume"
+            ],
+            "Resource": [
+                "arn:aws:ec2:*:*:instance/*",
+                "arn:aws:ec2:*:*:volume/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEip",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AssociateAddress",
+                "ec2:DisassociateAddress",
+                "ec2:ReleaseAddress"
+            ],
+            "Resource": "arn:aws:ec2:*:*:elastic-ip/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEipAllocate",
+            "Effect": "Allow",
+            "Action": "ec2:AllocateAddress",
+            "Resource": "arn:aws:ec2:*:*:elastic-ip/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEipToLiteInstance",
+            "Effect": "Allow",
+            "Action": "ec2:AssociateAddress",
+            "Resource": [
+                "arn:aws:ec2:*:*:instance/*",
+                "arn:aws:ec2:*:*:network-interface/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsKeyPair",
+            "Effect": "Allow",
+            "Action": "ec2:DeleteKeyPair",
+            "Resource": "arn:aws:ec2:*:*:key-pair/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsKeyPairImport",
+            "Effect": "Allow",
+            "Action": "ec2:ImportKeyPair",
+            "Resource": "arn:aws:ec2:*:*:key-pair/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsSecurityGroup",
+            "Effect": "Allow",
+            "Action": "ec2:DeleteSecurityGroup",
+            "Resource": "arn:aws:ec2:*:*:security-group/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsSecurityGroupCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateSecurityGroup",
+            "Resource": "arn:aws:ec2:*:*:security-group/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsSecurityGroupIn",
+            "Effect": "Allow",
+            "Action": "ec2:CreateSecurityGroup",
+            "Resource": "arn:aws:ec2:*:*:vpc/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupIngressRule",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AuthorizeSecurityGroupIngress",
+                "ec2:RevokeSecurityGroupIngress",
+                "ec2:ModifySecurityGroupRules",
+                "ec2:UpdateSecurityGroupRuleDescriptionsIngress",
+                "ec2:RevokeSecurityGroupEgress",
+                "ec2:UpdateSecurityGroupRuleDescriptionsEgress"
+            ],
+            "Resource": "arn:aws:ec2:*:*:security-group/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupEgressRule",
+            "Effect": "Allow",
+            "Action": "ec2:AuthorizeSecurityGroupEgress",
+            "Resource": "arn:aws:ec2:*:*:security-group/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupRuleCreate",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AuthorizeSecurityGroupIngress",
+                "ec2:AuthorizeSecurityGroupEgress"
+            ],
+            "Resource": "arn:aws:ec2:*:*:security-group-rule/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupRules",
+            "Effect": "Allow",
+            "Action": "ec2:ModifySecurityGroupRules",
+            "Resource": "arn:aws:ec2:*:*:security-group-rule/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "ReadTheDlmDefaultRole",
+            "Effect": "Allow",
+            "Action": "iam:GetRole",
+            "Resource": "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole"
+        },
+        {
+            "Sid": "AwsDlmCreate",
+            "Effect": "Allow",
+            "Action": "dlm:CreateLifecyclePolicy",
+            "Resource": "*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsDlmTag",
+            "Effect": "Allow",
+            "Action": [
+                "dlm:TagResource",
+                "dlm:UntagResource"
+            ],
+            "Resource": "arn:aws:dlm:*:*:policy/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                },
+                "ForAllValues:StringNotEqualsIgnoreCase": {
+                    "aws:TagKeys": "langsmith-lite"
+                }
+            }
+        },
+        {
+            "Sid": "AwsDlmLifecyclePolicy",
+            "Effect": "Allow",
+            "Action": [
+                "dlm:GetLifecyclePolicy",
+                "dlm:UpdateLifecyclePolicy",
+                "dlm:DeleteLifecyclePolicy",
+                "dlm:ListTagsForResource"
+            ],
+            "Resource": "arn:aws:dlm:*:*:policy/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "PassTheSnapshotRoleToDlmOnly",
+            "Effect": "Allow",
+            "Action": "iam:PassRole",
+            "Resource": "arn:aws:iam::*:role/*AWSDataLifecycleManagerDefaultRole",
+            "Condition": {
+                "StringEquals": {
+                    "iam:PassedToService": "dlm.amazonaws.com"
+                }
+            }
+        },
+        {
+            "Sid": "AwsNetworkInterface",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:DeleteNetworkInterface",
+                "ec2:ModifyNetworkInterfaceAttribute"
+            ],
+            "Resource": [
+                "arn:aws:ec2:*:*:network-interface/*",
+                "arn:aws:ec2:*:*:security-group/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsNetworkInterfaceCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateNetworkInterface",
+            "Resource": "arn:aws:ec2:*:*:network-interface/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsNetworkInterfaceIn",
+            "Effect": "Allow",
+            "Action": "ec2:CreateNetworkInterface",
+            "Resource": [
+                "arn:aws:ec2:*:*:subnet/*",
+                "arn:aws:ec2:*:*:security-group/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsRoute53Record",
+            "Effect": "Allow",
+            "Action": "route53:ChangeResourceRecordSets",
+            "Resource": "arn:aws:route53:::hostedzone/*",
+            "Condition": {
+                "ForAllValues:StringEquals": {
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${aws:PrincipalTag/langsmith-lite-domain}",
+                    "route53:ChangeResourceRecordSetsRecordTypes": "A",
+                    "route53:ChangeResourceRecordSetsActions": [
+                        "CREATE",
+                        "UPSERT",
+                        "DELETE"
+                    ]
+                },
+                "Null": {
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false"
+                }
+            }
+        }
+    ]
+}
