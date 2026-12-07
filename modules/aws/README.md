@@ -841,9 +841,9 @@ make deploy
 
 `make init-values` sets the chart's `config.customCa` (`secretName` and `secretKey`) from it, and `make deploy` checks that the Secret exists and holds the key before Helm runs. It stops with the command above if not. With `langsmith_custom_ca_secret_name` unset, nothing changes.
 
-- **Which pods get it:** the chart mounts the bundle and sets `SSL_CERT_FILE` in backend, platform-backend, host-backend, queue, ingest-queue, listener and playground; in the Insights, Polly and Fleet workloads, agent-gateway, presidio-analyzer and the sandbox host when those are enabled; and in the migration and bootstrap Jobs.
-- **Which pods do not:** the frontend, the operator, and the agent deployments the operator creates. If those must trust the CA, they need wiring this module does not yet do.
-- **It replaces the default trust store** for those pods, so include a public CA as well if they also reach public endpoints, such as Beacon for an online license.
+- **Which pods get it:** the chart mounts the bundle and sets `SSL_CERT_FILE` in backend, platform-backend, host-backend, queue, ingest-queue, listener and playground; in the Insights, Polly and Fleet workloads, agent-gateway, presidio-analyzer and the sandbox host when those are enabled; and in the backend migration and bootstrap Jobs (not the SmithDB metastore migration Job).
+- **Which pods do not:** the frontend, the operator, the agent deployments the operator creates, ace-backend, and the SmithDB workloads (query, ingestion, compaction, compaction-worker, cluster-manager) with their metastore migration Job. SmithDB is on by default, and its TLS connections, including the one to its Postgres metastore, do not use the bundle. If those must trust the CA, they need wiring this module does not yet do.
+- **It replaces the default trust store** for those pods, so append the public roots (for example your OS CA bundle) if they also reach public endpoints, such as Beacon for an online license or the model providers the playground calls.
 
 ### Dataplane RBAC
 

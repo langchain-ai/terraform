@@ -256,12 +256,19 @@ _custom_ca_values_block() {
 _custom_ca_secret_check() {
   local _ns="$1" _secret="${2:-}" _key="${3:-ca.crt}" _keys
   [[ -n "$_secret" ]] || return 0
-  _keys=$(kubectl get secret "$_secret" -n "$_ns" -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}' 2>/dev/null) || _keys=""
-  if [[ -z "$_keys" ]]; then
-    fail "langsmith_custom_ca_secret_name = \"${_secret}\" but that Secret is missing in namespace ${_ns}. Create it from your root and intermediate certificates:"
-    echo "      kubectl -n ${_ns} create secret generic ${_secret} --from-file=${_key}=ca-bundle.pem"
+  # Only NotFound means "missing". Expired credentials, a wrong context or missing RBAC
+  # are not, so those print kubectl's own message instead of a create command that
+  # would fail or that the Secret already satisfies.
+  if ! _keys=$(kubectl get secret "$_secret" -n "$_ns" -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}' 2>&1); then
+    if [[ "$_keys" == *"(NotFound)"* ]]; then
+      fail "langsmith_custom_ca_secret_name = \"${_secret}\" but that Secret is missing in namespace ${_ns}. Create it from your root and intermediate certificates:"
+      echo "      kubectl -n ${_ns} create secret generic ${_secret} --from-file=${_key}=ca-bundle.pem"
+    else
+      fail "Could not read Secret ${_secret} in namespace ${_ns}: ${_keys}"
+    fi
     return 1
-  elif [[ " ${_keys} " != *" ${_key} "* ]]; then
+  fi
+  if [[ " ${_keys} " != *" ${_key} "* ]]; then
     fail "Secret ${_secret} has no key ${_key} (it has: ${_keys% }). Set langsmith_custom_ca_secret_key, or re-create the Secret."
     return 1
   fi

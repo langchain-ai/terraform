@@ -50,38 +50,8 @@ _check "key left out: ca.crt" \
     secretKey: "ca.crt"' \
   "$(_custom_ca_values_block "corp-ca")"
 
-# The block goes on the line after config.deployment.url, with customCa at the same
-# indent as the other config keys. Assemble the fragment the way init-values.sh does.
-_fragment() {
-  local _custom_ca_block="$1"
-  cat <<FRAG
-config:
-  deployment:
-    url: "https://langsmith.example.com"${_custom_ca_block}
-  blobStorage:
-    bucketName: "bucket"
-FRAG
-}
-_check "off: the config block is unchanged" \
-  'config:
-  deployment:
-    url: "https://langsmith.example.com"
-  blobStorage:
-    bucketName: "bucket"' \
-  "$(_fragment "$(_custom_ca_values_block "" "ca.crt")")"
-_check "on: customCa sits between deployment and blobStorage, at the config indent" \
-  'config:
-  deployment:
-    url: "https://langsmith.example.com"
-  customCa:
-    secretName: "langsmith-ca"
-    secretKey: "ca.crt"
-  blobStorage:
-    bucketName: "bucket"' \
-  "$(_fragment "$(_custom_ca_values_block "langsmith-ca" "ca.crt")")"
-
-_check "init-values.sh appends the block right after the deployment url" "1" \
-  "$(grep -cE '^    url: "\$\{_protocol\}://\$\{HOSTNAME\}"\$\{_custom_ca_block\}$' "$SCRIPT_DIR/../../helm/scripts/init-values.sh")"
+# Where init-values.sh puts the block, and what the chart renders from it, is checked
+# by the custom-ca case of helm/scripts/test-values.sh against the real script.
 _check "deploy.sh runs the Secret check" "1" \
   "$(grep -c '_custom_ca_secret_check "\$NAMESPACE"' "$SCRIPT_DIR/../../helm/scripts/deploy.sh")"
 
@@ -91,16 +61,21 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE_KUBECTL_CALLS"
-[[ -n "${FAKE_SECRET_KEYS:-}" ]] || exit 1
+case "${FAKE_KUBECTL_MODE:-ok}" in
+  notfound) echo 'Error from server (NotFound): secrets "langsmith-ca" not found' >&2; exit 1 ;;
+  unauthorized) echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1 ;;
+  forbidden) echo 'Error from server (Forbidden): secrets "langsmith-ca" is forbidden: User "x" cannot get resource "secrets"' >&2; exit 1 ;;
+  refused) echo 'The connection to the server localhost:8080 was refused - did you specify the right host or port?' >&2; exit 1 ;;
+esac
 printf '%s ' $FAKE_SECRET_KEYS
 FAKE
 chmod +x "$TMP/bin/kubectl"
 export PATH="$TMP/bin:$PATH" FAKE_KUBECTL_CALLS="$TMP/calls"
 
-_run() { # _run <keys the fake Secret holds> <secret> <key>; prints "<status>|<output>"
+_run() { # _run <keys the fake Secret holds> <secret> <key> [kubectl mode]; prints "<status>|<output>"
   : > "$FAKE_KUBECTL_CALLS"
   local out status
-  out=$(FAKE_SECRET_KEYS="$1" _custom_ca_secret_check "langsmith" "$2" "$3" 2>&1); status=$?
+  out=$(FAKE_KUBECTL_MODE="${4:-ok}" FAKE_SECRET_KEYS="$1" _custom_ca_secret_check "langsmith" "$2" "$3" 2>&1); status=$?
   printf '%s|%s' "$status" "$out" | sed 's/\x1b\[[0-9;]*m//g'
 }
 
@@ -110,13 +85,22 @@ r=$(_run "ca.crt" "langsmith-ca" "ca.crt")
 _check "Secret with the key: passes" "0" "${r%%|*}"
 _check "Secret with the key: says what it found" "1" "$(printf '%s' "$r" | grep -c 'CA bundle langsmith-ca/ca.crt found in langsmith')"
 _check "kubectl is asked for that Secret in that namespace" "get secret langsmith-ca -n langsmith -o go-template={{range \$k, \$v := .data}}{{\$k}} {{end}}" "$(head -1 "$FAKE_KUBECTL_CALLS")"
-r=$(_run "" "langsmith-ca" "ca.crt")
+r=$(_run "" "langsmith-ca" "ca.crt" notfound)
 _check "Secret missing: fails" "1" "${r%%|*}"
 _check "Secret missing: prints the kubectl command to create it" "1" \
   "$(printf '%s' "$r" | grep -c 'kubectl -n langsmith create secret generic langsmith-ca --from-file=ca.crt=ca-bundle.pem')"
 r=$(_run "tls.crt tls.key" "langsmith-ca" "ca.crt")
 _check "Secret without the key: fails" "1" "${r%%|*}"
 _check "Secret without the key: lists the keys it has" "1" "$(printf '%s' "$r" | grep -c 'it has: tls.crt tls.key')"
+r=$(_run "" "langsmith-ca" "ca.crt")
+_check "Secret exists with no data: fails, says it has no key" "1|1" "${r%%|*}|$(printf '%s' "$r" | grep -c 'has no key ca.crt')"
+_check "Secret exists with no data: does not print the create command" "0" "$(printf '%s' "$r" | grep -c 'create secret')"
+for mode in unauthorized forbidden refused; do
+  r=$(_run "" "langsmith-ca" "ca.crt" "$mode")
+  _check "kubectl $mode: fails" "1" "${r%%|*}"
+  _check "kubectl $mode: shows kubectl's own message" "1" "$(printf '%s' "$r" | grep -c 'Could not read Secret langsmith-ca in namespace langsmith: ')"
+  _check "kubectl $mode: does not call the Secret missing" "0" "$(printf '%s' "$r" | grep -c 'is missing\|create secret')"
+done
 r=$(_run "bundle.pem" "corp-ca" "bundle.pem")
 _check "custom key present: passes" "0" "${r%%|*}"
 

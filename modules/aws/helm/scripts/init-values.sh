@@ -1173,7 +1173,8 @@ _values_plan_tfvars name_prefix environment region tls_certificate_source acm_ce
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \
   engine_sandbox_tenant_id \
   engine_intelligence_base_url enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled \
-  smithdb_metastore_use_ssl smithdb_cache_storage
+  smithdb_metastore_use_ssl smithdb_cache_storage \
+  langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key
 _values_plan_resolved enable_envoy_gateway "$_enable_envoy_gateway"
 _values_plan_resolved enable_istio_gateway "$_enable_istio_gateway"
 _values_plan_resolved enable_smithdb "$_enable_smithdb"

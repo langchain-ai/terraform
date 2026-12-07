@@ -61,6 +61,41 @@ run "custom_ca_secret_name_must_be_a_kubernetes_name" {
   expect_failures = [var.langsmith_custom_ca_secret_name]
 }
 
+# The API server rejects a name with an empty dot-separated part, or a part that
+# starts or ends with '-'.
+run "custom_ca_secret_name_with_an_empty_part_is_rejected" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "langsmith..ca"
+  }
+
+  expect_failures = [var.langsmith_custom_ca_secret_name]
+}
+
+run "custom_ca_secret_name_part_ending_in_a_dash_is_rejected" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "langsmith-.ca"
+  }
+
+  expect_failures = [var.langsmith_custom_ca_secret_name]
+}
+
+run "custom_ca_secret_name_with_dotted_parts_is_accepted" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "corp.root-ca.v2"
+  }
+
+  assert {
+    condition     = var.langsmith_custom_ca_secret_name == "corp.root-ca.v2"
+    error_message = "A dotted Kubernetes Secret name should plan"
+  }
+}
+
 run "custom_ca_key_must_be_a_secret_key" {
   command = plan
 

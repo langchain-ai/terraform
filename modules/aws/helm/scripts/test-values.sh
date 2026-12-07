@@ -175,7 +175,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry local-ssd istio alb-ingress all"
+CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -202,6 +202,7 @@ case_tfvars() {
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     telemetry) echo 'enable_usage_telemetry = true' ;;
+    custom-ca) echo 'langsmith_custom_ca_secret_name = "langsmith-ca"   # the key defaults to ca.crt' ;;
     local-ssd|local-ssd-unified) echo 'smithdb_cache_storage = "local-ssd"' ;;
     istio) printf '%s\n' 'enable_envoy_gateway = false' 'enable_istio_gateway = true' ;;
     alb-ingress) echo 'enable_envoy_gateway = false' ;;
@@ -542,6 +543,12 @@ check_case() {
       [[ "$(env_value "$out" langsmith-backend PHONE_HOME_USAGE_REPORTING_ENABLED)" == true ]] ||
         echo "langsmith-backend: PHONE_HOME_USAGE_REPORTING_ENABLED is not true"
       ;;
+    custom-ca)
+      [[ "$(value "$dir" config customCa secretName || true)" == langsmith-ca ]] || echo "config.customCa.secretName is not langsmith-ca"
+      [[ "$(value "$dir" config customCa secretKey || true)" == ca.crt ]] || echo "config.customCa.secretKey is not ca.crt"
+      [[ "$(env_value "$out" langsmith-backend SSL_CERT_FILE)" == /etc/ssl/certs/custom-ca-certificates.crt ]] ||
+        echo "langsmith-backend: SSL_CERT_FILE does not point at the CA bundle"
+      ;;
     local-ssd)
       expect_local_cache "$out" langsmith-smithdb-query 200Gi || true
       expect_local_cache "$out" langsmith-smithdb-ingestion 100Gi || true
@@ -657,6 +664,16 @@ printf 'enable_polly = true\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfv
 deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass after a terraform.tfvars change")
 grep -q 'terraform.tfvars has enable_polly = "true"' "$dir/check.err" || problems+=("the checks do not name enable_polly")
 report "a terraform.tfvars change after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
+
+# A CA bundle named after make init-values would otherwise pass the Secret check and
+# deploy without the bundle.
+problems=()
+rm -f "$dir/values/$_VALUES_OVERRIDES"
+run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+printf 'langsmith_custom_ca_secret_name = "langsmith-ca"\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
+deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass after the CA bundle was added to terraform.tfvars")
+grep -q 'terraform.tfvars has langsmith_custom_ca_secret_name = "langsmith-ca"' "$dir/check.err" || problems+=("the checks do not name langsmith_custom_ca_secret_name")
+report "a CA bundle added to terraform.tfvars after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/legacy"

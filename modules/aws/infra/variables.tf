@@ -918,12 +918,12 @@ variable "langsmith_jwt_secret" {
 # tflint-ignore: terraform_unused_declarations
 variable "langsmith_custom_ca_secret_name" {
   type        = string
-  description = "Optional. A Secret in the LangSmith namespace holding a CA bundle (the chart's config.customCa), for endpoints a private CA signed, such as an OIDC provider behind an internal CA. The chart mounts it in backend, platform-backend, host-backend, the queues, listener and playground, and in the agent features. Create the Secret with kubectl before make deploy. Read by helm/scripts/init-values.sh and deploy.sh; Terraform only validates the name. Empty turns it off."
+  description = "Optional. A Secret in the LangSmith namespace holding a CA bundle (the chart's config.customCa), for endpoints a private CA signed, such as an OIDC provider behind an internal CA. The chart mounts it in backend, platform-backend, host-backend, the queues, listener and playground, and in the agent features, but not in the frontend, the operator, ace-backend or the SmithDB workloads. Create the Secret with kubectl before make deploy. Read by helm/scripts/init-values.sh and deploy.sh from terraform.tfvars only: a TF_VAR_langsmith_custom_ca_secret_name passes Terraform's validation, but the scripts never wire it. Empty turns it off."
   default     = ""
 
   validation {
-    condition     = var.langsmith_custom_ca_secret_name == "" || can(regex("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$", var.langsmith_custom_ca_secret_name))
-    error_message = "langsmith_custom_ca_secret_name must be empty or a valid Kubernetes Secret name: lowercase letters, digits, '-' and '.', starting and ending with a letter or digit, at most 253 characters."
+    condition     = var.langsmith_custom_ca_secret_name == "" || (length(var.langsmith_custom_ca_secret_name) <= 253 && can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", var.langsmith_custom_ca_secret_name)))
+    error_message = "langsmith_custom_ca_secret_name must be empty or a valid Kubernetes Secret name: dot-separated parts of lowercase letters, digits and '-', each starting and ending with a letter or digit, at most 253 characters."
   }
 }
 
