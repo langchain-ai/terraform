@@ -268,6 +268,10 @@ _custom_ca_secret_check() {
     fi
     return 1
   fi
+  # kubectl can exit 0 and still write a warning to stderr (an aggregated API such as
+  # metrics.k8s.io is down), and 2>&1 puts it ahead of the keys: flatten the lines so
+  # the first key still follows a space.
+  _keys="${_keys//$'\n'/ }"
   if [[ " ${_keys} " != *" ${_key} "* ]]; then
     fail "Secret ${_secret} has no key ${_key} (it has: ${_keys% }). Set langsmith_custom_ca_secret_key, or re-create the Secret."
     return 1

@@ -918,7 +918,7 @@ variable "langsmith_jwt_secret" {
 # tflint-ignore: terraform_unused_declarations
 variable "langsmith_custom_ca_secret_name" {
   type        = string
-  description = "Optional. A Secret in the LangSmith namespace holding a CA bundle (the chart's config.customCa), for endpoints a private CA signed, such as an OIDC provider behind an internal CA. The chart mounts it in backend, platform-backend, host-backend, the queues, listener and playground, and in the agent features, but not in the frontend, the operator, ace-backend or the SmithDB workloads. Create the Secret with kubectl before make deploy. Read by helm/scripts/init-values.sh and deploy.sh from terraform.tfvars only: a TF_VAR_langsmith_custom_ca_secret_name passes Terraform's validation, but the scripts never wire it. Empty turns it off."
+  description = "Optional. A Secret in the LangSmith namespace holding a CA bundle (the chart's config.customCa), for endpoints a private CA signed, such as an OIDC provider behind an internal CA. The chart mounts it in backend, platform-backend, host-backend, the queues, listener and playground, and in the agent features, but not in the frontend, the operator, ace-backend, the SmithDB workloads, or the sandbox host of an external runtime. Create the Secret with kubectl before make deploy. Read by helm/scripts/init-values.sh and deploy.sh from terraform.tfvars only: a TF_VAR_langsmith_custom_ca_secret_name passes Terraform's validation, but the scripts never wire it. Empty turns it off."
   default     = ""
 
   validation {
@@ -934,8 +934,8 @@ variable "langsmith_custom_ca_secret_key" {
   default     = "ca.crt"
 
   validation {
-    condition     = can(regex("^[-._a-zA-Z0-9]{1,253}$", var.langsmith_custom_ca_secret_key))
-    error_message = "langsmith_custom_ca_secret_key must be 1 to 253 characters of letters, digits, '-', '_' and '.'."
+    condition     = can(regex("^[-._a-zA-Z0-9]{1,253}$", var.langsmith_custom_ca_secret_key)) && var.langsmith_custom_ca_secret_key != "." && !startswith(var.langsmith_custom_ca_secret_key, "..")
+    error_message = "langsmith_custom_ca_secret_key must be 1 to 253 characters of letters, digits, '-', '_' and '.', and cannot be '.' or start with '..'."
   }
 }
 

@@ -96,6 +96,54 @@ run "custom_ca_secret_name_with_dotted_parts_is_accepted" {
   }
 }
 
+# The API server rejects '.', '..' and any key that starts with '..' (IsConfigMapKey).
+run "custom_ca_key_dot_is_rejected" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "langsmith-ca"
+    langsmith_custom_ca_secret_key  = "."
+  }
+
+  expect_failures = [var.langsmith_custom_ca_secret_key]
+}
+
+run "custom_ca_key_double_dot_is_rejected" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "langsmith-ca"
+    langsmith_custom_ca_secret_key  = ".."
+  }
+
+  expect_failures = [var.langsmith_custom_ca_secret_key]
+}
+
+run "custom_ca_key_starting_with_two_dots_is_rejected" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "langsmith-ca"
+    langsmith_custom_ca_secret_key  = "..ca"
+  }
+
+  expect_failures = [var.langsmith_custom_ca_secret_key]
+}
+
+run "custom_ca_key_with_dots_inside_or_one_leading_dot_is_accepted" {
+  command = plan
+
+  variables {
+    langsmith_custom_ca_secret_name = "langsmith-ca"
+    langsmith_custom_ca_secret_key  = ".hidden"
+  }
+
+  assert {
+    condition     = var.langsmith_custom_ca_secret_key == ".hidden"
+    error_message = "A key with one leading dot should plan"
+  }
+}
+
 run "custom_ca_key_must_be_a_secret_key" {
   command = plan
 

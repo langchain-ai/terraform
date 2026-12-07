@@ -66,6 +66,7 @@ case "${FAKE_KUBECTL_MODE:-ok}" in
   unauthorized) echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1 ;;
   forbidden) echo 'Error from server (Forbidden): secrets "langsmith-ca" is forbidden: User "x" cannot get resource "secrets"' >&2; exit 1 ;;
   refused) echo 'The connection to the server localhost:8080 was refused - did you specify the right host or port?' >&2; exit 1 ;;
+  warn) echo "E1207 memcache.go:265] couldn't get resource list for metrics.k8s.io/v1beta1" >&2 ;;
 esac
 printf '%s ' $FAKE_SECRET_KEYS
 FAKE
@@ -101,6 +102,12 @@ for mode in unauthorized forbidden refused; do
   _check "kubectl $mode: shows kubectl's own message" "1" "$(printf '%s' "$r" | grep -c 'Could not read Secret langsmith-ca in namespace langsmith: ')"
   _check "kubectl $mode: does not call the Secret missing" "0" "$(printf '%s' "$r" | grep -c 'is missing\|create secret')"
 done
+r=$(_run "ca.crt" "langsmith-ca" "ca.crt" warn)
+_check "kubectl succeeds with a warning on stderr: passes" "0" "${r%%|*}"
+r=$(_run "tls.crt ca.crt" "langsmith-ca" "ca.crt" warn)
+_check "kubectl warning, wanted key not first: passes" "0" "${r%%|*}"
+r=$(_run "tls.crt" "langsmith-ca" "ca.crt" warn)
+_check "kubectl warning, wanted key missing: fails with has no key" "1|1" "${r%%|*}|$(printf '%s' "$r" | grep -c 'has no key ca.crt')"
 r=$(_run "bundle.pem" "corp-ca" "bundle.pem")
 _check "custom key present: passes" "0" "${r%%|*}"
 
