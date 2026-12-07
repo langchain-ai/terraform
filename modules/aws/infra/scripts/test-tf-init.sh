@@ -15,6 +15,7 @@ cp "$SCRIPT_DIR/tf-init.sh" "$TEST_TMP/infra/scripts/"
 cat > "$TEST_TMP/bin/terraform" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" > "$FAKE_TF_ARGS"
+[[ -z "${FAKE_TF_FAIL:-}" ]] || exit 3
 EOF
 chmod +x "$TEST_TMP/bin/terraform"
 export PATH="$TEST_TMP/bin:$PATH"
@@ -88,6 +89,64 @@ printf 'terraform {\n  backend "gcs" {}\n}\n' > "$INFRA/backend_override.tf"
 run
 check "does not remove it" grep -q 'backend "gcs"' "$INFRA/backend_override.tf"
 check "runs a plain init" test "$(cat "$FAKE_TF_ARGS")" = "-chdir=$INFRA/scripts/.. init"
+
+echo "failed init with backend.hcl: the override is set back, and the exit code is kept"
+reset
+echo 'bucket = "b"' > "$INFRA/backend.hcl"
+if FAKE_TF_FAIL=1 run -migrate-state; then rc=0; else rc=$?; fi
+check "exits with terraform's exit code" test "$rc" -eq 3
+check "the override is older than backend.hcl" test "$INFRA/backend.hcl" -nt "$INFRA/backend_override.tf"
+check "the next successful init makes the override newer again" bash -c '
+  sleep 1; cd "$1" && bash scripts/tf-init.sh >/dev/null 2>&1 && ! test "$1/backend.hcl" -nt "$1/backend_override.tf"' _ "$INFRA"
+
+# backend-check.sh: is the current backend.hcl in effect?
+echo "backend-check.sh: refuses until a successful init has used backend.hcl"
+cp "$SCRIPT_DIR/backend-check.sh" "$INFRA/scripts/"
+bc() { INFRA_DIR="$INFRA" bash "$INFRA/scripts/backend-check.sh" 2>"$TEST_TMP/bc.err"; }
+reset
+check "no backend.hcl: passes" bc
+echo 'bucket = "b"' > "$INFRA/backend.hcl"
+if bc; then rc=0; else rc=$?; fi
+check "backend.hcl added, no init yet: refuses" test "$rc" -eq 1
+check "it names make init with -migrate-state" grep -q -- 'make init ARGS="-migrate-state"' "$TEST_TMP/bc.err"
+run -migrate-state >/dev/null 2>&1
+check "after a successful init: passes" bc
+sleep 1
+echo 'key = "k2"' >> "$INFRA/backend.hcl"
+if bc; then rc=0; else rc=$?; fi
+check "backend.hcl edited after the init: refuses" test "$rc" -eq 1
+sleep 1
+run >/dev/null 2>&1
+check "after the next successful init: passes" bc
+sleep 1
+echo 'key = "k3"' >> "$INFRA/backend.hcl"
+FAKE_TF_FAIL=1 run >/dev/null 2>&1 || true
+if bc; then rc=0; else rc=$?; fi
+check "after a failed init: refuses" test "$rc" -eq 1
+rm -f "$INFRA/backend.hcl"
+check "backend.hcl deleted: passes" bc
+
+# The make targets run the check before Terraform: a fake terraform records any call.
+echo "make plan, apply and destroy: stop before terraform when backend.hcl is not in effect"
+MK="$TEST_TMP/mk"
+mkdir -p "$MK/infra/scripts" "$MK/bin"
+cp "$SCRIPT_DIR/backend-check.sh" "$MK/infra/scripts/"
+cp "$SCRIPT_DIR/../../Makefile" "$MK/Makefile"
+printf '#!/usr/bin/env bash\necho "$*" >> "$MK_TF_CALLS"\n' > "$MK/bin/terraform"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$MK/infra/scripts/upgrade-guard.sh"
+chmod +x "$MK/bin/terraform"
+export MK_TF_CALLS="$TEST_TMP/mk-calls"
+mk() { (cd "$MK" && PATH="$MK/bin:$PATH" make "$1" >"$TEST_TMP/mk.out" 2>&1); }
+echo 'bucket = "b"' > "$MK/infra/backend.hcl"
+for target in plan apply destroy; do
+  rm -f "$MK_TF_CALLS"
+  if mk "$target"; then rc=0; else rc=$?; fi
+  check "make $target stops (backend.hcl not in effect)" test "$rc" -ne 0
+  check "make $target never runs terraform" test ! -e "$MK_TF_CALLS"
+done
+rm -f "$MK/infra/backend.hcl" "$MK_TF_CALLS"
+mk plan
+check "make plan without backend.hcl runs terraform" grep -q -- "plan" "$MK_TF_CALLS"
 
 # quickdeploy runs the whole script tree and sources the Helm scripts, so give it a private copy and a terraform
 # that fails on apply: the gate decides whether it ever gets that far, and nothing

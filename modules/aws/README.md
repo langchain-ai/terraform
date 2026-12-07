@@ -124,6 +124,7 @@ aws/
 │   ├── versions.tf         ← Required provider versions
 │   ├── scripts/
 │   │   ├── _common.sh          ← Shared helpers (tfvar parsing, colors)
+│   │   ├── backend-check.sh    ← Stops plan/apply/destroy/quickdeploy until init has used backend.hcl
 │   │   ├── manage-ssm.sh       ← Interactive SSM parameter manager
 │   │   ├── migrate-ssm.sh      ← Migrate SSM params from legacy paths
 │   │   ├── preflight.sh        ← Pre-Terraform AWS permission checks
@@ -265,10 +266,13 @@ make init ARGS="-migrate-state"                   # move existing local state in
 
 `make init` detects `infra/backend.hcl` and runs
 `terraform init -backend-config=backend.hcl`, so `make plan` and `make apply` use
-the bucket from then on. `make quickdeploy` does the same when it has to initialize;
-if the directory was already initialized without `backend.hcl`, or `backend.hcl` changed
-after the last init, it stops and tells you to run `make init` first (with
-`ARGS="-migrate-state"` to move existing state). Locking uses S3 itself
+the bucket from then on. Terraform reads `backend.hcl` only on init, so `make plan`,
+`make apply`, `make destroy` and `make quickdeploy` first run `infra/scripts/backend-check.sh`.
+If `backend.hcl` was added, or changed, since the last successful init, or the last init
+failed, they stop and tell you to run `make init` first (with `ARGS="-migrate-state"`
+to move existing state). Otherwise they would plan or apply against the old state
+location. `make quickdeploy` also initializes by itself when `.terraform/` is missing.
+Locking uses S3 itself
 (`use_lockfile = true`), so no DynamoDB table is needed, and a second concurrent run is refused while the first
 holds the lock. Without `backend.hcl`, nothing changes.
 
@@ -283,9 +287,12 @@ The identity that runs Terraform needs:
 
 Anyone who runs only the Helm steps (`make init-values`, `make deploy`, `make status`)
 still needs read access, because those scripts run `terraform output`. Give them
-`s3:ListBucket` on the bucket and `s3:GetObject` on the key. The S3 backend lists the
-bucket on every state read, and without it the scripts hide the error and report empty
-outputs.
+`s3:ListBucket` on the bucket and `s3:GetObject` on the key, and `kms:Decrypt` on the
+key when `kms_key_id` is set, because S3 needs it to return an SSE-KMS object. Their
+own checkout also needs the same `infra/backend.hcl` and a `make init`. The S3 backend
+lists the bucket on every state read. Without any of these, the scripts hide the error,
+`terraform output -raw` finds no state and prints nothing, and `make init-values`
+carries on with empty values.
 
 The state holds the RDS master password and the Postgres and Redis connection URLs,
 and the bucket keeps earlier versions. Read access to the key is read access to those
@@ -302,7 +309,10 @@ To go back to local state, delete `infra/backend.hcl` and run
 If you set up S3 state earlier by editing `infra/backend.tf`, that still works, but
 `git pull` stops on your local edit. Move the settings into `infra/backend.hcl`,
 restore the file with `git checkout infra/backend.tf`, and run
-`make init ARGS="-migrate-state"`.
+`make init ARGS="-migrate-state"`. If it had `dynamodb_table`, keep that line in
+`backend.hcl` until every operator has moved: an operator still on the old `backend.tf`
+takes only the DynamoDB lock and does not see the lockfile, so two applies could run at
+the same time. Terraform supports both settings together for this migration.
 
 ### Move an in-cluster PostgreSQL to RDS
 
@@ -1349,7 +1359,7 @@ Runs `infra/scripts/quickdeploy.sh`. Before doing anything it gates on two prere
 1. `TF_VAR_langsmith_api_key_salt` is exported — confirms `source infra/scripts/setup-env.sh` has been run.
 2. `infra/terraform.tfvars` exists — confirms `make quickstart` has been run.
 
-If either gate fails it prints the exact command to fix and exits. If terraform is not yet initialized (`.terraform/` missing), it runs `terraform init` automatically. If `infra/backend.hcl` exists but the directory was initialized without it, it stops instead of applying to local state, and prints `make init ARGS="-migrate-state"`.
+If either gate fails it prints the exact command to fix and exits. If terraform is not yet initialized (`.terraform/` missing), it runs `terraform init` automatically. If `infra/backend.hcl` exists but no successful init has used it yet (it was added or changed later, or the last init failed), it stops instead of applying to the old state location, and prints `make init ARGS="-migrate-state"`. `make plan`, `make apply` and `make destroy` stop the same way.
 
 Then chains 5 steps: `terraform apply` → `kubeconfig` → `init-values` → `helm deploy` → success banner with LangSmith URL.
 

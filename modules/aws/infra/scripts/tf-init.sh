@@ -42,7 +42,14 @@ if [[ -f "$BACKEND_HCL" ]]; then
   fi
   printf '%s\nterraform {\n  backend "s3" {}\n}\n' "$MARKER" > "$OVERRIDE_TF"
   echo "Using the S3 state backend from infra/backend.hcl."
-  exec terraform -chdir="$INFRA_DIR" init -backend-config=backend.hcl "$@"
+  # After a failed init the override must stay older than backend.hcl: backend-check.sh
+  # compares the two to tell whether a successful init has used the current backend.hcl.
+  terraform -chdir="$INFRA_DIR" init -backend-config=backend.hcl "$@" || {
+    rc=$?
+    touch -t 200001010000 "$OVERRIDE_TF"
+    exit "$rc"
+  }
+  exit 0
 fi
 
 if [[ -f "$OVERRIDE_TF" ]] && grep -qF "$MARKER" "$OVERRIDE_TF"; then

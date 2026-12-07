@@ -89,18 +89,15 @@ fi
 pass "terraform.tfvars found"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# GATE 3: terraform init (auto-run if .terraform/ missing; stop if backend.hcl was added later)
+# GATE 3: terraform init (auto-run if .terraform/ missing; stop if backend.hcl is not in effect yet)
 # ─────────────────────────────────────────────────────────────────────────────
 if [[ ! -d "$INFRA_DIR/.terraform" ]]; then
   warn ".terraform/ not found — running terraform init automatically..."
   "$SCRIPT_DIR/tf-init.sh"
   echo ""
-elif [[ -f "$INFRA_DIR/backend.hcl" && ( ! -f "$INFRA_DIR/backend_override.tf" || "$INFRA_DIR/backend.hcl" -nt "$INFRA_DIR/backend_override.tf" ) ]]; then
-  # Initialized before backend.hcl was added, or backend.hcl was edited since the last
-  # init: apply would silently keep using the old state location.
-  printf "${RED}[ERROR]${NC} infra/backend.hcl exists, but this directory was initialized without it, or it changed since.\n"
-  printf "Terraform would keep using the old state location. Initialize again first:\n"
-  printf "  ${CYAN}make init ARGS=\"-migrate-state\"${NC}\n"
+elif ! bash "$SCRIPT_DIR/backend-check.sh"; then
+  # backend.hcl was added or edited since the last successful init, or the last init
+  # failed: apply would silently keep using the old state location.
   printf "Then re-run: ${CYAN}make quickdeploy${NC}\n"
   exit 1
 else

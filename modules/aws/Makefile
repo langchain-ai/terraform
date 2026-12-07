@@ -80,13 +80,16 @@ init: ## terraform init (infra); keeps state in S3 when infra/backend.hcl exists
 	$(INFRA_DIR)/scripts/tf-init.sh $(ARGS)
 
 plan: ## terraform plan (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) plan $(ARGS)
 
 apply: ## terraform apply (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	bash $(INFRA_DIR)/scripts/upgrade-guard.sh
 	terraform -chdir=$(INFRA_DIR) apply $(ARGS)
 
 destroy: ## terraform destroy (infra) — run make uninstall first
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) destroy $(ARGS)
 	@echo ""
 	@echo "  ✔ Infrastructure destroyed."

@@ -14,8 +14,10 @@
 #   s3:GetObject, s3:PutObject, s3:DeleteObject
 #                                          on  arn:aws:s3:::<bucket>/<key>.tflock
 #   kms:GenerateDataKey, kms:Decrypt       on  the key, only if you set kms_key_id
-# Anyone who runs only the Helm steps needs s3:ListBucket on the bucket and
-# s3:GetObject on the key, because those scripts run `terraform output`.
+# Anyone who runs only the Helm steps needs s3:ListBucket on the bucket, s3:GetObject
+# on the key and, with kms_key_id, kms:Decrypt, because those scripts run
+# `terraform output`. Their own checkout needs this same file and a `make init`.
+# Without them `terraform output -raw` finds no state and prints nothing.
 # The state holds the RDS master password and the connection URLs. Read access to
 # the key is read access to those secrets.
 # Turn on bucket versioning so an earlier state can be recovered.
