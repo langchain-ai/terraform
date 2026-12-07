@@ -66,7 +66,11 @@ refuses anything else.
 | `redis.image`, `.operatorImage`, `.sentinelImage` | the official image, and the OpsTree images the operator drives |
 | `redis.sentinelResources` | each Sentinel's requests and limits (100m, 128Mi: the operator's own replication-with-Sentinel example) |
 | `redis.instances.langsmith`, `.juicefs` | `enabled`, `namespace`, `password`, `persistence` (`rdb` or `aof`), `maxmemoryPolicy`, `allowedCidrs`, `replicas` (operator only), `resources`, `volumeSize` |
-| `rustfs` | `enabled`, `namespace`, `image`, `awsCliImage`, `accessKey`, `secretKey`, `buckets`, `ttlBuckets` (the blob bucket, with LangSmith's `ttl_s/` and `ttl_l/` expiry), `ttlDays`, `allowedCidrs`, `resources`, `volumeSize` |
+| `rustfs` | `enabled`, `namespace`, `image`, `awsCliImage`, `accessKey`, `secretKey`, `buckets`, `ttlBuckets` (the blob bucket, with LangSmith's `ttl_s/` and `ttl_l/` expiry), `ttlDays`, `abortIncompleteUploadDays`, `allowedCidrs`, `resources`, `volumeSize` |
+
+`rustfs.abortIncompleteUploadDays` defaults to `0` (disabled). A positive value aborts incomplete
+multipart uploads older than that many days on every bucket. The bucket hook replaces the lifecycle
+configuration on buckets with chart-managed rules; it leaves other buckets' rules untouched.
 
 Unless `existingSecrets` is set, passwords and keys are required and alphanumeric: they are pasted into connection URLs. Keep them in a values file of
 their own, out of git, as the module does (it passes them as a second values document).

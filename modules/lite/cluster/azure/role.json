@@ -1,0 +1,36 @@
+{
+  "Name": "LangSmith Lite cluster operator (Azure)",
+  "IsCustom": true,
+  "Description": "Runs make up and make down for a LangSmith Lite cluster on AKS: its resource groups, the AKS cluster and node pools, the audit log's workspace and diagnostic setting, and each tenant's backup (Azure Backup for AKS: a backup vault, its storage account, the backup extension). It cannot grant a role. Assign it at the cluster's resource groups (resource_group, snapshot_resource_group), so it reaches nothing else of the subscription, and with dns_zone also at that DNS zone, where it writes each tenant's A record. The backup's role assignments come from Role Based Access Control Administrator, assigned beside this role with the condition in cluster/azure/role-assignment-condition.txt, which holds it to Reader, Contributor, Storage Account Contributor, Disk Snapshot Contributor, Data Operator for Managed Disks and Storage Blob Data Contributor (OPERATE.md, Permissions).",
+  "Actions": [
+    "Microsoft.Resources/subscriptions/read",
+    "Microsoft.Resources/subscriptions/resourceGroups/read",
+    "Microsoft.Resources/subscriptions/resourceGroups/write",
+    "Microsoft.Resources/subscriptions/resourceGroups/delete",
+    "Microsoft.Resources/subscriptions/providers/read",
+    "Microsoft.ContainerService/managedClusters/*",
+    "Microsoft.ContainerService/locations/*/read",
+    "Microsoft.ContainerService/operations/read",
+    "Microsoft.OperationalInsights/workspaces/*",
+    "Microsoft.Insights/diagnosticSettings/*",
+    "Microsoft.Insights/diagnosticSettingsCategories/read",
+    "Microsoft.Compute/skus/read",
+    "Microsoft.Compute/locations/*/read",
+    "Microsoft.DataProtection/backupVaults/*",
+    "Microsoft.DataProtection/locations/*/read",
+    "Microsoft.Storage/storageAccounts/*",
+    "Microsoft.KubernetesConfiguration/extensions/*",
+    "Microsoft.Authorization/roleAssignments/read",
+    "Microsoft.Authorization/roleDefinitions/read",
+    "Microsoft.Network/dnsZones/read",
+    "Microsoft.Network/dnsZones/A/read",
+    "Microsoft.Network/dnsZones/A/write",
+    "Microsoft.Network/dnsZones/A/delete"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/<subscription-id>"
+  ]
+}
