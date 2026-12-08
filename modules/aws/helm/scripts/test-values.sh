@@ -175,7 +175,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry local-ssd istio alb-ingress all"
+CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry local-ssd istio alb-only all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -204,7 +204,7 @@ case_tfvars() {
     telemetry) echo 'enable_usage_telemetry = true' ;;
     local-ssd|local-ssd-unified) echo 'smithdb_cache_storage = "local-ssd"' ;;
     istio) printf '%s\n' 'enable_envoy_gateway = false' 'enable_istio_gateway = true' ;;
-    alb-ingress) echo 'enable_envoy_gateway = false' ;;
+    alb-only) echo 'enable_envoy_gateway = false' ;;
     all) printf '%s\n' 'enable_deployments = true' 'enable_fleet = true' 'enable_polly = true' \
       'enable_insights = true' 'enable_sandboxes = true' 'enable_engine = true' \
       'enable_sso_oidc = true' 'enable_usage_telemetry = true' ;;
@@ -216,7 +216,7 @@ case_outputs() {
   case "$1" in
     local-ssd|local-ssd-unified) echo 'smithdb_cache_storage=local-ssd' ;;
     istio) printf '%s\n' 'enable_envoy_gateway=false' 'enable_istio_gateway=true' ;;
-    alb-ingress) echo 'enable_envoy_gateway=false' ;;
+    alb-only) echo 'enable_envoy_gateway=false' ;;
   esac
 }
 
@@ -554,12 +554,12 @@ check_case() {
       grep -q '^kind: VirtualService' "$out" || echo "Istio: no VirtualService rendered"
       ! grep -q '^kind: HTTPRoute' "$out" || echo "Istio: an HTTPRoute is still rendered"
       ;;
-    alb-ingress)
-      msg=$(manifest "$out" Ingress langsmith-ingress)
-      [[ -n "$msg" ]] || echo "ALB: no Ingress rendered"
-      grep -q 'alb.ingress.kubernetes.io/scheme: "\?internet-facing"\?' <<< "$msg" || echo "ALB: no scheme annotation"
-      grep -q 'alb.ingress.kubernetes.io/group.name: "\?values-test-test"\?' <<< "$msg" || echo "ALB: no group.name annotation"
-      grep -q 'alb.ingress.kubernetes.io/certificate-arn: "\?arn:aws:acm:' <<< "$msg" || echo "ALB: no certificate-arn annotation"
+    alb-only)
+      # The Terraform ALB reaches langsmith-frontend through a TargetGroupBinding
+      # that deploy.sh adds, so the chart renders no Ingress, HTTPRoute or VirtualService.
+      ! grep -q '^kind: Ingress' "$out" || echo "ALB only: an Ingress is rendered"
+      ! grep -q '^kind: HTTPRoute' "$out" || echo "ALB only: an HTTPRoute is rendered"
+      ! grep -q '^kind: VirtualService' "$out" || echo "ALB only: a VirtualService is rendered"
       ;;
     all)
       for spec in fleet polly insights; do
@@ -799,7 +799,7 @@ if [[ ! -s "$ours" ]]; then
   problems+=("the case with every feature on did not render")
 elif ! helm template langsmith "$chart" --namespace langsmith -f "$EXAMPLES_DIR/$_VALUES_BASE" \
     --set config.hostname=https://langsmith.example.com --set config.initialOrgAdminEmail=admin@example.com \
-    --set config.deployment.enabled=true \
+    --set config.deployment.enabled=true --set gateway.enabled=true \
     --set hostBackend.enabled=true --set listener.enabled=true --set operator.enabled=true \
     --set fleet.enabled=true --set fleetToolServer.enabled=true --set fleetTriggerServer.enabled=true \
     --set polly.enabled=true --set insights.enabled=true \

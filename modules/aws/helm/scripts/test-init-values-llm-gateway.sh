@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regression checks for the LLM Gateway values that init-values.sh writes into
 # langsmith-values-overrides.yaml: the PII-without-gateway refusal, the gateway
-# and Presidio settings, the classic ALB idle timeout and its merge with the
-# base values' attributes, and the Envoy no-domain warning. Runs the real script
+# and Presidio settings in ALB-only mode (no ALB annotation, because the
+# Terraform ALB owns the idle timeout), and the Envoy no-domain warning. Runs the real script
 # in a temp tree with fake terraform and kubectl, so it needs no cloud
 # credentials, cluster, or state.
 # Usage: bash modules/aws/helm/scripts/test-init-values-llm-gateway.sh
@@ -72,10 +72,11 @@ elif ! grep -q 'enable_gateway_pii_redaction requires enable_llm_gateway' "$root
   fail "PII without the gateway failed without the expected error"
 fi
 
-# Classic ALB mode: the gateway and Presidio, and the idle timeout on a fresh base.
+# ALB-only mode: the gateway and Presidio are written, and no ALB Ingress
+# annotation is, since the Terraform ALB idles at 3600 s in every mode.
 root=$(new_tree alb-fresh $'enable_llm_gateway = true\nenable_gateway_pii_redaction = true')
 if ! run_init "$root" false; then
-  fail "classic ALB run failed: $(tail -5 "$root/out.log")"
+  fail "ALB-only run failed: $(tail -5 "$root/out.log")"
 else
   overrides="$root/helm/values/langsmith-values-overrides.yaml"
   gw=$(block agentGateway "$overrides")
@@ -87,36 +88,10 @@ else
   if grep -q 'role-arn' <<< "$pii"; then
     fail "the overrides file gives Presidio an IAM role"
   fi
-  [[ "$(lb_attributes "$overrides")" == "idle_timeout.timeout_seconds=900" ]] \
-    || fail "overrides file is missing the 900 s ALB idle timeout"
-fi
-
-# Classic ALB mode: attributes already in the base values are carried over.
-root=$(new_tree alb-merge 'enable_llm_gateway = true')
-cat > "$root/helm/values/examples/langsmith-values.yaml" <<'EOF'
-ingress:
-  annotations:
-    alb.ingress.kubernetes.io/load-balancer-attributes: "access_logs.s3.enabled=true"
-EOF
-if ! run_init "$root" false; then
-  fail "ALB merge run failed: $(tail -5 "$root/out.log")"
-else
-  [[ "$(lb_attributes "$root/helm/values/langsmith-values-overrides.yaml")" == "access_logs.s3.enabled=true,idle_timeout.timeout_seconds=900" ]] \
-    || fail "overrides file dropped the base values' ALB attributes"
-fi
-
-# Classic ALB mode: an idle timeout already in the base values wins.
-root=$(new_tree alb-keep 'enable_llm_gateway = true')
-cat > "$root/helm/values/examples/langsmith-values.yaml" <<'EOF'
-ingress:
-  annotations:
-    alb.ingress.kubernetes.io/load-balancer-attributes: 'idle_timeout.timeout_seconds=1800'
-EOF
-if ! run_init "$root" false; then
-  fail "ALB keep run failed: $(tail -5 "$root/out.log")"
-else
-  [[ "$(lb_attributes "$root/helm/values/langsmith-values-overrides.yaml")" == "idle_timeout.timeout_seconds=1800" ]] \
-    || fail "overrides file replaced the base values' idle timeout"
+  [[ -z "$(lb_attributes "$overrides")" ]] \
+    || fail "ALB-only run wrote an ALB annotation"
+  grep -q 'enabled: false' <<< "$(block ingress "$overrides")" \
+    || fail "ALB-only run left the chart Ingress enabled"
 fi
 
 # Envoy mode with no domain warns that long model calls will be cut.

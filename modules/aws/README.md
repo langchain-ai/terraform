@@ -772,7 +772,7 @@ diff /tmp/old.yaml /tmp/new.yaml
 
 ## Envoy Gateway (Gateway API)
 
-Envoy Gateway is the default ingress mode, both in Terraform and in `make quickstart` for new deployments. When rerun, quickstart keeps your existing ingress selection. Set `enable_envoy_gateway = false` to fall back to a standard ALB-backed Kubernetes Ingress.
+Envoy Gateway is the default ingress mode, both in Terraform and in `make quickstart` for new deployments. When rerun, quickstart keeps your existing ingress selection. Set `enable_envoy_gateway = false` (with Istio disabled) to route the ALB directly to langsmith-frontend (NGINX).
 
 `enable_envoy_gateway` is unset by default and derived rather than hardcoded to `true`:
 
@@ -783,6 +783,41 @@ Envoy Gateway is the default ingress mode, both in Terraform and in `make quicks
 | `enable_envoy_gateway` set explicitly | Your value always wins |
 
 Enabling two controllers is rejected at plan time by a precondition in `infra/main.tf`, because all gateway modes share a single ALB target group and only one port can be health-checked on it.
+
+### ALB ownership and routing modes
+
+For net-new deployments, Terraform owns one ALB, its listeners, target groups,
+TLS configuration, security groups, and DNS alias in every mode. The AWS Load
+Balancer Controller registers pod IPs through TargetGroupBindings; it does not
+create a second ALB for the application.
+
+| Mode | Configuration | Traffic path |
+| --- | --- | --- |
+| **Envoy Gateway (default, recommended)** | Leave gateway flags unset | ALB → Envoy pods → HTTPRoute → frontend or agent services |
+| Istio Gateway | `enable_istio_gateway = true` | ALB → Istio pods → VirtualService → frontend or agent services |
+| No gateway | `enable_envoy_gateway = false`, other controllers disabled | ALB → langsmith-frontend (NGINX) → application services |
+
+langsmith-frontend (NGINX) serves the UI and proxies API requests to backend services. In
+no-gateway mode, Terraform forwards to its HTTP port 8080 and checks `/health`.
+`make init-values` disables application Ingress/Gateway resources and keeps the
+frontend Service as ClusterIP. `make deploy` discovers that Service and creates
+its TargetGroupBinding after Helm installs it. The binding has a Service owner
+reference, so Kubernetes removes it when the Service is deleted. Redeploy with
+`make deploy` after changing the target group or reinstalling the application.
+
+ALB-only mode supports application APIs, Sandboxes, and Engine with ACM TLS
+or HTTP-only (`tls_certificate_source = "none"`). Agent deployment endpoints
+require Envoy or Istio. Sandbox service URLs need additional wildcard routing.
+
+`make quickstart` presents Envoy, Istio, then no gateway. Its ALB client CIDR
+prompt writes `alb_allowed_cidr_blocks` and displays it in the review summary.
+The default `0.0.0.0/0` permits connections from any IP. These restrictions apply
+to the same Terraform ALB in every mode. For a supplied ALB security group,
+configure its rules yourself; Terraform only attaches it.
+
+Run `make test-quickstart` and `make test-routing` for credential-free setup and
+frontend-registration regression checks. `make test-e2e` checks the live ALB
+binding, target health, and application endpoints after deployment.
 
 When enabled, the `k8s-bootstrap` module:
 1. Applies the Gateway API CRDs (v1.6.1, standard channel) and the Envoy Gateway CRDs (v1.9.4). Helm does not upgrade CRDs, so the module downloads them, checks each file against a pinned sha256, and applies it with `kubectl apply --server-side`. The chart skips its own copy. The module needs EKS 1.33 to 1.36: it rejects an older `eks_cluster_version` at plan time and warns about a newer one.
@@ -816,11 +851,11 @@ make deploy
 
 ### TLS with ACM
 
-Set `tls_certificate_source = "acm"` and `acm_certificate_arn` in `terraform.tfvars`. The `deploy.sh` script annotates the Envoy Gateway NLB service with the ACM certificate ARN automatically. TLS is terminated at the NLB — Envoy sees plain HTTP internally.
+Set `tls_certificate_source = "acm"` and `acm_certificate_arn` in `terraform.tfvars`. Terraform configures the ACM certificate on the ALB HTTPS listener. The ALB terminates TLS and forwards HTTP to Envoy pod targets.
 
 Traffic flow:
 ```
-Client → NLB:443 (ACM TLS termination) → Envoy proxy:80 → HTTPRoute → langsmith-frontend:80
+Client → ALB:443 (ACM TLS termination) → Envoy proxy:10080 → HTTPRoute → langsmith-frontend (NGINX)
 ```
 
 ### Dataplane RBAC
@@ -840,9 +875,9 @@ The manifest grants the `langsmith-host-backend` ServiceAccount (in the `langsmi
 - `enable_nginx_ingress = true` in `terraform.tfvars` fails at plan, however Terraform runs. The `false` that earlier QuickStart runs wrote still plans.
 - `make apply` and `make quickdeploy` refuse while the Terraform state still holds the NGINX controller, even when `terraform.tfvars` no longer mentions it (`infra/scripts/upgrade-guard.sh`).
 - `make init-values` and `make deploy` stop while the last apply still ran NGINX, so the Helm steps cannot write or apply routing for a mode Terraform has not built.
-- `make quickstart` in update mode stops on a `terraform.tfvars` that sets `enable_nginx_ingress = true`, instead of preselecting ALB.
+- `make quickstart` in update mode stops on a `terraform.tfvars` that sets `enable_nginx_ingress = true`, instead of preselecting ALB only.
 
-To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Envoy Gateway and Istio keep the Terraform ALB and its hostname. ALB mode moves traffic to an ALB that the AWS Load Balancer Controller owns, so point DNS at its hostname. Upgrade after the deploy finishes.
+To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB only, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Every mode uses the Terraform ALB and its hostname, so DNS does not change. Upgrade after the deploy finishes.
 
 ---
 
@@ -867,7 +902,7 @@ enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_
 To deploy it:
 
 1. With Envoy Gateway as the routing mode (the default), run `make apply`. It adds the `/gateway` path to the streams
-   route; without it, model calls longer than 15 s fail. Skip this step with Istio, NGINX, or classic ALB Ingress.
+   route; without it, model calls longer than 15 s fail. Skip this step with Istio or ALB-only mode.
 2. Run `make init-values`.
 3. Run `make deploy`.
 
@@ -881,10 +916,9 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
     model calls longer than 15 s fail, so set `langsmith_domain` and run `make apply`.
   - Istio: no request timeout.
-  - Classic ALB Ingress: `init-values.sh` sets the idle timeout of the ALB that the AWS Load Balancer Controller creates
-    to 900 s. The setting applies to every path on that ALB.
+  - ALB only: the frontend's 900 s on `/gateway` applies directly.
 
-  In every mode except classic ALB Ingress, the Terraform-managed ALB idles at 3600 s.
+  In every mode, the Terraform-managed ALB idles at 3600 s.
 - **PII redaction.** `enable_gateway_pii_redaction = true` adds the Presidio analyzer (chart `presidioAnalyzer`, in the same
   overrides file) and turns redaction on for new organizations. It requires
   `enable_llm_gateway = true`; plan and `init-values.sh` both refuse it alone. Presidio pulls
@@ -958,7 +992,8 @@ make deploy
 
 ```bash
 kubectl get pods -n langsmith
-kubectl get ingress -n langsmith
+terraform -chdir=infra output -raw alb_dns_name
+kubectl get targetgroupbindings -A
 ```
 
 ---

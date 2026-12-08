@@ -89,6 +89,9 @@ locals {
   # chose something else", so only configurations with no gateway controller at all
   # change behavior. An explicit true/false in terraform.tfvars still wins.
   enable_envoy_gateway = var.enable_envoy_gateway != null ? var.enable_envoy_gateway : !var.enable_istio_gateway
+  # No gateway controller at all: the Terraform ALB forwards straight to
+  # langsmith-frontend (ALB-only mode).
+  no_gateway = !(local.enable_envoy_gateway || var.enable_istio_gateway)
 
   # A bare-metal type (*.metal, *.metal-*) keeps local NVMe bootstrap and does
   # not get nested virtualization, which AWS rejects on bare metal. Any other

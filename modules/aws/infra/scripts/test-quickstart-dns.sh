@@ -79,6 +79,7 @@ write_fresh_answers() {
   local file="$1" acm_arn="$2" domain="$3" dns_choice="${4:-}"
   local invalid_zone_id="${5:-}" zone_id="${6:-}" invalid_bounds="${7:-false}"
   local smithdb_answer="${8:-}"
+  local gateway="${9-3}" deployments="${10:-}" sandboxes="${11:-}"
   {
     printf '%s\n' "1"             # Deployment profile: dev
     printf '\n'                    # Name prefix
@@ -98,7 +99,8 @@ write_fresh_answers() {
     printf '\n'                    # ElastiCache instance type
     printf '\n'                    # ClickHouse: in-cluster
     printf '%s\n' "$smithdb_answer" # Enable SmithDB (blank accepts the default: yes)
-    printf '%s\n' "3"             # Gateway: ALB
+    printf '%s\n' "$gateway"    # Gateway: default Envoy or explicit selection
+    printf '%s\n' "203.0.113.10/32,198.51.100.0/24" # ALB client CIDRs
     printf '%s\n' "$domain"       # Custom domain
     printf '%s\n' "1"             # TLS: ACM
     if [[ -n "$acm_arn" ]]; then
@@ -122,11 +124,11 @@ write_fresh_answers() {
     else
       printf '\n\n\n'              # SmithDB min, max, disk defaults
     fi
-    printf '\n'                    # Deployments: no
+    printf '%s\n' "$deployments" # Deployments
     printf '\n'                    # Fleet: no
     printf '\n'                    # LangSmith Chat: no
     printf '\n'                    # Insights: no
-    printf '\n'                    # Sandboxes: no
+    printf '%s\n' "$sandboxes"   # Sandboxes
     printf '\n'                    # Write configuration: yes
   } > "$file"
 }
@@ -154,6 +156,7 @@ write_update_defaults() {
     printf '%s\n' "$enable_answer" # Enable SmithDB
     [[ -z "$confirm_answer" ]] || printf '%s\n' "$confirm_answer" # Confirm disabling SmithDB
     printf '\n' # Gateway
+    printf '\n' # ALB client CIDRs
     printf '\n' # TLS
     printf '\n' # Certificate management
     printf '\n' # Route 53 choice
@@ -197,13 +200,21 @@ log_has "invalid zone ID is rejected" "$TMP/reuse.log" \
 log_has "summary shows reused zone" "$TMP/reuse.log" \
   "existing (Z1ABCDEF123456)"
 
-echo "2. Update mode preserves DNS, SSO, and disabled SmithDB settings"
+echo "2. Update mode preserves DNS, SSO, ALB CIDRs, and disabled SmithDB settings"
 # Preserve explicit settings changed outside QuickStart.
 sed -e 's/^enable_sso_oidc[[:space:]]*=.*/enable_sso_oidc = true/' \
   -e 's/^enable_smithdb[[:space:]]*=.*/enable_smithdb = false/' \
   -e 's/^smithdb_ingestion_enabled[[:space:]]*=.*/smithdb_ingestion_enabled = false/' \
   "$REUSE_INFRA/terraform.tfvars" > "$TMP/sso.tfvars"
 mv "$TMP/sso.tfvars" "$REUSE_INFRA/terraform.tfvars"
+sed '/^alb_allowed_cidr_blocks[[:space:]]*=/d' "$REUSE_INFRA/terraform.tfvars" > "$TMP/cidrs.tfvars"
+cat >> "$TMP/cidrs.tfvars" <<'TFVARS'
+alb_allowed_cidr_blocks = [
+  "203.0.113.10/32",
+  "198.51.100.0/24",
+]
+TFVARS
+mv "$TMP/cidrs.tfvars" "$REUSE_INFRA/terraform.tfvars"
 write_update_defaults "$TMP/update.answers" false
 run_wizard "existing-zone update run completes" "$REUSE_INFRA" \
   "$TMP/update.answers" "$TMP/update.log"
@@ -228,6 +239,8 @@ has_line "omitted SmithDB flag stays disabled on update" "$REUSE_INFRA/terraform
   'enable_smithdb                        = false'
 has_line "omitted ingestion flag stays disabled on update" "$REUSE_INFRA/terraform.tfvars" \
   'smithdb_ingestion_enabled             = false'
+
+has_line "all ALB CIDRs survive rerun" "$REUSE_INFRA/terraform.tfvars" 'alb_allowed_cidr_blocks = ["203.0.113.10/32", "198.51.100.0/24"]'
 
 echo "3. Creating a new zone writes the choice without an existing ID"
 NEW_INFRA="$TMP/new"
@@ -255,7 +268,44 @@ lacks_key "existing ACM omits dns_existing_zone_id" "$ACM_INFRA/terraform.tfvars
 log_lacks "existing ACM skips the Route 53 question" "$TMP/acm.log" \
   "Route 53 hosted zone for acm.example.com:"
 
-echo "6. SmithDB capacity is independent and survives update mode"
+echo "5. Fresh configurations default to Envoy"
+DEFAULT_INFRA="$TMP/default"
+write_fresh_answers "$TMP/default.answers" \
+  "arn:aws:acm:us-west-2:123456789012:certificate/abc123" \
+  "default.example.com" "" "" "" "" "" "" ""
+run_wizard "default gateway run completes" "$DEFAULT_INFRA" "$TMP/default.answers" "$TMP/default.log"
+has_line "Envoy remains the default" "$DEFAULT_INFRA/terraform.tfvars" 'enable_envoy_gateway    = true'
+
+echo "6. ALB-only mode accepts Sandboxes"
+SANDBOX_INFRA="$TMP/sandbox"
+write_fresh_answers "$TMP/sandbox.answers" \
+  "arn:aws:acm:us-west-2:123456789012:certificate/abc123" \
+  "sandbox.example.com" "" "" "" "" "" "3" "" "y"
+run_wizard "ALB-only Sandbox run completes" "$SANDBOX_INFRA" "$TMP/sandbox.answers" "$TMP/sandbox.log"
+if grep -Eq '^enable_sandboxes[[:space:]]*=[[:space:]]*true$' "$SANDBOX_INFRA/terraform.tfvars"; then
+  ok "Sandboxes are enabled"
+else
+  bad "Sandboxes were not enabled"
+fi
+
+echo "7. No-gateway mode rejects Deployments before writing configuration"
+INVALID_INFRA="$TMP/invalid"
+mkdir -p "$INVALID_INFRA"
+write_fresh_answers "$TMP/invalid.answers" \
+  "arn:aws:acm:us-west-2:123456789012:certificate/abc123" \
+  "invalid.example.com" "" "" "" "" "" "3" "y"
+if INFRA_DIR="$INVALID_INFRA" bash "$SRC" < "$TMP/invalid.answers" > "$TMP/invalid.log" 2>&1; then
+  bad "unsupported no-gateway combination was accepted"
+else
+  log_has "no-gateway rejection explains the dependency" "$TMP/invalid.log" "Agent deployment endpoints require Envoy"
+  if [[ ! -f "$INVALID_INFRA/terraform.tfvars" ]]; then
+    ok "unsupported configuration was not written"
+  else
+    bad "unsupported configuration was written"
+  fi
+fi
+
+echo "8. SmithDB capacity is independent and survives update mode"
 SMITHDB_INFRA="$TMP/smithdb"
 write_fresh_answers "$TMP/smithdb.answers" "" "langsmith.example.com" 2 "" Z1ABCDEF123456 true
 run_wizard "SmithDB setup completes after invalid bounds" "$SMITHDB_INFRA" "$TMP/smithdb.answers" "$TMP/smithdb.log"
@@ -289,7 +339,7 @@ run_wizard "SmithDB update replaces legacy null settings" "$SMITHDB_INFRA" "$TMP
 has_line "legacy null instance type becomes m6a.4xlarge" "$SMITHDB_INFRA/terraform.tfvars" 'smithdb_node_instance_type            = "m6a.4xlarge"'
 has_line "legacy null maximum becomes 5" "$SMITHDB_INFRA/terraform.tfvars" "smithdb_node_max_count                = 5"
 
-echo "7. A new setup gets the SmithDB defaults and no sizing profile"
+echo "9. A new setup gets the SmithDB defaults and no sizing profile"
 DEFAULT_INFRA="$TMP/smithdb-defaults"
 write_fresh_answers "$TMP/defaults.answers" "" "langsmith.example.com" 2 "" Z1ABCDEF123456 false
 run_wizard "SmithDB defaults complete" "$DEFAULT_INFRA" "$TMP/defaults.answers" "$TMP/defaults.log"
@@ -313,7 +363,7 @@ run_wizard "update mode completes with a 0.17 sizing_profile" "$DEFAULT_INFRA" "
 lacks_key "update mode drops sizing_profile" "$DEFAULT_INFRA/terraform.tfvars" sizing_profile
 log_has "update mode says sizing_profile was removed" "$TMP/sizing-update.log" "sizing_profile was removed in 0.18"
 
-echo "8. SmithDB can be turned on and off in the wizard"
+echo "10. SmithDB can be turned on and off in the wizard"
 OPTOUT_INFRA="$TMP/smithdb-optout"
 write_fresh_answers "$TMP/optout.answers" "" "langsmith.example.com" 2 "" Z1ABCDEF123456 false n
 run_wizard "a new setup can decline SmithDB" "$OPTOUT_INFRA" "$TMP/optout.answers" "$TMP/optout.log"
@@ -326,7 +376,7 @@ run_wizard "update mode can turn SmithDB off after a warning" "$OPTOUT_INFRA" "$
 has_line "SmithDB is off after the update" "$OPTOUT_INFRA/terraform.tfvars" 'enable_smithdb                        = false'
 log_has "turning SmithDB off warns about its data" "$TMP/disable.log" "disabling SmithDB may remove its metastore"
 
-echo "9. Fleet, Chat and Insights storage is no longer asked, and 0.17 settings stop the wizard"
+echo "11. Fleet, Chat and Insights storage is no longer asked, and 0.17 settings stop the wizard"
 for key in fleet_storage polly_storage insights_storage enable_standalone_polly enable_standalone_insights; do
   lacks_key "a new install does not write $key" "$SMITHDB_INFRA/terraform.tfvars" "$key"
 done
@@ -379,7 +429,7 @@ else
   bad "update mode keeps postgres_engine_version = 16"
 fi
 
-echo "10. Update mode stops on a file that runs NGINX ingress, and accepts a false one"
+echo "12. Update mode stops on a file that runs NGINX ingress, and accepts a false one"
 NGINX_INFRA="$TMP/nginx"
 mkdir -p "$NGINX_INFRA"
 { cat "$REUSE_INFRA/terraform.tfvars"; printf 'enable_nginx_ingress = true\n'; } > "$NGINX_INFRA/terraform.tfvars"
