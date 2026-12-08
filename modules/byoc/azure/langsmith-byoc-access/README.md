@@ -351,6 +351,7 @@ Set `custom_hostname` (for example `langsmith.example.com`) when you create the 
    ```
 
 3. Point the hostname, and `*.<hostname>` for scale-to-zero, at the data plane ingress address.
+   Do this after the data plane exists. Services in the data plane also call the hostname, so the data plane VNet must resolve it too. Until then, the data plane shows as not ready.
 
 To renew the certificate, write the secret again. The data plane reads it within one hour.
 
