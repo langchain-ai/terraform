@@ -1103,7 +1103,7 @@ variable "enable_sso_oidc" {
 }
 
 #------------------------------------------------------------------------------
-# SmithDB (chart 0.17, optional)
+# SmithDB (chart 0.18, optional)
 #
 # SmithDB is the in-chart columnar store/query engine that runs alongside
 # ClickHouse. Enabling it provisions a dedicated Cloud SQL metastore, its own GCS
@@ -1112,12 +1112,12 @@ variable "enable_sso_oidc" {
 # existing deployments.
 #
 # Enabling the infrastructure never changes the chart line on its own: Pass 2
-# uses the pinned 0.17 chart line, and every LangSmith integration gate below
+# uses the pinned 0.18 chart line, and every LangSmith integration gate below
 # defaults to false.
 #------------------------------------------------------------------------------
 variable "enable_smithdb" {
   type        = bool
-  description = "Provision the SmithDB cloud dependencies (Cloud SQL metastore, GCS object store, Workload Identity service account, a dedicated general-purpose node pool). Pass 2 uses the repository's pinned 0.17 chart line. Requires GKE Standard rather than Autopilot."
+  description = "Provision the SmithDB cloud dependencies (Cloud SQL metastore, GCS object store, Workload Identity service account, a dedicated general-purpose node pool). Pass 2 uses the repository's pinned 0.18 chart line. Requires GKE Standard rather than Autopilot."
   default     = false
 }
 

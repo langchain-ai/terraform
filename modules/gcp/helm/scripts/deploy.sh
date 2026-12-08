@@ -54,7 +54,7 @@ ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
 RELEASE_NAME="${RELEASE_NAME:-langsmith}"
 NAMESPACE="${NAMESPACE:-langsmith}"
-# Pin the chart *line*: deploy the latest 0.17.x, never auto-jump to 0.18.
+# Pin the chart *line*: deploy the latest 0.18.x, never auto-jump to 0.19.
 # Override with the CHART_VERSION env var for an exact patch if needed.
 #
 # Read the pin from the Terraform output, not from terraform.tfvars. That file is
