@@ -63,13 +63,13 @@ variable "ebs_kms_key_arns" {
 }
 
 variable "cmk_service_key_arns" {
-  description = "Optional. Customer-managed KMS key ARN per data plane service: s3, ebs, eks, rds, or elasticache."
+  description = "Optional. Customer-managed KMS key ARN per data plane service: s3, ebs, eks, rds, elasticache, or secretsmanager."
   type        = map(string)
   default     = {}
 
   validation {
-    condition     = alltrue([for service, arn in var.cmk_service_key_arns : contains(["s3", "ebs", "eks", "rds", "elasticache"], service) && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", arn))])
-    error_message = "Keys must be s3, ebs, eks, rds, or elasticache, and values must be KMS key ARNs."
+    condition     = alltrue([for service, arn in var.cmk_service_key_arns : contains(["s3", "ebs", "eks", "rds", "elasticache", "secretsmanager"], service) && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-f-]{36}|mrk-[0-9a-f]{32})$", arn))])
+    error_message = "Keys must be s3, ebs, eks, rds, elasticache, or secretsmanager, and values must be KMS key ARNs."
   }
 }
 
