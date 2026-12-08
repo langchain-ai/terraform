@@ -58,6 +58,7 @@ check_scripts() {
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-setup-env-ssm.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-smithdb.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-upgrade-guard.sh" || return $?
+  bash "$REPO_ROOT/modules/aws/infra/scripts/test-tf-init.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-eso-webhook.sh" || return $?
   bash "$REPO_ROOT/modules/aws/helm/scripts/test-addon-storage.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-custom-ca.sh" || return $?
