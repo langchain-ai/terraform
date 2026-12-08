@@ -76,17 +76,20 @@ setup-env: ## Set up secrets in SSM (prints the source command you need to run)
 	fi
 	@echo ""
 
-init: ## terraform init (infra)
-	terraform -chdir=$(INFRA_DIR) init $(ARGS)
+init: ## terraform init (infra); keeps state in S3 when infra/backend.hcl exists
+	$(INFRA_DIR)/scripts/tf-init.sh $(ARGS)
 
 plan: ## terraform plan (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) plan $(ARGS)
 
 apply: ## terraform apply (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	bash $(INFRA_DIR)/scripts/upgrade-guard.sh
 	terraform -chdir=$(INFRA_DIR) apply $(ARGS)
 
 destroy: ## terraform destroy (infra) — run make uninstall first
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) destroy $(ARGS)
 	@echo ""
 	@echo "  ✔ Infrastructure destroyed."
