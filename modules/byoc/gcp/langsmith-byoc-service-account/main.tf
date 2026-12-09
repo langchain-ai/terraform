@@ -173,10 +173,28 @@ locals {
     "logging.exclusions.update",
   ]
 
+  # With custom_domains, a data plane served at the customer's own hostname
+  # gets a regional Certificate Manager certificate for its L7 load balancer:
+  # Google-managed with a DNS authorization, or the customer's own. Creating a
+  # certificate with a DNS authorization checks use on the authorization.
+  custom_domains_provisioner_permissions = [
+    "certificatemanager.certs.create",
+    "certificatemanager.certs.delete",
+    "certificatemanager.certs.get",
+    "certificatemanager.certs.update",
+    "certificatemanager.dnsauthorizations.create",
+    "certificatemanager.dnsauthorizations.delete",
+    "certificatemanager.dnsauthorizations.get",
+    "certificatemanager.dnsauthorizations.update",
+    "certificatemanager.dnsauthorizations.use",
+    "certificatemanager.operations.get",
+  ]
+
   all_provisioner_permissions = concat(
     local.base_provisioner_permissions,
     var.deployment_observability ? local.observability_provisioner_permissions : [],
     var.regional_container_logs ? local.regional_container_logs_provisioner_permissions : [],
+    var.custom_domains ? local.custom_domains_provisioner_permissions : [],
   )
 
   # With byo_iam, this module creates the data plane service accounts, so the
@@ -422,7 +440,7 @@ locals {
     "servicedirectory.googleapis.com",
     "servicenetworking.googleapis.com",
     "sqladmin.googleapis.com",
-  ], var.deployment_observability ? ["logging.googleapis.com"] : []))
+  ], var.deployment_observability ? ["logging.googleapis.com"] : [], var.custom_domains ? ["certificatemanager.googleapis.com"] : []))
 }
 
 resource "google_project_service" "apis" {

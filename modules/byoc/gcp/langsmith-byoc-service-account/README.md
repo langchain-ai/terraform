@@ -144,6 +144,7 @@ These IAM checks carry no resource name, or a name LangSmith doesn't choose, so 
 - **Project role grants.** Without `byo_iam`, the provisioner grants the data plane service accounts their project roles (`<prefix>ProjectIamGranter`). An IAM condition limits which roles it can grant, but not to whom, and the grants are project-wide. So the provisioner can grant itself `roles/cloudsql.admin` or `roles/secretmanager.secretAccessor`, which gets around the Cloud SQL and `ls-` secret limits above. Use [`byo_iam`](#bring-your-own-iam) in a project that holds resources that aren't LangSmith's.
 - **Artifact Registry.** The provisioner can change or delete any repository and set its IAM policy. `langsmith-node` and `langsmith-sandbox-host` can read every repository (`roles/artifactregistry.reader`).
 - **Cloud DNS** managed zones and record sets.
+- **Certificate Manager** certificates and DNS authorizations, with [`custom_domains`](#custom-domains).
 - **Service Directory.** Namespace and service creates carry the name, but service deletes don't.
 - **Private services access** (`servicenetworking`). The provisioner can't reserve a range in a network that isn't LangSmith's, but it can create a private services access connection in any network that already has a reserved range, and delete any network's connection.
 - **Service connection policies in other networks.** Creating a policy checks no permission on its network, so the provisioner can create a `langsmith-` policy in any network in the project. Creating a Memorystore for Redis cluster also checks nothing on its network, so a `langsmith-` cluster can then get endpoints in that network.
@@ -227,6 +228,24 @@ Before you set it back to `false` or remove it, have LangSmith turn the setting 
 
 Exclusions do not support IAM conditions, so the provisioner could add, change or delete any exclusion on the project's `_Default` sink, and so stop `_Default` storing any log except those the `_Required` bucket keeps. It can already redirect or change that sink with the sink permissions above. LangSmith adds one exclusion per data plane, named `langsmith-<hash>-cluster-logs`, which matches only that data plane's cluster.
 
+## Custom domains
+
+Set `custom_domains = true` before you create a data plane with a custom hostname, such as `langsmith.example.com`. LangSmith then serves that data plane through a regional L7 load balancer in the data plane's region, which terminates TLS with a regional Certificate Manager certificate in this project:
+
+- **Google-managed certificate** (the default): LangSmith creates the certificate and a DNS authorization for the hostname. You add the authorization's CNAME record to your DNS once, and Google issues and renews the certificate.
+- **Your certificate**: name a regional Certificate Manager certificate in the data plane's region when you create the data plane. It must cover the hostname, and `*.<hostname>` for scale-to-zero deployments. You renew it.
+
+LangSmith makes no public DNS records for the hostname. LangSmith lists the records to add: the hostname, and `*.<hostname>` for scale-to-zero deployments, to the load balancer address, and the DNS authorization CNAME. GKE creates the load balancer and its firewall rules, and the data plane VPC gets a proxy-only subnet for the load balancer's proxies.
+
+Keep the setting until LangSmith deletes every data plane with a custom hostname, because the provisioner needs these permissions to delete the certificates.
+
+| | Added |
+|---|---|
+| APIs (with `enable_apis`) | `certificatemanager.googleapis.com` |
+| `<prefix>Provisioner` | `certificatemanager.certs.create`, `delete`, `get`, `update`; `certificatemanager.dnsauthorizations.create`, `delete`, `get`, `update`, `use`; `certificatemanager.operations.get` |
+
+These permissions are not limited to `langsmith-` names, so the provisioner could change or delete any certificate or DNS authorization in the project. LangSmith names its own `langsmith-<hash>-custom-domain-cert` and `langsmith-<hash>-custom-domain-auth`, and only reads yours.
+
 ## Dedicated deployments
 
 Set `dedicated_deployments = true` before LangSmith turns on dedicated deployments for a data plane in the project. Each dedicated LangGraph deployment then gets its own Cloud SQL instance, `lg-<id>`, which the LangSmith app creates, resizes and deletes in the data plane's region, with a private IP on the data plane's VPC through the private services access LangSmith already sets up.
@@ -259,6 +278,7 @@ Name your own Cloud SQL instances so they don't start with `lg-`. Before you set
 | `byo_iam` | Create the data plane service accounts and their project roles. See [Bring your own IAM](#bring-your-own-iam). | `false` |
 | `deployment_observability` | Let LangSmith turn on deployment observability. Not with `byo_iam`. See [Deployment observability](#deployment-observability). | `false` |
 | `regional_container_logs` | Let LangSmith keep data plane container logs out of the global `_Default` bucket. Requires `deployment_observability`. See [Regional container logs](#regional-container-logs). | `false` |
+| `custom_domains` | Let LangSmith serve data planes at your own hostnames with Certificate Manager certificates. See [Custom domains](#custom-domains). | `false` |
 | `dedicated_deployments` | Let LangSmith run dedicated deployments. Only changes anything with `byo_iam`. See [Dedicated deployments](#dedicated-deployments). | `false` |
 | `deployment_builds` | Let LangSmith turn on in-cluster deployment builds. Only changes anything with `byo_iam`. See [Deployment builds](#deployment-builds). | `false` |
 | `scale_to_zero` | Let LangSmith turn on scale-to-zero deployments. Only changes anything with `byo_iam`. See [Scale to zero](#scale-to-zero). | `false` |

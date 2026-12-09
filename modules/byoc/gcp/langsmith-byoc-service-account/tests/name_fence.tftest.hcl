@@ -220,6 +220,38 @@ run "deployment_observability" {
   }
 }
 
+run "custom_domains" {
+  command = plan
+
+  variables {
+    custom_domains = true
+  }
+
+  assert {
+    condition     = contains(keys(google_project_service.apis), "certificatemanager.googleapis.com")
+    error_message = "Custom domains enable the Certificate Manager API."
+  }
+
+  assert {
+    condition     = alltrue([for p in local.custom_domains_provisioner_permissions : contains(google_project_iam_custom_role.provisioner.permissions, p)])
+    error_message = "Custom domains add the certificate and DNS authorization permissions to the provisioner role."
+  }
+}
+
+run "custom_domains_off" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(google_project_service.apis), "certificatemanager.googleapis.com")
+    error_message = "The Certificate Manager API stays off without custom domains."
+  }
+
+  assert {
+    condition     = length(setintersection(google_project_iam_custom_role.provisioner.permissions, local.custom_domains_provisioner_permissions)) == 0
+    error_message = "The Certificate Manager permissions stay out of the provisioner role without custom domains."
+  }
+}
+
 run "regional_container_logs" {
   command = plan
 
