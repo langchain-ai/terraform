@@ -1324,15 +1324,33 @@ resource "kubernetes_secret" "smithdb_local" {
 # regularly run longer than that, so Envoy resets the HTTP/2 stream mid-response
 # (response_flags=UT, response_code_details=response_timeout) even though the
 # backend already returned 200 and is still streaming — the browser sees
-# net::ERR_HTTP2_PROTOCOL_ERROR. Covers:
+# net::ERR_HTTP2_PROTOCOL_ERROR, and the backend logs a client disconnect.
+# Covers:
 #   - Fleet run streams: POST /api/v1/fleet/threads/{id}/runs/stream,
 #     GET /api/v1/fleet/lg/threads/{id}/runs/{run_id}/stream
 #   - LangGraph Deployments proxy (host-backend): /api-host/v2/*
+#   - Playground invoke, batch and stream, and playground experiments
+#     (experiment/stream): /api/v1/playground
+#   - Live experiment results, the comparison view's runs/stream and
+#     runs/delta/stream: /api/v1/platform/datasets
+#   - The same delta stream on shared links: /api/v1/platform/public
+#   - The prompt canvas: /api/v1/prompts/canvas, /api/v1/platform/prompt-canvas
 #   - LLM Gateway model calls, when enable_llm_gateway: /gateway/* (the chart's
 #     frontend nginx allows these 900 s)
 #
 # Each new long-running path needs an entry here until the chart's own
 # HTTPRoute can carry a timeout; delete this route then.
+#
+# The route exists on every Envoy Gateway install, which suits the playground
+# and experiments because they are always on. Its hostname is the chart
+# route's: langsmith_domain when set, otherwise the ALB's DNS name, which
+# deploy.sh writes into config.hostname. A different hostname would put the
+# two routes in different Envoy virtual hosts, and the chart's "/" would keep
+# every request. The name
+# stays langsmith-fleet-streams, as on existing installs and in the Azure
+# module, so an upgrade updates the route in place. Behind Envoy these
+# requests are still bounded: the chart's nginx reads with a 300s timeout,
+# and platform-backend's handlers carry their own.
 #
 # A second HTTPRoute on the same Gateway+hostname with more specific path
 # matches takes precedence over the chart's "/" catch-all per Gateway API
@@ -1343,7 +1361,7 @@ resource "kubernetes_secret" "smithdb_local" {
 # kubectl_manifest (not kubernetes_manifest) defers schema validation to apply time, so terraform plan succeeds even before the Gateway API CRDs are installed.
 # Envoy Gateway's helm_release installs them inside module.k8s_bootstrap.
 resource "kubectl_manifest" "fleet_stream_httproute" {
-  count = local.enable_envoy_gateway && var.langsmith_domain != "" ? 1 : 0
+  count = local.enable_envoy_gateway ? 1 : 0
 
   yaml_body = yamlencode({
     apiVersion = "gateway.networking.k8s.io/v1"
@@ -1354,12 +1372,17 @@ resource "kubectl_manifest" "fleet_stream_httproute" {
     }
     spec = {
       parentRefs = [{ name = "langsmith-gateway" }]
-      hostnames  = [var.langsmith_domain]
+      hostnames  = [var.langsmith_domain != "" ? var.langsmith_domain : module.alb.alb_dns_name]
       rules = [{
         matches = concat([
           { path = { type = "PathPrefix", value = "/api/v1/fleet/threads" } },
           { path = { type = "PathPrefix", value = "/api/v1/fleet/lg" } },
           { path = { type = "PathPrefix", value = "/api-host/v2" } },
+          { path = { type = "PathPrefix", value = "/api/v1/playground" } },
+          { path = { type = "PathPrefix", value = "/api/v1/platform/datasets" } },
+          { path = { type = "PathPrefix", value = "/api/v1/platform/public" } },
+          { path = { type = "PathPrefix", value = "/api/v1/prompts/canvas" } },
+          { path = { type = "PathPrefix", value = "/api/v1/platform/prompt-canvas" } },
           ], var.enable_llm_gateway ? [
           { path = { type = "PathPrefix", value = "/gateway" } },
         ] : [])
