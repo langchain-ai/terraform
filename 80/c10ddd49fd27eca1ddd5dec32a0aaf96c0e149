@@ -1,0 +1,24 @@
+modules/ocp/infra/scripts/01-setup-kvm.sh
+  s_764a75d34a9f54::t_7643def45c7d1c 149-168,171-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "80c10ddd49fd27eca1ddd5dec32a0aaf96c0e149",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
