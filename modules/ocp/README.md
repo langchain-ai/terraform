@@ -8,6 +8,14 @@ verified as a POC/lab cluster, not a production reference architecture.
 
 This file is a landing page — the real content lives in dedicated docs:
 
+## Before you start
+
+You'll need, at minimum: an Azure subscription with real VM quota and a DNS zone you
+control, a **Red Hat pull secret** (free — [console.redhat.com/openshift/install/pull-secret](https://console.redhat.com/openshift/install/pull-secret),
+hard-checked by `infra/scripts/local-preflight.sh`), an **SSH keypair** for the
+install VM, and a **LangSmith license key** for the Helm install itself. See
+`E2E_WALKTHROUGH.md`'s Prerequisites section for the complete list and detail.
+
 | I want to... | Read |
 |---|---|
 | Understand the design and why things are built this way | [`CLAUDE.md`](./CLAUDE.md), [`ARCHITECTURE.md`](./ARCHITECTURE.md) |
