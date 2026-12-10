@@ -1,0 +1,32 @@
+modules/ocp/EXISTING_CLUSTER_INSTALL.md
+  s_764a75d34a9f54::t_deacd17d5ccdf0 41-43,50-51
+  s_764a75d34a9f54::t_f85326cc36a61e 1-40,52-73,75-119
+  s_764a75d34a9f54::t_164e01498dda41 44-49
+  s_764a75d34a9f54::t_fb5644e8be4de9 74
+modules/ocp/.gitignore
+  s_764a75d34a9f54::t_511e8ee5c2585e 40,43-48
+  s_764a75d34a9f54::t_72916cd2cd75e8 68
+  s_764a75d34a9f54::t_88da730099d212 69-73
+  s_764a75d34a9f54::t_e4daba4cf3ae87 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f0cdc894adfcafc8b80308a556b403f0659cc736",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
