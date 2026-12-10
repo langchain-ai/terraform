@@ -75,10 +75,12 @@ whoever owns cluster-level monitoring policy — don't treat it as a
 namespace-scoped, low-risk toggle just because the change described here happens to
 be about LangSmith specifically.
 
-**Confirmed lightweight, even under this cluster's ongoing capacity contention:**
-this cluster's single SNO node had already fought capacity contention most of the
-night (see `LANGSMITH_INSTALL.md` §5's node-CPU-exhaustion entries) and was sitting
-at 89% CPU allocated *before* this change. After enabling user-workload monitoring —
+**Confirmed lightweight, even under this cluster's ongoing capacity contention
+(historical — recorded on the original single-node SNO cluster, before the
+2026-10-23 rebuild to 3 nodes):** this cluster's single node had already fought
+capacity contention most of the night (see `LANGSMITH_INSTALL.md` §5's
+node-CPU-exhaustion entries) and was sitting at 89% CPU allocated *before* this
+change. After enabling user-workload monitoring —
 `prometheus-operator`, `prometheus-user-workload-0` (6/6 containers), and
 `thanos-ruler-user-workload-0` (4/4 containers) all came up `Running` with 0
 restarts, and node allocation barely moved (89% → 89%). Worth noting explicitly as a

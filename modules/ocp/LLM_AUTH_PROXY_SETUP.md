@@ -134,7 +134,9 @@ Settings → General:
 step as documented:** attempting the toggle in the LangSmith UI failed outright with
 `Basic auth installations do not support this update`. This cluster's org is
 configured with `authType: mixed` / `basicAuth.enabled: true`
-(`LANGSMITH_INSTALL.md` §1 `values-v14.yaml`/`values-v15.yaml`) — this is a real
+(`values-v18.yaml`'s `config.authType`/`config.basicAuth.enabled`, same setting carried
+forward since the v14/v15-era values files this was originally confirmed against —
+those files have since been deleted, see `LANGSMITH_INSTALL.md`) — this is a real
 platform-side limitation of basic-auth installs specifically, not a misconfiguration
 on our part or something to work around by re-checking values. Confirmed the check
 gates on `config.basicAuth.enabled` being `true` at all, **not** on the `authType`
@@ -185,10 +187,20 @@ workaround are moot — Step 3 should complete normally through the UI in that c
 
 ## Step 4 — Install the `langsmith-auth-proxy` Helm chart
 
-**Chart pulled locally for inspection** (same convention as `LANGSMITH_INSTALL.md`
-§1's `helm pull ... --untar` pattern), at
-`helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/` — latest `0.0.15` at
-the time of this pull.
+**Installed from the same public Helm repo as the main LangSmith chart** —
+`langsmith-auth-proxy` is published alongside `langsmith`/`langgraph-cloud`/
+`langgraph-operator` at `https://langchain-ai.github.io/helm/` (the `langchain` repo
+alias already added per `LANGSMITH_INSTALL.md` §1). No need to vendor this chart's
+source into the repo the way the main chart is pulled+untarred for inspection — it's
+small and stable enough to reference directly:
+```bash
+helm repo add langchain https://langchain-ai.github.io/helm/  # if not already added
+helm repo update
+```
+Confirmed installed at `0.0.15` on this cluster; `0.0.16` is the latest available as of
+2026-12-10 — pin the exact version you test against (same reasoning as `CLAUDE.md`'s
+chart-versioning rule), don't float on `langchain/langsmith-auth-proxy` with no
+`--version`.
 
 Key values set, per the source doc:
 - `jwtIssuer: "langsmith"`
@@ -204,7 +216,8 @@ Key values set, per the source doc:
 
 **Done and confirmed — clean install:**
 ```bash
-helm install langsmith-auth-proxy langsmith-auth-proxy-chart/langsmith-auth-proxy \
+helm install langsmith-auth-proxy langchain/langsmith-auth-proxy \
+  --version 0.0.15 \
   -f <values-file> -n langsmith
 ```
 Single Envoy pod, `STATUS: deployed`.
