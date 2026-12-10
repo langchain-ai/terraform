@@ -1,0 +1,15 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: grafana
+  namespace: grafana
+spec:
+  host: grafana.apps.ls-ocp-poc.ocp.ingenai.xyz
+  to:
+    kind: Service
+    name: grafana
+  port:
+    targetPort: service
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

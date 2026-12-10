@@ -1,0 +1,73 @@
+serviceAccount:
+  create: false
+  name: grafana
+
+# OpenShift's restricted-v2 SCC rejects the chart's hardcoded runAsUser/fsGroup
+# 472 (Grafana's default image UID) — must be in this namespace's allocated
+# range instead. Clearing these lets OpenShift's admission controller assign
+# an allowed UID automatically, same pattern needed for every other
+# non-OpenShift-aware chart tonight.
+securityContext:
+  runAsNonRoot: true
+  runAsUser: null
+  runAsGroup: null
+  fsGroup: null
+
+# extraVolumes has NO `secret:` case in this chart version's _pod.tpl — it
+# silently falls back to `emptyDir: {}` for anything it doesn't recognize
+# (existingClaim/hostPath/csi/configMap/emptyDir only). extraSecretMounts is
+# the field actually designed for mounting a Secret.
+extraSecretMounts:
+  - name: grafana-sa-token
+    secretName: grafana-sa-token
+    defaultMode: 420
+    mountPath: /var/run/secrets/tokens/grafana-token
+    readOnly: true
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Thanos
+        type: prometheus
+        access: proxy
+        url: https://thanos-querier.openshift-monitoring.svc.cluster.local:9091
+        isDefault: true
+        jsonData:
+          tlsSkipVerify: true
+          httpHeaderName1: "Authorization"
+        secureJsonData:
+          httpHeaderValue1: "Bearer $__file{/var/run/secrets/tokens/grafana-token/token}"
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: langsmith
+        orgId: 1
+        folder: LangSmith
+        type: file
+        disableDeletion: false
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards/langsmith
+
+dashboardsConfigMaps:
+  langsmith: langsmith-dashboards
+
+adminUser: admin
+adminPassword: admin
+
+persistence:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+service:
+  type: ClusterIP

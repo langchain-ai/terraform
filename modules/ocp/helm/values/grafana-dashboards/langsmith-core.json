@@ -1,0 +1,99 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "title": "LangSmith Core - Ingestion & API Health",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Ingestion Throughput (runs/sec)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "rate(langsmith_multipart_runs_total[5m])", "legendFormat": "{{app_name}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Ingestion Queue Depth (pending)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "langsmith_asynq_ingestion_queue_pending", "legendFormat": "pending" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "API Error Rate %",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(langsmith_http_responses_total{status_code=~\"5..\"}[5m])) / sum(rate(langsmith_http_responses_total[5m]))",
+          "legendFormat": "error %"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "API Latency p50/p95/p99",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(langsmith_http_requests_latency_seconds_bucket[5m])))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(langsmith_http_requests_latency_seconds_bucket[5m])))", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(langsmith_http_requests_latency_seconds_bucket[5m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "DB Pool Saturation %",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [
+        {
+          "expr": "100 * langsmith_pg_pool_used / (langsmith_pg_pool_used + langsmith_pg_pool_idle)",
+          "legendFormat": "pool used %"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Auth Cache Hit Rate %",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "expr": "100 * rate(langsmith_auth_cache_hits_total[5m]) / (rate(langsmith_auth_cache_hits_total[5m]) + rate(langsmith_auth_cache_misses_total[5m]))",
+          "legendFormat": "hit rate %"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "VIP Queue vs Standard Queue (pending)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "targets": [
+        { "expr": "langsmith_asynq_ingestion_vip_queue_pending", "legendFormat": "VIP pending" },
+        { "expr": "langsmith_asynq_ingestion_queue_pending", "legendFormat": "standard pending" }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "LangGraph HTTP Error Rate % per Deployment",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "targets": [
+        {
+          "expr": "100 * sum by (project_id) (rate(lg_api_http_requests_total{status=~\"5..\"}[5m])) / sum by (project_id) (rate(lg_api_http_requests_total[5m]))",
+          "legendFormat": "{{project_id}}"
+        }
+      ]
+    }
+  ]
+}

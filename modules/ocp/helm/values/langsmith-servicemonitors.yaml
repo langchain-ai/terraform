@@ -1,0 +1,59 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: langsmith-backend
+  namespace: langsmith
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: langsmith-backend
+      app.kubernetes.io/instance: langsmith
+  endpoints:
+    - port: backend
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: langsmith-platform-backend
+  namespace: langsmith
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: langsmith-platform-backend
+      app.kubernetes.io/instance: langsmith
+  endpoints:
+    - port: platform
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: langsmith-playground
+  namespace: langsmith
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: langsmith-playground
+      app.kubernetes.io/instance: langsmith
+  endpoints:
+    - port: playground
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: langsmith-clickhouse
+  namespace: langsmith
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: langsmith-clickhouse
+      app.kubernetes.io/instance: langsmith
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 60s
