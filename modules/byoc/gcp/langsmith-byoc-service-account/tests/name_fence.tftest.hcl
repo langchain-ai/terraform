@@ -220,6 +220,38 @@ run "deployment_observability" {
   }
 }
 
+run "deployment_observability_byo_iam" {
+  command = plan
+
+  variables {
+    byo_iam                  = true
+    deployment_observability = true
+  }
+
+  assert {
+    condition     = google_project_iam_member.byo_iam_deployment_logs[0].role == "roles/logging.viewAccessor" && google_project_iam_member.byo_iam_deployment_logs[0].condition[0].expression == "resource.name.extract(\"/buckets/{name}/views/\").startsWith(\"langsmith-\") && resource.name.extract(\"/buckets/{name}/views/\").endsWith(\"-logs\")"
+    error_message = "With byo_iam, the workload reads the views of langsmith-*-logs buckets only."
+  }
+
+  assert {
+    condition     = alltrue([for p in local.observability_provisioner_permissions : contains(google_project_iam_custom_role.provisioner.permissions, p)]) && length(google_project_iam_member.project_iam_granter) == 0
+    error_message = "With byo_iam, the provisioner creates the log bucket and sink but grants no project roles."
+  }
+}
+
+run "byo_iam_without_deployment_observability" {
+  command = plan
+
+  variables {
+    byo_iam = true
+  }
+
+  assert {
+    condition     = length(google_project_iam_member.byo_iam_deployment_logs) == 0
+    error_message = "Without deployment observability, the workload gets no log view grant."
+  }
+}
+
 run "regional_container_logs" {
   command = plan
 

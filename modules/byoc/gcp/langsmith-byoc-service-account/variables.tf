@@ -53,14 +53,9 @@ variable "byo_iam" {
 }
 
 variable "deployment_observability" {
-  description = "Let LangSmith turn on deployment observability: Monitoring charts and searchable log history for LangGraph deployments, kept in this project. Adds the Cloud Logging API, the provisioner's log bucket and sink permissions, and roles/logging.viewAccessor for the LangSmith app. Set it before LangSmith turns the feature on for a data plane, and keep it until LangSmith turns it off or deletes every such data plane. Not supported with byo_iam."
+  description = "Let LangSmith turn on deployment observability: Monitoring charts and searchable log history for LangGraph deployments, kept in this project. Adds the Cloud Logging API, the provisioner's log bucket and sink permissions, and roles/logging.viewAccessor for the LangSmith app. With byo_iam, the module grants langsmith-workload roles/logging.viewAccessor on the views of langsmith-*-logs buckets instead. Set it before LangSmith turns the feature on for a data plane, and keep it until LangSmith turns it off or deletes every such data plane."
   type        = bool
   default     = false
-
-  validation {
-    condition     = !(var.deployment_observability && var.byo_iam)
-    error_message = "deployment_observability is not supported with byo_iam."
-  }
 }
 
 variable "regional_container_logs" {
