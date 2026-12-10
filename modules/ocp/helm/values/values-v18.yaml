@@ -16,9 +16,13 @@
 #
 # Postgres/Redis/ClickHouse all use the chart's OWN bundled in-cluster
 # StatefulSets (external.enabled left at the chart default of false) — the
-# separately-provisioned postgres/redis/clickhouse namespaces built earlier
-# in infra/modules/ are NOT wired up here, intentionally, per current instruction
-# to install "as is with all bundled services" first.
+# separately-provisioned postgres/redis namespaces built earlier in
+# infra/modules/ are NOT wired up here, intentionally, per current instruction
+# to install "as is with all bundled services" first. (The `clickhouse`
+# namespace this comment originally also listed here was removed outright
+# 2026-12-10 — ClickHouse is permanently off in favor of SmithDB, see
+# ARCHITECTURE.md §4/§5c; `clickhouse.enabled: false` below stays regardless,
+# since the chart's own default is `true`.)
 #
 # Blob storage: chart 0.18 removed config.blobStorage.enabled as a settable key —
 # leaving config.blobStorage unset (as this file does) now means the chart deploys
@@ -522,7 +526,7 @@ config:
   hostname: langsmith.apps.ls-ocp-poc.ocp.ingenai.xyz
   orgName: "OCP"
   initialOrgName: "OCP"
-  initialOrgAdminEmail: "dzmitry.dubarau@langchain.dev"
+  initialOrgAdminEmail: "admin@example.com"  # replace with the real org admin's email before applying
   authType: "mixed"
   basicAuth:
     enabled: true
@@ -584,16 +588,49 @@ hostBackend:
 # 42m of margin already, too tight to safely cut further.
 
 # Same startup-probe-budget issue, also confirmed live on listener (exit 137).
-# NOT trimmed 2026-12-10: live-audited at 739-1029m against its 1000m request/
-# 2000m limit, WITH 22 real restarts from liveness-probe timeouts (CPU
-# starvation under its current sizing, confirmed via `oc describe pod` showing
-# "Liveness probe failed: command timed out"). This needs more headroom, not
-# less — flagged as a pre-existing stability issue independent of the
-# SmithDB/Fleet work, not something this pass is fixing. See SESSION_LOG.md §12.
+# Previously NOT trimmed (2026-12-10, earlier same day): live-audited at
+# 739-1029m against its 1000m request/2000m limit, WITH 22 real restarts from
+# liveness-probe timeouts (CPU starvation under its current sizing, confirmed
+# via `oc describe pod` showing "Liveness probe failed: command timed out").
+# Flagged then as needing more headroom, not less — deferred as a pre-existing
+# stability issue independent of the SmithDB/Fleet work.
+#
+# SUBSTANTIALLY MITIGATED 2026-12-10 (later same day), NOT fully resolved —
+# root-caused as exec-probe-timeout-under-CPU-throttling, directly tied to
+# SmithDB's arrival pushing all 3 nodes to 88-99% real CPU usage (8.5
+# allocatable vCPU/node) — see ARCHITECTURE.md's SmithDB section and
+# SESSION_LOG.md §12 for the full diagnosis (confirmed via `oc logs`: exitCode
+# 0/"Completed", not OOMKilled — kubelet SIGTERM from a liveness exec probe,
+# `saq ... --check`, timing out under throttling, not a real process crash).
+# Two-part fix, same CPU-request-explicit lesson as the earlier Fleet fix this
+# session: (1) requests.cpu raised from the previous 1000m toward observed
+# real usage (live-audited up to ~939m-1029m) so this pod's CFS share isn't
+# shortchanged under node-wide contention; limits.cpu raised in step to give
+# real burst headroom instead of hard-throttling at 2000m. (2) livenessProbe
+# timeout/failureThreshold loosened so transient throttling doesn't trip a
+# false-positive restart — erring generous, since a falsely-killed
+# queue/listener mid-job is worse than slightly slower real failure detection.
+# Verified via a ~73-minute post-upgrade watch: `listener` and one `queue`
+# replica (both landed on master-2) ran the whole window at 0 restarts: fully
+# stable. The other `queue` replica (master-0, the more CPU-saturated node)
+# still restarted 4 times in that window — roughly once per 18 min, vs. the
+# pre-fix baseline of once per 8-10 min (~2x improvement, not a full fix).
+# This is a genuine remaining node-capacity limit, not a flaw in this fix —
+# don't chase a per-replica resource override to fully eliminate it; same
+# "report real numbers and defer" call as the SmithDB memory floor, folded
+# into the same next-full-rebuild sizing work. See ARCHITECTURE.md.
 listener:
   deployment:
     startupProbe:
       failureThreshold: 30
+    livenessProbe:
+      timeoutSeconds: 90
+      failureThreshold: 8
+    resources:
+      requests:
+        cpu: 1500m
+      limits:
+        cpu: 3000m
 
 playground:
   deployment:
@@ -694,10 +731,38 @@ frontend:
       requests:
         cpu: 100m
 
+# SUBSTANTIALLY MITIGATED 2026-12-10, NOT fully resolved — same exec-probe-
+# timeout-under-CPU-throttling issue as listener above, tied to general
+# cluster-wide CPU saturation from SmithDB/Fleet/Insights all running
+# simultaneously (not one specific node — this component's 2 replicas land
+# wherever the scheduler puts them on a given rollout). Same two-part fix:
+# explicit requests.cpu raised toward observed real usage (live-audited up to
+# ~2176m on one replica, over its old 2000m limit — hence raising the limit
+# too, not just the request), and livenessProbe loosened so throttling-induced
+# delay doesn't trip a false restart.
+#
+# Verified via a ~73-minute post-upgrade watch: the replica that landed on
+# master-2 ran the whole window at 0 restarts. The replica that landed on
+# master-0 (the more CPU-saturated node that rollout) still restarted 4 times
+# — roughly once per 18 min, vs. the pre-fix baseline of once per 8-10 min
+# (~2x improvement, not a full fix). This is a genuine remaining node-capacity
+# limit, not a flaw in this fix — don't chase a per-replica resource override
+# to fully eliminate it; same "report real numbers and defer" call as the
+# SmithDB memory floor, folded into the same next-full-rebuild sizing work.
+# See ARCHITECTURE.md's SmithDB section and SESSION_LOG.md §12 for the full
+# diagnosis (confirmed via `oc logs`: exitCode 0/"Completed", not OOMKilled).
 queue:
   deployment:
     startupProbe:
       failureThreshold: 30
+    livenessProbe:
+      timeoutSeconds: 90
+      failureThreshold: 8
+    resources:
+      requests:
+        cpu: 1500m
+      limits:
+        cpu: 3000m
   autoscaling:
     hpa:
       enabled: false

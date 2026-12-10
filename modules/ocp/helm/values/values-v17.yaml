@@ -173,7 +173,7 @@ config:
   hostname: langsmith.apps.ls-ocp-poc.ocp.ingenai.xyz
   orgName: "OCP"
   initialOrgName: "OCP"
-  initialOrgAdminEmail: "dzmitry.dubarau@langchain.dev"
+  initialOrgAdminEmail: "admin@example.com"  # replace with the real org admin's email before applying
   authType: "mixed"
   basicAuth:
     enabled: true
