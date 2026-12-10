@@ -1,0 +1,29 @@
+modules/ocp/EXISTING_CLUSTER_INSTALL.md
+  s_764a75d34a9f54::t_074396a650c5a9 37-46
+  s_764a75d34a9f54::t_da31ff846fbe55 81-96
+  s_764a75d34a9f54::t_4cc4bbd7a4b7f5 121-164
+  s_764a75d34a9f54::t_d4cec6c81736a5 18-21
+modules/ocp/infra/modules/k8s-cluster/variables.tf
+  s_764a75d34a9f54::t_0221395899c94d 130,132-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cd0b72dfb8e69d86827cf6f05f0bcdbfedd9277d",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
