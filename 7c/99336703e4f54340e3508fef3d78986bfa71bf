@@ -1,0 +1,35 @@
+modules/ocp/helm/values/grafana-route.yaml
+  s_e312217bf679f9::t_379fe564a4f60d 1-15
+modules/ocp/helm/values/langsmith-servicemonitors.yaml
+  s_e312217bf679f9::t_35b6674e1da8d7 1-59
+modules/ocp/helm/values/cluster-monitoring-config.yaml
+  s_e312217bf679f9::t_01e2977409a414 1-8
+modules/ocp/helm/values/grafana-rbac.yaml
+  s_e312217bf679f9::t_81ee64116ebfa4 1-32
+modules/ocp/helm/values/grafana-values.yaml
+  s_e312217bf679f9::t_8e52af8e5b10e2 1-4,15,21,24-73
+  s_e312217bf679f9::t_c9751800370960 5-14,16-20,22-23
+modules/ocp/helm/values/grafana-dashboards/langsmith-core.json
+  s_e312217bf679f9::t_f8c5f7c3642bad 1-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7c99336703e4f54340e3508fef3d78986bfa71bf",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_e312217bf679f9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "826064d3-9dd2-4952-b4a3-36101dbdad0e",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
