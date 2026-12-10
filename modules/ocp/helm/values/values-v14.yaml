@@ -1,0 +1,90 @@
+# LangSmith on OCP — chart 0.14.x, all-bundled deployment (Tier 1: everything
+# in-cluster, dev/POC only — see CLAUDE.md's Deployment Tiers table).
+#
+# Single consolidated values file for this chart line — re-used and edited in
+# place across upgrades rather than split into base + overrides. When moving to
+# the next chart line, copy this to values-v<NN>.yaml and diff against the new
+# chart's own default values.yaml for anything that changed.
+#
+# Postgres/Redis/ClickHouse all use the chart's OWN bundled in-cluster
+# StatefulSets (external.enabled left at the chart default of false) — the
+# separately-provisioned postgres/redis/minio/clickhouse namespaces built earlier
+# in infra/modules/ are NOT wired up here, intentionally, per current instruction
+# to install "as is with all bundled services" first.
+#
+# Blob storage is left disabled (chart default) — payloads land directly in
+# ClickHouse instead. Fine for a bundled POC; CLAUDE.md's own best-practices note
+# that this isn't recommended at production scale ("payloads in ClickHouse cause
+# cluster issues").
+
+# ── OpenShift-specific settings (carried over from the pre-v14 values.yaml) ──
+ingress:
+  enabled: false
+
+route:
+  enabled: true
+
+podSecurityContext:
+  runAsNonRoot: true
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+  capabilities:
+    drop:
+      - ALL
+
+storage:
+  storageClassName: "local-path"
+
+# Same local-path-provisioner + SELinux-enforcing root cause documented in
+# SESSION_LOG.md for the standalone postgres/clickhouse modules: satisfying a
+# permissive SCC via runAsUser:0 alone isn't enough on RHCOS — the container also
+# needs privileged:true to get an unconfined SELinux context, or "mkdir"/writes to
+# the PV's hostPath-backed directory fail with a generic "Permission denied".
+# Confirmed recurring on the chart's OWN bundled Postgres/ClickHouse StatefulSets
+# 2026-09-24. Redis initially looked fine (its startup doesn't chmod/chown its
+# data dir the way postgres/clickhouse's entrypoints do), but hit the identical
+# root cause once it actually tried to background-save to disk: "MISCONF Redis
+# is configured to save RDB snapshots, but it's currently unable to persist to
+# disk" -> "Failed opening the temp RDB file ... Permission denied". Needs the
+# same fix as the other two.
+postgres:
+  statefulSet:
+    podSecurityContext:
+      runAsUser: 0
+    securityContext:
+      privileged: true
+
+clickhouse:
+  statefulSet:
+    podSecurityContext:
+      runAsUser: 0
+      runAsGroup: 0
+    securityContext:
+      privileged: true
+
+redis:
+  statefulSet:
+    podSecurityContext:
+      runAsUser: 0
+    securityContext:
+      privileged: true
+
+config:
+  hostname: langsmith.apps.ls-ocp-poc.ocp.ingenai.xyz
+  orgName: "OCP"
+  initialOrgName: "OCP"
+  initialOrgAdminEmail: "dzmitry.dubarau@langchain.dev"
+  authType: "mixed"
+  basicAuth:
+    enabled: true
+
+# langsmithLicenseKey, apiKeySalt, and basicAuth.jwtSecret/initialOrgAdminPassword
+# are deliberately NOT set here — this file is meant to be safe to commit.
+# They're generated/supplied via Terraform (infra/main.tf's
+# local_sensitive_file.langsmith_license_values) into a gitignored overlay,
+# helm/values/langsmith-secrets.auto.yaml, which deploy.sh layers on top of this
+# file at deploy time.

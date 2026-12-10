@@ -12,9 +12,22 @@ HELM_DIR="$SCRIPT_DIR/.."
 
 RELEASE_NAME="${RELEASE_NAME:-langsmith}"
 NAMESPACE="${NAMESPACE:-langsmith}"
-# Pin the chart *line*: deploy the latest 0.15.x, never auto-jump to 0.16.
-# Override with the CHART_VERSION env var for an exact patch if needed.
-CHART_VERSION="${CHART_VERSION:-~0.15.1}"
+# Pin an EXACT chart patch, not a `~` range. A `~0.18.0` range bit this project live
+# on 2026-12-10: a routine `helm upgrade` silently resolved to the newest 0.18.x
+# available at apply time (0.18.23) instead of the 0.18.10 every prior revision had
+# actually run, causing more simultaneous ReplicaSet churn across the namespace than
+# a values-only change would have, and briefly destabilizing an unrelated component
+# (langsmith-host-backend) mid-rollout. 0.18.23 is what's actually live and verified
+# stable on this cluster as of that run (confirmed via `helm history` + per-pod
+# health/log checks) — kept as the pin going forward rather than rolling back to
+# 0.18.10, since another live upgrade to "fix" the version would be strictly more
+# risky than just being deliberate about the one already running. Override with the
+# CHART_VERSION env var only when you've confirmed the exact target patch, never
+# with another `~`/`^` range. Note this script predates the all-bundled
+# values-vNN.yaml + langsmith-secrets.auto.yaml convention (LANGSMITH_INSTALL.md
+# §2-3) and isn't the path actually used for that install — it still expects
+# values-overrides.yaml for external Postgres/Redis.
+CHART_VERSION="${CHART_VERSION:-0.18.23}"
 OVERRIDES_FILE="$HELM_DIR/values/values-overrides.yaml"
 
 if [[ ! -f "$OVERRIDES_FILE" ]]; then

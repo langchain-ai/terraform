@@ -1,0 +1,19 @@
+# langsmith-auth-proxy values — Step 4 of the LLM Auth Proxy setup.
+# See LLM_AUTH_PROXY_SETUP.md for the full 4-step process this belongs to.
+#
+# authProxy.upstream is a placeholder mock LLM provider (test_examples/
+# mock_llm_provider/), deployed in-cluster, purely to smoke-test the proxy's
+# JWT validation + forwarding + response-relay end-to-end without needing a
+# real LLM provider/API key. Returns a canned OpenAI-chat-completions-shaped
+# response. Swap for a real provider/gateway URL when one is available.
+authProxy:
+  upstream: "http://mock-llm-provider.langsmith.svc.cluster.local:8080"
+  jwtIssuer: "langsmith"
+  # Matches organizations.llm_auth_proxy_jwt_audience set via the DB
+  # workaround (see LLM_AUTH_PROXY_SETUP.md Step 3) for this basic-auth
+  # installation.
+  jwtAudiences:
+    - "langsmith"
+  # Public JWKS served by our own LangSmith instance (platformBackend),
+  # derived from the same signing key set via config.signingJwks.
+  jwksUri: "https://langsmith.apps.ls-ocp-poc.ocp.ingenai.xyz/.well-known/jwks.json"

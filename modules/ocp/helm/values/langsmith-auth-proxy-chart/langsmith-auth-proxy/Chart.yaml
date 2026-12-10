@@ -1,0 +1,9 @@
+apiVersion: v2
+appVersion: 1.37.0
+description: Helm chart to deploy the langsmith auth-proxy application.
+maintainers:
+- email: brian@langchain.dev
+  name: Brian
+name: langsmith-auth-proxy
+type: application
+version: 0.0.15

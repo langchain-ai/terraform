@@ -1,0 +1,1013 @@
+# Carried forward from values-v17.yaml 2026-12-09, chart line bumped 0.17.x -> 0.18.x.
+# Diff of chart 0.17.15 vs 0.18.10 (values.yaml + templates/) confirmed clean for
+# this file's actual config: smithdb.topology/smithdb.single were renamed to
+# smithdb.unified (this file never sets either, unaffected); config.blobStorage.enabled
+# was removed as a settable key (this file never sets it either, unaffected); every
+# other change is additive. No edits were needed to carry this file forward — see
+# LANGSMITH_INSTALL.md's "v18 upgrade" section for the full diff writeup.
+#
+# LangSmith on OCP — chart 0.18.x, all-bundled deployment (Tier 1: everything
+# in-cluster, dev/POC only — see CLAUDE.md's Deployment Tiers table).
+#
+# Single consolidated values file for this chart line — re-used and edited in
+# place across upgrades rather than split into base + overrides. When moving to
+# the next chart line, copy this to values-v<NN>.yaml and diff against the new
+# chart's own default values.yaml for anything that changed.
+#
+# Postgres/Redis/ClickHouse all use the chart's OWN bundled in-cluster
+# StatefulSets (external.enabled left at the chart default of false) — the
+# separately-provisioned postgres/redis/clickhouse namespaces built earlier
+# in infra/modules/ are NOT wired up here, intentionally, per current instruction
+# to install "as is with all bundled services" first.
+#
+# Blob storage: chart 0.18 removed config.blobStorage.enabled as a settable key —
+# leaving config.blobStorage unset (as this file does) now means the chart deploys
+# its own bundled RustFS StatefulSet (see the chart's new top-level `rustfs:` block)
+# and uses it automatically. This is new behavior vs. v17, where leaving blob
+# storage unset meant payloads landed directly in ClickHouse instead. Verify RustFS
+# actually comes up and chSearchEnabled/minBlobStorageSizeKb behave as expected
+# before trusting this against a real cluster.
+#
+# smithdb.config.objectStore.s3.endpoint below still points at
+# infra/modules/minio's separately-provisioned MinIO (namespace `minio`) — that is
+# SmithDB's own cache object store, a different thing from the chart's general
+# config.blobStorage/RustFS above, and is NOT affected by the RustFS change. The
+# infra/modules/minio Terraform module is still required for this file to work
+# as-is; dropping it is a separate, not-yet-decided simplification.
+
+# ── OpenShift-specific settings ──
+# ingress.enabled is true ONLY to satisfy this chart's own validate.yaml, which
+# hard-fails when config.deployment.enabled is true unless one of
+# ingress/gateway/istioGateway is also enabled — it doesn't know about
+# OpenShift's native `route` resource. Confirmed 2026-09-24 against BofA's real
+# production values (shared for comparison) that this exact combination
+# (ingress.enabled + config.deployment.enabled + operator.enabled/createCRDs/
+# kedaEnabled) is the correct, intended production pattern, not just a
+# workaround — see LANGSMITH_INSTALL.md §8.
+ingress:
+  enabled: true
+  ingressClassName: "openshift-default"
+  # TLS added 2026-12-10: the deployed frontend JS does NOT derive the sandbox
+  # terminal websocket's ws/wss scheme from the page's own load protocol — it
+  # takes the backend's `dataplane_url` (built server-side from
+  # `config.hostname`, which the chart always renders as an absolute
+  # `https://...` URL regardless of how the page was loaded) and does
+  # `url.replace(/^http/, 'ws')`, confirmed by reading the deployed bundle
+  # (`/usr/share/nginx/html/build/assets/*.js`, function `nl`). This means
+  # "just load the page over http://" can NEVER fix the sandbox terminal —
+  # the websocket will always be `wss://` no matter what. The only real fix is
+  # making `wss://` actually work: a real edge-terminated cert on the Route.
+  # `cert-manager.io/cluster-issuer` here matches the `letsencrypt-prod`
+  # ClusterIssuer already applied via `helm/scripts/apply-cluster-issuer.sh`
+  # (confirmed `Ready` in-cluster) — cert-manager watches this Ingress
+  # annotation + the `tls` block below and issues into the named Secret via
+  # HTTP-01; OpenShift's own ingress-to-route controller then converts this
+  # Ingress into an edge-terminated Route using that Secret automatically,
+  # same mechanism the console's own default route already uses.
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - hosts:
+        - langsmith.apps.ls-ocp-poc.ocp.ingenai.xyz
+      secretName: langsmith-tls
+
+route:
+  enabled: true
+
+podSecurityContext:
+  runAsNonRoot: true
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+  capabilities:
+    drop:
+      - ALL
+
+storage:
+  storageClassName: "local-path"
+
+# Same local-path-provisioner + SELinux-enforcing root cause documented in
+# SESSION_LOG.md for the standalone postgres/clickhouse modules — carried over
+# unchanged. Not re-verified against 0.16.x chart templates, but the affected
+# StatefulSet templates (postgres/clickhouse/redis) are untouched by the v16
+# image-consolidation or engineInsightsAgent changes, so no reason to expect
+# this needs to change.
+# AlloyDB POC (2026-09-28): ran successfully (see ALLOYDB_SETUP.md) then
+# reverted back to the bundled Postgres the same day — POC concluded, not
+# meant to be a lasting change. The bundled StatefulSet's original PVC
+# (`data-langsmith-postgres-0`) was never deleted while external.enabled was
+# true (Helm doesn't touch PVCs it isn't managing), so this revert re-binds
+# to the same pre-migration data rather than starting from empty.
+# requests.cpu trimmed 2026-12-10 to clear headroom for SmithDB (unified) + Fleet
+# — real usage audited live via `oc adm top pods` across multiple samples before
+# touching anything (not guessed): this pod was observed at 219-239m against a
+# 2000m request (an 88% idle request). Buffer kept deliberately generous (750m,
+# ~3x observed) rather than down-to-the-bone, because this Postgres instance is
+# about to pick up a second real workload — SmithDB's metastore database
+# (smithdb_metastore, role `smithdb`, carved out here rather than standing up a
+# dedicated instance, per the capacity-constrained call made this session) — so
+# its real load will grow from this baseline. limits.cpu is untouched (chart
+# default), consistent with this file's existing convention of only trimming
+# requests (the scheduler's bin-packing input) and leaving limits generous
+# (CPU is compressible — a tight limit just throttles, it doesn't crash the
+# pod, unlike an OOM from a tight memory limit).
+postgres:
+  statefulSet:
+    podSecurityContext:
+      runAsUser: 0
+    securityContext:
+      privileged: true
+    resources:
+      requests:
+        cpu: 750m
+
+# ClickHouse disabled 2026-12-10 — NOT a staged SmithDB migration (dual-write,
+# then a 7-day zero-reads validation window, then disable). This is a POC
+# cluster with no requirement to preserve existing trace history, and the
+# explicit call made this session was to accept losing it and start clean on
+# SmithDB rather than spend real CPU running both backends simultaneously
+# during a dual-write window the cluster doesn't have headroom for anyway (see
+# ARCHITECTURE.md §5b/§5c and SESSION_LOG.md §11-§12 for the full headroom math
+# and the reasoning for skipping the staged cutover). templates/validate.yaml
+# only hard-requires clickhouse.enabled: true while
+# smithdb.langsmith.migration.enabled: true (confirmed directly against the
+# chart's own validate.yaml) — with migration left false below, clickhouse.
+# enabled: false + smithdb ingestion/query both true is a supported, validated
+# configuration, not a workaround.
+#
+# This block (the privileged-SCC pod/security context, the prior CPU sizing)
+# is now fully inert while clickhouse.enabled is false — kept here, commented
+# out rather than deleted, in case a future install needs ClickHouse back
+# (e.g. a customer with real trace-volume requirements SmithDB's unified
+# topology can't yet serve) and wants the already-solved sizing/SCC values
+# instead of rediscovering them.
+clickhouse:
+  enabled: false
+  # statefulSet:
+  #   podSecurityContext:
+  #     runAsUser: 0
+  #     runAsGroup: 0
+  #   securityContext:
+  #     privileged: true
+  #   resources:
+  #     limits:
+  #       cpu: 2000m
+  #       memory: 8Gi
+  #     requests:
+  #       cpu: 1000m
+  #       memory: 4Gi
+
+# requests.cpu trimmed 2026-12-10, same live-audited basis as postgres above:
+# observed 113m against a 2000m request.
+redis:
+  statefulSet:
+    podSecurityContext:
+      runAsUser: 0
+    securityContext:
+      privileged: true
+    resources:
+      requests:
+        cpu: 300m
+
+# RustFS (chart's own bundled blob storage, chart 0.18+, Tier 1 clean install
+# 2026-12-09 — see ARCHITECTURE.md §4). Chart default podSecurityContext
+# (runAsUser: 10001, runAsNonRoot: true, fsGroup: 10001) is explicitly documented
+# in the chart's own values.yaml as needing to be nulled out / overridden on a
+# platform that assigns UIDs itself (OpenShift). Confirmed live: even nulling it
+# out wasn't enough — same local-path-provisioner root-owned-PV-directory root
+# cause as postgres/clickhouse/redis above (identical to what infra/modules/minio
+# hit when it was swapped from MinIO to RustFS) — so this uses the same
+# root+privileged pattern as those three, not the chart's suggested null-out.
+# runAsNonRoot must be explicitly set to false here (not left null/true), since
+# runAsUser: 0 + runAsNonRoot: true is a contradiction the pod admission rejects.
+# Needs infra/main.tf's kubernetes_cluster_role_binding.langsmith_bundled_rustfs_privileged
+# (the grant that makes this override admissible, same relationship as the other
+# three components' bindings).
+rustfs:
+  statefulSet:
+    podSecurityContext:
+      runAsUser: 0
+      runAsGroup: 0
+      runAsNonRoot: false
+      fsGroup: 0
+    # Chart default securityContext sets allowPrivilegeEscalation: false and
+    # capabilities.drop: [ALL] explicitly (unlike clickhouse/redis, whose
+    # defaults are empty {}) — Helm deep-merges maps, so just adding
+    # `privileged: true` on top of those left allowPrivilegeEscalation: false
+    # in place, which the API server rejects outright ("cannot set
+    # allowPrivilegeEscalation to false and privileged to true" — confirmed
+    # live via StatefulSet FailedCreate events). Both keys must be overridden
+    # together.
+    securityContext:
+      privileged: true
+      allowPrivilegeEscalation: true
+      capabilities: {}
+    # requests.cpu trimmed 2026-12-10 (live-audited basis, see postgres/redis
+    # above): observed 7m against a 500m request. RustFS is now backing both
+    # the main app's blob storage AND SmithDB's object store (same RustFS
+    # instance, a dedicated `smithdb` bucket created manually alongside the
+    # existing `langsmith`/`sandbox-juicefs` ones) — kept a bit above the
+    # bare-minimum buffer for that reason.
+    resources:
+      requests:
+        cpu: 150m
+
+# Insights disabled 2026-09-24, matching the decision made on BofA's own v16
+# prep (their engineInsightsAgent.enabled: false was a no-op — that field
+# doesn't exist; the real switch, unchanged from v15, is insights.enabled).
+# engineInsightsAgent.* below still configures the shared Insights/Engine
+# deployment's specifics but is inert while insights.enabled is false.
+insights:
+  enabled: false
+
+# insights.postgres / insights.redis MOVED to engineInsightsAgent.postgres /
+# engineInsightsAgent.redis at chart 0.16.0 — confirmed directly against
+# langsmith-chart-v16/langsmith/templates/validate.yaml, which now hard-fails
+# with "insights.postgres has moved to engineInsightsAgent.postgres" (etc., for
+# apiServer/queue/postgres/redis/namePrefix) if the old insights.* keys are
+# still set. insights.enabled and insights.encryptionKey stay where they are.
+# Same privileged-SCC workaround as v15, just moved under the new key.
+engineInsightsAgent:
+  postgres:
+    statefulSet:
+      podSecurityContext:
+        runAsUser: 0
+      securityContext:
+        privileged: true
+      # requests.cpu trimmed 2026-12-10 (live-audited: observed 24m against
+      # the chart/LimitRange default of 100m) — this is Engine's backing
+      # store (insights.enabled is false; this renders because engine.enabled
+      # is true, see the comment below), kept conservative since it's a real
+      # dependency of a feature in active use this session.
+      resources:
+        requests:
+          cpu: 50m
+  redis:
+    statefulSet:
+      podSecurityContext:
+        runAsUser: 0
+      securityContext:
+        privileged: true
+
+# Disabled 2026-09-29 to free real CPU headroom for the SmithDB ingestion bump
+# above: Polly's api-server/queue/postgres/redis pods carry no resources.*
+# (unbounded requests/limits) and were measured actually consuming ~223m
+# combined (kubectl top), directly contending with capped pods like
+# smithdb-ingestion for physical cycles on this single-node cluster. Node was
+# already at 96% CPU *requested* (26598m/27500m) before this change.
+polly:
+  enabled: false
+  postgres:
+    statefulSet:
+      podSecurityContext:
+        runAsUser: 0
+      securityContext:
+        privileged: true
+  redis:
+    statefulSet:
+      podSecurityContext:
+        runAsUser: 0
+      securityContext:
+        privileged: true
+
+# Fleet re-evaluated 2026-12-10 (originally disabled 2026-09-24 on v15 for an
+# unrelated, unresolved fleet-tool-server process-supervisor issue — see the
+# prior note kept below). fleetToolServer/fleetTriggerServer are NOT part of
+# this enablement; only the core fleet.enabled surface (apiServer, queue, its
+# own dedicated postgres+redis) is being turned on here, so the prior
+# tool-server issue is irrelevant to this change and not re-tested.
+#
+# Headroom: this was enabled alongside SmithDB (see ARCHITECTURE.md §5b/§5c,
+# SESSION_LOG.md §11-§12) only after a real combined CPU-request audit showed
+# it fits: ClickHouse disabled (reclaims 1000m), plus live-audited requests.cpu
+# trims across this file's other components (reclaims ~8000m more) comfortably
+# covers SmithDB unified's 4000m + Fleet's own footprint.
+#
+# apiServer/queue CPU LIMIT bumped 2026-12-10 after the first real deploy
+# attempt: both pods sat in a genuine restart loop, never reaching Ready —
+# `oc describe pod` showed repeated "Startup probe failed: connect: connection
+# refused" on port 8000, and `oc adm top pod` caught it at 1329m CPU against
+# its 1-CPU LIMIT (the chart's own LimitRange-injected default) mid-startup —
+# this image's startup (custom-auth loading alone took 8-9s per its own logs,
+# on top of OTel/SSRF/Eppo init) is genuinely CPU-heavy for a few dozen
+# seconds, and a 1-CPU limit throttles that phase hard enough to blow the
+# startup probe's response-time budget before the process ever binds its
+# HTTP port — a real CPU-starvation restart loop, not a slow/idle pod. Fixed
+# the same way as every other CPU-limit bump in this file: LIMIT only (kept
+# generous, CPU is compressible), requests.cpu left untouched at the
+# LimitRange default (100m) since that's the input the scheduler bin-packs
+# against and this didn't need more requested capacity, just more burst room
+# during startup. startupProbe budget also bumped, same established pattern
+# as backend/host-backend/listener/playground elsewhere in this file, as a
+# second line of defense.
+#
+# postgres/redis's own footprint is left at the LimitRange default (100m CPU /
+# 256Mi memory request, 1 CPU / 1Gi limit each) — live-audited once Fleet is
+# actually Ready and under real use, not assumed; see SESSION_LOG.md.
+fleet:
+  enabled: true
+  # NOTE: requests.cpu is set explicitly here, not left to the namespace
+  # LimitRange default (100m). Kubernetes defaults a container's request to
+  # equal its limit when only resources.limits is specified and requests is
+  # omitted -- an earlier version of this file set only limits.cpu: 2000m,
+  # which silently made these pods *request* 2000m each (4000m combined)
+  # instead of 100m, and starved SmithDB's single 4000m-request pod out of
+  # scheduling on every node (confirmed via `oc describe pod` FailedScheduling
+  # + `oc get pods -o json` showing requests.cpu: 2000m on these two pods).
+  # 500m request is comfortably below the measured real usage that caused the
+  # startup-probe CPU-starvation crash loop (~1329m), while the 2000m limit
+  # still gives it that burst headroom.
+  apiServer:
+    deployment:
+      resources:
+        requests:
+          cpu: 500m
+        limits:
+          cpu: 2000m
+      startupProbe:
+        failureThreshold: 30
+  queue:
+    deployment:
+      resources:
+        requests:
+          cpu: 500m
+        limits:
+          cpu: 2000m
+      startupProbe:
+        failureThreshold: 30
+  postgres:
+    statefulSet:
+      podSecurityContext:
+        runAsUser: 0
+      securityContext:
+        privileged: true
+  redis:
+    statefulSet:
+      podSecurityContext:
+        runAsUser: 0
+      securityContext:
+        privileged: true
+
+fleetToolServer:
+  enabled: false
+
+fleetTriggerServer:
+  enabled: false
+
+# Engine enabled 2026-12-09, re-confirmed 2026-12-10 alongside full Sandboxes.
+# Chart default requires sandboxes.enabled whenever engine.enabled is true (hard
+# validation); skipSandboxValidation is kept here even though Sandboxes is now
+# fully enabled below, purely so a future `helm upgrade` that temporarily
+# disables sandboxes.enabled (e.g. to debug sandbox-host alone) doesn't also
+# hard-fail Engine in the same breath.
+# encryptionKey/usageSigningSecret come from the gitignored secrets overlay
+# (langsmith-secrets.auto.yaml), same convention as every other secret in this
+# file — see infra/main.tf's local_sensitive_file.langsmith_license_values.
+engine:
+  enabled: true
+  skipSandboxValidation: true
+
+# Sandboxes, FULL (non-staged) in-cluster runtime — live-tested and confirmed
+# working end-to-end 2026-12-10 (see SESSION_LOG.md's dated entry and
+# ARCHITECTURE.md's "Sandboxes / Firecracker nested-virt requirement" section
+# for the full research + citations). Resolved findings, briefly:
+#
+# - external.enabled: false means THIS release deploys its own sandbox-host
+#   Deployment in this cluster (templates/sandboxes/sandbox-host-deployment.yaml
+#   only renders when sandboxes.enabled and not external.enabled) — no separate
+#   `langsmith-sandbox` chart release needed for a single-cluster install like
+#   this one. (external.enabled: true, used earlier for "staged mode", instead
+#   renders ONLY the Sandbox API/control-plane with no sandbox-host pod at all —
+#   that's why the UI showed "No ready snapshots available": there was no
+#   runtime to build one.)
+# - Firecracker (sandbox-host's microVM runtime) opens /dev/kvm directly via
+#   ioctls and has no software-emulation (TCG) fallback — hardware nested
+#   virtualization is a hard requirement, not a nice-to-have. No OpenShift
+#   Virtualization / CNV / KubeVirt install is required or even relevant: the
+#   chart's own sandboxHost.deployment.securityContext.privileged + nodeSelector
+#   mechanism (validate.yaml hard-fails without both) is the complete,
+#   self-sufficient, chart-documented answer. KubeVirt's virt-handler DaemonSet
+#   incidentally advertises a devices.kubevirt.io/kvm device-plugin resource
+#   that any pod can request (flagged as a security gap upstream, see
+#   kubevirt/kubevirt#7504, #19288, #19641) but that doesn't add real hardware
+#   capability and isn't what this chart expects anyway.
+# - Confirmed live via `oc debug node/<name> -- chroot /host bash` on all 3
+#   guest nodes (master-0/1/2): /dev/kvm present (crw-rw-rw-), `vmx` CPU flag
+#   present, kvm_intel `nested=Y`. `virsh dumpxml master-0` on the Azure host VM
+#   shows `<cpu mode='host-passthrough' .../>` was already auto-selected by
+#   virt-install's `--os-variant rhel9.0` osinfo policy, despite
+#   infra/scripts/04-deploy-sno.sh never passing an explicit --cpu flag — no
+#   VM-level script change was needed on this cluster.
+# - Enterprise OCP guidance (the generalizable answer, not just this test rig):
+#   bare-metal OCP nodes get real hardware virt natively, nothing extra needed.
+#   Cloud-hosted OCP needs a nested-virt-capable instance type for its worker
+#   nodes: Azure Dv3+/Ensv3+, GCP N2/N2D with nested virtualization enabled, or
+#   AWS bare-metal (`.metal`) instance types — regular non-metal AWS instances
+#   do not expose nested KVM. This is a real instance-type/capacity-planning
+#   decision for a customer's node pool, not a Sandboxes-specific platform gap.
+# - sandboxHost.deployment.nodeSelector pins to the 3 guest nodes via the
+#   `sandbox.langsmith.com/kvm-capable=true` label (applied out-of-band with
+#   `oc label node master-0 master-1 master-2 sandbox.langsmith.com/kvm-capable=true`
+#   — not Terraform-managed yet; revisit if node labels need to survive a
+#   cluster rebuild).
+# - sandbox-host's ServiceAccount (langsmith-sandbox-host, chart default naming)
+#   needs the same privileged-SCC ClusterRoleBinding as postgres/clickhouse/
+#   redis/rustfs — see infra/main.tf's
+#   kubernetes_cluster_role_binding.langsmith_bundled_sandbox_host_privileged.
+# - juicefs.existingSecretName points at a manually-created Secret
+#   (langsmith-sandbox-juicefs-config, created directly with `oc create secret`,
+#   NOT via Terraform/Helm — it embeds the RustFS static credential in its
+#   `bucket` value as `http://<access-key>:<secret-key>@host:port/bucket`,
+#   which is JuiceFS's documented way to pass static S3-compatible credentials
+#   when there's no IAM/workload-identity integration; the chart's own
+#   juicefsConfigSecretData template only writes access-key/secret-key fields
+#   for storage: wasb, not storage: s3, so this was the only available path for
+#   self-hosted RustFS). Reuses the chart-bundled RustFS bucket/endpoint
+#   (same instance backing config.blobStorage) under a dedicated
+#   `sandbox-juicefs` key prefix, and the chart-bundled Redis on DB index 5
+#   (separate from the app's own default-DB usage) for JuiceFS metadata.
+#
+# callbackSigningJwk/serviceAuth.secret come from the gitignored secrets overlay,
+# same convention as engine above. callbackSigningJwk is a bare JWK object (not
+# JWKS-wrapped) — confirmed by the real runtime panic this produced when it WAS
+# JWKS-wrapped ("failed to parse JWK: invalid key type from JSON ()"), fixed at
+# infra/secrets.auto.tfvars.
+sandboxes:
+  enabled: true
+  external:
+    enabled: false
+  # juicefs.bucket (inside langsmith-sandbox-juicefs-config) embeds the RustFS
+  # static credential as userinfo in the bucket URL per JuiceFS's own documented
+  # syntax, but sandbox-host's internal `--internal-juicefs-format` formatter
+  # does NOT honor that userinfo (confirmed live: its own log line echoed back
+  # "Data use s3://host:port/bucket/" with the credential silently dropped, and
+  # it fell through the AWS SDK's default credential chain all the way to EC2
+  # IMDS, which of course isn't available on this VM, so CreateBucket failed
+  # outright). The formatter Job has no extraEnv slot in this chart (only
+  # volumes/volumeMounts), so static creds can't be injected as
+  # AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY env vars for it the way they can for
+  # the long-running sandbox-host Deployment below. Fix: mount a shared AWS
+  # credentials file at $HOME/.aws/credentials (confirmed via `oc exec ... id -u
+  # / echo $HOME`: this image runs as an arbitrary OpenShift UID with HOME=/, so
+  # the file lands at /.aws/credentials) — that's the AWS SDK's shared
+  # credentials file, checked before IMDS in its default chain. The Secret
+  # (langsmith-sandbox-aws-credentials, key `credentials`, INI format) was
+  # created manually with `oc create secret generic`, same reasoning as
+  # langsmith-sandbox-juicefs-config: real credential material, not meant to
+  # live in a tracked values file.
+  juicefsFormatJob:
+    volumes:
+      - name: aws-creds
+        secret:
+          secretName: langsmith-sandbox-aws-credentials
+          items:
+            - key: credentials
+              path: credentials
+    volumeMounts:
+      - name: aws-creds
+        mountPath: /.aws
+        readOnly: true
+  juicefs:
+    existingSecretName: langsmith-sandbox-juicefs-config
+  sandboxHost:
+    deployment:
+      nodeSelector:
+        sandbox.langsmith.com/kvm-capable: "true"
+      # Chart default sets requests (cpu: "2", memory: 2Gi) but no limits; this
+      # namespace's own LimitRange (k8s_bootstrap, "langsmith-defaults") then
+      # injects a default LIMIT of cpu:1/memory:1Gi for any container with no
+      # explicit limits — below the chart's own default request, so every
+      # sandbox-host pod was rejected outright at admission ("requests: must
+      # be less than or equal to cpu/memory limit"), confirmed via `oc get
+      # events`. Explicit limits here bypass that clamp. Sized down from the
+      # chart's un-clamped 2 CPU/2Gi request given this 3-node cluster's nodes
+      # are already at 82-98% CPU requested from the rest of the stack (see
+      # ARCHITECTURE.md/SESSION_LOG.md) — not the chart's recommended sizing
+      # for a real sandbox-host node pool, just what fits this tight test rig.
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+      # sandbox-host itself (unlike the formatter Job above) DOES expose
+      # extraEnv, so its own runtime S3 access to the same RustFS-backed
+      # JuiceFS volume uses plain AWS SDK env vars sourced directly from the
+      # langsmith-rustfs Secret (access_key/secret_key) — no extra Secret
+      # needed here, reusing the same credential the format job's mounted
+      # file carries.
+      extraEnv:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langsmith-rustfs
+              key: access_key
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langsmith-rustfs
+              key: secret_key
+  quotas:
+    maxCpuCores: 8
+    maxMemoryGb: 16
+    minEphemeralStorageGb: 1
+    maxEphemeralStorageGib: 20
+    maxSandboxes: 10
+
+config:
+  hostname: langsmith.apps.ls-ocp-poc.ocp.ingenai.xyz
+  orgName: "OCP"
+  initialOrgName: "OCP"
+  initialOrgAdminEmail: "dzmitry.dubarau@langchain.dev"
+  authType: "mixed"
+  basicAuth:
+    enabled: true
+  # LangSmith Deployment (LangGraph Platform: control plane + operator +
+  # listener + host-backend) — enabled and validated working on v15
+  # 2026-09-24 (operator holds its leader-election lease, watches the LGP CRD,
+  # listener runs its reconcile_projects cron loop, host-backend serves real
+  # internal API traffic). See ingress.enabled above for the required pairing.
+  deployment:
+    enabled: true
+
+# Single-node cluster: chart defaults (backend=2, platformBackend/ingestQueue=3)
+# genuinely exceed this SNO node's real CPU capacity once Fleet/Insights/Polly
+# are also running. KEDA for queue-depth-driven workers (queue, ingestQueue),
+# HPA for CPU/memory-bound request handlers (backend, platformBackend), per the
+# internal self-hosted setup tutorial's guidance (support-workspace-setup/
+# tutorial/block7_scaling.md), min/max scaled down to what this one small node
+# can actually hold rather than the tutorial's production-sized numbers.
+# platformBackend/hostBackend/ingestQueue top-level blocks (replica counts,
+# resources, autoscaling schema) are UNCHANGED at 0.16.0 — confirmed the
+# templates/keys still exist under their own top-level keys in the v16 chart;
+# only their IMAGE keys were consolidated (see images: block further below).
+backend:
+  autoscaling:
+    hpa:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 2
+      targetCPUUtilizationPercentage: 50
+  # Same startup-probe-budget issue found on the Fleet components earlier
+  # tonight (fleet.apiServer/fleet.queue/fleetToolServer) now also hit
+  # backend during the v16 rollout, confirmed via kubelet's own event
+  # ("Container backend failed startup probe, will be restarted", exit 137)
+  # and backend's own logs showing it needed 60s+ just to reach "Started
+  # server process" under this node's heavier-than-usual contention from the
+  # simultaneous full-chart-version rollout. Same fix: bump the budget only.
+  deployment:
+    startupProbe:
+      failureThreshold: 30
+    # requests.cpu trimmed 2026-12-10 (live-audited: observed 52m against a
+    # 1000m request). See postgres's comment above for the general rationale
+    # (requests only, limits left at chart default since CPU is compressible).
+    resources:
+      requests:
+        cpu: 250m
+
+# Same startup-probe-budget issue as backend above, now also confirmed live on
+# host-backend (exit 137, "failed startup probe" kubelet event) during the Tier 1
+# clean install 2026-12-09 — the chart's own failureThreshold: 6 / periodSeconds: 10
+# (60s budget) isn't enough once CPU is tight across all 3 nodes from bringing up
+# every chart-bundled component (postgres/redis/clickhouse/rustfs + every service)
+# at once. Same fix, same reasoning: bump the budget, not the resource request —
+# this is a one-time startup race, not a steady-state resource problem.
+hostBackend:
+  deployment:
+    startupProbe:
+      failureThreshold: 30
+# NOT trimmed 2026-12-10: live-audited at 158m against its 200m request — only
+# 42m of margin already, too tight to safely cut further.
+
+# Same startup-probe-budget issue, also confirmed live on listener (exit 137).
+# NOT trimmed 2026-12-10: live-audited at 739-1029m against its 1000m request/
+# 2000m limit, WITH 22 real restarts from liveness-probe timeouts (CPU
+# starvation under its current sizing, confirmed via `oc describe pod` showing
+# "Liveness probe failed: command timed out"). This needs more headroom, not
+# less — flagged as a pre-existing stability issue independent of the
+# SmithDB/Fleet work, not something this pass is fixing. See SESSION_LOG.md §12.
+listener:
+  deployment:
+    startupProbe:
+      failureThreshold: 30
+
+playground:
+  deployment:
+    startupProbe:
+      failureThreshold: 30
+    # requests.cpu trimmed 2026-12-10 (live-audited: observed 66m against a
+    # 500m request).
+    resources:
+      requests:
+        cpu: 150m
+
+platformBackend:
+  autoscaling:
+    hpa:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 2
+      targetCPUUtilizationPercentage: 50
+  # requests.cpu trimmed 2026-12-10 (live-audited: observed 35m against a
+  # 1000m request).
+  deployment:
+    resources:
+      requests:
+        cpu: 200m
+  # LLM Auth Proxy Step 1 is now NATIVE at chart 0.16 — confirmed 2026-09-24:
+  # rendering the v15-style platformBackend.deployment.extraEnv workaround
+  # (LANGSMITH_SIGNING_JWKS via secretKeyRef, LLM_AUTH_PROXY_ISSUER) against
+  # this chart fails with "Duplicate keys detected: [LANGSMITH_SIGNING_JWKS]"
+  # — the chart's own platform-backend/deployment.yaml template now emits that
+  # env var itself from two new top-level config.* keys (see
+  # langsmith-chart-v16/langsmith/values.yaml ~line 1188):
+  #   config.signingJwks         -> LANGSMITH_SIGNING_JWKS (chart-managed Secret)
+  #   config.llmAuthProxyIssuer  -> LLM_AUTH_PROXY_ISSUER
+  # Do NOT set platformBackend.deployment.extraEnv for these anymore, and do
+  # NOT manually create the langsmith-signing-jwks Secret — set
+  # config.signingJwks/config.llmAuthProxyIssuer in the gitignored secrets
+  # overlay (langsmith-secrets.auto.yaml, same file as apiKeySalt/jwtSecret/
+  # initialOrgAdminPassword) instead, matching this project's existing
+  # convention of passing secrets as values rather than via
+  # config.existingSecretName. NOT yet added there — do that before running
+  # this upgrade for real.
+
+
+# Step 2 of the same LLM Auth Proxy doc — Option B (enable for all orgs in the
+# installation), confirmed by user, rather than a per-org Postgres row update.
+commonEnv:
+  - name: DEFAULT_ORG_FEATURE_CAN_USE_LLM_AUTH_PROXY
+    value: "true"
+
+# KEDA, not HPA, per the tutorial — queue depth is the right signal for these two.
+ingestQueue:
+  autoscaling:
+    hpa:
+      enabled: false
+    keda:
+      enabled: true
+      minReplicaCount: 1
+      maxReplicaCount: 2
+      pollingInterval: 30
+      cooldownPeriod: 300
+      queueTargetSize: "10"
+      fallback:
+        failureThreshold: 3
+        replicas: 1
+      scaleDownStabilizationWindowSeconds: 1800
+      scaleUpPolicy:
+        value: 100
+        periodSeconds: 15
+  # requests.cpu trimmed 2026-12-10 (live-audited across 2 samples: 62-152m
+  # against a 1000m request — some variance, kept a larger buffer than the
+  # near-zero components for that reason).
+  deployment:
+    resources:
+      requests:
+        cpu: 300m
+
+# requests.cpu trimmed 2026-12-10 (live-audited: observed 29m against a 1000m
+# request).
+operator:
+  deployment:
+    resources:
+      requests:
+        cpu: 150m
+
+# requests.cpu trimmed 2026-12-10 (live-audited: observed 2m against a 1000m
+# request).
+aceBackend:
+  deployment:
+    resources:
+      requests:
+        cpu: 150m
+
+# requests.cpu trimmed 2026-12-10 (live-audited: observed 0m against a 500m
+# request).
+frontend:
+  deployment:
+    resources:
+      requests:
+        cpu: 100m
+
+queue:
+  deployment:
+    startupProbe:
+      failureThreshold: 30
+  autoscaling:
+    hpa:
+      enabled: false
+    keda:
+      enabled: true
+      minReplicaCount: 1
+      maxReplicaCount: 2
+      pollingInterval: 30
+      cooldownPeriod: 300
+      queueTargetSize: "10"
+      fallback:
+        failureThreshold: 3
+        replicas: 1
+      scaleDownStabilizationWindowSeconds: 1800
+      scaleUpPolicy:
+        value: 100
+        periodSeconds: 15
+
+# ── v16.0 image consolidation — CONFIRMED against langsmith-chart-v16/langsmith/templates/validate.yaml ──
+# validate.yaml now hard-fails the render if any of these deprecated image keys
+# are present under `images:`:
+#   hostBackendImage, platformBackendImage, playgroundImage,
+#   fleetToolServerImage, fleetTriggerServerImage,
+#   agentBuilderToolServerImage, agentBuilderTriggerServerImage
+# All of those workloads (host-backend, platform-backend/go-backend, playground,
+# AND fleet's tool-server/trigger-server) now run on the single consolidated
+# `images.backendImage` (docker.io/langchain/langsmith-backend) — a broader
+# consolidation than just the three components (go-backend/playground/
+# host-backend) called out in the fixplan; fleet's tool/trigger servers are
+# folded in too.
+#
+# insightsAgentImage (langsmith-clio) is REMOVED and replaced by
+# images.engineInsightsAgentImage (docker.io/langchain/langsmith-insights-engine)
+# — validate.yaml requires the repository to contain "insights-engine" (or the
+# tag to start with "langsmith-insights-engine-" for the AWS Marketplace layout).
+# langsmith-clio is explicitly "no longer supported".
+#
+# This project's values-v15.yaml does not set images: overrides at all (chart
+# defaults used throughout), so nothing needs to be REMOVED here — this block
+# only needs to be added if/when this project starts pinning image
+# repositories/tags. Left commented out intentionally; uncomment only if a
+# future override is actually needed, using the v16 key names below.
+#
+# images:
+#   backendImage:
+#     repository: "docker.io/langchain/langsmith-backend"   # was also used for host-backend/platformBackend/playground/fleet tool+trigger servers pre-0.16
+#     tag: "0.16.66"
+#   engineInsightsAgentImage:
+#     repository: "docker.io/langchain/langsmith-insights-engine"   # replaces insightsAgentImage (langsmith-clio)
+#     tag: "0.16.66"
+#   # REMOVED at 0.16.0 — chart fails validation if any of these are set:
+#   #   hostBackendImage, platformBackendImage, playgroundImage,
+#   #   fleetToolServerImage, fleetTriggerServerImage,
+#   #   agentBuilderToolServerImage, agentBuilderTriggerServerImage
+
+# langsmithLicenseKey, apiKeySalt, and basicAuth.jwtSecret/initialOrgAdminPassword
+# are deliberately NOT set here — this file is meant to be safe to commit.
+# They're generated/supplied via Terraform (infra/main.tf's
+# local_sensitive_file.langsmith_license_values) into a gitignored overlay,
+# helm/values/langsmith-secrets.auto.yaml, which deploy.sh layers on top of this
+# file at deploy time.
+
+# ── New in 0.16.0, NOT yet configured here — verify before running this upgrade ──
+# - backend.backfillCheck: a new pre-upgrade Helm hook Job (enabled: true by
+#   chart default) that blocks the upgrade until unfinished backfills are
+#   resolved. Confirmed via langsmith-chart-v16/langsmith/templates/backend/
+#   backfill-check.yaml — runs backend image's ./backfill_check_entrypoint.sh
+#   as a pre-upgrade/-2 weight hook. No values changes needed for this test
+#   cluster (nothing sizeable to backfill), but real customer upgrades should
+#   expect this job to run and potentially block if backfills are outstanding.
+# - engine.*: brand new top-level block (LangSmith "Engine" feature). Disabled
+#   by default (engine.enabled: false) and NOT enabled here. If ever enabled,
+#   requires engine.encryptionKey (Fernet key, must match smith-go's
+#   ISSUES_AGENT_ENCRYPTION_KEY), sandboxes.enabled, and an externally
+#   reachable config.hostname. Shares the engineInsightsAgent deployment with
+#   Insights.
+# - smithdb.*: public-beta SmithDB feature, waitlist-gated per upstream
+#   changelog — not touched here.
+
+# SmithDB POC (2026-09-29): enabling the chart's SmithDB block for the first
+# time on this cluster. Internal engineer on an internal test cluster — the
+# chart's own comment on smithdb.enabled explicitly says this feature isn't
+# customer-self-serve; that exemption doesn't transfer to a real customer.
+#
+# metastoreMigration Job (unconditional whenever smithdb.enabled: true)
+# confirmed clean first, before turning anything else on. ingestion.enabled
+# and migration.enabled turned on together here: migration.enabled requires
+# ingestion.enabled per validate.yaml's own preconditions (a historical
+# backfill with nothing new being ingested at the same time isn't a supported
+# combination), so this is dual-ingest (writes to both ClickHouse and
+# SmithDB) PLUS the one-shot historical ClickHouse->SmithDB backfill,
+# enabled in the same pass. query.enabled stays false — reads still come
+# from ClickHouse until ingestion is independently confirmed healthy.
+#
+# Update (2026-09-29): backfill confirmed functionally complete (99.99%,
+# see doc_use_cases/smith_db/ocp §7) — migration.enabled flipped back off
+# (nothing left to backfill, no reason to keep the taskdb Postgres/migration
+# Job around) and query.enabled flipped on: reads now come from SmithDB
+# instead of ClickHouse. Ingestion stays on (dual-ingest continues).
+# Disabled (2026-12-09) for the Tier 1 clean-install decision — see ARCHITECTURE.md
+# §4 and infra/main.tf's Apply-3 comment. SmithDB's own config.existingSecretName
+# ("smithdb-config") and config.objectStore.s3.endpoint above pointed at the
+# standalone postgres_smithdb_metastore + minio(RustFS) Terraform modules, both
+# torn down as part of going Tier 1 (chart-managed datastores only, nothing
+# standalone/unwired left sitting idle). Rather than silently leaving SmithDB
+# half-wired against a Secret/endpoint that no longer exists, it's explicitly
+# turned off here. Re-enabling SmithDB would need either: (a) re-provisioning
+# postgres_smithdb_metastore + minio and the smithdb-config Secret (see the
+# commented-out Terraform in infra/main.tf), or (b) repointing config.metastore/
+# config.objectStore at the chart's own bundled Postgres/RustFS instead — not
+# attempted here since it wasn't needed for this clean Tier 1 test. The sizing
+# overrides below are kept as-is (dormant, not deleted) for whichever path is
+# chosen later.
+# SmithDB enabled 2026-12-10 as the SOLE trace store, ClickHouse disabled
+# outright (see the clickhouse: block above) — NOT the staged dual-write/
+# migrate/7-day-validate cutover the chart documents for an install with real
+# trace history to preserve. Explicit call made this session: this is a POC
+# cluster, losing the existing ClickHouse trace history is accepted, and
+# running ClickHouse + SmithDB simultaneously during a dual-write window was
+# never going to fit this cluster's real headroom anyway (seeARCHITECTURE.md
+# §5b/§5c and SESSION_LOG.md §11-§12 for the full headroom math). If a later,
+# real migration is ever wanted on a different install, see the commented-out
+# migration.taskdb/job sizing further below, preserved for that purpose.
+#
+# topology: unified (not the chart's cluster-topology default) — one `smithdb
+# all` pod/process instead of 5 separate ingestion/compaction/compaction-
+# worker/query/cluster-manager workloads. Picked specifically for its much
+# smaller footprint (resourceTier small: 4000m CPU / 16384Mi memory total,
+# confirmed via `helm template` dry-run against this exact file — vs. cluster
+# topology's ~18.25 vCPU / ~36Gi minimum per the chart's own README sizing
+# table). Trade-off: no `mutations`/`runRules`/`statsQuery` support in unified
+# mode, and no independent scaling per sub-component — acceptable for this
+# POC's purpose (validate the architecture and headroom math), not a
+# recommendation for a real production trace volume.
+smithdb:
+  enabled: true
+  topology: "unified"
+  resourceTier: "small"
+  # Same privileged-SCC pattern as postgres/clickhouse/redis/rustfs/sandbox-host:
+  # the chart's own unified.deployment.podSecurityContext default (fsGroup: 1001)
+  # was rejected by every bound SCC in this namespace ("restricted-v2:
+  # .spec.securityContext.fsGroup: Invalid value: []int64{1001}: 1001 is not an
+  # allowed group" — confirmed live via `kubectl describe rs`, 0 pods ever
+  # created). Needs infra/main.tf's
+  # kubernetes_cluster_role_binding.langsmith_smithdb_deployment_privileged
+  # (the grant that makes this override admissible, same relationship as the
+  # other components' bindings) — NOT the pre-existing
+  # langsmith_smithdb_privileged binding, which is for the (currently inert,
+  # migration.enabled: false) taskdb Postgres's `default`-ServiceAccount
+  # fallback, a separate chart bug.
+  unified:
+    deployment:
+      podSecurityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 0
+      securityContext:
+        privileged: true
+      # PROVISIONAL CPU trim, not yet backed by real usage data (this pod has
+      # never successfully scheduled, so there's nothing to measure yet).
+      # Chart's own "small" tier default is requests=limits=4000m/16Gi (see
+      # templates/_helpers.tpl langsmith.smithdb.resources: an explicit
+      # component resources block here REPLACES the tier default, it doesn't
+      # merge with it, so memory is restated at the same 16Gi deliberately).
+      # At 4000m request, the pod could not schedule on any of the 3 nodes
+      # even after the Fleet requests.cpu fix below freed capacity -- best
+      # node (master-0) only had ~3595m free (confirmed via `oc describe node`
+      # / `oc get pods -o json` per-node CPU accounting). Trimmed the request
+      # to 3000m (595m buffer under that measured free capacity) while keeping
+      # the limit at the tier's full 4000m for burst headroom. TODO: once this
+      # pod is actually Running, `oc adm top pod` it like every other
+      # component in this file's CPU audit and replace this guess with a
+      # measured value.
+      resources:
+        requests:
+          cpu: 3000m
+          memory: 16Gi
+        limits:
+          cpu: 4000m
+          memory: 16Gi
+  langsmith:
+    ingestion:
+      enabled: true
+    query:
+      enabled: true
+    # Left false deliberately — see the comment above: this is a fresh start
+    # on SmithDB, not a migration from the (now-disabled) ClickHouse history.
+    migration:
+      enabled: false
+  config:
+    # Secret created manually via `oc create secret generic smithdb-config`
+    # (NOT via Terraform/Helm — real credential material, same convention as
+    # langsmith-sandbox-juicefs-config/langsmith-sandbox-aws-credentials
+    # above). Keys: smithdb_metastore_host/db/user/password,
+    # smithdb_s3_access_key/secret_key.
+    existingSecretName: "smithdb-config"
+    metastore:
+      # Carved out as a new database (smithdb_metastore) + role (smithdb) on
+      # the EXISTING chart-bundled app Postgres (langsmith-postgres), rather
+      # than standing up a dedicated Postgres instance — lowest-effort option
+      # given this cluster's CPU constraints, per the explicit call made this
+      # session. Worth flagging, not blocking: this does mean SmithDB's
+      # catalog/compaction-state metadata now shares one Postgres instance's
+      # resource budget (and backup/restore boundary) with the main app's own
+      # data — no migration/backup-isolation concern blocks this for a POC,
+      # but a real production install might prefer a separate instance for
+      # blast-radius reasons.
+      hostSecretKey: "smithdb_metastore_host"
+      databaseSecretKey: "smithdb_metastore_db"
+      usernameSecretKey: "smithdb_metastore_user"
+      passwordSecretKey: "smithdb_metastore_password"
+      port: "5432"
+      useSsl: false
+    objectStore:
+      type: "s3"
+      # Dedicated bucket on the chart-bundled RustFS instance (same instance
+      # backing config.blobStorage and the sandbox JuiceFS store, under its
+      # own `smithdb` bucket — created manually via `aws s3 mb`, RustFS has
+      # no auto-bucket-creation job for this one the way the main app's
+      # bucket gets via the chart's own rustfs-bucket Job). This replaces the
+      # stale pre-existing endpoint below, which pointed at the standalone
+      # MinIO torn down in §4 of ARCHITECTURE.md — that judgment call is now
+      # resolved.
+      bucket: "smithdb"
+      s3:
+        region: "us-east-1"   # RustFS ignores this; set to satisfy the SDK's required-field check
+        endpoint: "http://langsmith-rustfs.langsmith.svc.cluster.local:9000"
+        accessKeyIdSecretKey: "smithdb_s3_access_key"
+        secretAccessKeySecretKey: "smithdb_s3_secret_key"
+
+  # unified.deployment.resources is intentionally NOT overridden here — left
+  # at the chart's own resourceTier: small default for unified topology
+  # (4000m CPU / 16384Mi memory, confirmed via `helm template`). The combined
+  # CPU-request audit that made this enablement possible (ClickHouse disabled
+  # + live-audited requests.cpu trims across this file's other components,
+  # see SESSION_LOG.md §12) assumed this exact figure — don't shrink it below
+  # the chart's documented minimum without redoing that math; this is already
+  # the smallest officially-sized option the chart offers.
+
+  # ── Everything below is CLUSTER-topology-only config, inert while
+  # topology: unified (each component's own template gates on
+  # smithdb.topology == "cluster") — kept commented out, not deleted, as a
+  # reference if a future install needs cluster topology's independent
+  # per-component scaling instead. This block predates the 2026-12-10
+  # decision and pointed at the now-torn-down standalone MinIO (§4) — do not
+  # uncomment as-is; the objectStore endpoint above is the current one.
+  # query:
+  #   deployment:
+  #     replicas: 1
+  #     resources:
+  #       requests: { cpu: "100m", memory: "1Gi", ephemeral-storage: "2Gi" }
+  #       limits: { cpu: "500m", memory: "2Gi", ephemeral-storage: "2Gi" }
+  #   autoscaling:
+  #     hpa:
+  #       enabled: false
+  # ingestion:
+  #   deployment:
+  #     replicas: 1
+  #     resources:
+  #       requests: { cpu: "300m", memory: "512Mi", ephemeral-storage: "2Gi" }
+  #       limits: { cpu: "1500m", memory: "1Gi", ephemeral-storage: "2Gi" }
+  #   autoscaling:
+  #     hpa:
+  #       enabled: false
+  # compaction:
+  #   deployment:
+  #     replicas: 1
+  #     resources:
+  #       requests: { cpu: "100m", memory: "256Mi" }
+  #       limits: { cpu: "300m", memory: "512Mi" }
+  # compactionWorker:
+  #   deployment:
+  #     replicas: 1
+  #     resources:
+  #       requests: { cpu: "150m", memory: "512Mi", ephemeral-storage: "2Gi" }
+  #       limits: { cpu: "500m", memory: "1Gi", ephemeral-storage: "2Gi" }
+  #   autoscaling:
+  #     hpa:
+  #       enabled: false
+  # clusterManager:
+  #   deployment:
+  #     replicas: 1
+  #     resources:
+  #       requests: { cpu: "100m", memory: "128Mi" }
+  #       limits: { cpu: "250m", memory: "256Mi" }
+
+  # ── Migration config, inert while smithdb.langsmith.migration.enabled:
+  # false (see the top-level comment above for why this is false — fresh
+  # start, not a real migration). Kept as reference for a future install that
+  # DOES need to preserve ClickHouse history via the proper staged cutover.
+  # migration:
+  #   taskdb:
+  #     postgres:
+  #       enabled: true
+  #       auth:
+  #         existingSecretName: "smithdb-taskdb-postgres-credentials"
+  #         passwordSecretKey: "postgres_password"
+  #       statefulSet:
+  #         podSecurityContext:
+  #           runAsUser: 0
+  #         securityContext:
+  #           privileged: true
+  #         resources:
+  #           requests: { cpu: "250m", memory: "512Mi" }
+  #           limits: { cpu: "500m", memory: "1Gi" }
+  #         persistence:
+  #           enabled: true
+  #           size: "5Gi"
+  #   job:
+  #     resources:
+  #       requests: { cpu: "250m", memory: "4Gi", ephemeral-storage: "2Gi" }
+  #       limits: { cpu: "500m", memory: "12Gi", ephemeral-storage: "2Gi" }
+
