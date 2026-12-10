@@ -22,15 +22,17 @@ kubectl delete crd lgps.apps.langchain.ai
 #    Postgres/Redis/RustFS + SmithDB + Fleet, all in the `langsmith` namespace).
 helm uninstall langsmith -n langsmith
 
-# 3. Uninstall the Apply-2 operator releases (Altinity ClickHouse operator, cert-manager)
-#    from their own namespaces/release names if you want a fully clean cluster — leaving
-#    them is harmless (they cost nothing idle) if you expect to reinstall.
-helm uninstall clickhouse-operator -n <its namespace>
+# 3. Uninstall the remaining Apply-2 operator release (cert-manager) from its own
+#    namespace if you want a fully clean cluster — leaving it is harmless (it costs
+#    nothing idle) if you expect to reinstall. (The Altinity ClickHouse operator used
+#    to be a second release here, but it — and the clickhouse namespace — were removed
+#    outright on 2026-12-10, not just left idle; there's nothing left to uninstall for
+#    it. See CLAUDE.md's module-layout note / ARCHITECTURE.md §5c.)
 helm uninstall cert-manager -n cert-manager
 
-# 4. Delete the langsmith namespace (and the datastore namespaces k8s_bootstrap
-#    created, if you want them gone too — they're currently unused idle placeholders,
-#    see CLAUDE.md's module-layout note).
+# 4. Delete the langsmith namespace (and the postgres/redis/minio datastore namespaces
+#    k8s_bootstrap created, if you want them gone too — they're currently unused idle
+#    placeholders, see CLAUDE.md's module-layout note).
 oc delete namespace langsmith --wait=true --timeout=120s
 # If a namespace sticks in Terminating: check for a pod/PVC still holding a
 # kubernetes.io/pvc-protection finalizer and force-delete it, or finalize the
@@ -41,12 +43,13 @@ cd infra
 terraform destroy
 ```
 
-CRDs that Helm installs (the operator's own `lgps.apps.langchain.ai`, the Altinity
-operator's ClickHouse CRDs if that operator was ever actually used) are **not**
+CRDs that Helm installs (the operator's own `lgps.apps.langchain.ai`) are **not**
 removed by `helm uninstall` — that's universal Helm `crds/`-directory behavior, not a
 bug, and harmless to leave for a future reinstall; step 1 above is the one exception
 specific to this module's `lgp` CRs, worth cleaning up explicitly before the operator
-goes away.
+goes away. (The Altinity operator's own ClickHouse CRDs no longer apply here — they
+were explicitly `oc delete crd`'d as part of the 2026-12-10 removal, not left behind;
+see `SESSION_LOG.md`.)
 
 **After a failed/aborted build**, `terraform destroy -target=module.k8s_cluster` only
 removes the two Terraform-tracked resources (an SSH key file, a `null_resource`) — it

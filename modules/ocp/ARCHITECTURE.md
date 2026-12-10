@@ -68,47 +68,55 @@ file name or comment as a statement about the current topology.
 ## 2. Module dependency graph and the three-apply sequence
 
 ```
-azure_host ──► k8s_cluster ──► ┬─ k8s_bootstrap ─┬─► postgres
-                                ├─ scc            ├─► postgres_smithdb_metastore
-                                ├─ secrets        ├─► redis
-                                └─ dns            ├─► minio
-                                                   └─► clickhouse (needs k8s_bootstrap's
-                                                       Altinity operator CRDs)
-                                                              │
-                                                              ▼
-                                            manual: helm/scripts/apply-cluster-issuer.sh
-                                            (needs k8s_bootstrap's cert-manager CRDs)
-                                                              │
-                                                              ▼
-                                              manual: helm upgrade --install langsmith
-                                              (LangSmith itself — never a Terraform resource)
+azure_host ──► k8s_cluster ──► ┬─ k8s_bootstrap (namespaces, SCC, cert-manager —
+                                │                 no standalone datastore modules;
+                                │                 see §4)
+                                ├─ scc
+                                ├─ secrets
+                                └─ dns
+                                              │
+                                              ▼
+                            manual: helm/scripts/apply-cluster-issuer.sh
+                            (needs k8s_bootstrap's cert-manager CRDs)
+                                              │
+                                              ▼
+                              manual: helm upgrade --install langsmith
+                              (LangSmith itself — never a Terraform resource; owns its
+                               own bundled Postgres/Redis/RustFS/SmithDB — see §4)
 ```
 
-This ordering is forced, not arbitrary, for two distinct reasons — both already spelled
-out in `CLAUDE.md`'s "three-apply sequence" section, summarized here:
+**The standalone `postgres`/`postgres_smithdb_metastore`/`redis`/`minio`/`clickhouse`
+modules this diagram used to show as Apply-3 targets are gone** — deleted outright on
+2026-12-10 (§4, §5c). Apply 3 is a documented no-op now (see `CLAUDE.md`'s three-apply
+sequence and `infra/main.tf`'s Apply-3 comment); nothing left to diagram there. The
+Altinity ClickHouse operator install in `k8s_bootstrap` (shown in this diagram's
+previous version as a dependency for the now-deleted `clickhouse` module) **has also
+been removed**, same reasoning, same day — confirmed dead weight, no
+`ClickHouseInstallation`/Keeper CR was ever created on this cluster. The `clickhouse`
+namespace itself (and its ResourceQuota/NetworkPolicy) has been destroyed too —
+`oc get namespace clickhouse` returns NotFound. Nothing in `k8s_bootstrap` references
+ClickHouse anymore; this isn't a future-tense plan, it's done and verified.
+
+This ordering is still forced, not arbitrary, for the one reason that's still live —
+already spelled out in `CLAUDE.md`'s "three-apply sequence" section, summarized here:
 
 - **Provider-configuration timing.** `k8s_cluster`'s kubeconfig is a *file* an
   SSH-driven `null_resource` writes (`infra/modules/k8s-cluster/main.tf`), not a
   provider-native attribute the way AKS's `kube_config` is. Terraform resolves every
   provider block before any resource in the *same* apply runs, so the `kubernetes`/
-  `helm` providers (root-level, and the ones `k8s_bootstrap` and every Apply-3 module
-  configure directly from `module.k8s_cluster.kubeconfig_path`) can't consume a file
-  that same apply is still producing. Hence Apply 1 (host + cluster) has to finish and
-  exit before Apply 2 can even start.
-- **CRD availability.** `module.clickhouse`'s `kubernetes_manifest` resources
-  (`ClickHouseKeeperInstallation`/`ClickHouseInstallation`) need the Altinity operator's
-  CRDs to exist at *plan* time — those CRDs are only installed by `k8s_bootstrap`'s
-  `helm_release.clickhouse_operator` in the prior apply. The same reasoning is why the
-  Let's Encrypt `ClusterIssuer` is deliberately a standalone script
+  `helm` providers (root-level, and the one `k8s_bootstrap` configures directly from
+  `module.k8s_cluster.kubeconfig_path`) can't consume a file that same apply is still
+  producing. Hence Apply 1 (host + cluster) has to finish and exit before Apply 2 can
+  even start.
+- The Let's Encrypt `ClusterIssuer` is deliberately a standalone script
   (`helm/scripts/apply-cluster-issuer.sh`), not a Terraform resource at all: a
   `kubernetes_manifest` for a `ClusterIssuer` needs cert-manager's CRDs to exist at plan
-  time, and there's no clean later-apply point to defer a single resource to the way
-  Apply 3 defers an entire module.
+  time, and `k8s_bootstrap`'s cert-manager install is what creates them.
 
 `scc`, `secrets`, and `dns` deliberately configure from the **root module's** default
 `kubernetes`/`helm` provider blocks rather than from `module.k8s_cluster.kubeconfig_path`
-directly, unlike `k8s_bootstrap` and every Apply-3 datastore module. This is intentional
-(documented in `infra/main.tf`'s provider comment) — not an inconsistency to "fix."
+directly, unlike `k8s_bootstrap`. This is intentional (documented in `infra/main.tf`'s
+provider comment) — not an inconsistency to "fix."
 
 LangSmith itself is a manual `helm upgrade --install`, never a Terraform resource,
 because its own install is iterated on far more often (chart-version hops, values
@@ -207,14 +215,16 @@ deleted outright on 2026-12-10** (not just commented out — `infra/main.tf`'s o
 module blocks were replaced with a short explanatory comment; the removal is
 confirmed clean: no remaining references outside historical docs, and
 `terraform state list`/`terraform validate`/`terraform plan` all confirmed no drift
-from the deletion itself). `k8s_bootstrap` (namespaces, SCC, the Altinity ClickHouse
-Operator), `scc`, `secrets`, and `dns` stay — they're shared infrastructure, not part
-of the Tier 2/3-only datastore set; the `postgres`/`redis`/`minio`/`clickhouse`
-namespaces k8s_bootstrap creates are now idle placeholders (cost nothing, would need
-re-provisioning from scratch — plain `Deployment`/`StatefulSet`, not a community
-chart — for a future Tier 2/3 test). SmithDB's metastore Postgres is carved out as a
-separate database/role inside the chart-bundled Postgres instance instead of a
-dedicated module (see §5c).
+from the deletion itself). `k8s_bootstrap`, `scc`, `secrets`, and `dns` stay — they're
+shared infrastructure, not part of the Tier 2/3-only datastore set; the
+`postgres`/`redis`/`minio` namespaces k8s_bootstrap creates are now idle placeholders
+(cost nothing, would need re-provisioning from scratch — plain
+`Deployment`/`StatefulSet`, not a community chart — for a future Tier 2/3 test). The
+Altinity ClickHouse Operator that used to also be part of `k8s_bootstrap`, along with
+the `clickhouse` namespace itself, were **not** left idle like the others — both were
+removed outright on 2026-12-10, permanently (see §5c). SmithDB's metastore Postgres is
+carved out as a separate database/role inside the chart-bundled Postgres instance
+instead of a dedicated module (see §5c).
 
 `infra/modules/secrets` remains an intentional no-op placeholder (zero resources, by
 design — the chart owns the `langsmith-secrets` Secret name itself) kept in
@@ -469,21 +479,64 @@ context.** What actually happened, in order:
   confirmed via logs (not just pod status) — the "could not reach the agent
   runtime"/"503 Service Unavailable" errors reported live during this rollout are
   resolved.
-- **SmithDB: genuinely blocked on memory, not CPU, and left `Pending` on
-  purpose.** After every CPU trim above, SmithDB's `unified`/`small` tier (the
-  chart's **smallest documented tier**) still requires **4000m CPU / 16Gi memory**
-  per pod (confirmed via `helm template`, not estimated). CPU now technically fits
-  on one node (master-1, ~3.7 vCPU free) after the Fleet request fix, but **memory
-  does not fit anywhere**: measured free memory per node was master-0 ≈8.4Gi,
-  master-1 ≈15.0Gi, master-2 ≈5.7Gi against a ~34.9Gi allocatable per node — the
-  best case is still short of SmithDB's 16Gi floor by roughly 1Gi. This is a hard
-  capacity ceiling, not a request-tuning problem — the earlier CPU-only audit never
-  touched memory requests, and there is no smaller SmithDB tier to fall back to.
-  **Explicit decision: leave SmithDB `Pending` for now rather than squeeze a
-  memory-trim pass out of the current live cluster — proper sizing (bigger VM/node,
-  or a deliberate "run SmithDB degraded" call) is deferred to the next full
-  teardown + fresh rebuild, which is already planned.** This is a documented,
-  acknowledged open item, not a forgotten one.
+- **SmithDB: was blocked on memory, not CPU — scheduled on its own once headroom
+  freed up, now `Running` and stable.** SmithDB's `unified`/`small` tier (the
+  chart's **smallest documented tier**) requires **4000m CPU / 16Gi memory**
+  per pod (confirmed via `helm template`, not estimated). At the time this was
+  first diagnosed, CPU technically fit on one node (master-1, ~3.7 vCPU free) after
+  the Fleet request fix, but memory did not fit anywhere: measured free memory per
+  node was master-0 ≈8.4Gi, master-1 ≈15.0Gi, master-2 ≈5.7Gi against a ~34.9Gi
+  allocatable per node — the best case was short of SmithDB's 16Gi floor by roughly
+  1Gi, so the pod sat `Pending` and the decision at the time was to leave it that
+  way rather than squeeze a memory-trim pass out of the live cluster. **As of
+  2026-12-10, confirmed via `oc get pods -n langsmith -o wide`: the pod is
+  `1/1 Running` on master-1, 0 restarts, 60+ minutes stable** — enough memory freed
+  up elsewhere on master-1 (most likely as other components' pods settled after the
+  chart-version rollout below) for the scheduler to place it without any manual
+  intervention. This was not a forced fix — no resources were trimmed or overridden
+  to make it fit; it scheduled on its own. Worth revisiting at the next full
+  teardown + fresh rebuild whether to size the node pool with this headroom in mind
+  up front, rather than relying on this margin again, but it is no longer an open
+  blocker.
+- **SmithDB's arrival surfaced a new, distinct finding: `queue`/`listener` CPU
+  contention, substantially mitigated but not fully resolved.** "Converged
+  cleanly" above was not the complete picture — once SmithDB landed on
+  master-1 and the namespace settled into running SmithDB + Fleet + Insights
+  simultaneously, `langsmith-queue` (both replicas) and `langsmith-listener`
+  started crash-looping. Root-caused via `oc logs`/`oc describe pod`/`oc adm
+  top`, not guessed: all 3 nodes were sitting at **88-99% real CPU usage**
+  against only **8.5 allocatable vCPU per node**; `queue`/`listener` each had
+  `limits.cpu: 2000m` but no explicit `requests.cpu` sized to real usage, so
+  under node-wide contention their CFS share was too thin. Both components run
+  an **exec-based liveness probe** (`saq ... --check`, needs to fork a fresh
+  Python interpreter) with a 60s timeout — under CPU throttling that probe
+  couldn't complete in time, so kubelet killed the container
+  (`exitCode: 0`/`"Completed"` — a graceful SIGTERM-driven restart, **not**
+  OOMKilled, confirmed no OOM/eviction events anywhere in the cluster).
+  Restarts recurred roughly every 8-10 minutes per pod before the fix.
+
+  **Fix applied (`values-v18.yaml`):** explicit `requests.cpu: 1500m`/
+  `limits.cpu: 3000m` for both `queue` and `listener` (sized toward observed
+  real usage, up to ~2176m on one `queue` replica), plus a loosened
+  `livenessProbe` (`timeoutSeconds: 90`, `failureThreshold: 8`) so transient
+  throttling doesn't trip a false-positive restart. **Verified via a
+  ~73-minute post-upgrade watch, not just `--wait` exit status:** the
+  `listener` replica and one `queue` replica (both scheduled onto master-2
+  that rollout) ran the entire window at 0 restarts — fully stable. The other
+  `queue` replica (master-0, the more CPU-saturated node) still restarted 4
+  times in that window — **roughly once per 18 minutes, a ~2x improvement
+  over the pre-fix baseline, but not a full resolution.**
+
+  **This is a genuine remaining node-capacity limit, not a flaw in the fix —
+  explicitly not chasing a per-replica resource override to fully eliminate
+  it.** Same judgment call as the SmithDB memory floor above: report the real
+  numbers, don't force a trim on the live cluster to squeeze out the last bit
+  of margin. This is one more concrete data point for the next full
+  teardown + rebuild's sizing work — SmithDB + Fleet + Insights all running
+  together on 3 nodes with only 8.5 allocatable vCPU each leaves too little
+  real headroom, independent of any single component's own request/limit
+  tuning. See `SESSION_LOG.md` §12's dated update for the chronological
+  narrative.
 - **Everything else in the namespace converged cleanly** after the chart-version
   surprise below, confirmed pod-by-pod and via logs, not just `--wait` exit status.
 

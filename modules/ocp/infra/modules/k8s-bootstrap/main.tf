@@ -392,21 +392,18 @@ resource "kubernetes_storage_class_v1" "local_path" {
   reclaim_policy      = "Delete"
 }
 
-# ── Altinity ClickHouse Operator ──────────────────────────────────────────────
-# Manages the 3-node Keeper + 3-node replicated CHI (defined in a later Helm-values
-# pass, see ../../../helm/values/) inside the clickhouse namespace created above.
-
-resource "helm_release" "clickhouse_operator" {
-  name             = "clickhouse-operator"
-  namespace        = "clickhouse"
-  repository       = "https://helm.altinity.com" # docs.altinity.com/clickhouse-operator is deprecated
-  chart            = "altinity-clickhouse-operator"
-  version          = var.altinity_operator_version
-  wait             = true
-  create_namespace = false
-
-  depends_on = [kubernetes_namespace_v1.datastore]
-}
+# ── Altinity ClickHouse Operator — REMOVED 2026-12-10 ─────────────────────────
+# ClickHouse itself has been permanently off since 2026-12-09 (SmithDB replaced
+# it — see ARCHITECTURE.md §4/§5c), and this operator install sat idle the
+# whole time: confirmed via `oc get all -n clickhouse` showing nothing but the
+# operator pod itself, no ClickHouseInstallation/Keeper CRs ever created. The
+# `helm_release.clickhouse_operator` resource and `altinity_operator_version`
+# variable were removed outright, the live Helm release uninstalled from the
+# cluster, and the `clickhouse` namespace itself torn down (removed from
+# `datastore_namespaces` in variables.tf — see SESSION_LOG.md for the dated
+# removal record). This is a permanent decision, not a maybe — don't re-add a
+# ClickHouse operator/namespace here if a Tier 2/3 test is ever revisited
+# without first confirming SmithDB is no longer the chosen path.
 
 # ── cert-manager ──────────────────────────────────────────────────────────────
 # ClusterIssuer (HTTP-01, since app_source_cidrs already opens 80/443 on the

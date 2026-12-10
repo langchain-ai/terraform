@@ -3,7 +3,7 @@
 This module runs every datastore and storage-backed workload as a chart-bundled
 in-cluster `StatefulSet`/`Deployment` (Tier 1 — see `ARCHITECTURE.md` §4), backed by
 Rancher's `local-path-provisioner` as the default `StorageClass` (no block storage on
-this nested-virt SNO cluster — see `infra/modules/k8s-bootstrap/main.tf`'s "Local-path
+this nested-virt 3-node compact cluster — see `infra/modules/k8s-bootstrap/main.tf`'s "Local-path
 storage provisioner" section). Every one of those components has hit the same family
 of OpenShift admission failures, over several months of this module's history. This
 doc consolidates all of them in one place — the symptom, the real root cause, and the
@@ -197,39 +197,20 @@ the failures below. Work through them in order:
         privileged: true
   ```
 
-### ClickHouse (chart-bundled — currently `enabled: false`, see `ARCHITECTURE.md` §5b/§5c)
-
-- **Symptom/root cause:** identical to Postgres above.
-- **Terraform fix:**
-  ```hcl
-  resource "kubernetes_cluster_role_binding" "langsmith_bundled_clickhouse_privileged" {
-    metadata {
-      name = "langsmith-bundled-clickhouse-privileged-scc"
-    }
-    role_ref {
-      api_group = "rbac.authorization.k8s.io"
-      kind      = "ClusterRole"
-      name      = "system:openshift:scc:privileged"
-    }
-    subject {
-      kind      = "ServiceAccount"
-      name      = "langsmith-clickhouse"
-      namespace = var.langsmith_namespace
-    }
-  }
-  ```
-- **`values-v18.yaml` fix** (kept commented out while `clickhouse.enabled: false`,
-  ready to re-enable):
-  ```yaml
-  clickhouse:
-    enabled: false
-    # statefulSet:
-    #   podSecurityContext:
-    #     runAsUser: 0
-    #     runAsGroup: 0
-    #   securityContext:
-    #     privileged: true
-  ```
+**ClickHouse's own SCC fix — historical, not applicable today.** While the Altinity
+ClickHouse operator and the standalone `clickhouse` namespace still existed, chart-
+bundled ClickHouse would have hit the identical root cause as Postgres above (same
+`local-path-provisioner` root-owned-directory problem) and needed its own
+`langsmith_bundled_clickhouse_privileged` `ClusterRoleBinding`, same shape as Redis's
+above. That `ClusterRoleBinding` — along with the Altinity operator and the
+`clickhouse` namespace itself — was removed outright from `infra/main.tf` on
+2026-12-10 (see `ARCHITECTURE.md` §5c, `SESSION_LOG.md`); there is no live Terraform
+resource for it any more, and this entry is kept only so the pattern (and why it
+doesn't apply here) isn't lost. **`clickhouse: enabled: false` still stays in every
+`values-vNN.yaml`** — that's unrelated to the operator/namespace removal and remains
+load-bearing, since the chart's own default for `clickhouse.enabled` is `true`
+(confirmed from the chart's own `values.yaml`) and no ClickHouse StatefulSet is ever
+created with it set to `false`, so no privileged-SCC binding is needed for it either.
 
 ### RustFS (chart's own bundled blob storage, chart 0.18+ — replaced the standalone MinIO module)
 
@@ -568,13 +549,14 @@ provisioner's own `helperPod.yaml` template, not a Helm values override.
 |---|---|---|
 | `langsmith-postgres` | `langsmith` | `kubernetes_cluster_role_binding.langsmith_bundled_postgres_privileged` |
 | `langsmith-redis` | `langsmith` | `kubernetes_cluster_role_binding.langsmith_bundled_redis_privileged` |
-| `langsmith-clickhouse` | `langsmith` | `kubernetes_cluster_role_binding.langsmith_bundled_clickhouse_privileged` |
 | `langsmith-rustfs` | `langsmith` | `kubernetes_cluster_role_binding.langsmith_bundled_rustfs_privileged` |
 | `langsmith-sandbox-host` | `langsmith` | `kubernetes_cluster_role_binding.langsmith_bundled_sandbox_host_privileged` |
 | `default` (SmithDB taskdb Postgres only) | `langsmith` | `kubernetes_cluster_role_binding.langsmith_smithdb_privileged` |
 | `langsmith-smithdb` (unified Deployment) | `langsmith` | `kubernetes_cluster_role_binding.langsmith_smithdb_deployment_privileged` |
 | `langsmith-standalone-{insights,polly,fleet}-{postgres,redis}` | `langsmith` | `kubernetes_cluster_role_binding.langsmith_standalone_agent_stores_privileged` (`for_each`) |
 | `local-path-provisioner-service-account` | `local-path-storage` | `kubernetes_cluster_role_binding.local_path_provisioner_scc` (`infra/modules/k8s-bootstrap/main.tf`) |
+
+(`langsmith-clickhouse`'s binding, `kubernetes_cluster_role_binding.langsmith_bundled_clickhouse_privileged`, was removed from `infra/main.tf` on 2026-12-10 along with the Altinity operator and `clickhouse` namespace — see the ClickHouse note above. Not listed here since it no longer exists.)
 
 See `ARCHITECTURE.md` for the broader module architecture and `SESSION_LOG.md` for
 the dated, narrative account of when each of these was found and fixed live.

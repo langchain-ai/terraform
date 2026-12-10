@@ -29,8 +29,11 @@ Terraform resolves provider configuration before any resource in the same `apply
 Because the cluster's kubeconfig is a *file* written by a `null_resource`
 (`infra/modules/k8s-cluster`, SSH-driven), not a provider-native attribute like AKS's
 `kube_config`, the `kubernetes`/`helm` providers can't consume it until a **later**
-apply. Same reasoning applies to cert-manager's `ClusterIssuer` and the ClickHouse
-CRs — they need CRDs that only exist once an earlier apply has actually run.
+apply. Same reasoning applies to cert-manager's `ClusterIssuer` — it needs CRDs that
+only exist once an earlier apply has actually run. (The Altinity ClickHouse operator
+used to be a second example of this — its CRs needed CRDs from its own Apply-2 Helm
+release — but the operator itself was removed outright on 2026-12-10; see §5c in
+ARCHITECTURE.md and the module-layout note below.)
 
 ```bash
 cd infra
@@ -40,7 +43,7 @@ terraform init
 terraform apply -target=module.azure_host -target=module.k8s_cluster
 
 # Apply 2 — everything downstream of a running cluster (namespaces, SCC, secrets,
-# DNS, Altinity operator, cert-manager)
+# DNS, cert-manager)
 terraform apply
 
 # Manual: apply the Let's Encrypt ClusterIssuer (deliberately not Terraform —
@@ -53,8 +56,10 @@ KUBECONFIG=./generated/kubeconfig LETSENCRYPT_EMAIL=you@example.com \
 # 2026-12-10 (see SESSION_LOG.md) — the chart manages its own bundled Postgres/
 # Redis/RustFS inside the `langsmith` namespace instead, and ClickHouse itself is
 # disabled in favor of SmithDB (see ARCHITECTURE.md §5b/§5c). This step is now a
-# no-op for datastores; k8s_bootstrap's namespaces/SCC bindings/Altinity operator
-# release from Apply 2 are left in place regardless (cost nothing idle).
+# no-op for datastores; k8s_bootstrap's postgres/redis/minio namespaces and SCC
+# bindings from Apply 2 are left in place regardless (cost nothing idle). The
+# clickhouse namespace and the Altinity ClickHouse operator release were removed
+# outright on 2026-12-10, not just left idle — see §5c in ARCHITECTURE.md.
 terraform apply
 
 # Deploy LangSmith via Helm — see LANGSMITH_INSTALL.md §3 for the actual command
@@ -78,18 +83,21 @@ environment — it won't, by design (see comments at the top of `infra/main.tf`)
   `trimspace()`'d and re-terminated with exactly one newline because OpenSSH rejects a
   key file with no trailing newline, and shell `$(cat ...)` substitution silently
   strips it.
-- **`k8s-bootstrap`** — namespaces (`postgres`/`redis`/`minio`/`clickhouse`/
-  `langsmith`), per-namespace `ResourceQuota`+`LimitRange`, default-deny
-  `NetworkPolicy` (opened only to the `langsmith` namespace + self), the
-  **Rancher local-path-provisioner** as the default `StorageClass` (this cluster ships
-  with none — every PVC sat `FailedScheduling` otherwise; needs the built-in
-  `system:openshift:scc:privileged` SCC bound to its own service account, plus
-  `runAsUser: 0` on its helper pod to get admission to actually pick that SCC), the
-  Altinity ClickHouse Operator (Helm), and cert-manager (Helm; `ClusterIssuer` deferred
-  to the script above). The `postgres`/`redis`/`minio`/`clickhouse` namespaces
-  themselves are kept even though the standalone modules that used to populate them
-  are gone (see below) — they cost nothing idle and would just need reinstalling for
-  a future Tier 2/3 test.
+- **`k8s-bootstrap`** — namespaces (`postgres`/`redis`/`minio`/`langsmith`),
+  per-namespace `ResourceQuota`+`LimitRange`, default-deny `NetworkPolicy` (opened only
+  to the `langsmith` namespace + self), the **Rancher local-path-provisioner** as the
+  default `StorageClass` (this cluster ships with none — every PVC sat
+  `FailedScheduling` otherwise; needs the built-in `system:openshift:scc:privileged`
+  SCC bound to its own service account, plus `runAsUser: 0` on its helper pod to get
+  admission to actually pick that SCC), and cert-manager (Helm; `ClusterIssuer`
+  deferred to the script above). The `postgres`/`redis`/`minio` namespaces themselves
+  are kept even though the standalone modules that used to populate them are gone (see
+  below) — they cost nothing idle and would just need reinstalling for a future Tier
+  2/3 test. **The `clickhouse` namespace and the Altinity ClickHouse Operator (Helm)
+  install that used to live here were both removed outright on 2026-12-10** (not left
+  idle like the others) — `oc get namespace clickhouse` returns NotFound; see §5c in
+  ARCHITECTURE.md for why, and don't re-add either without confirming that decision has
+  changed.
 - **`postgres` / `redis` / `minio` / `clickhouse` modules — deleted 2026-12-10.** These
   used to be plain `Deployment`/`StatefulSet` + `Service` + `Secret` resources
   (deliberately not community Helm charts — Bitnami's 2025 catalog changes moved
@@ -114,10 +122,11 @@ environment — it won't, by design (see comments at the top of `infra/main.tf`)
   subscription had zero `Dsv5` quota with no self-service increase path; `D16s_v3` is a
   tight fit for 3 OCP nodes plus the chart-bundled Postgres/Redis/RustFS, SmithDB, and
   Fleet — this session's CPU-request audit trimmed several components' requests for
-  exactly this reason, and SmithDB's 16Gi-memory floor (the chart's smallest tier)
-  still doesn't reliably fit live memory headroom on this VM size — see
-  `ARCHITECTURE.md`'s SmithDB section for the current, explicitly-deferred-to-the-
-  next-rebuild status.
+  exactly this reason. SmithDB's 16Gi-memory floor (the chart's smallest tier) briefly
+  didn't fit live memory headroom on any node and sat `Pending`, but it has since
+  scheduled on its own as other components' memory usage settled — confirmed `Running`
+  on master-1, 0 restarts, stable as of 2026-12-10. The margin is thin, not
+  comfortable — see `ARCHITECTURE.md`'s SmithDB section for the real numbers.
 - **Real DNS via an existing Azure DNS zone, not `nip.io`.** `enable_dns_record`
   defaults `true`; `dns_zone_name` doubles as the cluster's `base_domain` and must be a
   zone you actually control.

@@ -1,7 +1,10 @@
 # OCP k8s-bootstrap — same role as azure/infra/modules/k8s-bootstrap (namespaces,
 # quotas, network policies, secrets, cert-manager on top of an already-running
 # cluster), adapted to a kubeconfig file instead of AKS's live kube_config attributes,
-# and to per-datastore namespaces (clickhouse/postgres/redis/minio) instead of Azure PaaS.
+# and to per-datastore namespaces (postgres/redis/minio) instead of Azure PaaS.
+# The `clickhouse` namespace and its Altinity operator install were removed
+# outright 2026-12-10 — ClickHouse is permanently off in favor of SmithDB, see
+# ARCHITECTURE.md §4/§5c and SESSION_LOG.md.
 
 variable "kubeconfig_path" {
   type        = string
@@ -22,8 +25,8 @@ variable "langsmith_namespace" {
 
 variable "datastore_namespaces" {
   type        = list(string)
-  description = "One namespace per externalized datastore, each its own Helm release lifecycle (see ../../../ARCHITECTURE.md)."
-  default     = ["clickhouse", "postgres", "redis", "minio"]
+  description = "One namespace per externalized datastore, each its own Helm release lifecycle (see ../../../ARCHITECTURE.md). `clickhouse` removed 2026-12-10 — see this file's header comment."
+  default     = ["postgres", "redis", "minio"]
 }
 
 # Scaled for a single nested-virt guest, not production — see langsmith-node-and-service-breakdown
@@ -36,7 +39,7 @@ variable "datastore_quota" {
     limits_memory   = string
     pods            = string
   })
-  description = "ResourceQuota applied to every namespace in datastore_namespaces. ClickHouse (3 CHI + 3 Keeper pods) is the tightest fit of the four, so this is sized for it — postgres/redis/minio just get slack headroom."
+  description = "ResourceQuota applied to every namespace in datastore_namespaces. Originally sized for ClickHouse's 3 CHI + 3 Keeper pods as the tightest fit of the four; ClickHouse itself is gone (2026-12-10) but these numbers are left as-is — postgres/redis/minio just get slack headroom, and there's no cost to leaving the quota generous on an idle namespace."
   default = {
     requests_cpu    = "6"
     requests_memory = "12Gi"
@@ -62,12 +65,6 @@ variable "langsmith_quota" {
     limits_memory   = "32Gi"
     pods            = "40"
   }
-}
-
-variable "altinity_operator_version" {
-  type        = string
-  description = "Altinity ClickHouse Operator Helm chart version (from https://helm.altinity.com)."
-  default     = "0.26.3"
 }
 
 variable "cert_manager_version" {

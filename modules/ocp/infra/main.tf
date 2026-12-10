@@ -134,11 +134,12 @@ module "k8s_bootstrap" {
   }
 
   # Adds a dedicated namespace for SmithDB's metastore Postgres (SmithDB POC,
-  # 2026-09-29) on top of the module's own default four — gets the same
+  # 2026-09-29) on top of the module's own default three — gets the same
   # default-deny + allow-from-langsmith-and-self NetworkPolicy and
-  # ResourceQuota/LimitRange treatment as clickhouse/postgres/redis/minio,
-  # for free, via the module's existing for_each.
-  datastore_namespaces = ["clickhouse", "postgres", "redis", "minio", "smithdb-metastore"]
+  # ResourceQuota/LimitRange treatment as postgres/redis/minio, for free, via
+  # the module's existing for_each. `clickhouse` removed 2026-12-10 (ClickHouse
+  # permanently off in favor of SmithDB — see ARCHITECTURE.md §4/§5c).
+  datastore_namespaces = ["postgres", "redis", "minio", "smithdb-metastore"]
 }
 
 module "scc" {
@@ -177,19 +178,32 @@ module "dns" {
 # modules used to do. SmithDB's metastore instead lives in the
 # chart-bundled Postgres (carved out as a separate database/role there, not a
 # dedicated module) — see values-v18.yaml's smithdb.config block. k8s_bootstrap's
-# namespaces, SCC bindings, and the Altinity operator Helm release from Apply 2 are
-# deliberately left in place (cost nothing idle; removing them would just mean
-# reinstalling if a future Tier 2/3 test is ever explicitly requested).
+# remaining namespaces (postgres/redis/minio/smithdb-metastore) and SCC bindings
+# from Apply 2 are deliberately left in place (cost nothing idle; removing them
+# would just mean reinstalling if a future Tier 2/3 test is ever explicitly
+# requested). The `clickhouse` namespace and its Altinity operator Helm release
+# were the one exception — removed outright 2026-12-10, not left idle, since
+# ClickHouse itself is a permanent "never coming back" decision (unlike
+# postgres/redis/minio, which are a live, deliberate option for a future Tier 2/3
+# test). See this module's `main.tf`/`variables.tf` header comments and
+# SESSION_LOG.md for the removal record.
 
-# ── LangSmith Helm chart's OWN bundled Postgres/ClickHouse/Redis — privileged SCC
+# ── LangSmith Helm chart's OWN bundled Postgres/Redis — privileged SCC
 # Same local-path-provisioner/SELinux root cause as the standalone datastore
 # modules (see postgres/main.tf's comment), just recurring on the chart's own
 # StatefulSets in "all bundled services" mode. Setting podSecurityContext.runAsUser
 # / securityContext.privileged in the chart's own values (values-v14.yaml) only
 # works if the pod's service account is actually ALLOWED to use the privileged
 # SCC — these bindings are that grant, for the chart's own per-component service
-# accounts (named "<release-name>-<component>", so "langsmith-postgres",
-# "langsmith-clickhouse", and "langsmith-redis" for the "langsmith" release).
+# accounts (named "<release-name>-<component>", so "langsmith-postgres" and
+# "langsmith-redis" for the "langsmith" release).
+#
+# A third binding for "langsmith-clickhouse" existed here too — removed
+# 2026-12-10 along with every other ClickHouse reference in this module.
+# clickhouse.enabled stays false permanently (SmithDB replaced it — see
+# ARCHITECTURE.md §4/§5c), so the chart never creates that ServiceAccount in
+# the first place; the binding was dead weight pointing at a SA that will
+# never exist. See SESSION_LOG.md for the dated removal record.
 resource "kubernetes_cluster_role_binding" "langsmith_bundled_postgres_privileged" {
   metadata {
     name = "langsmith-bundled-postgres-privileged-scc"
@@ -204,24 +218,6 @@ resource "kubernetes_cluster_role_binding" "langsmith_bundled_postgres_privilege
   subject {
     kind      = "ServiceAccount"
     name      = "langsmith-postgres"
-    namespace = var.langsmith_namespace
-  }
-}
-
-resource "kubernetes_cluster_role_binding" "langsmith_bundled_clickhouse_privileged" {
-  metadata {
-    name = "langsmith-bundled-clickhouse-privileged-scc"
-  }
-
-  role_ref {
-    api_group = "rbac.authorization.k8s.io"
-    kind      = "ClusterRole"
-    name      = "system:openshift:scc:privileged"
-  }
-
-  subject {
-    kind      = "ServiceAccount"
-    name      = "langsmith-clickhouse"
     namespace = var.langsmith_namespace
   }
 }

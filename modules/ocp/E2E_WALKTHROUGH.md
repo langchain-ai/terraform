@@ -26,10 +26,12 @@ A compact OpenShift cluster for LangSmith POC/lab testing, not production:
    (confirmed directly: `oc get nodes`) shows exactly that. There's no real
    API/Ingress load balancer across the three — `guest_nodes[0]` is the sole external
    access point by design (distinct schedulable nodes, not HA, is the actual goal).
-2. Terraform then bootstraps namespaces, SCC grants, the Altinity ClickHouse operator,
-   and cert-manager into that cluster (`k8s-bootstrap`, Apply 2). There is no CNPG or
-   Spotahome-Redis operator in this module — Postgres/Redis are plain
-   `Deployment`/`StatefulSet` resources, per `CLAUDE.md`'s module-layout notes.
+2. Terraform then bootstraps namespaces, SCC grants, and cert-manager into that
+   cluster (`k8s-bootstrap`, Apply 2). There is no CNPG or Spotahome-Redis operator in
+   this module — Postgres/Redis are plain `Deployment`/`StatefulSet` resources, per
+   `CLAUDE.md`'s module-layout notes. (The Altinity ClickHouse operator used to be
+   part of this Apply 2 bootstrap too — removed outright 2026-12-10, see §5c below and
+   `ARCHITECTURE.md`.)
 3. **Apply 3 is now a no-op for datastores** (Tier 1 decision, 2026-12-09, made
    permanent 2026-12-10): the standalone `postgres`/`redis`/`minio`/`clickhouse`
    modules this step used to apply were deleted outright — the chart manages its own
@@ -103,7 +105,7 @@ terraform init
 # 30-60+ minutes, mostly the OCP agent-based install itself per 04-deploy-sno.sh)
 terraform apply -target=module.azure_host -target=module.k8s_cluster
 
-# Apply 2 — namespaces, SCC, the Altinity ClickHouse operator, cert-manager
+# Apply 2 — namespaces, SCC, cert-manager
 terraform apply
 
 # Manual — Let's Encrypt ClusterIssuer (deliberately NOT Terraform: a
@@ -124,8 +126,9 @@ Never run a bare `terraform apply` on a fresh environment expecting one-shot
 convergence — provider configuration resolves before any resource in the same apply
 runs, and the kubeconfig `k8s_cluster` produces is a file an SSH-driven
 `null_resource` writes, not a provider-native attribute, so `kubernetes`/`helm`
-providers can't consume it until a later apply. Same reasoning applies to the
-ClusterIssuer and (when it was still in use) the ClickHouse CRs.
+providers can't consume it until a later apply. Same reasoning applied to the
+ClusterIssuer, and used to apply to the ClickHouse CRs too back when the Altinity
+operator was still installed here (removed 2026-12-10).
 
 ## What happens at each stage
 
@@ -136,11 +139,13 @@ ClusterIssuer and (when it was still in use) the ClickHouse CRs.
   guests off it (the long step), then verifies reachability and stages the kubeconfig
   for Terraform to fetch. When this finishes, `module.k8s_cluster.kubeconfig_path`
   exists on disk and `oc get nodes` shows three `Ready` nodes.
-- **Apply 2**: Namespaces (`langsmith`, plus the idle `clickhouse`/`postgres`/`redis`/
-  `minio` placeholder namespaces k8s_bootstrap still creates — see `CLAUDE.md`) with
+- **Apply 2**: Namespaces (`langsmith`, plus the idle `postgres`/`redis`/`minio`
+  placeholder namespaces k8s_bootstrap still creates — see `CLAUDE.md`) with
   ResourceQuota/LimitRange and default-deny NetworkPolicy; the Rancher
-  local-path-provisioner as default StorageClass; the Altinity ClickHouse operator
-  (Helm); and cert-manager (Helm, CRDs only — ClusterIssuer is the manual step above).
+  local-path-provisioner as default StorageClass; and cert-manager (Helm, CRDs only —
+  ClusterIssuer is the manual step above). The `clickhouse` namespace and the Altinity
+  ClickHouse operator used to be part of this apply too — both were removed outright
+  on 2026-12-10, not just left idle (see `ARCHITECTURE.md` §5c).
 - **Apply 3**: No-op for datastores (Tier 1, permanent). Kept in the sequence for
   consistency and in case other Apply-3-scoped resources are ever added.
 - **LangSmith Helm install**: installs the chart itself, including its own bundled
@@ -232,7 +237,8 @@ kubectl get pods -n langsmith -l app.kubernetes.io/name=fleet
 | Symptom | Root cause | Fix |
 |---|---|---|
 | PVC stuck `Pending` / pod can't write to its data dir | local-path-provisioner's helper pod needs `system:openshift:scc:privileged` plus `runAsUser: 0` to get admission to pick that SCC at all | Granted in `k8s-bootstrap`; the chart's own bundled Postgres/RustFS and SmithDB need the same grant per-service-account — see `SCC_PATTERNS.md` |
-| SmithDB pod stuck `Pending` with `Insufficient cpu`/`Insufficient memory` | Genuine capacity shortfall, not an SCC issue — SmithDB's smallest (`small`/`unified`) tier needs 4000m CPU / **16Gi memory** per pod, and this cluster's 3 nodes don't reliably have that much free simultaneously | **Currently unresolved, deferred on purpose** — see `ARCHITECTURE.md`'s SmithDB section for real per-node numbers; decision is to size this properly in the next full teardown+rebuild rather than squeeze bytes out of the live cluster |
+| SmithDB pod stuck `Pending` with `Insufficient cpu`/`Insufficient memory` | Genuine capacity shortfall, not an SCC issue — SmithDB's smallest (`small`/`unified`) tier needs 4000m CPU / **16Gi memory** per pod, and this cluster's 3 nodes don't reliably have that much free simultaneously | **Margin is thin, not resolved by sizing.** On 2026-12-10 the pod scheduled on its own once other components' memory usage settled (now `Running` on master-1, stable) — nothing was trimmed to force it. If it recurs, see `ARCHITECTURE.md`'s SmithDB section for real per-node numbers; proper headroom sizing is still a next-full-rebuild item, not something this cluster's current VM size guarantees |
+| `langsmith-queue`/`langsmith-listener` crash-looping (`0/1 Running`, restart count climbing), `oc describe pod` showing `Liveness probe failed: command timed out` | **Not OOMKilled — CPU-throttling under node-wide saturation** (all 3 nodes at 88-99% real CPU, only 8.5 allocatable vCPU/node). Both run an exec-based liveness probe (`saq ... --check`, forks a Python interpreter, 60s timeout) that can't complete fast enough under heavy CFS throttling, so kubelet kills the container (`exitCode: 0`/`"Completed"`, a graceful SIGTERM restart — confirm via `oc logs`, not just pod status) | `requests.cpu`/`limits.cpu` raised explicitly (1500m/3000m, `values-v18.yaml`) plus a loosened `livenessProbe` (`timeoutSeconds: 90`, `failureThreshold: 8`). **Substantially mitigated, not fully resolved** — verified via a ~73 min watch: one replica/node combo ran clean the whole time, the other (busier node) still restarted every ~18 min vs. the pre-fix ~8-10 min. Don't chase a per-replica override to close the gap; it's a real node-capacity limit, same next-full-rebuild sizing bucket as the SmithDB row above — see `ARCHITECTURE.md`'s SmithDB section |
 | `terraform apply` fails with mixed-address-family NSG error | Azure rejects one `security_rule` whose `source_address_prefixes` mixes IPv4 and IPv6 | Split into separate rules per family (`azure-host/main.tf`) |
 | SSH connection refused to a brand-new private key file | OpenSSH rejects a key file with no trailing newline; shell `$(cat ...)` substitution silently strips it | Key is `trimspace()`'d and re-terminated with exactly one newline before being written via `local_sensitive_file` |
 | `kubernetes_stateful_set_v1.postgres` throws "Unexpected Identity Change" | The provider is pinned to exactly `2.38.0` (not `~>`) because downgrading mid-run breaks reading state already written under 2.38.0's schema | Fixed per-resource via `terraform state rm` + `terraform import` when it recurs; don't change the version pin as a shortcut |

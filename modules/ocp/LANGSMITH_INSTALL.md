@@ -1,56 +1,75 @@
 ---
 title: "LangSmith Install Guide"
-description: "Standalone runbook for the LangSmith Helm install itself (chart v0.18.x, all-bundled datastores) on this module's 3-node compact OCP cluster."
+description: "Standalone runbook for the LangSmith Helm install itself (chart v0.18.x, Tier 1 all-bundled) on this module's 3-node compact OCP cluster."
 provider: "ocp"
 type: "guide"
 ---
 
-# LangSmith Install Guide — OCP SNO, All-Bundled
+# LangSmith Install Guide — OCP, Tier 1 All-Bundled
 
 This is a standalone how-to for the LangSmith Helm install step specifically — not a
 chronological log (that's `SESSION_LOG.md`) and not the full cluster build sequence
-(that's `E2E_WALKTHROUGH.md`, Steps 1–4). Start here once the cluster is up and Step 4's
-datastore modules have applied; this covers Step 5 only: getting LangSmith itself
-installed, verified, and the known OCP-specific failure modes that recur on its
-**own** bundled Postgres/Redis/ClickHouse StatefulSets (separate from, and not wired to,
-the `infra/modules/postgres|redis|clickhouse` datastores built earlier).
+(that's `E2E_WALKTHROUGH.md`, Steps 1–4). Start here once the cluster is up and Step 2's
+bootstrap has applied; this covers getting LangSmith itself installed, verified, and the
+known OCP-specific failure modes that recur on its **own** bundled Postgres/Redis/RustFS/
+SmithDB resources.
+
+**Note on "SNO" references below:** some of §4–5's historical findings (dated
+2026-09-23/24) were recorded against this module's original single-node (SNO) design,
+before the 2026-10-23 rebuild to a 3-node compact cluster (see `CLAUDE.md`). Where a
+finding's root cause specifically depends on there being only one node (the "Node CPU
+exhaustion" entry in §5), that framing no longer describes this cluster's real capacity
+math — the general failure *class* can still recur, but don't read "single node" as
+still literally true. Everything else in §4–5 (ResourceQuota sizing, stuck Helm locks,
+PVC/SELinux, the `kubectl patch` footgun, hook deadlocks) is topology-independent and
+still applies as-is.
+
+**Note on `values-v14.yaml`/`values-v15.yaml`/`values-v16.yaml`:** these files have
+been deleted from the repo — only `values-v17.yaml` and `values-v18.yaml` are kept on
+disk now. Every mention of `values-v14`/`v15`/`v16` in §6's multi-hop upgrade history
+below is narrative describing what that file *contained at the time*, not a pointer to
+something you can still open and diff. Don't go looking for them.
 
 ---
 
 ## 1. Prerequisites
 
 - Cluster reachable: `KUBECONFIG=./infra/generated/kubeconfig oc get nodes` returns
-  `sno-master Ready`.
+  `master-0`/`master-1`/`master-2`, all `Ready`.
 - `module.k8s_bootstrap` has applied (namespaces, SCC, cert-manager) and the
   `letsencrypt-prod` `ClusterIssuer` is `READY=True` (`E2E_WALKTHROUGH.md` Steps 2–3).
-- **This install runs in "all bundled" mode**: `external.enabled` is left at the
-  chart's own default (`false`) for `postgres`, `redis`, and `clickhouse` in
-  `helm/values/values-v14.yaml`. The chart deploys and owns its **own**
-  Postgres/Redis/ClickHouse StatefulSets inside the `langsmith` namespace. The
-  standalone datastore namespaces/modules under `infra/modules/postgres|redis|minio|
-  clickhouse` (Step 4 of `E2E_WALKTHROUGH.md`) are a separate, parallel set of resources
-  — they are **not** consumed by this install. Don't try to point the chart at them
-  unless a future run deliberately switches to external wiring (Tier 2/3 per
-  `CLAUDE.md`'s Deployment Tiers table).
+  (The Altinity ClickHouse operator used to be part of this apply too — removed
+  outright on 2026-12-10, see `ARCHITECTURE.md` §5c.)
+- **This install runs in Tier 1, all-bundled mode** (the permanent decision as of
+  2026-12-09 — see `CLAUDE.md`'s Apply-3 note and `ARCHITECTURE.md` §4): the chart
+  deploys and owns its **own** Postgres/Redis/RustFS/SmithDB resources inside the
+  `langsmith` namespace. ClickHouse is explicitly disabled (`clickhouse.enabled: false`)
+  in favor of SmithDB — see `ARCHITECTURE.md` §5b/§5c for that decision. The standalone
+  `infra/modules/postgres|redis|minio|clickhouse` datastore modules this install used to
+  optionally wire against were deleted outright on 2026-12-10; don't look for them.
+- SCC/SELinux prerequisites for every bundled StatefulSet (the `privileged`
+  `ClusterRoleBinding` + matching `securityContext` pattern) are documented once, in
+  `SCC_PATTERNS.md` — follow that instead of the per-component detail that used to live
+  in §5 of this file.
 - Pull the chart locally so you can inspect its actual default `values.yaml` before
-  layering overrides on top (this is how `helm/values/langsmith-chart-v14/langsmith/`
-  in this repo was produced):
+  layering overrides on top:
   ```bash
   helm repo add langchain https://langchain-ai.github.io/helm/  # if not already added
   helm repo update
-  helm pull langchain/langsmith --version 0.14.6 --untar \
-    --untardir helm/values/langsmith-chart-v14
+  helm pull langchain/langsmith --version 0.18.23 --untar \
+    --untardir helm/values/langsmith-chart-v18
   ```
-  Diff this against the checked-in `values-v14.yaml` any time the chart line changes —
+  Diff this against the checked-in `values-v18.yaml` any time the chart line changes —
   that's the whole point of keeping it on disk instead of trusting memory of what the
-  chart's defaults are.
+  chart's defaults are. **Pin the exact patch** (`0.18.23`), never a `~`/`^` range — see
+  `CLAUDE.md`'s "Chart versioning" section for why.
 
 ---
 
 ## 2. The three-layer values file convention
 
 ```
-helm/values/values-v14.yaml          # checked in — chart-line-specific, no secrets
+helm/values/values-v18.yaml          # checked in — chart-line-specific, no secrets
         ↓ layered with
 helm/values/langsmith-secrets.auto.yaml   # gitignored — Terraform-generated overlay
         ↓
@@ -60,7 +79,7 @@ helm upgrade --install ...
 Why it's split this way:
 
 - **One consolidated file per chart line, not base + generic overrides.**
-  `values-v14.yaml` carries every non-secret setting for this specific chart version —
+  `values-v18.yaml` carries every non-secret setting for this specific chart version —
   OpenShift Route/SCC settings, `storage.storageClassName: local-path`, the real
   `config.hostname`/`orgName`/`authType`. When the chart line moves (v14 → v15, say),
   the convention is: copy this file to a new `values-v<NN>.yaml` and diff it against
@@ -90,58 +109,24 @@ Why it's split this way:
 
 ## 3. The install command
 
-**Known discrepancy — read before running `deploy.sh` as-is:** `helm/scripts/deploy.sh`
-currently references `values.yaml` + a manually-created `values-overrides.yaml` (copied
-from `values-overrides.yaml.example`, which is written for **external** Postgres/Redis —
-Tier 2/3). That predates the `values-v14.yaml` / `langsmith-secrets.auto.yaml`
-all-bundled convention described in §2 and hasn't been updated to match. For this
-all-bundled install, run Helm directly instead of `deploy.sh` until the script is
-updated. **Actual command run for the 2026-09-23 live install** (`values.yaml` is
-included too, ahead of `values-v14.yaml`, so `values-v14.yaml`'s OCP-specific settings
-win on any overlap — harmless since `values-v14.yaml`'s own header notes it already
-carries over everything from the pre-v14 `values.yaml`; `--namespace` alone, no
-`--create-namespace`, since the `langsmith` namespace already existed from
-`module.k8s_bootstrap`'s earlier apply):
+**The current, live-verified install/upgrade command is in the "v18 upgrade"
+subsection further below** (under §6, but after §7/§8 in document order — keep
+scrolling past Autoscaling and LangGraph Platform to find it) — it's the one actually
+running on this cluster (chart `0.18.23`, `values-v18.yaml`), and keeping a single copy
+there avoids this section silently going stale again the way its old `0.14.6` command
+did. This section used to duplicate that command against chart 0.14.6/
+`values-v14.yaml`; don't copy that version, it's long superseded.
 
-```bash
-export KUBECONFIG=./infra/generated/kubeconfig
+`helm/scripts/deploy.sh` still references the pre-`values-vNN.yaml` convention
+(`values-overrides.yaml` from `values-overrides.yaml.example`, written for Tier 2/3
+external Postgres/Redis) and has not been updated to match. Run Helm directly per §6's
+command instead of `deploy.sh` until the script is updated.
 
-helm upgrade --install langsmith langchain/langsmith \
-  --namespace langsmith \
-  --version 0.14.6 \
-  -f values.yaml \
-  -f values-v14.yaml \
-  -f langsmith-secrets.auto.yaml \
-  --wait --timeout 15m
-```
-
-(paths above are relative to `helm/values/`, matched to however your shell's cwd is
-set — the earlier snippet used repo-root-relative paths; both are the same three
-files.)
-
-- `--namespace langsmith` matches `module.k8s_bootstrap`'s `langsmith_namespace` output
-  — the same namespace the SCC/secrets/dns modules (Apply 2) already configured. Add
-  `--create-namespace` only if this is a from-scratch run where that namespace doesn't
-  exist yet.
-- `--version 0.14.6` pins the exact patch backing `values-v14.yaml` (chart line
-  `0.14.x`, per `Chart.yaml` under `helm/values/langsmith-chart-v14/langsmith/`).
-  `CLAUDE.md`'s "pin the chart *line*, never hand-jump it" rule applies to whichever
-  chart line is actually current when you run this — check `Chart.yaml` in the
-  untarred chart, don't assume 0.14.6 is still right.
-- `--wait` blocks until Deployments/StatefulSets report ready — but see §4, since a
-  `--wait` timeout on a StatefulSet stuck on a PVC is itself diagnostic (§5). Give it an
-  explicit `--timeout` (15m on the live run) rather than relying on Helm's own default —
-  the bundled Postgres/ClickHouse StatefulSets are exactly the resources most likely to
-  stall on the PVC issue in §5, and an explicit timeout turns "hung forever" into "errors
-  out with a readable message."
-
-**Early progress on the 2026-09-23 run:** app-tier pods (`langsmith-backend`,
-`langsmith-frontend`, 3x `langsmith-platform-backend`, `langsmith-ingest-queue`,
-`langsmith-ace-backend`, `langsmith-playground`) reached `ContainerCreating` within
-~10s of the install starting. Bundled datastore pods (postgres/redis/clickhouse) hadn't
-appeared yet in that same snapshot — expected, since those are StatefulSets and
-typically lag the stateless app Deployments; not itself a symptom of §5's PVC issue
-unless they're still missing well after the app pods go `Running`.
+**Historical note (2026-09-23 install, chart 0.14.6, original single-node cluster):**
+app-tier pods reached `ContainerCreating` within ~10s of the install starting; bundled
+datastore pods (postgres/redis/clickhouse, as they were at the time) lagged behind —
+expected, StatefulSets typically trail stateless Deployments, not itself a symptom of
+§5's PVC issue unless still missing well after app pods go `Running`.
 
 ---
 
@@ -149,8 +134,9 @@ unless they're still missing well after the app pods go `Running`.
 
 ```bash
 # Pods: everything in the langsmith namespace should reach Running/Ready.
-# On a bundled install this includes the chart's own postgres/redis/clickhouse pods,
-# not just the langsmith backend/frontend/queue pods.
+# On a bundled install this includes the chart's own postgres/redis/RustFS/SmithDB
+# pods, not just the langsmith backend/frontend/queue pods. ClickHouse is disabled
+# on this cluster (SmithDB replaces it) — don't expect a clickhouse pod here.
 kubectl get pods -n langsmith
 
 # PVCs: every bundled datastore's PVC must be Bound, not Pending — Pending here is
@@ -171,7 +157,8 @@ verification by itself — `SESSION_LOG.md`'s Step 4 entries found `--wait`-styl
 rollout checks passing/failing independently of whether PVCs were actually `Bound`;
 always check `kubectl get pods` / `kubectl get pvc` directly.
 
-**Confirmed final state, v14 (chart 0.14.6), 2026-09-24:** every pod in `langsmith`
+**Historical — confirmed final state, v14 (chart 0.14.6), 2026-09-24, original
+single-node cluster (predates the 2026-10-23 3-node rebuild):** every pod in `langsmith`
 Running/Ready simultaneously — Postgres, Redis, ClickHouse, `langsmith-backend` (x2),
 `langsmith-platform-backend` (x3), `langsmith-ingest-queue` (x3), `langsmith-ace-backend`,
 `langsmith-queue`, `langsmith-frontend`, `langsmith-playground` — plus both migration
@@ -194,12 +181,12 @@ directly fixed.
 
 ## 5. Known issues to check for
 
-These are carried over from `SESSION_LOG.md`'s Step 4 (the standalone
-`infra/modules/postgres|clickhouse` datastores) — expect the **same** failure classes
-here, since the chart's bundled Postgres/ClickHouse StatefulSets sit on the exact same
-SNO node, same `local-path` StorageClass, same SCC/SELinux environment. Nothing about
-using the chart's own bundled datastores instead of the standalone modules changes the
-underlying storage layer.
+These were originally carried over from the now-deleted standalone
+`infra/modules/postgres|clickhouse` datastores (see `SESSION_LOG.md`'s Step 4 history)
+— expect the **same** failure classes on the chart's bundled StatefulSets (Postgres/
+RustFS/SmithDB today; ClickHouse is disabled on this cluster), since they sit on the
+same `local-path` StorageClass and SCC/SELinux environment regardless of which specific
+component is running.
 
 **ResourceQuota too small for bundled mode — recurring, not a one-off (namespace
 quota, not SELinux/SCC). Expect to revisit this every time a new standalone component
@@ -260,7 +247,11 @@ gets enabled, not just once at first install:**
 
 **Node CPU exhaustion during a rolling upgrade — genuinely distinct from the
 ResourceQuota issue above (physical scheduling capacity, not a policy limit), first
-seen on the v15 hop:**
+seen on the v15 hop. Recorded against the original single-node (SNO) cluster, before
+the 2026-10-23 rebuild to 3 nodes — the specific "nowhere else to schedule" root cause
+below no longer applies as literally written, but the general class (old+new pod
+generations briefly needing double capacity during a rollout) can still bite on a
+capacity-constrained node even with 2 others available, just less often:**
 - Symptom: pods stuck `Pending` with `0/1 nodes are available: 1 Insufficient cpu` in
   their events, alongside `kubectl describe node` showing CPU allocation near or at
   100% of requests. Easy to mistake for the ResourceQuota issue above at a glance —
@@ -355,51 +346,39 @@ seen on the v15 hop:**
   `module.k8s_bootstrap`, then delete the stuck `helper-pod-create-pvc-*` pods so the
   provisioner retries clean (no need to delete the PVCs themselves).
 
-**General rule, confirmed across Postgres, ClickHouse, and Redis on this cluster:
-every bundled StatefulSet in this chart needs the privileged-SCC treatment on this
-cluster's storage tier — apply it up front to all three, don't wait to discover it
-one component at a time.** The provisioner's helper pod creates the host directory
-under `privileged` SCC (unconfined SELinux, `spc_t`); any workload pod running under a
-**different**, less-permissive SCC (`anyuid`, or OpenShift's default `restricted` with
-an arbitrary namespace UID) can't write into a directory whose SELinux MCS category
-(or owning UID) doesn't match — a root `runAsUser` alone is not enough, since this is
-an SELinux confinement problem, not a plain Unix DAC one. Confirmed live, in this
-order:
-- **Postgres / ClickHouse:** symptom at StatefulSet/pod startup —
-  `chmod: changing permissions of '<data dir>': Permission denied`, or
-  `Necessary directory '<data dir>' isn't accessible by user with id '<arbitrary
-  namespace UID>'`. Surfaces immediately, since both write to disk as part of startup.
-- **Redis:** looked healthy at startup (no equivalent error, pod `Running`) — the
-  identical root cause didn't surface until its first background save, ~5 minutes in:
-  `MISCONF Redis is configured to save RDB snapshots, but it's currently unable to
-  persist to disk` → `Failed opening the temp RDB file ... Permission denied`. Ruled
-  out real disk exhaustion first (node had 562G free, 7% used) before concluding this
-  was the same SELinux pattern, just delayed until Redis actually attempted a disk
-  write rather than failing at pod startup like Postgres/ClickHouse do. This delayed
-  presentation cascaded into `langsmith-ingest-queue` crashing too, since its asynq
-  queue client depends on Redis writes — a downstream symptom, not a separate bug.
-- Fix, apply to **all three up front** rather than reactively per-component as each
-  one fails: add `<component>.statefulSet.podSecurityContext.runAsUser: 0` +
-  `<component>.statefulSet.securityContext.privileged: true` (or the equivalent keys
-  for whichever chart line — check the untarred chart's own `values.yaml` for the
-  exact path per component) to `values-v14.yaml` for `postgres`, `clickhouse`, and
-  `redis`, plus a matching `kubernetes_cluster_role_binding` granting each
-  component's own ServiceAccount the `privileged` SCC in `infra/main.tf` (see
-  `kubernetes_cluster_role_binding.langsmith_bundled_redis_privileged` as the pattern
-  to replicate for the other two, if not already present). `values-v14.yaml`'s
-  existing `containerSecurityContext` block (`runAsNonRoot: true`,
-  `allowPrivilegeEscalation: false`, capabilities dropped) was written for OpenShift's
-  restricted-SCC assumption and is incompatible with `local-path`'s actual storage
-  requirements on this cluster for any bundled datastore — don't treat it as a
-  per-component surprise.
+**General rule, confirmed across every bundled StatefulSet needing persistent storage
+on this cluster (originally Postgres/ClickHouse/Redis; the same pattern was later
+confirmed again for RustFS and SmithDB too): every one of them needs the
+privileged-SCC treatment, and the symptom can be delayed rather than immediate (Redis's
+first background save, not pod startup) — apply the fix up front to every bundled
+component, don't wait to discover it one at a time.** The provisioner's helper pod
+creates the host directory under `privileged` SCC (unconfined SELinux, `spc_t`); any
+workload pod running under a different, less-permissive SCC can't write into a
+directory whose SELinux MCS category (or owning UID) doesn't match — a root
+`runAsUser` alone is not enough, this is an SELinux confinement problem, not a plain
+Unix DAC one.
 
-**MinIO `ErrImagePull` — not applicable to this bundled install.** The standalone
-`infra/modules/minio` fix (retag to `quay.io/minio/minio`) doesn't apply here: this
-install leaves blob storage disabled (chart default,
-`config.blobStorageBackend: s3` in `values-v14.yaml` is a placeholder for later use,
-not wired to a running MinIO), so payloads land directly in ClickHouse. Fine for a
-bundled POC; not production-grade per `CLAUDE.md`'s Deployment Tiers best practices
-("payloads in ClickHouse cause cluster issues" at scale).
+**The full recipe (which SCC binding + which values.yaml keys, per component) is
+consolidated in `SCC_PATTERNS.md` — follow that instead of reconstructing it here.**
+This file used to carry the complete Postgres/ClickHouse/Redis walkthrough inline;
+it's been superseded by that single reference doc so the pattern isn't maintained in
+two places. The two distinct symptom shapes worth knowing before you go look it up:
+- **Immediate, at StatefulSet/pod startup:** `chmod: changing permissions of
+  '<data dir>': Permission denied`, or `Necessary directory '<data dir>' isn't
+  accessible by user with id '<arbitrary namespace UID>'`.
+- **Delayed, only on first disk write:** Redis looked healthy at startup, then hit
+  `MISCONF Redis is configured to save RDB snapshots, but it's currently unable to
+  persist to disk` on its first background save — rule out real disk exhaustion first,
+  but if there's plenty of free space, suspect the same SELinux pattern just delayed.
+  This can cascade into dependent components (e.g. `langsmith-ingest-queue` crashing
+  on the same Redis failure) — a downstream symptom, not a separate bug.
+
+**MinIO — fully superseded, not just "not applicable."** MinIO doesn't exist anywhere
+in this install any more: the standalone `infra/modules/minio` module was deleted
+outright on 2026-12-10, and the chart's own bundled blob storage is RustFS (added in
+chart 0.18, see §6's v18 section), not MinIO. If you're troubleshooting a blob-storage
+image-pull error on this cluster, it's a RustFS problem, not a MinIO one — don't reach
+for the old MinIO retag fix.
 
 **`terraform apply` on `local_sensitive_file.langsmith_license_values` fails or
 produces an empty/stale overlay:** confirm all four
@@ -770,9 +749,14 @@ numbers — document this distinction explicitly whenever copying values from th
 tutorial doc onto this module:** every `minReplicaCount`/`maxReplicaCount` (KEDA) and
 `minReplicas`/`maxReplicas` (HPA) is scaled down to **1/2**, not the tutorial's
 production-oriented `3`/`10`. Using the tutorial's production numbers as-is would
-immediately recreate the exact single-node capacity crunch fixed in §5's "Node CPU
-exhaustion during a rolling upgrade" entry — this is a single small SNO node, not a
-production multi-node cluster. This is a deliberate, explicitly-commented
+immediately recreate the exact capacity crunch fixed in §5's "Node CPU exhaustion
+during a rolling upgrade" entry. The original reasoning here (recorded on the v15 hop,
+before the 2026-10-23 rebuild to 3 nodes) was that this was a single small SNO node,
+not a production multi-node cluster — that specific framing is now outdated, but the
+practical conclusion still holds: this is a small `Standard_D16s_v3` VM running 3
+guest nodes plus every bundled datastore, not a production-sized multi-node cluster
+with real headroom, so the scaled-down replica counts remain the right call for a
+different reason than originally written. This is a deliberate, explicitly-commented
 test-environment choice in `values-v15.yaml` itself, not an oversight or a case of
 under-reading the tutorial's guidance.
 
