@@ -41,6 +41,15 @@
     }
   },
   {
+    "Sid": "RDSMajorVersionUpgradeGroups",
+    "Effect": "Allow",
+    "Action": ["rds:ModifyDBInstance"],
+    "Resource": [
+      "arn:aws:rds:*:${account_id}:og:default:postgres-*",
+      "arn:aws:rds:*:${account_id}:pg:default.postgres*"
+    ]
+  },
+  {
     "Sid": "RDSSubnetGroupCreate",
     "Effect": "Allow",
     "Action": ["rds:CreateDBSubnetGroup"],
