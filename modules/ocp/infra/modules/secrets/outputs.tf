@@ -1,4 +1,2 @@
-output "secret_name" {
-  description = "Name of the Kubernetes secret"
-  value       = kubernetes_secret.langsmith.metadata[0].name
-}
+# No outputs — this module currently declares no resources.
+# See main.tf for why (Helm now owns the "langsmith-secrets" name directly).

@@ -22,12 +22,17 @@ resource "kubernetes_manifest" "langsmith_scc" {
     supplementalGroups = {
       type = "RunAsAny"
     }
+    # Alphabetical — the OpenShift API server normalizes this list server-side
+    # regardless of submitted order, and kubernetes_manifest errors ("Provider
+    # produced inconsistent result after apply") if the post-apply value doesn't
+    # match what was submitted. Matching the server's own canonical order avoids
+    # the mismatch entirely.
     volumes = [
       "configMap",
       "emptyDir",
+      "persistentVolumeClaim",
       "projected",
       "secret",
-      "persistentVolumeClaim",
     ]
     users  = ["system:serviceaccount:${var.namespace}:${var.service_account_name}"]
     groups = []
