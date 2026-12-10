@@ -37,8 +37,15 @@ crash.log
 crash.*.log
 
 # One-off apply/destroy/helm-install logs from manual runs — real diagnostic
-# value, kept on disk, but not tracked (see SESSION_LOG.md for the narrative).
+# value, kept on disk, but not tracked.
 infra/logs/
+
+# Chronological build/debug narrative log — real diagnostic value, kept on disk
+# locally, but deliberately not pushed to this shared repo. Docs throughout this
+# module point to it ("see SESSION_LOG.md") as the most granular source of truth;
+# those pointers are accurate for whoever has the local file, but it won't exist
+# in a fresh clone.
+SESSION_LOG.md
 
 # Override files
 override.tf
@@ -58,3 +65,9 @@ infra/generated/
 
 # OS artifacts
 .DS_Store
+
+# test_examples/ is local verification/load-test tooling only (mock agent,
+# mock LLM provider, ad hoc scripts) — kept on disk for reuse, never pushed.
+# mock_agent/.env carries a real LANGSMITH_API_KEY; the rest is just not
+# meant for this shared repo.
+test_examples/
