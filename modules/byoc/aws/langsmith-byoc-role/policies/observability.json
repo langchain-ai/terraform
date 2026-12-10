@@ -43,6 +43,34 @@
     }
   },
   {
+    "Sid": "LogsEksControlPlaneLogGroupCreate",
+    "Effect": "Allow",
+    "Action": ["logs:CreateLogGroup", "logs:TagResource"],
+    "Resource": [
+      "arn:aws:logs:*:${account_id}:log-group:/aws/eks/*-smith-eks/cluster",
+      "arn:aws:logs:*:${account_id}:log-group:/aws/eks/*-smith-eks/cluster:*"
+    ],
+    "Condition": {
+      "StringEquals": {
+        "aws:RequestTag/managed_by": "langsmith"
+      }
+    }
+  },
+  {
+    "Sid": "LogsEksControlPlaneLogGroupManage",
+    "Effect": "Allow",
+    "Action": [
+      "logs:PutRetentionPolicy",
+      "logs:TagResource",
+      "logs:ListTagsForResource",
+      "logs:ListTagsLogGroup"
+    ],
+    "Resource": [
+      "arn:aws:logs:*:${account_id}:log-group:/aws/eks/*-smith-eks/cluster",
+      "arn:aws:logs:*:${account_id}:log-group:/aws/eks/*-smith-eks/cluster:*"
+    ]
+  },
+  {
     "Sid": "LogsDeploymentLogGroupUntag",
     "Effect": "Allow",
     "Action": ["logs:UntagResource"],
