@@ -146,14 +146,30 @@ sudo firewall-cmd --reload
 # NSG and firewalld's own zone/forward-port config were both already correct.
 # This means external access to 6443/22623/443/80 was structurally never
 # possible on this host until these explicit ACCEPT rules exist, inserted
-# ahead of libvirt's own reject rule (idempotent: `-C` check before `-I`, since
-# libvirt may rewrite this chain's contents around its own rules on a
-# net-start/net-define, but won't remove a rule it didn't add itself).
+# ahead of libvirt's own reject rule.
+#
+# Idempotent by POSITION, not just presence — REAL OUTAGE HIT 2026-12-10, same
+# day, see SESSION_LOG.md. The original version of this function only checked
+# whether the rule existed anywhere in the chain (`iptables -C`) before
+# deciding whether to `-I`nsert it. libvirt rewrites this chain's own rules
+# (its ESTABLISHED/RELATED ACCEPT + catch-all REJECT) around whatever else is
+# in it on a net-start/net-define/net-reload — including one triggered by an
+# ordinary `systemctl restart firewalld` — and does NOT remove a rule it
+# didn't add itself, but it CAN and DID end up re-inserting its own rules
+# *above* this one, stranding this ACCEPT rule after the catch-all REJECT
+# where it's dead code: present, matched by `-C`, but never actually reached.
+# Every external connection to the API/ingress VIPs was silently rejected
+# until the rule was manually deleted and reinserted at the top. A plain
+# `-C`-then-`-I` re-run of this script after that kind of reorder would NOT
+# have caught or fixed it, since `-C` only checks existence. Fixed here by
+# always deleting (ignoring failure if not present) then reinserting at
+# position 1 — this makes the function idempotent by position, guaranteeing
+# the rule sits ahead of any default REJECT regardless of what libvirt has
+# already done to the rest of the chain.
 add_libvirt_inbound_accept() {
   local vip="$1" ports_csv="$2"
-  if ! sudo iptables -C LIBVIRT_FWI -o "${BRIDGE_NAME}" -d "${vip}/32" -p tcp -m multiport --dports "${ports_csv}" -j ACCEPT 2>/dev/null; then
-    sudo iptables -I LIBVIRT_FWI 1 -o "${BRIDGE_NAME}" -d "${vip}/32" -p tcp -m multiport --dports "${ports_csv}" -j ACCEPT
-  fi
+  sudo iptables -D LIBVIRT_FWI -o "${BRIDGE_NAME}" -d "${vip}/32" -p tcp -m multiport --dports "${ports_csv}" -j ACCEPT 2>/dev/null || true
+  sudo iptables -I LIBVIRT_FWI 1 -o "${BRIDGE_NAME}" -d "${vip}/32" -p tcp -m multiport --dports "${ports_csv}" -j ACCEPT
 }
 add_libvirt_inbound_accept "${API_VIP}" "6443,22623"
 add_libvirt_inbound_accept "${INGRESS_VIP}" "443,80"
