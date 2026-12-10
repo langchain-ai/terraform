@@ -1,43 +1,36 @@
-# LangSmith OCP modules
+# LangSmith on OCP
 
-> **Status: Coming Soon** — This module is under active development.
+Terraform + shell tooling that builds a 3-node compact OpenShift cluster (nested
+virtualization on a single Azure VM) and deploys a self-hosted LangSmith instance onto
+it — chart 0.18.23, Tier 1 (chart-bundled Postgres/Redis/RustFS), ClickHouse replaced
+by SmithDB, Fleet (LangGraph Platform Deployments) and Sandboxes enabled. Built and
+verified as a POC/lab cluster, not a production reference architecture.
 
-This folder will contain Terraform modules to deploy a self-hosted version of LangSmith on OpenShift Container Platform (OCP), including ROSA (Red Hat OpenShift Service on AWS) and on-premises OpenShift deployments.
+This file is a landing page — the real content lives in dedicated docs:
 
-> **Releases:** when this module ships, deploy from the latest `v0.15.*` release tag, not `main`. Tags pin the LangSmith chart line (`~0.15.1` = latest `0.15.x`). See [Versioning and releases](../../README.md#versioning-and-releases).
+| I want to... | Read |
+|---|---|
+| Understand the design and why things are built this way | [`CLAUDE.md`](./CLAUDE.md), [`ARCHITECTURE.md`](./ARCHITECTURE.md) |
+| Build this from scratch | [`E2E_WALKTHROUGH.md`](./E2E_WALKTHROUGH.md) |
+| Install or upgrade the LangSmith Helm release specifically | [`LANGSMITH_INSTALL.md`](./LANGSMITH_INSTALL.md) |
+| Run a quick command without reading a full guide | [`QUICK_REFERENCE.md`](./QUICK_REFERENCE.md) |
+| Fix something that's broken | [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md), [`SCC_PATTERNS.md`](./SCC_PATTERNS.md) |
+| Tear the cluster down | [`TEARDOWN.md`](./TEARDOWN.md) |
+| Set up the optional LLM auth proxy | [`LLM_AUTH_PROXY_SETUP.md`](./LLM_AUTH_PROXY_SETUP.md) |
+| Set up cluster monitoring/observability | [`OBSERVABILITY_SETUP.md`](./OBSERVABILITY_SETUP.md) |
+| See the external-Postgres (AlloyDB) POC | [`ALLOYDB_SETUP.md`](./ALLOYDB_SETUP.md) |
+| See exactly what was built/hit/fixed, chronologically | [`SESSION_LOG.md`](./SESSION_LOG.md) |
 
-## Planned modules
+## Status
 
-- LangSmith (root module)
-- Routes (OpenShift Route or Gateway API)
-- cert-manager integration
-- PostgreSQL Operator (Crunchy Data or in-cluster)
-- Redis Operator (or in-cluster Redis)
-- OpenShift Data Foundation (ODF) for object storage
-
-## Planned deployment model
-
-```
-Pass 1 — OCP Infrastructure (cluster assumed pre-existing)
-           Namespaces, RBAC, operators, storage classes
-
-Pass 2 — LangSmith Base Platform
-           Helm install via oc / helm
-
-Pass 3 — LangSmith Deployments (LangGraph Platform)
-           enable_langsmith_deployments = true
-```
-
-## Prerequisites (planned)
-
-- OpenShift 4.12+ or ROSA cluster
-- `oc` CLI authenticated (`oc login`)
-- Helm 3.12+
-- Terraform 1.5+
-- Cluster admin role for initial setup
+Built, deployed, and live-verified — not "Coming Soon." Current known-open item:
+SmithDB's memory footprint (16Gi per pod, the chart's smallest tier) doesn't reliably
+fit this cluster's live memory headroom; it's deferred to the next full
+teardown+rebuild rather than squeezed out of the current cluster. See
+`ARCHITECTURE.md`'s SmithDB section for the real numbers and status.
 
 ## Reference
 
-- [LangSmith Self-Hosted Docs](https://docs.smith.langchain.com/self_hosting)
+- [LangSmith Self-Hosted Docs](https://docs.langchain.com/langsmith/self_hosting)
 - [LangSmith Self-Hosted Changelog](https://docs.langchain.com/langsmith/self-hosted-changelog)
 - [OpenShift Documentation](https://docs.openshift.com)
