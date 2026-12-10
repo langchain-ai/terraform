@@ -15,21 +15,30 @@ secrets.auto.tfvars
 plan.out
 
 # Local secret files
+infra/pull-secret.txt
 infra/.pg_password
 infra/.api_key_salt
 infra/.jwt_secret
 infra/.license_key
 infra/.admin_password
 infra/.admin_email
+infra/.alloydb_password
+infra/.smithdb_taskdb_password
 
 # Helm generated values — contain real credentials
 **/helm/values/langsmith-values*.yaml
 !**/helm/values/langsmith-values*.yaml.example
 **/values-overrides.yaml
+**/helm/values/langsmith-secrets.auto.yaml
+**/helm/values/langsmith-chart-v*/
 
 # Crash logs
 crash.log
 crash.*.log
+
+# One-off apply/destroy/helm-install logs from manual runs — real diagnostic
+# value, kept on disk, but not tracked (see SESSION_LOG.md for the narrative).
+infra/logs/
 
 # Override files
 override.tf
@@ -40,6 +49,12 @@ override.tf.json
 # Kubeconfig files
 kubeconfig
 *.kubeconfig
+kubeadmin-password
+infra/generated/
+
+# SSH private key materialized to disk by k8s-cluster's local_sensitive_file
+# (needed for the local-exec scp step — see infra/modules/k8s-cluster/main.tf)
+**/.ssh_key
 
 # OS artifacts
 .DS_Store
