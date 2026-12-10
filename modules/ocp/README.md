@@ -18,7 +18,6 @@ This file is a landing page — the real content lives in dedicated docs:
 | Tear the cluster down | [`TEARDOWN.md`](./TEARDOWN.md) |
 | Set up the optional LLM auth proxy | [`LLM_AUTH_PROXY_SETUP.md`](./LLM_AUTH_PROXY_SETUP.md) |
 | Set up cluster monitoring/observability | [`OBSERVABILITY_SETUP.md`](./OBSERVABILITY_SETUP.md) |
-| See the external-Postgres (AlloyDB) POC | [`ALLOYDB_SETUP.md`](./ALLOYDB_SETUP.md) |
 | See exactly what was built/hit/fixed, chronologically | [`SESSION_LOG.md`](./SESSION_LOG.md) |
 
 ## Status

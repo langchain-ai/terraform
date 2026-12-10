@@ -221,13 +221,6 @@ design — the chart owns the `langsmith-secrets` Secret name itself) kept in
 `infra/main.tf`'s module graph in case a future Tier 2/3 experiment needs a real
 Terraform-managed secret here. It is not dead code to remove.
 
-A real, completed external-Postgres POC exists for this module even though Tier 1 is
-the permanent decision above: [`ALLOYDB_SETUP.md`](./ALLOYDB_SETUP.md) documents
-swapping the bundled Postgres for GCP AlloyDB, fully verified then deliberately
-reverted and decommissioned once it proved what it set out to prove. Treat it as a
-reproducible runbook (safe to run again), not a description of this cluster's
-current state.
-
 Getting a chart-bundled Tier 1 install to actually converge on this node needed real
 resource-sizing and SCC fixes (ClickHouse's default request, RustFS's SCC +
 `securityContext` admission, startup-probe budgets under CPU contention) — see
