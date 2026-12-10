@@ -127,6 +127,11 @@ variable "ingress_vip" {
 
 variable "bridge_network_cidr" {
   type        = string
-  description = "CIDR of the virbr1 NAT bridge guest_ip lives on. Needed in both 01-setup-kvm.sh (defines the bridge) and install-config.yaml's networking.machineNetwork (the installer validates the host's IP falls within this) — same single-source-of-truth reasoning as guest_ip/guest_mac_address above."
+  description = "CIDR of the virbr1 NAT bridge guest_ip lives on, used in install-config.yaml's networking.machineNetwork (the installer validates the host's IP falls within this) and as 01-setup-kvm.sh's firewalld trusted-source scope. NOT actually a free knob yet: 01-setup-kvm.sh hardcodes the bridge's own gateway/netmask (192.168.126.1/24) and DHCP range (.2-.252) rather than deriving them from this value, so changing it without also updating the script would desync the two — the validation below pins it to the one value the script actually supports until that's fixed."
   default     = "192.168.126.0/24"
+
+  validation {
+    condition     = var.bridge_network_cidr == "192.168.126.0/24"
+    error_message = "01-setup-kvm.sh hardcodes the bridge gateway/netmask/DHCP range for 192.168.126.0/24 and does not derive them from this variable. Changing this value alone would desync install-config.yaml's machineNetwork from the actual bridge topology."
+  }
 }
