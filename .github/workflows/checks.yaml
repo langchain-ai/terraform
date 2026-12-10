@@ -197,6 +197,23 @@ jobs:
       - name: Run make check
         run: make -C modules/lite check
 
+  quickstart-aws:
+    name: test quickstart (aws)
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.providers), 'aws')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Run QuickStart tests
+        run: make -C modules/aws test-quickstart
+
   # Every tracked script, one bar, whole repo -- including the ones outside the
   # provider trees (scripts/, .github/scripts/, modules/ocp/). Its own job rather
   # than part of the legs above: it needs no terraform, so findings land in
