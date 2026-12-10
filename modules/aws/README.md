@@ -199,7 +199,7 @@ environment = "prod"
 region = "us-west-2"
 
 # EKS
-eks_cluster_version = "1.34"
+eks_cluster_version = "1.36"
 eks_managed_node_groups = {
   default = {
     name           = "node-group-default"
@@ -222,6 +222,14 @@ acm_certificate_arn    = "arn:aws:acm:us-west-2:<account-id>:certificate/<cert-i
 # LangSmith domain (leave empty to use ALB DNS name)
 langsmith_domain = "langsmith.<your-domain>"
 ```
+
+### Keep the EKS version on an existing deployment
+
+New deployments default to Kubernetes 1.36 for both the LangSmith cluster and the optional dedicated sandbox cluster. Existing checkouts at an older release tag or commit do not pick up the new default until you change refs.
+
+Before you move an existing deployment to a release with the new default, set `eks_cluster_version` in `infra/terraform.tfvars` to the version your cluster runs now. Keep any existing pin that already matches. Without a pin, Terraform uses the new default even for an existing cluster. Review the plan before applying it to confirm that it does not change the Kubernetes version. EKS upgrades are separate: upgrade one minor version at a time.
+
+When you rerun QuickStart in update mode, it preselects the version saved in `terraform.tfvars`. If the file has no EKS version, enter the current version when prompted.
 
 ### Route 53 hosted zone modes
 
@@ -1527,7 +1535,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `vpc_cidr_block` | `null` | when !create_vpc | Existing VPC CIDR block |
 | `enable_public_eks_cluster` | `true` | no | Enable public EKS API endpoint |
 | `eks_public_access_cidrs` | `["0.0.0.0/0"]` | no | CIDRs allowed to reach the public EKS API endpoint |
-| `eks_cluster_version` | `1.34` | no | EKS Kubernetes version |
+| `eks_cluster_version` | `1.36` | no | EKS Kubernetes version. [Pin the current version on existing deployments](#keep-the-eks-version-on-an-existing-deployment). |
 | `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups |
 | `eks_managed_node_groups` | `{default: m5.4xlarge}` | no | Managed node group definitions |
 | `eks_network_mode` | `node-subnet` | no | `node-subnet` or `custom-networking` (pods on dedicated pod subnets). See [pod networking](#pod-networking) |

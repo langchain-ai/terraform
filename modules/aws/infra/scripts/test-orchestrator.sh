@@ -81,7 +81,7 @@ fi
 # the calling shell (setup-env.sh must have been sourced before this script).
 
 export WORKER_REGION;         WORKER_REGION="${WORKER_REGION:-$(_parse_tfvar "region" 2>/dev/null || echo "us-west-2")}"
-export WORKER_EKS_VERSION;    WORKER_EKS_VERSION="${WORKER_EKS_VERSION:-$(_parse_tfvar "eks_cluster_version" 2>/dev/null || echo "1.34")}"
+export WORKER_EKS_VERSION;    WORKER_EKS_VERSION="${WORKER_EKS_VERSION:-$(_parse_tfvar "eks_cluster_version" 2>/dev/null || echo "1.36")}"
 # PostgreSQL and Redis are always RDS and ElastiCache from 0.18, so each worker
 # creates its own of both. test-worker.sh makes the RDS instance deletable.
 # Env var overrides take precedence over terraform.tfvars (useful for one-off domain/email overrides)

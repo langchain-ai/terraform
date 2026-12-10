@@ -136,13 +136,14 @@ write_fresh_answers() {
 # shifting later answers onto the wrong questions.
 write_update_defaults() {
   local file="$1" smithdb="${2:-true}" enable_answer="${3:-}" confirm_answer="${4:-}"
+  local eks_version="${5:-}"
   {
     printf '\n' # Update existing file
     printf '\n' # Deployment profile
     printf '\n' # Owner
     printf '\n' # Cost center
     printf '\n' # Initial org admin email
-    printf '\n' # EKS version
+    printf '%s\n' "$eks_version" # EKS version
     printf '\n' # Node instance type
     printf '\n' # Node min
     printf '\n' # Node max
@@ -196,10 +197,13 @@ log_has "invalid zone ID is rejected" "$TMP/reuse.log" \
   "ERROR: enter a valid Route 53 hosted zone ID starting with Z."
 log_has "summary shows reused zone" "$TMP/reuse.log" \
   "existing (Z1ABCDEF123456)"
+has_line "fresh setup pins Kubernetes 1.36" "$REUSE_INFRA/terraform.tfvars" \
+  'eks_cluster_version       = "1.36"'
 
-echo "2. Update mode preserves DNS, SSO, and disabled SmithDB settings"
+echo "2. Update mode preserves EKS, DNS, SSO, and disabled SmithDB settings"
 # Preserve explicit settings changed outside QuickStart.
-sed -e 's/^enable_sso_oidc[[:space:]]*=.*/enable_sso_oidc = true/' \
+sed -e 's/^eks_cluster_version[[:space:]]*=.*/eks_cluster_version = "1.34"/' \
+  -e 's/^enable_sso_oidc[[:space:]]*=.*/enable_sso_oidc = true/' \
   -e 's/^enable_smithdb[[:space:]]*=.*/enable_smithdb = false/' \
   -e 's/^smithdb_ingestion_enabled[[:space:]]*=.*/smithdb_ingestion_enabled = false/' \
   "$REUSE_INFRA/terraform.tfvars" > "$TMP/sso.tfvars"
@@ -207,6 +211,8 @@ mv "$TMP/sso.tfvars" "$REUSE_INFRA/terraform.tfvars"
 write_update_defaults "$TMP/update.answers" false
 run_wizard "existing-zone update run completes" "$REUSE_INFRA" \
   "$TMP/update.answers" "$TMP/update.log"
+has_line "an older Kubernetes pin survives rerun" "$REUSE_INFRA/terraform.tfvars" \
+  'eks_cluster_version       = "1.34"'
 has_line "reuse choice survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "dns_create_zone        = false"
 has_line "existing zone ID survives rerun" "$REUSE_INFRA/terraform.tfvars" \
@@ -228,6 +234,22 @@ has_line "omitted SmithDB flag stays disabled on update" "$REUSE_INFRA/terraform
   'enable_smithdb                        = false'
 has_line "omitted ingestion flag stays disabled on update" "$REUSE_INFRA/terraform.tfvars" \
   'smithdb_ingestion_enabled             = false'
+
+UNPINNED_INFRA="$TMP/eks-unpinned"
+mkdir -p "$UNPINNED_INFRA"
+sed '/^eks_cluster_version[[:space:]]*=/d' "$REUSE_INFRA/terraform.tfvars" > "$UNPINNED_INFRA/terraform.tfvars"
+head -n 6 "$TMP/update.answers" > "$TMP/unpinned-blank.answers"
+if INFRA_DIR="$UNPINNED_INFRA" bash "$SRC" < "$TMP/unpinned-blank.answers" > "$TMP/unpinned-blank.log" 2>&1; then
+  bad "an unpinned update must not accept an empty version"
+else
+  log_has "an unpinned update requires a version" "$TMP/unpinned-blank.log" "ERROR: this value is required."
+  lacks_key "a blank answer does not pin a version" "$UNPINNED_INFRA/terraform.tfvars" eks_cluster_version
+fi
+write_update_defaults "$TMP/unpinned.answers" false "" "" "1.35"
+run_wizard "an unpinned update accepts the current Kubernetes version" "$UNPINNED_INFRA" \
+  "$TMP/unpinned.answers" "$TMP/unpinned.log"
+has_line "an unpinned update saves the supplied version" "$UNPINNED_INFRA/terraform.tfvars" \
+  'eks_cluster_version       = "1.35"'
 
 echo "3. Creating a new zone writes the choice without an existing ID"
 NEW_INFRA="$TMP/new"

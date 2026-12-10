@@ -14,7 +14,7 @@
 #
 # Required env vars (exported by orchestrator, inherited automatically):
 #   WORKER_REGION           — AWS region
-#   WORKER_EKS_VERSION      — Kubernetes version (default: 1.34)
+#   WORKER_EKS_VERSION      — Kubernetes version (default: 1.36)
 #   WORKER_DOMAIN           — langsmith_domain  (can be empty)
 #   WORKER_LE_EMAIL         — letsencrypt_email (can be empty)
 #   WORKER_HOSTED_ZONE      — cert_manager_hosted_zone_id (can be empty)
@@ -48,7 +48,7 @@ DRY_RUN_FLAG="${4:-}"
 # ── Required env vars ─────────────────────────────────────────────────────────
 
 REGION="${WORKER_REGION:?WORKER_REGION env var required (set by orchestrator or manually)}"
-EKS_VERSION="${WORKER_EKS_VERSION:-1.34}"
+EKS_VERSION="${WORKER_EKS_VERSION:-1.36}"
 # PostgreSQL and Redis are always RDS and ElastiCache from 0.18, so each
 # worker's RDS instance is created deletable.
 DOMAIN="${WORKER_DOMAIN:-}"

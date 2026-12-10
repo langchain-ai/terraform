@@ -523,7 +523,15 @@ fi
 _section "4. EKS Cluster"
 echo ""
 
-_ask "$(_choice_arg "eks_cluster_version")" "$(_numbered_prompt "4.1" "EKS Kubernetes version")" "$(_existing "eks_cluster_version" "1.34")"
+_eks_version_default="1.36"
+if [[ "$UPDATE_MODE" == "true" ]]; then
+  _eks_version_default="$(_existing "eks_cluster_version" "")"
+  if [[ ! "$_eks_version_default" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    _eks_version_default=""
+    printf '  No EKS version is pinned in terraform.tfvars. Enter the current cluster version to avoid an upgrade.\n'
+  fi
+fi
+_ask_required "$(_choice_arg "eks_cluster_version")" "$(_numbered_prompt "4.1" "EKS Kubernetes version")" "$_eks_version_default"
 EKS_VERSION="$_REPLY"
 
 _existing_eks_public=$(_existing "enable_public_eks_cluster" "true")
