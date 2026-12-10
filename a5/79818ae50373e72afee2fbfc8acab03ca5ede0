@@ -1,0 +1,28 @@
+modules/ocp/OBSERVABILITY_SETUP.md
+  s_764a75d34a9f54::t_1a8e55f028ae6d 78-83
+modules/ocp/LLM_AUTH_PROXY_SETUP.md
+  s_764a75d34a9f54::t_360b45816ee731 190-203
+  s_764a75d34a9f54::t_ff2627f1e5f4ff 137-139
+  s_764a75d34a9f54::t_c0a45d21f8a06e 219-220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a579818ae50373e72afee2fbfc8acab03ca5ede0",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
