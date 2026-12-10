@@ -113,15 +113,35 @@ locals {
     local.mirror.envoy_gateway.image_registry_keeps_source_host ? "${local.mirror.envoy_gateway.image_registry}/docker.io" : local.mirror.envoy_gateway.image_registry
   ) : ""
   envoy_gateway_mirror_sets = merge(
-    local.envoy_gateway_mirror ? {
-      "global.imageRegistry"           = local.envoy_gateway_registry
-      "global.images.envoyProxy.image" = "${local.envoy_gateway_registry}/${lookup(local.envoy_proxy_default_images, local.envoy_gateway_version, "")}"
-    } : {},
-    local.mirror.envoy_gateway.image_pull_secret_name != "" ? {
-      "global.imagePullSecrets[0].name"              = local.mirror.envoy_gateway.image_pull_secret_name
-      "global.images.envoyProxy.pullSecrets[0].name" = local.mirror.envoy_gateway.image_pull_secret_name
-    } : {},
+    local.envoy_gateway_mirror ? { "global.imageRegistry" = local.envoy_gateway_registry } : {},
+    local.mirror.envoy_gateway.image_pull_secret_name != "" ? { "global.imagePullSecrets[0].name" = local.mirror.envoy_gateway.image_pull_secret_name } : {},
   )
+
+  # The Envoy proxy is set on the EnvoyProxy this module applies, not through the chart.
+  # The chart's global.images.envoyProxy.* only change Envoy Gateway's default EnvoyProxy
+  # spec, and the EnvoyProxy that the GatewayClass points at replaces that default
+  # (mergeType unset means Replace), so a mirror set there never reaches the proxy pods.
+  # The shutdown manager, which runs in the proxy pod, is not part of that default and
+  # follows global.imageRegistry.
+  envoy_proxy_image = local.envoy_gateway_mirror ? "${local.envoy_gateway_registry}/${lookup(local.envoy_proxy_default_images, local.envoy_gateway_version, "")}" : ""
+  envoy_proxy_deployment = merge(
+    local.envoy_proxy_image != "" ? { container = { image = local.envoy_proxy_image } } : {},
+    local.mirror.envoy_gateway.image_pull_secret_name != "" ? { pod = { imagePullSecrets = [{ name = local.mirror.envoy_gateway.image_pull_secret_name }] } } : {},
+  )
+  envoy_proxy_manifest = yamlencode({
+    apiVersion = "gateway.envoyproxy.io/v1alpha1"
+    kind       = "EnvoyProxy"
+    metadata   = { name = "langsmith-proxy", namespace = "envoy-gateway-system" }
+    spec = {
+      provider = {
+        type = "Kubernetes"
+        kubernetes = merge(
+          { envoyService = { type = "ClusterIP" } },
+          length(local.envoy_proxy_deployment) > 0 ? { envoyDeployment = local.envoy_proxy_deployment } : {},
+        )
+      }
+    }
+  })
 }
 
 # ── KEDA (Kubernetes Event-driven Autoscaling) ───────────────────────────────
@@ -698,9 +718,15 @@ resource "terraform_data" "envoy_gateway_resource" {
     region       = var.region
   }
 
-  triggers_replace = [
-    var.namespace,
-  ]
+  # With a proxy mirror or pull Secret, the EnvoyProxy is part of the triggers, so a change
+  # applies it again. That replaces this resource, and its destroy step deletes the
+  # Gateway first: set the mirror at install time, and plan a short outage to change it
+  # later. Without a mirror the triggers are what they always were, so an existing
+  # install plans no change.
+  triggers_replace = concat(
+    [var.namespace],
+    length(local.envoy_proxy_deployment) > 0 ? [local.envoy_proxy_manifest] : [],
+  )
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
@@ -708,17 +734,7 @@ resource "terraform_data" "envoy_gateway_resource" {
       ${local._ctx_check}
       kubectl create namespace ${var.namespace} --dry-run=client -o yaml | kubectl apply -f -
       cat <<'MANIFEST' | kubectl apply -f -
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: EnvoyProxy
-metadata:
-  name: langsmith-proxy
-  namespace: envoy-gateway-system
-spec:
-  provider:
-    type: Kubernetes
-    kubernetes:
-      envoyService:
-        type: ClusterIP
+${local.envoy_proxy_manifest}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass

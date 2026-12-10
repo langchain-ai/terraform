@@ -1592,7 +1592,7 @@ variable "external_secrets_chart_repository_password" {
 # ── Envoy Gateway ───────────────────────────────────────────────────────────────
 variable "envoy_gateway_image_registry" {
   type        = string
-  description = "Registry that mirrors docker.io for Envoy Gateway's images (the controller and its certgen job, the rate limit image, and the Envoy proxy), as a host with an optional port and path and no scheme (e.g. 'nexus.example.com'). They are pulled as <registry>/docker.io/envoyproxy/gateway when the mirror keeps the source host (the default), or as <registry>/envoyproxy/gateway with envoy_gateway_image_registry_keeps_source_host = false. Empty (default) pulls from docker.io. Applies when Envoy Gateway is enabled (enable_envoy_gateway)."
+  description = "Registry that mirrors docker.io for Envoy Gateway's images (the controller and its certgen job, the rate limit image, and the Envoy proxy), as a host with an optional port and path and no scheme (e.g. 'nexus.example.com'). They are pulled as <registry>/docker.io/envoyproxy/gateway when the mirror keeps the source host (the default), or as <registry>/envoyproxy/gateway with envoy_gateway_image_registry_keeps_source_host = false. Empty (default) pulls from docker.io. Applies when Envoy Gateway is enabled (enable_envoy_gateway). Set it at install time: the proxy image goes on the EnvoyProxy that is applied together with the Gateway, so adding or changing it on a running install replaces that resource, which deletes the Gateway first (a short outage)."
   default     = ""
 
   validation {
@@ -1609,7 +1609,7 @@ variable "envoy_gateway_image_registry_keeps_source_host" {
 
 variable "envoy_gateway_image_pull_secret_name" {
   type        = string
-  description = "Name of a kubernetes.io/dockerconfigjson Secret in the envoy-gateway-system namespace that Envoy Gateway's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace envoy-gateway-system; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires envoy_gateway_image_registry."
+  description = "Name of a kubernetes.io/dockerconfigjson Secret in the envoy-gateway-system namespace that Envoy Gateway's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace envoy-gateway-system; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires envoy_gateway_image_registry. Set it at install time: changing it on a running install replaces the Gateway resource (a short outage)."
   default     = ""
 
   validation {

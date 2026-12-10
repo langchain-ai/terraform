@@ -71,6 +71,12 @@ run "no_mirror_changes_nothing" {
     error_message = "A mirror value is set on an add-on release without a mirror"
   }
 
+  # An existing install plans no change: the Gateway resource keeps its one trigger.
+  assert {
+    condition     = length(terraform_data.envoy_gateway_resource[0].triggers_replace) == 1
+    error_message = "Without a proxy mirror the Envoy Gateway resource has an extra trigger, so an existing install would replace it"
+  }
+
   assert {
     condition = output.addon_images == {
       keda             = ["ghcr.io/kedacore/keda:2.19.0", "ghcr.io/kedacore/keda-metrics-apiserver:2.19.0", "ghcr.io/kedacore/keda-admission-webhooks:2.19.0"]
@@ -178,17 +184,33 @@ run "mirror_keeping_the_source_host" {
     error_message = "Envoy Gateway's global.imageRegistry is not <mirror>/docker.io"
   }
 
+  # The proxy image and its pull Secret are set on the EnvoyProxy this module applies: the
+  # EnvoyProxy that the GatewayClass points at replaces the chart's proxy defaults, so a
+  # chart value would never reach the proxy pods.
   assert {
-    condition     = anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.images.envoyProxy.image" && s.value == "mirror.example.com/docker.io/envoyproxy/envoy:distroless-v1.39.6"])
-    error_message = "The Envoy proxy image is not the mirror's copy of the pinned release's default"
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "mirror.example.com/docker.io/envoyproxy/envoy:distroless-v1.39.6"
+    error_message = "The EnvoyProxy does not carry the mirror's copy of the proxy image"
   }
 
   assert {
-    condition = alltrue([
-      for k in ["global.imagePullSecrets[0].name", "global.images.envoyProxy.pullSecrets[0].name"] :
-      anytrue([for s in helm_release.envoy_gateway[0].set : s.name == k && s.value == "regcred"])
-    ])
-    error_message = "Envoy Gateway's controller and proxy do not pull with the Secret"
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.pod.imagePullSecrets[0].name == "regcred"
+    error_message = "The EnvoyProxy does not pull with the Secret"
+  }
+
+  assert {
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyService.type == "ClusterIP"
+    error_message = "The EnvoyProxy lost its ClusterIP service type"
+  }
+
+  assert {
+    condition     = anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.imagePullSecrets[0].name" && s.value == "regcred"])
+    error_message = "The Envoy Gateway controller does not pull with the Secret"
+  }
+
+  # The chart's proxy values would be ignored, so none is set.
+  assert {
+    condition     = length([for s in helm_release.envoy_gateway[0].set : s.name if can(regex("envoyProxy", s.name))]) == 0
+    error_message = "A chart value sets the Envoy proxy, which the EnvoyProxy replaces"
   }
 
   assert {
@@ -254,7 +276,7 @@ run "mirror_dropping_the_source_host" {
       anytrue([for s in helm_release.cert_manager[0].set : s.name == "imageRegistry" && s.value == "mirror.example.com"]),
       anytrue([for s in helm_release.external_secrets.set : s.name == "image.repository" && s.value == "mirror.example.com/external-secrets/external-secrets"]),
       anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.imageRegistry" && s.value == "mirror.example.com"]),
-      anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.images.envoyProxy.image" && s.value == "mirror.example.com/envoyproxy/envoy:distroless-v1.39.6"]),
+      yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "mirror.example.com/envoyproxy/envoy:distroless-v1.39.6",
     ])
     error_message = "A mirror that drops the source host does not get the registry without the source host"
   }
@@ -276,6 +298,118 @@ run "mirror_dropping_the_source_host" {
       output.addon_images.envoy_gateway[0] == "mirror.example.com/envoyproxy/gateway:v1.9.4",
     ])
     error_message = "The addon_images output does not list the images without the source host"
+  }
+}
+
+# ── A registry with a path is not doubled, in either layout ──
+
+run "envoy_proxy_image_with_a_registry_path_is_not_doubled" {
+  command = plan
+
+  module {
+    source = "./modules/k8s-bootstrap"
+  }
+
+  variables {
+    enable_envoy_gateway = true
+    addon_mirrors = {
+      keda = {
+        image_registry                   = ""
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "https://kedacore.github.io/charts"
+        chart_repository_username        = ""
+      }
+      cert_manager = {
+        image_registry                   = ""
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "https://charts.jetstack.io"
+        chart_repository_username        = ""
+      }
+      external_secrets = {
+        image_registry                   = ""
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "https://charts.external-secrets.io"
+        chart_repository_username        = ""
+      }
+      envoy_gateway = {
+        image_registry                   = "nexus.example.com:8443/mirror"
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "oci://docker.io/envoyproxy"
+        chart_repository_username        = ""
+      }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "nexus.example.com:8443/mirror/docker.io/envoyproxy/envoy:distroless-v1.39.6"
+    error_message = "A registry with a path, keeping the source host, does not give <registry>/docker.io/envoyproxy/envoy"
+  }
+
+  assert {
+    condition     = anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.imageRegistry" && s.value == "nexus.example.com:8443/mirror/docker.io"])
+    error_message = "The controller registry is not <registry>/docker.io"
+  }
+
+  # No pull Secret was named, so the EnvoyProxy sets no pod.
+  assert {
+    condition     = !can(yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.pod)
+    error_message = "The EnvoyProxy sets a pull Secret that was not named"
+  }
+}
+
+run "envoy_proxy_image_with_a_registry_path_not_keeping_the_host_is_not_doubled" {
+  command = plan
+
+  module {
+    source = "./modules/k8s-bootstrap"
+  }
+
+  variables {
+    enable_envoy_gateway = true
+    addon_mirrors = {
+      keda = {
+        image_registry                   = ""
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "https://kedacore.github.io/charts"
+        chart_repository_username        = ""
+      }
+      cert_manager = {
+        image_registry                   = ""
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "https://charts.jetstack.io"
+        chart_repository_username        = ""
+      }
+      external_secrets = {
+        image_registry                   = ""
+        image_registry_keeps_source_host = true
+        image_pull_secret_name           = ""
+        chart_repository                 = "https://charts.external-secrets.io"
+        chart_repository_username        = ""
+      }
+      envoy_gateway = {
+        image_registry                   = "nexus.example.com:8443/mirror"
+        image_registry_keeps_source_host = false
+        image_pull_secret_name           = ""
+        chart_repository                 = "oci://docker.io/envoyproxy"
+        chart_repository_username        = ""
+      }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "nexus.example.com:8443/mirror/envoyproxy/envoy:distroless-v1.39.6"
+    error_message = "A registry with a path, dropping the source host, does not give <registry>/envoyproxy/envoy"
+  }
+
+  assert {
+    condition     = anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.imageRegistry" && s.value == "nexus.example.com:8443/mirror"])
+    error_message = "The controller registry is not the registry itself"
   }
 }
 
