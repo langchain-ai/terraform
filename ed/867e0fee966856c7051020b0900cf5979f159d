@@ -1,0 +1,21 @@
+README.md
+  s_10b3b82a49b370::t_190b45468efdc0 146-150
+CHANGELOG.md
+  s_10b3b82a49b370::t_6ba2c57775c9e6 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ed867e0fee966856c7051020b0900cf5979f159d",
+  "prompts": {},
+  "sessions": {
+    "s_10b3b82a49b370": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "d51e48f3-9924-4499-9ab6-517d7c5b83c8",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}

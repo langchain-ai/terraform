@@ -1,0 +1,27 @@
+modules/byoc/aws/byoiam/README.md
+  s_023e104811b946::t_54875a915df204 38,86-99
+modules/byoc/aws/byoiam/policies.tf
+  s_023e104811b946::t_0317584c762885 140,174-207,452,515-518
+modules/byoc/aws/byoiam/roles.tf
+  s_023e104811b946::t_0a39bd7793cd1f 23,26-30,49-57
+modules/byoc/aws/byoiam/tests/deployment_observability.tftest.hcl
+  s_023e104811b946::t_f8115ab7ef5d73 1-81
+modules/byoc/aws/byoiam/variables.tf
+  s_023e104811b946::t_107715e747a11c 151-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7407329ebaaec5d98fa01807d68cb6a971f3b4d6",
+  "prompts": {},
+  "sessions": {
+    "s_023e104811b946": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a067e11f-ff56-45ba-8c99-f38e09feb469",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "syachamaneni-lc <sreekara.yachamaneni@langchain.dev>"
+    }
+  }
+}

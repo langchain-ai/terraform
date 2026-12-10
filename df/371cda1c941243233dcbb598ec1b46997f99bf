@@ -1,0 +1,33 @@
+modules/aws/infra/scripts/_common.sh
+  s_6d652765eeda07::t_8e02c7be444dcb 16
+  s_6d652765eeda07::t_c49dd4da82518a 141-147,149-151,153,155-163,166-175,178-180
+  s_6d652765eeda07::t_c1792e2f0be097 181
+modules/aws/TEST_CYCLE.md
+  s_6d652765eeda07::t_517ba3bf7a2171 346
+modules/aws/TROUBLESHOOTING.md
+  s_6d652765eeda07::t_343f5eb2b53b6b 646-676
+  s_6d652765eeda07::t_eaa9797ad1fa25 732
+modules/aws/infra/scripts/test-eso-webhook.sh
+  s_6d652765eeda07::t_204c19f5fac2a3 19-23,27,32,35-36
+  s_6d652765eeda07::t_57fcae1f33dd3a 59,62-65
+modules/aws/README.md
+  s_6d652765eeda07::t_f222412a8f9791 1206
+  s_6d652765eeda07::t_850e650bccabd2 1172
+  s_6d652765eeda07::t_1e582e3d0dcb33 1207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "df371cda1c941243233dcbb598ec1b46997f99bf",
+  "prompts": {},
+  "sessions": {
+    "s_6d652765eeda07": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "5254dfc6-1359-445d-9068-1387f5bbe677",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}
