@@ -1404,3 +1404,271 @@ variable "langsmith_engine_usage_signing_secret" {
     error_message = "langsmith_engine_usage_signing_secret must be at least 32 characters."
   }
 }
+
+#------------------------------------------------------------------------------
+# Add-on mirrors
+# Optional. Each add-on Terraform installs (KEDA, cert-manager, External Secrets
+# Operator, Envoy Gateway) can pull its images and its chart from a registry you
+# control, for a cluster that cannot reach the public registries. Everything is
+# off by default: with the inputs empty, nothing changes. Same names and behavior
+# as the Azure module. The LangSmith images and the LangSmith chart are not
+# covered here.
+#------------------------------------------------------------------------------
+
+# ── KEDA ───────────────────────────────────────────────────────────────
+variable "keda_image_registry" {
+  type        = string
+  description = "Registry that mirrors ghcr.io for KEDA's three images (the operator, the metrics API server and the admission webhooks), as a host with an optional port and path and no scheme (e.g. 'nexus.example.com'). They are pulled as <registry>/ghcr.io/kedacore/<name> when the mirror keeps the source host (the default), or as <registry>/kedacore/<name> with keda_image_registry_keeps_source_host = false. Empty (default) pulls from ghcr.io. Always applies: KEDA is installed on every install."
+  default     = ""
+
+  validation {
+    condition     = var.keda_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.keda_image_registry))
+    error_message = "keda_image_registry must be a registry host with an optional port and a lowercase path, with no scheme and no trailing slash (e.g. 'nexus.example.com' or 'nexus.example.com:8443/mirror'). A bare name such as 'nexus' needs a dot or a port."
+  }
+}
+
+variable "keda_image_registry_keeps_source_host" {
+  type        = bool
+  description = "Whether keda_image_registry keeps ghcr.io as the first path segment under the registry. true (default): the images are pulled as <registry>/ghcr.io/kedacore/<name>. false: the mirror serves ghcr.io's paths directly, as a proxy repository for ghcr.io in Nexus or Artifactory does, and the images are pulled as <registry>/kedacore/<name>. Ignored without keda_image_registry."
+  default     = true
+}
+
+variable "keda_image_pull_secret_name" {
+  type        = string
+  description = "Name of a kubernetes.io/dockerconfigjson Secret in the keda namespace that KEDA's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace keda; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires keda_image_registry."
+  default     = ""
+
+  validation {
+    condition     = var.keda_image_pull_secret_name == "" || var.keda_image_registry != ""
+    error_message = "keda_image_pull_secret_name only applies with a mirror. Set keda_image_registry, or leave keda_image_pull_secret_name empty."
+  }
+}
+
+variable "keda_chart_repository" {
+  type        = string
+  description = "Helm repository the KEDA chart is fetched from, by the machine running Terraform. The default is the project's own; a mirror keeps that machine off the public repository: a hosted Helm repository (https://<host>/<path>) or an OCI registry as oci://<host>/<path>, which serves the chart as <path>/<chart name>. The chart name and version do not change."
+  default     = "https://kedacore.github.io/charts"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.keda_chart_repository))
+    error_message = "keda_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "keda_chart_repository_username" {
+  type        = string
+  description = "Username for keda_chart_repository when the mirror requires a login to read charts; the machine running Terraform sends it with the chart fetch. Empty (default) fetches anonymously. Set with keda_chart_repository_password."
+  default     = ""
+}
+
+variable "keda_chart_repository_password" {
+  type        = string
+  description = "Password or token for keda_chart_repository_username. Sensitive: put it in secrets.auto.tfvars, not terraform.tfvars."
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.keda_chart_repository_username == "") == (var.keda_chart_repository_password == "")
+    error_message = "keda_chart_repository_username and keda_chart_repository_password go together: set both or neither."
+  }
+}
+
+# ── cert-manager ───────────────────────────────────────────────────────────────
+variable "cert_manager_image_registry" {
+  type        = string
+  description = "Registry that mirrors quay.io for cert-manager's images (the controller, webhook, cainjector, startupapicheck and the HTTP-01 solver), as a host with an optional port and path and no scheme (e.g. 'nexus.example.com'). They are pulled as <registry>/quay.io/jetstack/cert-manager-<name> when the mirror keeps the source host (the default), or as <registry>/jetstack/cert-manager-<name> with cert_manager_image_registry_keeps_source_host = false. Empty (default) pulls from quay.io. Applies when cert-manager is installed (tls_certificate_source = 'letsencrypt', or a cert-manager IRSA role)."
+  default     = ""
+
+  validation {
+    condition     = var.cert_manager_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.cert_manager_image_registry))
+    error_message = "cert_manager_image_registry must be a registry host with an optional port and a lowercase path, with no scheme and no trailing slash (e.g. 'nexus.example.com' or 'nexus.example.com:8443/mirror'). A bare name such as 'nexus' needs a dot or a port."
+  }
+}
+
+variable "cert_manager_image_registry_keeps_source_host" {
+  type        = bool
+  description = "Whether cert_manager_image_registry keeps quay.io as the first path segment under the registry. true (default): the images are pulled as <registry>/quay.io/jetstack/cert-manager-<name>. false: the mirror serves quay.io's paths directly, as a proxy repository for quay.io in Nexus or Artifactory does, and the images are pulled as <registry>/jetstack/cert-manager-<name>. Ignored without cert_manager_image_registry."
+  default     = true
+}
+
+variable "cert_manager_image_pull_secret_name" {
+  type        = string
+  description = "Name of a kubernetes.io/dockerconfigjson Secret in the cert-manager namespace that cert-manager's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace cert-manager; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires cert_manager_image_registry."
+  default     = ""
+
+  validation {
+    condition     = var.cert_manager_image_pull_secret_name == "" || var.cert_manager_image_registry != ""
+    error_message = "cert_manager_image_pull_secret_name only applies with a mirror. Set cert_manager_image_registry, or leave cert_manager_image_pull_secret_name empty."
+  }
+}
+
+variable "cert_manager_chart_repository" {
+  type        = string
+  description = "Helm repository the cert-manager chart is fetched from, by the machine running Terraform. The default is the project's own; a mirror keeps that machine off the public repository: a hosted Helm repository (https://<host>/<path>) or an OCI registry as oci://<host>/<path>, which serves the chart as <path>/<chart name>. The chart name and version do not change."
+  default     = "https://charts.jetstack.io"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.cert_manager_chart_repository))
+    error_message = "cert_manager_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "cert_manager_chart_repository_username" {
+  type        = string
+  description = "Username for cert_manager_chart_repository when the mirror requires a login to read charts; the machine running Terraform sends it with the chart fetch. Empty (default) fetches anonymously. Set with cert_manager_chart_repository_password."
+  default     = ""
+}
+
+variable "cert_manager_chart_repository_password" {
+  type        = string
+  description = "Password or token for cert_manager_chart_repository_username. Sensitive: put it in secrets.auto.tfvars, not terraform.tfvars."
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.cert_manager_chart_repository_username == "") == (var.cert_manager_chart_repository_password == "")
+    error_message = "cert_manager_chart_repository_username and cert_manager_chart_repository_password go together: set both or neither."
+  }
+}
+
+# ── External Secrets Operator ───────────────────────────────────────────────────────────────
+variable "external_secrets_image_registry" {
+  type        = string
+  description = "Registry that mirrors ghcr.io for the External Secrets image (the controller, webhook and cert controller all use it), as a host with an optional port and path and no scheme (e.g. 'nexus.example.com'). They are pulled as <registry>/ghcr.io/external-secrets/external-secrets when the mirror keeps the source host (the default), or as <registry>/external-secrets/external-secrets with external_secrets_image_registry_keeps_source_host = false. Empty (default) pulls from ghcr.io. Always applies: External Secrets is installed on every install."
+  default     = ""
+
+  validation {
+    condition     = var.external_secrets_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.external_secrets_image_registry))
+    error_message = "external_secrets_image_registry must be a registry host with an optional port and a lowercase path, with no scheme and no trailing slash (e.g. 'nexus.example.com' or 'nexus.example.com:8443/mirror'). A bare name such as 'nexus' needs a dot or a port."
+  }
+}
+
+variable "external_secrets_image_registry_keeps_source_host" {
+  type        = bool
+  description = "Whether external_secrets_image_registry keeps ghcr.io as the first path segment under the registry. true (default): the images are pulled as <registry>/ghcr.io/external-secrets/external-secrets. false: the mirror serves ghcr.io's paths directly, as a proxy repository for ghcr.io in Nexus or Artifactory does, and the images are pulled as <registry>/external-secrets/external-secrets. Ignored without external_secrets_image_registry."
+  default     = true
+}
+
+variable "external_secrets_image_pull_secret_name" {
+  type        = string
+  description = "Name of a kubernetes.io/dockerconfigjson Secret in the external-secrets namespace that External Secrets Operator's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace external-secrets; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires external_secrets_image_registry."
+  default     = ""
+
+  validation {
+    condition     = var.external_secrets_image_pull_secret_name == "" || var.external_secrets_image_registry != ""
+    error_message = "external_secrets_image_pull_secret_name only applies with a mirror. Set external_secrets_image_registry, or leave external_secrets_image_pull_secret_name empty."
+  }
+}
+
+variable "external_secrets_chart_repository" {
+  type        = string
+  description = "Helm repository the External Secrets Operator chart is fetched from, by the machine running Terraform. The default is the project's own; a mirror keeps that machine off the public repository: a hosted Helm repository (https://<host>/<path>) or an OCI registry as oci://<host>/<path>, which serves the chart as <path>/<chart name>. The chart name and version do not change."
+  default     = "https://charts.external-secrets.io"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.external_secrets_chart_repository))
+    error_message = "external_secrets_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "external_secrets_chart_repository_username" {
+  type        = string
+  description = "Username for external_secrets_chart_repository when the mirror requires a login to read charts; the machine running Terraform sends it with the chart fetch. Empty (default) fetches anonymously. Set with external_secrets_chart_repository_password."
+  default     = ""
+}
+
+variable "external_secrets_chart_repository_password" {
+  type        = string
+  description = "Password or token for external_secrets_chart_repository_username. Sensitive: put it in secrets.auto.tfvars, not terraform.tfvars."
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.external_secrets_chart_repository_username == "") == (var.external_secrets_chart_repository_password == "")
+    error_message = "external_secrets_chart_repository_username and external_secrets_chart_repository_password go together: set both or neither."
+  }
+}
+
+# ── Envoy Gateway ───────────────────────────────────────────────────────────────
+variable "envoy_gateway_image_registry" {
+  type        = string
+  description = "Registry that mirrors docker.io for Envoy Gateway's images (the controller and its certgen job, the rate limit image, and the Envoy proxy), as a host with an optional port and path and no scheme (e.g. 'nexus.example.com'). They are pulled as <registry>/docker.io/envoyproxy/gateway when the mirror keeps the source host (the default), or as <registry>/envoyproxy/gateway with envoy_gateway_image_registry_keeps_source_host = false. Empty (default) pulls from docker.io. Applies when Envoy Gateway is enabled (enable_envoy_gateway)."
+  default     = ""
+
+  validation {
+    condition     = var.envoy_gateway_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.envoy_gateway_image_registry))
+    error_message = "envoy_gateway_image_registry must be a registry host with an optional port and a lowercase path, with no scheme and no trailing slash (e.g. 'nexus.example.com' or 'nexus.example.com:8443/mirror'). A bare name such as 'nexus' needs a dot or a port."
+  }
+}
+
+variable "envoy_gateway_image_registry_keeps_source_host" {
+  type        = bool
+  description = "Whether envoy_gateway_image_registry keeps docker.io as the first path segment under the registry. true (default): the images are pulled as <registry>/docker.io/envoyproxy/gateway. false: the mirror serves docker.io's paths directly, as a Docker Hub proxy repository in Nexus or Artifactory does, and the images are pulled as <registry>/envoyproxy/gateway. Ignored without envoy_gateway_image_registry."
+  default     = true
+}
+
+variable "envoy_gateway_image_pull_secret_name" {
+  type        = string
+  description = "Name of a kubernetes.io/dockerconfigjson Secret in the envoy-gateway-system namespace that Envoy Gateway's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace envoy-gateway-system; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires envoy_gateway_image_registry."
+  default     = ""
+
+  validation {
+    condition     = var.envoy_gateway_image_pull_secret_name == "" || var.envoy_gateway_image_registry != ""
+    error_message = "envoy_gateway_image_pull_secret_name only applies with a mirror. Set envoy_gateway_image_registry, or leave envoy_gateway_image_pull_secret_name empty."
+  }
+}
+
+variable "envoy_gateway_chart_repository" {
+  type        = string
+  description = "OCI registry the Envoy Gateway chart is fetched from, by the machine running Terraform. The default is the project's own; a mirror keeps that machine off the public repository: a hosted Helm repository (https://<host>/<path>) or an OCI registry as oci://<host>/<path>, which serves the chart as <path>/<chart name>. The chart name and version do not change."
+  default     = "oci://docker.io/envoyproxy"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.envoy_gateway_chart_repository))
+    error_message = "envoy_gateway_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "envoy_gateway_chart_repository_username" {
+  type        = string
+  description = "Username for envoy_gateway_chart_repository when the mirror requires a login to read charts; the machine running Terraform sends it with the chart fetch. Empty (default) fetches anonymously. Set with envoy_gateway_chart_repository_password."
+  default     = ""
+}
+
+variable "envoy_gateway_chart_repository_password" {
+  type        = string
+  description = "Password or token for envoy_gateway_chart_repository_username. Sensitive: put it in secrets.auto.tfvars, not terraform.tfvars."
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.envoy_gateway_chart_repository_username == "") == (var.envoy_gateway_chart_repository_password == "")
+    error_message = "envoy_gateway_chart_repository_username and envoy_gateway_chart_repository_password go together: set both or neither."
+  }
+}
+
+# The Envoy Gateway module applies two CRD files that it downloads from GitHub and
+# checks against a pinned sha256 before applying. A mirror of those files, served from
+# your own host, keeps that download off github.com: the digest check still applies, so
+# the file has to be byte-identical to the release asset.
+variable "gateway_api_crds_url" {
+  type        = string
+  description = "Where the Gateway API v1.6.1 standard-install.yaml is downloaded from, by the machine running Terraform. Empty (default) uses the kubernetes-sigs/gateway-api release on github.com. A mirror has to serve a byte-identical file: the module checks its sha256 before applying. Applies when Envoy Gateway is enabled."
+  default     = ""
+
+  validation {
+    condition     = var.gateway_api_crds_url == "" || can(regex("^https://[^/ ][^ ]*$", var.gateway_api_crds_url))
+    error_message = "gateway_api_crds_url must be empty or an https:// URL."
+  }
+}
+
+variable "envoy_gateway_crds_url" {
+  type        = string
+  description = "Where the Envoy Gateway envoy-gateway-crds.yaml of the pinned release is downloaded from, by the machine running Terraform. Empty (default) uses the envoyproxy/gateway release on github.com. A mirror has to serve a byte-identical file: the module checks its sha256 before applying. Applies when Envoy Gateway is enabled."
+  default     = ""
+
+  validation {
+    condition     = var.envoy_gateway_crds_url == "" || can(regex("^https://[^/ ][^ ]*$", var.envoy_gateway_crds_url))
+    error_message = "envoy_gateway_crds_url must be empty or an https:// URL."
+  }
+}

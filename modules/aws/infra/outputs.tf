@@ -523,3 +523,8 @@ NODNS
 }
   EOT
 }
+
+output "addon_images" {
+  description = "The images KEDA, cert-manager, External Secrets Operator and Envoy Gateway pull, from their mirrors when set. Push these to a mirror, and check a plan against them."
+  value       = module.k8s_bootstrap.addon_images
+}

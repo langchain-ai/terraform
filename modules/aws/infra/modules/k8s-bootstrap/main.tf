@@ -45,18 +45,100 @@ resource "kubernetes_secret" "redis" {
   type = "Opaque"
 }
 
+# ── Add-on mirrors ───────────────────────────────────────────────────────────
+# Optional: images and charts from a registry you control (the root module's add-on
+# mirror variables). With everything empty, every release below is unchanged.
+#
+# Each chart composes its image references its own way, so each gets its own values:
+# - KEDA sets a registry per image; its default is ghcr.io, so a mirror that keeps the
+#   source host is <registry>/ghcr.io.
+# - cert-manager takes one imageRegistry (and keeps the jetstack namespace).
+# - External Secrets takes a full repository per image, host included.
+# - Envoy Gateway takes global.imageRegistry for the controller, certgen and rate limit
+#   images, and a full reference for the Envoy proxy, whose default the controller
+#   picks itself. The proxy default of each pinned version is in
+#   local.envoy_proxy_default_images, and the release refuses a mirror without it.
+locals {
+  mirror = var.addon_mirrors
+
+  # The chart versions below. Each chart's image tag is its appVersion, which the three
+  # projects keep equal to the chart version (External Secrets prefixes a "v").
+  keda_version             = "2.19.0"
+  cert_manager_version     = "v1.20.0"
+  external_secrets_version = "2.1.0"
+
+  keda_mirror = local.mirror.keda.image_registry != ""
+  keda_registry = local.keda_mirror ? (
+    local.mirror.keda.image_registry_keeps_source_host ? "${local.mirror.keda.image_registry}/ghcr.io" : local.mirror.keda.image_registry
+  ) : ""
+  keda_mirror_sets = merge(
+    local.keda_mirror ? {
+      "image.keda.registry"             = local.keda_registry
+      "image.metricsApiServer.registry" = local.keda_registry
+      "image.webhooks.registry"         = local.keda_registry
+    } : {},
+    local.mirror.keda.image_pull_secret_name != "" ? { "imagePullSecrets[0].name" = local.mirror.keda.image_pull_secret_name } : {},
+  )
+
+  cert_manager_mirror = local.mirror.cert_manager.image_registry != ""
+  cert_manager_registry = local.cert_manager_mirror ? (
+    local.mirror.cert_manager.image_registry_keeps_source_host ? "${local.mirror.cert_manager.image_registry}/quay.io" : local.mirror.cert_manager.image_registry
+  ) : ""
+  cert_manager_mirror_sets = merge(
+    local.cert_manager_mirror ? { "imageRegistry" = local.cert_manager_registry } : {},
+    local.mirror.cert_manager.image_pull_secret_name != "" ? { "global.imagePullSecrets[0].name" = local.mirror.cert_manager.image_pull_secret_name } : {},
+  )
+
+  external_secrets_mirror = local.mirror.external_secrets.image_registry != ""
+  external_secrets_repository = local.external_secrets_mirror ? (
+    local.mirror.external_secrets.image_registry_keeps_source_host ? "${local.mirror.external_secrets.image_registry}/ghcr.io/external-secrets/external-secrets" : "${local.mirror.external_secrets.image_registry}/external-secrets/external-secrets"
+  ) : ""
+  external_secrets_mirror_sets = merge(
+    local.external_secrets_mirror ? {
+      "image.repository"                = local.external_secrets_repository
+      "webhook.image.repository"        = local.external_secrets_repository
+      "certController.image.repository" = local.external_secrets_repository
+    } : {},
+    local.mirror.external_secrets.image_pull_secret_name != "" ? { "imagePullSecrets[0].name" = local.mirror.external_secrets.image_pull_secret_name } : {},
+  )
+
+  # The default Envoy proxy image of each Envoy Gateway version this module pins (the
+  # image the controller picks when the chart sets none). Bump it with the version.
+  envoy_proxy_default_images = {
+    "v1.9.4" = "envoyproxy/envoy:distroless-v1.39.6"
+  }
+
+  envoy_gateway_mirror = local.mirror.envoy_gateway.image_registry != ""
+  envoy_gateway_registry = local.envoy_gateway_mirror ? (
+    local.mirror.envoy_gateway.image_registry_keeps_source_host ? "${local.mirror.envoy_gateway.image_registry}/docker.io" : local.mirror.envoy_gateway.image_registry
+  ) : ""
+  envoy_gateway_mirror_sets = merge(
+    local.envoy_gateway_mirror ? {
+      "global.imageRegistry"           = local.envoy_gateway_registry
+      "global.images.envoyProxy.image" = "${local.envoy_gateway_registry}/${lookup(local.envoy_proxy_default_images, local.envoy_gateway_version, "")}"
+    } : {},
+    local.mirror.envoy_gateway.image_pull_secret_name != "" ? {
+      "global.imagePullSecrets[0].name"              = local.mirror.envoy_gateway.image_pull_secret_name
+      "global.images.envoyProxy.pullSecrets[0].name" = local.mirror.envoy_gateway.image_pull_secret_name
+    } : {},
+  )
+}
+
 # ── KEDA (Kubernetes Event-driven Autoscaling) ───────────────────────────────
 # Core: installed on every install, whatever the feature flags. The LangSmith
 # chart renders KEDA ScaledObjects for its queue services, and the Deployments
 # operator scales agents with KEDA; without the CRDs the Helm deploy fails.
 
 resource "helm_release" "keda" {
-  name             = "keda"
-  repository       = "https://kedacore.github.io/charts"
-  chart            = "keda"
-  namespace        = "keda"
-  create_namespace = true
-  version          = "2.19.0"
+  name       = "keda"
+  repository = local.mirror.keda.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.keda.chart_repository_username != "" ? local.mirror.keda.chart_repository_username : null
+  repository_password = var.keda_chart_repository_password != "" ? var.keda_chart_repository_password : null
+  chart               = "keda"
+  namespace           = "keda"
+  create_namespace    = true
+  version             = local.keda_version
 
   set {
     name  = "resources.operator.requests.cpu"
@@ -65,6 +147,15 @@ resource "helm_release" "keda" {
   set {
     name  = "resources.operator.requests.memory"
     value = "100Mi"
+  }
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.keda_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+    }
   }
 }
 
@@ -90,12 +181,15 @@ locals {
 resource "helm_release" "cert_manager" {
   count = local.install_cert_manager ? 1 : 0
 
-  name             = "cert-manager"
-  repository       = "https://charts.jetstack.io"
-  chart            = "cert-manager"
-  namespace        = "cert-manager"
-  create_namespace = true
-  version          = "v1.20.0"
+  name       = "cert-manager"
+  repository = local.mirror.cert_manager.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.cert_manager.chart_repository_username != "" ? local.mirror.cert_manager.chart_repository_username : null
+  repository_password = var.cert_manager_chart_repository_password != "" ? var.cert_manager_chart_repository_password : null
+  chart               = "cert-manager"
+  namespace           = "cert-manager"
+  create_namespace    = true
+  version             = local.cert_manager_version
 
   set {
     name  = "crds.enabled"
@@ -114,17 +208,29 @@ resource "helm_release" "cert_manager" {
       value = set.value
     }
   }
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.cert_manager_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+    }
+  }
 }
 
 # ── External Secrets Operator ─────────────────────────────────────────────────
 
 resource "helm_release" "external_secrets" {
-  name             = "external-secrets"
-  repository       = "https://charts.external-secrets.io"
-  chart            = "external-secrets"
-  namespace        = "external-secrets"
-  create_namespace = true
-  version          = "2.1.0"
+  name       = "external-secrets"
+  repository = local.mirror.external_secrets.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.external_secrets.chart_repository_username != "" ? local.mirror.external_secrets.chart_repository_username : null
+  repository_password = var.external_secrets_chart_repository_password != "" ? var.external_secrets_chart_repository_password : null
+  chart               = "external-secrets"
+  namespace           = "external-secrets"
+  create_namespace    = true
+  version             = local.external_secrets_version
 
   set {
     name  = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
@@ -142,6 +248,15 @@ resource "helm_release" "external_secrets" {
   set {
     name  = "webhook.podDisruptionBudget.enabled"
     value = "true"
+  }
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.external_secrets_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+    }
   }
 }
 
@@ -443,12 +558,12 @@ locals {
   envoy_gateway_version = "v1.9.4"
 
   # Gateway API standard channel, and its sha256.
-  gateway_api_crds_url    = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
+  gateway_api_crds_url    = var.gateway_api_crds_url != "" ? var.gateway_api_crds_url : "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
   gateway_api_crds_sha256 = "24d931f22abd8e40c973264319ead7cfa09d0fb7716b7ab1ee2ff174cb063a73"
 
   # The Envoy Gateway CRDs of that release, without the Gateway API CRDs, and
   # their sha256. Change the digest together with the version.
-  envoy_gateway_crds_url    = "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
+  envoy_gateway_crds_url    = var.envoy_gateway_crds_url != "" ? var.envoy_gateway_crds_url : "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
   envoy_gateway_crds_sha256 = "b339119f8f3a4046688fc96837b4129553f42c9998976913ef9dff25694d85cc"
 
   # Shared by both CRD steps: download to a temp file, refuse a file whose sha256
@@ -508,12 +623,15 @@ resource "terraform_data" "envoy_gateway_crds" {
 resource "helm_release" "envoy_gateway" {
   count = var.enable_envoy_gateway ? 1 : 0
 
-  name             = "envoy-gateway"
-  repository       = "oci://docker.io/envoyproxy"
-  chart            = "gateway-helm"
-  namespace        = "envoy-gateway-system"
-  create_namespace = true
-  version          = local.envoy_gateway_version
+  name       = "envoy-gateway"
+  repository = local.mirror.envoy_gateway.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.envoy_gateway.chart_repository_username != "" ? local.mirror.envoy_gateway.chart_repository_username : null
+  repository_password = var.envoy_gateway_chart_repository_password != "" ? var.envoy_gateway_chart_repository_password : null
+  chart               = "gateway-helm"
+  namespace           = "envoy-gateway-system"
+  create_namespace    = true
+  version             = local.envoy_gateway_version
 
   set {
     name  = "deployment.envoyGateway.resources.requests.cpu"
@@ -536,6 +654,23 @@ resource "helm_release" "envoy_gateway" {
   set {
     name  = "topologyInjector.enabled"
     value = "false"
+  }
+
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.envoy_gateway_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !local.envoy_gateway_mirror || contains(keys(local.envoy_proxy_default_images), local.envoy_gateway_version)
+      error_message = "envoy_gateway_image_registry needs the default Envoy proxy image of ${local.envoy_gateway_version}, and local.envoy_proxy_default_images in k8s-bootstrap/main.tf has none for it. Add it there."
+    }
   }
 
   depends_on = [terraform_data.gateway_api_crds, terraform_data.envoy_gateway_crds]

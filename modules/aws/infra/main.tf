@@ -914,9 +914,47 @@ module "k8s_bootstrap" {
 
   eso_irsa_role_arn = aws_iam_role.eso.arn
 
-  enable_envoy_gateway     = local.enable_envoy_gateway
-  enable_istio_gateway     = var.enable_istio_gateway
-  gateway_target_group_arn = module.alb.gateway_target_group_arn != null ? module.alb.gateway_target_group_arn : ""
+  enable_envoy_gateway = local.enable_envoy_gateway
+
+  # Optional mirrors for the add-ons (empty: each pulls from its project's registry).
+  addon_mirrors = {
+    keda = {
+      image_registry                   = var.keda_image_registry
+      image_registry_keeps_source_host = var.keda_image_registry_keeps_source_host
+      image_pull_secret_name           = var.keda_image_pull_secret_name
+      chart_repository                 = var.keda_chart_repository
+      chart_repository_username        = var.keda_chart_repository_username
+    }
+    cert_manager = {
+      image_registry                   = var.cert_manager_image_registry
+      image_registry_keeps_source_host = var.cert_manager_image_registry_keeps_source_host
+      image_pull_secret_name           = var.cert_manager_image_pull_secret_name
+      chart_repository                 = var.cert_manager_chart_repository
+      chart_repository_username        = var.cert_manager_chart_repository_username
+    }
+    external_secrets = {
+      image_registry                   = var.external_secrets_image_registry
+      image_registry_keeps_source_host = var.external_secrets_image_registry_keeps_source_host
+      image_pull_secret_name           = var.external_secrets_image_pull_secret_name
+      chart_repository                 = var.external_secrets_chart_repository
+      chart_repository_username        = var.external_secrets_chart_repository_username
+    }
+    envoy_gateway = {
+      image_registry                   = var.envoy_gateway_image_registry
+      image_registry_keeps_source_host = var.envoy_gateway_image_registry_keeps_source_host
+      image_pull_secret_name           = var.envoy_gateway_image_pull_secret_name
+      chart_repository                 = var.envoy_gateway_chart_repository
+      chart_repository_username        = var.envoy_gateway_chart_repository_username
+    }
+  }
+  keda_chart_repository_password             = var.keda_chart_repository_password
+  cert_manager_chart_repository_password     = var.cert_manager_chart_repository_password
+  external_secrets_chart_repository_password = var.external_secrets_chart_repository_password
+  envoy_gateway_chart_repository_password    = var.envoy_gateway_chart_repository_password
+  gateway_api_crds_url                       = var.gateway_api_crds_url
+  envoy_gateway_crds_url                     = var.envoy_gateway_crds_url
+  enable_istio_gateway                       = var.enable_istio_gateway
+  gateway_target_group_arn                   = module.alb.gateway_target_group_arn != null ? module.alb.gateway_target_group_arn : ""
 
   # cert-manager DNS-01 (Route 53 / Istio Gateway)
   # Pass create_cert_manager_irsa as a static bool so count= expressions in

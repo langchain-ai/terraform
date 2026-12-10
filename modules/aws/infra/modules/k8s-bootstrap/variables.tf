@@ -90,3 +90,107 @@ variable "gateway_target_group_arn" {
   description = "ARN of the Terraform-managed ALB target group for the gateway proxy. When non-empty and enable_envoy_gateway is true, a TargetGroupBinding is created in envoy-gateway-system so the ALB controller registers Envoy proxy pod IPs automatically."
   default     = ""
 }
+
+variable "addon_mirrors" {
+  type = object({
+    keda = object({
+      image_registry                   = string
+      image_registry_keeps_source_host = bool
+      image_pull_secret_name           = string
+      chart_repository                 = string
+      chart_repository_username        = string
+    })
+    cert_manager = object({
+      image_registry                   = string
+      image_registry_keeps_source_host = bool
+      image_pull_secret_name           = string
+      chart_repository                 = string
+      chart_repository_username        = string
+    })
+    external_secrets = object({
+      image_registry                   = string
+      image_registry_keeps_source_host = bool
+      image_pull_secret_name           = string
+      chart_repository                 = string
+      chart_repository_username        = string
+    })
+    envoy_gateway = object({
+      image_registry                   = string
+      image_registry_keeps_source_host = bool
+      image_pull_secret_name           = string
+      chart_repository                 = string
+      chart_repository_username        = string
+    })
+  })
+  description = "Optional registry and chart-repository mirrors for the add-ons this module installs (KEDA, cert-manager, External Secrets Operator, Envoy Gateway), from the root module's add-on mirror variables. The defaults pull from each project's own registry and chart repository. The chart repository passwords are separate sensitive variables, so the images in a plan stay readable."
+  default = {
+    keda = {
+      image_registry                   = ""
+      image_registry_keeps_source_host = true
+      image_pull_secret_name           = ""
+      chart_repository                 = "https://kedacore.github.io/charts"
+      chart_repository_username        = ""
+    }
+    cert_manager = {
+      image_registry                   = ""
+      image_registry_keeps_source_host = true
+      image_pull_secret_name           = ""
+      chart_repository                 = "https://charts.jetstack.io"
+      chart_repository_username        = ""
+    }
+    external_secrets = {
+      image_registry                   = ""
+      image_registry_keeps_source_host = true
+      image_pull_secret_name           = ""
+      chart_repository                 = "https://charts.external-secrets.io"
+      chart_repository_username        = ""
+    }
+    envoy_gateway = {
+      image_registry                   = ""
+      image_registry_keeps_source_host = true
+      image_pull_secret_name           = ""
+      chart_repository                 = "oci://docker.io/envoyproxy"
+      chart_repository_username        = ""
+    }
+  }
+}
+
+variable "keda_chart_repository_password" {
+  type        = string
+  description = "Password or token for the keda chart repository login in addon_mirrors. Empty fetches anonymously."
+  default     = ""
+  sensitive   = true
+}
+
+variable "cert_manager_chart_repository_password" {
+  type        = string
+  description = "Password or token for the cert-manager chart repository login in addon_mirrors. Empty fetches anonymously."
+  default     = ""
+  sensitive   = true
+}
+
+variable "external_secrets_chart_repository_password" {
+  type        = string
+  description = "Password or token for the external-secrets chart repository login in addon_mirrors. Empty fetches anonymously."
+  default     = ""
+  sensitive   = true
+}
+
+variable "envoy_gateway_chart_repository_password" {
+  type        = string
+  description = "Password or token for the envoy-gateway chart repository login in addon_mirrors. Empty fetches anonymously."
+  default     = ""
+  sensitive   = true
+}
+
+variable "gateway_api_crds_url" {
+  type        = string
+  description = "Where the Gateway API standard-install.yaml is downloaded from. Empty uses the kubernetes-sigs/gateway-api release on github.com. The sha256 check applies either way."
+  default     = ""
+}
+
+variable "envoy_gateway_crds_url" {
+  type        = string
+  description = "Where envoy-gateway-crds.yaml of the pinned release is downloaded from. Empty uses the envoyproxy/gateway release on github.com. The sha256 check applies either way."
+  default     = ""
+}

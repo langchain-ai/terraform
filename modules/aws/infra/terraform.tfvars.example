@@ -928,3 +928,19 @@ enable_bedrock_access = false
 # smithdb_node_min_count     = 2
 # smithdb_node_max_count     = 5
 # smithdb_node_root_volume_size_gb = 100
+
+#------------------------------------------------------------------------------
+# Add-on mirrors — only for a cluster that cannot reach the public registries.
+# KEDA, cert-manager, External Secrets Operator and Envoy Gateway can pull their
+# images and charts from a registry you control. Empty (the default) pulls from
+# each project's own registry. See "Mirror the add-on images and charts" in the
+# README for the list of images and charts to mirror.
+#------------------------------------------------------------------------------
+# keda_image_registry                   = "nexus.example.com"          # host[:port][/path], no scheme
+# keda_image_registry_keeps_source_host = true                          # false: the mirror serves the source paths directly
+# keda_image_pull_secret_name           = "regcred"                     # a dockerconfigjson Secret in the keda namespace
+# keda_chart_repository                 = "oci://nexus.example.com/charts"
+# keda_chart_repository_username        = "puller"                      # with the password in secrets.auto.tfvars
+# The same six inputs exist for cert_manager_, external_secrets_ and envoy_gateway_.
+# gateway_api_crds_url                  = "https://nexus.example.com/files/gateway-api-standard-install.yaml"
+# envoy_gateway_crds_url                = "https://nexus.example.com/files/envoy-gateway-crds.yaml"
