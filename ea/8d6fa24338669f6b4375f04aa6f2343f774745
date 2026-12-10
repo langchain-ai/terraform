@@ -1,0 +1,54 @@
+modules/ocp/test_examples/mock_agent/sitecustomize.py
+  s_e312217bf679f9::t_97d7b709d6cd4a 10-24
+  s_e312217bf679f9::t_50f0560a0e4c79 39-57
+  s_e312217bf679f9::t_41935b4fd72f89 1-9,25-38
+modules/ocp/test_examples/feature_sweep.py
+  s_e312217bf679f9::t_1e22be215ec54f 74,87-92
+  s_e312217bf679f9::t_d57d5fe341025f 67-68
+  s_e312217bf679f9::t_c2e4b90b27e87c 134
+  s_e312217bf679f9::t_3ba9154f5894fe 253,255-257,259-262,264
+  s_e312217bf679f9::t_344088b8f2f22f 166,180-238
+  s_e312217bf679f9::t_5b783940189c3a 93-94,100,104,117
+  s_e312217bf679f9::t_bc5bf71bd6dfe2 1-3,9-66,69-72,75-86,95-99,101-103,105-116,118-132,239-252,254,258,263,265-284
+  s_e312217bf679f9::t_0e6a8bfbf5aebe 73
+  s_e312217bf679f9::t_e383991b90e513 133,135-152,154-165,167-179
+  s_e312217bf679f9::t_a62c7a05436cfc 153
+  s_e312217bf679f9::t_93fdfbb53f1ff7 4-8
+modules/ocp/test_examples/test_agent_via_proxy.py
+  s_e312217bf679f9::t_584f9d1c51ec4f 1-89
+modules/ocp/test_examples/mock_llm_provider/server.py
+  s_e312217bf679f9::t_9b859a00b031d1 1-51
+modules/ocp/test_examples/mock_llm_provider/manifest.yaml
+  s_e312217bf679f9::t_2687ba69b28a5c 1-108
+modules/ocp/test_examples/mock_agent/agent.py
+  s_e312217bf679f9::t_84667da7789836 8
+  s_e312217bf679f9::t_513d8aca22149b 1-3,7,9-34
+  s_e312217bf679f9::t_841773a3f11c09 4-6
+modules/ocp/test_examples/test_trace_traceable.py
+  s_e312217bf679f9::t_741da247a7c6fb 1-53
+modules/ocp/test_examples/mock_agent/langgraph.json
+  s_e312217bf679f9::t_7e115ba2f19335 1-7
+modules/ocp/test_examples/test_agent_execution_thread.py
+  s_e312217bf679f9::t_97490ce9603bce 1-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ea8d6fa24338669f6b4375f04aa6f2343f774745",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_e312217bf679f9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "826064d3-9dd2-4952-b4a3-36101dbdad0e",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
