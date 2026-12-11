@@ -1,0 +1,25 @@
+modules/aws/helm/scripts/test-values.sh
+  s_7abb3a5340a3e8::t_845b46f4b56da6 181
+  s_7abb3a5340a3e8::t_d633903aa2007c 499-505
+  s_7abb3a5340a3e8::t_577aab00d95aa4 233
+modules/aws/README.md
+  s_7abb3a5340a3e8::t_f6902ae2bbec47 981-1004
+modules/aws/helm/values/langsmith-values-local.yaml.example
+  s_7abb3a5340a3e8::t_ee361bbf6de9ab 32-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1e7ce0b635f6a306a57f0b01081781196741ed79",
+  "prompts": {},
+  "sessions": {
+    "s_7abb3a5340a3e8": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a5dc40c8-6158-41de-88f4-ff0ef8f123a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}
