@@ -178,7 +178,7 @@ listener:
 operator:
   deployment:
     replicas: 1
-# -- Agent Builder infrastructure ----------------------------------------------
+# -- Fleet servers -----------------------------------------------------------
 
 fleetToolServer:
   deployment:

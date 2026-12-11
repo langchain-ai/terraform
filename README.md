@@ -51,7 +51,7 @@ infrastructure these examples add.
 - **Sizing from load:** [`utils/langsmith-sizing`](utils/langsmith-sizing/README.md) turns a load into a plan, chart values, data-store specs and a load profile, and [`utils/langsmith-load-test`](utils/langsmith-load-test/README.md) verifies an install against it. The load test has run against a Lite box (`modules/lite`, `make soak`), not yet against an install made from one of this package's plans, so no plan has been checked end to end. The modules still deploy their own sizing above, not these plans, until a follow-up generates them from the package; a preset's name is not a module profile's, so read [presets/README.md](utils/langsmith-sizing/presets/README.md) before quoting one.
 - **Enterprise feature toggles:**
   - LangGraph Platform / Deployments
-  - Agent Builder
+  - Fleet
   - Insights (ClickHouse-backed analytics)
   - Polly (AI evaluation & monitoring)
 - **Optional hardening (AWS today):** AWS Network Firewall (FQDN egress), WAFv2, CloudTrail, private EKS API endpoint with SSM bastion.

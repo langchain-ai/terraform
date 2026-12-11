@@ -319,7 +319,6 @@ fi
 
 # ── Product tier — read from terraform.tfvars (enable_* flags) ─────────────
 _enable_deployments=$(_parse_tfvar "enable_deployments") || _enable_deployments="false"
-_enable_agent_builder=$(_parse_tfvar "enable_agent_builder") || _enable_agent_builder="false"
 _enable_insights=$(_parse_tfvar "enable_insights") || _enable_insights="false"
 _enable_fleet=$(_parse_tfvar "enable_fleet") || _enable_fleet="false"
 _enable_polly=$(_parse_tfvar "enable_polly") || _enable_polly="false"
@@ -367,7 +366,6 @@ _images_block=$(_langsmith_images_block "$_ls_image_registry" "$_ls_image_keeps_
 echo ""
 echo "  Product tier (from terraform.tfvars enable_* flags):"
 info "enable_deployments   = $_enable_deployments"
-info "enable_agent_builder = $_enable_agent_builder"
 info "enable_insights      = $_enable_insights"
 info "enable_polly         = $_enable_polly"
 info "enable_fleet         = $_enable_fleet"
@@ -378,7 +376,7 @@ info "enable_sso_oidc      = $_enable_sso_oidc"
 info "enable_llm_gateway   = $_enable_llm_gateway"
 info "enable_gateway_pii_redaction = $_enable_gateway_pii_redaction"
 echo ""
-echo "  To change: set enable_deployments / enable_agent_builder / enable_insights / enable_fleet in terraform.tfvars → make init-values"
+echo "  To change: set enable_deployments / enable_insights / enable_fleet in terraform.tfvars → make init-values"
 
 # ── LLM Gateway dependency guard ───────────────────────────────────────────
 # Checked here, before any values file is written, so a refused combination
@@ -389,16 +387,8 @@ if [[ "$_enable_gateway_pii_redaction" == "true" && "$_enable_llm_gateway" != "t
 fi
 
 # ── Fleet dependency guards ────────────────────────────────────────────────
-# Fleet is the standalone successor to Agent Builder. It needs host-backend
-# (deployments) for its OAuth endpoints, and it must not run alongside the
-# legacy config.agentBuilder path — the two manage the same data with different
-# schemas.
 if [[ "$_enable_fleet" == "true" && "$_enable_deployments" != "true" ]]; then
   fail "enable_fleet = true requires enable_deployments = true in terraform.tfvars"
-  exit 1
-fi
-if [[ "$_enable_fleet" == "true" && "$_enable_agent_builder" == "true" ]]; then
-  fail "enable_fleet and enable_agent_builder are mutually exclusive — Fleet replaces the legacy Agent Builder path. Set enable_agent_builder = false."
   exit 1
 fi
 # Fleet needs the dedicated langsmith_fleet database, which infra only creates on
@@ -1087,7 +1077,7 @@ if [[ "$_enable_deployments" == "true" ]]; then
     _values_plan_file generated "$_frag_dir/deployment-templates.yaml" "operator.templates.redis and db from langsmith_image_registry"
   fi
 fi
-for _addon in agent-builder:"$_enable_agent_builder" fleet:"$_enable_fleet" insights:"$_enable_insights" polly:"$_enable_polly"; do
+for _addon in fleet:"$_enable_fleet" insights:"$_enable_insights" polly:"$_enable_polly"; do
   if [[ "${_addon#*:}" == "true" ]]; then
     _values_plan_file example "$EXAMPLES_DIR/langsmith-values-${_addon%%:*}.yaml"
   fi

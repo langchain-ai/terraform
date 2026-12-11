@@ -108,8 +108,8 @@ redis_high_availability = false   # set true for production (required for the AM
 #
 # min_count guidance (autoscaler scales up from this floor immediately):
 #   3  — Pass 2 (core LangSmith, no addons). ~76% CPU utilization. Min for prod.
-#   5  — Pass 3+ (+ Deployments, Agent Builder). Headroom for HPA burst.
-#   6  — Pass 4+ (+ Agent Builder + dynamic operator pods). Recommended if enabling all.
+#   5  — Pass 3+ (+ Deployments). Headroom for HPA burst.
+#   6  — Pass 4+ (+ Fleet and dynamic operator pods). Recommended if enabling all.
 #  10  — max_count ceiling; autoscaler handles load spikes.
 #
 # Cost estimate (eastus, on-demand):
@@ -413,11 +413,11 @@ langsmith_release_name = "langsmith"
 sizing_profile = "production"
 
 # Pass 3 — LangGraph Platform (hostBackend, listener, operator)
-# Required before enabling agent_builder, insights, or polly.
+# Required before enabling Fleet or Polly.
 # enable_deployments = true
 
-# Pass 4 — Agent Builder UI (fleetToolServer, fleetTriggerServer)
-# enable_agent_builder = true
+# Pass 4 — Fleet (requires external Postgres and make apply)
+# enable_fleet = true
 
 # Pass 5 — Insights (ClickHouse-backed trace analytics)
 # enable_insights = true

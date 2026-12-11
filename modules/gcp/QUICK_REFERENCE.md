@@ -22,7 +22,7 @@ All commands run from `modules/gcp/`. Run `make help` to see all targets.
 | **4** | Fleet standalone — api-server, queue, tool-server, trigger-server (chart v0.15+, no LGP required) | `make apply && make init-values && make deploy` |
 | **5** | Standalone Polly + Insights — dedicated api-server + queue each (chart v0.15+, no LGP required) | `make apply && make init-values && make deploy` |
 
-Each pass builds on the previous. Verify pods are healthy before enabling the next pass.
+Verify the base pods are healthy before enabling an optional feature. Fleet does not require the Deployments pass.
 
 ---
 
@@ -88,7 +88,7 @@ Set the feature flags in `terraform.tfvars`, then `make init-values && make depl
 enable_deployments = true
 
 # Chart v0.15+ standalone addons (do NOT require enable_deployments)
-enable_fleet               = true   # standalone Agent Builder (replaces enable_agent_builder)
+enable_fleet               = true   # standalone Fleet
 enable_standalone_polly    = true   # standalone Polly        (replaces enable_polly)
 enable_standalone_insights = true   # standalone Insights     (replaces enable_insights)
 
@@ -96,7 +96,7 @@ enable_standalone_insights = true   # standalone Insights     (replaces enable_i
 enable_usage_telemetry = true
 ```
 
-> **Chart 0.16:** `config.polly.*` and `config.insights.*` are rejected outright — the chart fails the release if either key is present at all. `config.agentBuilder.*` still gates the Agent Builder UI and its tool/trigger servers, but no longer deploys an agent runtime. Use the standalone flags above.
+> **Chart 0.16:** `config.polly.*` and `config.insights.*` are rejected outright — the chart fails the release if either key is present at all. Use the standalone flags above.
 
 To add an addon after initial install, set its flag in `terraform.tfvars`, then write the values again. Do not copy example files into `helm/values/`: `make init-values` and `make deploy` stop on a copied feature file.
 
@@ -193,7 +193,7 @@ kubectl get gateway -n envoy-gateway-system \
 
 **Prerequisite:** Pass 2 healthy — all core pods Running/Completed.
 
-Adds `host-backend`, `listener`, and `operator`. The operator spawns agent deployment pods on demand. Required before enabling Agent Builder or Insights.
+Adds `host-backend`, `listener`, and `operator`. The operator spawns agent deployment pods on demand.
 
 **Step 1 — enable flag in `infra/terraform.tfvars`:**
 
@@ -224,18 +224,16 @@ kubectl get pods -n keda          # KEDA running
 
 ---
 
-## Pass 4 — Fleet (v0.15+ Standalone Agent Builder)
+## Pass 4 — Fleet
 
 **Prerequisite:** Pass 2 healthy. Does **not** require Pass 3 (LangSmith Deployments).
 
-Fleet is the standalone replacement for the bundled Agent Builder (removed in chart v0.15). It runs as its own microservice with dedicated Cloud SQL and Memorystore provisioned by Terraform.
-
-> **Chart v0.15+.** `config.agentBuilder.*` is deprecated — use the top-level `fleet.*` block via `enable_fleet` instead.
+The Fleet example uses external PostgreSQL and Redis (`postgres_source = "external"` and `redis_source = "external"`). Terraform creates the `langsmith_fleet` database on the existing Cloud SQL instance and gives Fleet its own logical database on Memorystore.
 
 **Step 1 — enable flag in `infra/terraform.tfvars`:**
 
 ```hcl
-enable_fleet = true   # replaces enable_agent_builder (deprecated in chart v0.15+)
+enable_fleet = true
 ```
 
 **Step 2 — apply and deploy:**
@@ -314,13 +312,13 @@ langsmith-listener-xxx             1/1  Running    0
 langsmith-operator-xxx             1/1  Running    0
 ```
 
-**Pass 4 adds (Fleet standalone, chart v0.15+):**
+**Fleet workloads after Pass 4** (the chart also runs `fleet-tool-server` by default with Fleet off):
 
 ```
-langsmith-fleet-api-server-xxx         1/1  Running    0
-langsmith-fleet-queue-xxx              1/1  Running    0
-langsmith-fleet-tool-server-xxx        1/1  Running    0
-langsmith-fleet-trigger-server-xxx     1/1  Running    0
+langsmith-standalone-fleet-api-server-xxx  1/1  Running    0
+langsmith-standalone-fleet-queue-xxx       1/1  Running    0
+langsmith-fleet-tool-server-xxx            1/1  Running    0
+langsmith-fleet-trigger-server-xxx         1/1  Running    0
 ```
 
 **Pass 5 adds (Standalone Polly + Insights, chart v0.15+):**
@@ -344,7 +342,7 @@ langsmith-standalone-insights-queue-xxx        1/1  Running    0
 
 > **Encryption keys must never change after first enable.** `polly_encryption_key` and `insights_encryption_key` are write-once — rotating either permanently breaks existing encrypted data.
 
-> **Chart 0.16 schema change.** `config.polly.*` and `config.insights.*` are rejected, and `config.agentBuilder.*` no longer deploys an agent runtime now that the bundled bootstrap Job is gone. Use the top-level `fleet.*`, `polly.*`, and `insights.*` standalone blocks instead — enabled via `enable_fleet`, `enable_standalone_polly`, and `enable_standalone_insights`.
+> **Chart 0.16 schema change.** `config.polly.*` and `config.insights.*` are rejected. Use the top-level `fleet.*`, `polly.*`, and `insights.*` standalone blocks instead — enabled via `enable_fleet`, `enable_standalone_polly`, and `enable_standalone_insights`.
 
 > **Envoy Gateway IP changes on teardown.** GCP releases the external IP when the Gateway is deleted. After `terraform destroy` + re-apply, a new IP is issued — update your DNS A record.
 

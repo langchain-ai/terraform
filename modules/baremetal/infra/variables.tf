@@ -289,7 +289,7 @@ variable "enable_deployments" {
 variable "enable_fleet" {
   type        = bool
   default     = false
-  description = "Fleet (replaces the legacy Agent Builder). Uses database langsmith_fleet on postgres-langsmith and Redis DB 1. Does not require enable_deployments."
+  description = "Fleet uses database langsmith_fleet on postgres-langsmith and Redis DB 1. Does not require enable_deployments."
 }
 
 variable "enable_standalone_insights" {

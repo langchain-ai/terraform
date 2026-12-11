@@ -15,12 +15,9 @@ type: "reference"
 
 Pass 5 adds `insights.enabled: true` only. On chart 0.16 Insights runs as the standalone `engineInsightsAgent` deployment (an api-server and a queue pod) rather than an operator-managed LangGraph deployment created on first UI invocation.
 
-### Pass 4 — Agent Builder Containers (verified)
+### Pass 4 — Fleet
 
-Adds to Pass 3 — 2 static + 4 dynamic pods:
-- `langsmith-agent-builder-tool-server` — MCP tool execution (WI)
-- `langsmith-agent-builder-trigger-server` — webhooks + scheduled triggers (WI)
-- `agent-builder-<hash>` + `queue` + `redis` + `lg-<hash>-0` — operator-managed Agent Builder agent deployment (dynamic)
+Fleet runs a standalone API server and queue, uses the tool server for MCP calls, and adds a trigger server for webhooks and schedules. It uses a dedicated database on Azure PostgreSQL and a chart-managed Redis StatefulSet.
 
 ### Pass 3 — LangGraph Platform Containers (verified)
 
@@ -331,8 +328,8 @@ Every pod that reads blob storage env vars (`langsmith.commonEnv` in the Helm ch
 | `langsmith-ingest-queue` | 2 | yes |
 | `langsmith-host-backend` | 3 | yes |
 | `langsmith-listener` | 3 | yes |
-| `langsmith-agent-builder-tool-server` | 4 | yes |
-| `langsmith-agent-builder-trigger-server` | 4 | yes |
+| `langsmith-fleet-tool-server` | 2 (chart default) | yes |
+| `langsmith-fleet-trigger-server` | 4 | yes |
 | `langsmith-agent-gateway` | LLM Gateway (`enable_llm_gateway`) | yes |
 | `langsmith-presidio-analyzer` | LLM Gateway PII redaction (`enable_gateway_pii_redaction`) | yes |
 | `langsmith-sandbox-host`, `langsmith-juicefs-format-*` | Sandboxes (`enable_sandboxes`) | yes, with the separate sandbox-host identity that can write only the JuiceFS container |

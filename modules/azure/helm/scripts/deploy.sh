@@ -514,7 +514,6 @@ fi
 _sizing_profile=$(_parse_tfvar "sizing_profile") || _sizing_profile="default"
 _postgres_source=$(_parse_tfvar "postgres_source") || _postgres_source="external"
 _enable_deployments=false
-_enable_agent_builder=false
 _enable_insights=false
 _enable_polly=false
 _enable_llm_gateway=false
@@ -523,7 +522,6 @@ _enable_fleet=false
 _enable_smithdb=false
 _enable_sandboxes=false
 _tfvar_is_true "enable_deployments"   && _enable_deployments=true  || true
-_tfvar_is_true "enable_agent_builder" && _enable_agent_builder=true || true
 _tfvar_is_true "enable_insights"      && _enable_insights=true     || true
 _tfvar_is_true "enable_polly"         && _enable_polly=true        || true
 _tfvar_is_true "enable_llm_gateway"   && _enable_llm_gateway=true  || true
@@ -533,16 +531,8 @@ _tfvar_is_true "enable_smithdb"        && _enable_smithdb=true       || true
 _tfvar_is_true "enable_sandboxes"      && _enable_sandboxes=true     || true
 
 # Validate addon dependencies
-if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]]; then
-  fail "enable_agent_builder = true requires enable_deployments = true in terraform.tfvars"
-  exit 1
-fi
 if [[ "$_enable_fleet" == "true" && "$_enable_deployments" != "true" ]]; then
   fail "enable_fleet = true requires enable_deployments = true in terraform.tfvars"
-  exit 1
-fi
-if [[ "$_enable_fleet" == "true" && "$_enable_agent_builder" == "true" ]]; then
-  fail "enable_fleet and enable_agent_builder are mutually exclusive — Fleet replaces the legacy Agent Builder path. Set enable_agent_builder = false."
   exit 1
 fi
 # Fleet needs the dedicated langsmith_fleet database + langsmith-fleet-postgres

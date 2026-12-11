@@ -139,7 +139,7 @@ _resolve JWT_SECRET   jwt_secret   _hex32
 # Per-product Fernet keys. The chart only mounts each one when its product is
 # enabled, and then as a non-optional secretKeyRef, so a missing key fails that
 # pod at startup. Generating all four up front means enabling insights, polly,
-# agent builder or the engine later is a values change and not a secret edit.
+# Fleet or the engine later is a values change and not a secret edit.
 _resolve AGENT_BUILDER_ENCRYPTION_KEY agent_builder_encryption_key _fernet_key
 _resolve INSIGHTS_ENCRYPTION_KEY      insights_encryption_key      _fernet_key
 _resolve POLLY_ENCRYPTION_KEY         polly_encryption_key         _fernet_key

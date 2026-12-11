@@ -192,7 +192,7 @@ _seed "langsmith-jwt-secret" "$(_gen_b64)" \
 _seed "langsmith-deployments-encryption-key" "$(_gen_fernet)" \
   "component=deployments stability=critical module=seed-script"
 _seed "langsmith-agent-builder-encryption-key" "$(_gen_fernet)" \
-  "component=agent-builder stability=critical module=seed-script"
+  "component=fleet stability=critical module=seed-script"
 _seed "langsmith-insights-encryption-key" "$(_gen_fernet)" \
   "component=insights stability=critical module=seed-script"
 _seed "langsmith-polly-encryption-key" "$(_gen_fernet)" \

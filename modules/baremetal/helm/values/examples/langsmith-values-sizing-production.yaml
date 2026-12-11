@@ -14,7 +14,7 @@
 #   ~20 concurrent users, ~100 traces/sec
 #
 # Covers ALL chart components including infrastructure (ClickHouse, operator,
-# agent-builder servers) — not just the application pods.
+# Fleet servers) — not just the application pods.
 
 # -- Application components ----------------------------------------------------
 
@@ -160,8 +160,6 @@ listener:
       maxReplicas: 10
       targetCPUUtilizationPercentage: 50
       targetMemoryUtilizationPercentage: 80
-
-# -- Agent Builder infrastructure ----------------------------------------------
 
 # -- In-cluster ClickHouse (dev/POC only — production should use external) -----
 # Bare metal: StatefulSets use the default StorageClass (local-path on node NVMe).

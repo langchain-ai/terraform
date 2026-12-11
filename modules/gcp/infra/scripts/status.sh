@@ -91,9 +91,10 @@ for var in TF_VAR_project_id TF_VAR_name_prefix TF_VAR_postgres_password \
 done
 
 # Encryption keys are optional — warn if feature flag is set but key is missing
-for addon in deployments agent_builder insights; do
+for addon in deployments fleet insights; do
   _flag_name="enable_${addon}"
   _var_name="TF_VAR_langsmith_${addon}_encryption_key"
+  [[ "$addon" != fleet ]] || _var_name="TF_VAR_langsmith_agent_builder_encryption_key"
   if _tfvar_is_true "$_flag_name"; then
     _check_var "$_var_name" || {
       _env_ok=false
