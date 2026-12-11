@@ -43,17 +43,37 @@ spec:
       path: /metrics
       interval: 30s
 ---
+# SmithDB serves Prometheus metrics on its own Service, langsmith-smithdb-metrics
+# (port name `http`, 8060). Both SmithDB Services carry the same component label;
+# only the metrics Service has a port named `http`, so this selects just that one.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: langsmith-clickhouse
+  name: langsmith-smithdb
   namespace: langsmith
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/component: langsmith-clickhouse
+      app.kubernetes.io/component: langsmith-smithdb
       app.kubernetes.io/instance: langsmith
   endpoints:
-    - port: metrics
+    - port: http
       path: /metrics
-      interval: 60s
+      interval: 30s
+---
+# The ingest queue has no Service, so it is scraped per pod on its named container
+# port (1989).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: langsmith-ingest-queue
+  namespace: langsmith
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: langsmith-ingest-queue
+      app.kubernetes.io/instance: langsmith
+  podMetricsEndpoints:
+    - port: ingest-queue
+      path: /metrics
+      interval: 30s

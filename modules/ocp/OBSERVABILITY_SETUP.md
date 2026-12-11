@@ -110,72 +110,23 @@ not the raw port number — get this wrong and the ServiceMonitor is created
 successfully but never actually scrapes anything, with no error to point at the
 mistake.
 
-**Four ServiceMonitors created on this cluster, one per component** (label selector
-matches each Service's real `app.kubernetes.io/component` value; port name confirmed
-per the check above, not assumed) — full manifest, all four, ready to apply as-is:
+**What is scraped** — [`helm/values/langsmith-servicemonitors.yaml`](helm/values/langsmith-servicemonitors.yaml)
+(applied by `make observability`; each selector matches the component's real
+`app.kubernetes.io/component` label and named port, checked as above):
 
-```yaml
-# langsmith-servicemonitors.yaml
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-backend
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-backend
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: backend      # matches the named port on the Service, not the raw number
-      path: /metrics
-      interval: 30s
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-platform-backend
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-platform-backend
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: platform
-      path: /metrics
-      interval: 30s
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-playground
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-playground
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: playground
-      path: /metrics
-      interval: 30s
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-clickhouse
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-clickhouse
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: metrics
-      path: /metrics
-      interval: 60s   # slower than the app-tier default, per the reference doc — not a typo
-```
+| Monitor | Target | Port |
+|:--|:--|:--|
+| ServiceMonitor `langsmith-backend` | backend Service | `backend` |
+| ServiceMonitor `langsmith-platform-backend` | platform-backend Service | `platform` |
+| ServiceMonitor `langsmith-playground` | playground Service | `playground` |
+| ServiceMonitor `langsmith-smithdb` | `langsmith-smithdb-metrics` Service | `http` (8060) |
+| PodMonitor `langsmith-ingest-queue` | ingest-queue pods (no Service) | `ingest-queue` (1989) |
+
+The SmithDB and ingest-queue monitors were missing from this file until a
+from-scratch rebuild: the previous cluster had them applied by hand, so the
+rebuilt one scraped no SmithDB metrics and most of the §7 dashboard read "No
+data". A ClickHouse ServiceMonitor that used to be here is gone with ClickHouse
+itself (Tier 1 uses SmithDB). Check every target is `up` after applying (§4).
 
 ```bash
 kubectl apply -f langsmith-servicemonitors.yaml

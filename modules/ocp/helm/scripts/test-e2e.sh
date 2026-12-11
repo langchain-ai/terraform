@@ -125,13 +125,27 @@ else
     -H 'Content-Type: application/json' --data-binary @"$WORK/run.json" "https://${HOST}/api/v1/runs")"
   if [[ "$_code" =~ ^20[02]$ ]]; then
     pass "POST /api/v1/runs → $_code (run $_id)"
-    _found=""
+    # Read it back. With SmithDB (ClickHouse disabled) the v1 run reads return 501;
+    # SmithDB's read is POST /api/v2/runs/query, which needs the project's UUID.
+    # Fall back to GET /api/v1/runs/{id} for installs that still run ClickHouse.
+    _found="" _via=""
     for _ in $(seq 1 12); do
+      _pid="$(curl -sS --max-time 20 -H @"$WORK/auth.hdr" \
+        "https://${HOST}/api/v2/sessions?name=ocp-test-e2e&page_size=1" 2>/dev/null \
+        | python3 -c 'import json,sys
+d=json.load(sys.stdin); i=d.get("items", []) if isinstance(d, dict) else d
+print(i[0]["id"] if i else "")' 2>/dev/null || true)"
+      if [[ -n "$_pid" ]]; then
+        printf '{"project_ids":["%s"],"ids":["%s"],"selects":["ID","STATUS"]}' "$_pid" "$_id" > "$WORK/q.json"
+        _code="$(curl -sS -o "$WORK/q.out" -w '%{http_code}' --max-time 20 -H @"$WORK/auth.hdr" \
+          -H 'Content-Type: application/json' --data-binary @"$WORK/q.json" "https://${HOST}/api/v2/runs/query")"
+        if [[ "$_code" == 200 ]] && grep -q "$_id" "$WORK/q.out"; then _found=1; _via="POST /api/v2/runs/query"; break; fi
+      fi
       _code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -H @"$WORK/auth.hdr" "https://${HOST}/api/v1/runs/${_id}")"
-      [[ "$_code" == 200 ]] && { _found=1; break; }
+      [[ "$_code" == 200 ]] && { _found=1; _via="GET /api/v1/runs/{id}"; break; }
       sleep 5
     done
-    if [[ -n "$_found" ]]; then pass "Run readable at /api/v1/runs/${_id} (project ocp-test-e2e)"; else _bad "Run not readable after 60s (last HTTP $_code) — check the ingest queue and SmithDB"; fi
+    if [[ -n "$_found" ]]; then pass "Run read back via ${_via} (project ocp-test-e2e)"; else _bad "Run not readable after 60s (last HTTP $_code) — check the ingest queue and SmithDB"; fi
   else
     _bad "POST /api/v1/runs → $_code $(head -c 200 "$WORK/post.out")"
   fi
