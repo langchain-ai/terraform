@@ -18,8 +18,11 @@ reference.
 **Result on this cluster: done and verified end-to-end** — metrics are scraped,
 queryable, and confirmed returning real values with correct labels, and a Grafana
 dashboard on top of them is deployed, browser-accessible via its own `Route`, and
-verified working (§6). **Not yet done, flagged as a follow-up, not implied
-finished:** no alerting rules (`PrometheusRule`) — see §5.
+verified working (§6). Alerting rules and the tabbed "LangSmith Self-Hosted"
+dashboard from the chart repo's observability bundle are loaded by one script — see
+§7. **Not yet done:** nothing routes those alerts anywhere (no Alertmanager
+receiver is configured on this cluster) — they show in Grafana and the OpenShift
+console only.
 
 ---
 
@@ -244,11 +247,10 @@ root-cause a growing backlog with no other visible symptom yet. Worth prioritizi
 this specific threshold first if only one alert gets wired up initially.
 
 **Not yet done on this cluster — real follow-ups, not implied finished:**
-- **No `PrometheusRule`/alerting rules created yet.** Targets are scraped and
-  queryable via PromQL right now, and a Grafana dashboard is browsable (§6), but
-  nothing pages or notifies on the threshold above (or any other) until a
-  `PrometheusRule` is actually written and applied. This is the one remaining open
-  item from this whole setup.
+- **Alerts evaluate but notify no one.** §7 loads the bundle's rules (the ingestion
+  backlog alert above among them) as a `PrometheusRule`, so they fire and show in
+  Grafana and the OpenShift console, but nothing pages until an Alertmanager
+  receiver is configured.
 - **Only validated on this OCP test cluster tonight.** This has not yet been applied
   to any customer's cluster — treat everything above as confirmed-working here
   specifically, not yet confirmed against a different cluster's actual monitoring
@@ -643,3 +645,96 @@ uv run python -m adlc.scripts.load_test \
   ingest` in the output, and independently, by querying Prometheus directly
   (§4's query) before and after the run to confirm the rate actually moved.
 
+
+---
+
+## 7. LangSmith observability bundle — alert rules and the tabbed dashboard
+
+The LangSmith Helm repo ships an observability bundle
+(`charts/langsmith/examples/langsmith-observability` in
+[langchain-ai/helm](https://github.com/langchain-ai/helm), added in
+[langchain-ai/helm#1483](https://github.com/langchain-ai/helm/pull/1483)): one catalog
+of signals that generates a Grafana dashboard, the alert rules, and the collection
+settings, so a tile, its levels and its alert cannot disagree. Its Grafana 13
+dashboard, **LangSmith Self-Hosted**, has tabs for Overview, Write path, Read path,
+Compaction, Stores, Agents, Egress, Resources, Scaling and Sandboxes, with a
+**Firing now** table on the Overview fed by the bundle's alert rules.
+
+It sits next to the §6 "LangSmith Core" dashboard; it doesn't replace it. Both read the
+same Thanos datasource and the same §3 ServiceMonitors.
+
+### 7a. Load it
+
+```bash
+KUBECONFIG=./generated/kubeconfig \
+GRAFANA_USER=admin GRAFANA_PASSWORD='<grafana admin password>' \
+HELM_REF=reed/grafana-observability-catalog \
+  helm/scripts/import-observability-bundle.sh
+```
+
+`helm/scripts/import-observability-bundle.sh`:
+
+1. downloads `grafana-dashboard.json` and `rules/prometheus-rules.yaml` from
+   `langchain-ai/helm` at `HELM_REF`;
+2. applies the rules as `PrometheusRule/langsmith-observability` in the `langsmith`
+   namespace — OpenShift's user-workload Thanos Ruler evaluates it (§2 must be done);
+3. port-forwards the Grafana Service to `127.0.0.1` and creates, or replaces, the
+   dashboard (uid `langsmith-self-hosted`) in the `LangSmith` folder through Grafana's
+   `dashboard.grafana.app/v2beta1` API.
+
+`HELM_REF` defaults to `main`; until langchain-ai/helm#1483 merges, the files are only on
+its branch, and the script says so if the download 404s. **Pin `HELM_REF` to a commit
+SHA for a repeatable result** — the branch moved from 38 to 39 rules while this was
+being tested. Re-running is safe: the rule is applied and the dashboard updated in
+place; no other dashboard is touched.
+
+The script reads the Grafana password from the environment and hands it to `curl`
+through a temporary mode-600 netrc file, so it never appears in `ps` or the
+script's output.
+
+### 7b. Why an API import, not the §6b ConfigMap
+
+The dashboard JSON is ~1.1 MB; a ConfigMap is capped at 1 MiB, so it cannot be
+provisioned the way §6b provisions "LangSmith Core". The catch: with
+`persistence.enabled: false` in `grafana-values.yaml`, Grafana keeps the imported
+dashboard only until its pod restarts. Re-run the script after a restart, or enable
+persistence.
+
+Use the V2 `grafana-dashboard.json` (Grafana 13+, which this module's chart installs —
+`grafana/grafana:13.4.0` here). The bundle's Classic dashboard for Grafana 10–12
+(`components/smithdb/grafana.json`) uses uid `smithdb-vitals`, the same uid as the
+existing "Self Hosted SmithDB Vitals" dashboard, and would replace it on import.
+
+### 7c. Verify
+
+```bash
+# All rules loaded and healthy ('unknown' only until the first evaluation):
+kubectl -n openshift-user-workload-monitoring exec thanos-ruler-user-workload-0 \
+  -c thanos-ruler -- curl -s localhost:10902/api/v1/rules \
+  | python3 -c "import json,sys; r=[x for g in json.load(sys.stdin)['data']['groups'] if g['name'].startswith('langsmith') for x in g['rules']]; print(len(r), {x['health'] for x in r})"
+```
+
+Confirmed on this cluster: 8 groups, every rule `ok`, none firing on a healthy
+install; the dashboard imported into the `LangSmith` folder; re-running updated it in
+place.
+
+### 7d. What shows data here, and what doesn't
+
+Populated: the LangSmith services, the ingest queue, SmithDB, pod states (from
+OpenShift's kube-state-metrics) and container resources — about 63 of the ~208 metric
+names the dashboard reads. Expected **No data** on this module's Tier 1 install:
+
+- **Sandboxes / JuiceFS, the tool gateway, certificate expiry** — those components
+  or exporters aren't installed.
+- **Compaction** — SmithDB's `compaction_*` metrics aren't in Thanos here; not yet
+  checked whether that's collection or what SmithDB exports in this topology.
+- **Volume usage** — `kubelet_volume_stats_*` isn't returned through Thanos here.
+- **Stores (Redis/Postgres internals)** — need the bundle's redis/postgres exporters,
+  not installed here.
+
+### 7e. Remove
+
+```bash
+kubectl -n langsmith delete prometheusrule langsmith-observability
+# and delete "LangSmith Self-Hosted" from the LangSmith folder in Grafana
+```
