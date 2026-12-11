@@ -121,6 +121,15 @@ mistake.
 | ServiceMonitor `langsmith-playground` | playground Service | `playground` |
 | ServiceMonitor `langsmith-smithdb` | `langsmith-smithdb-metrics` Service | `http` (8060) |
 | PodMonitor `langsmith-ingest-queue` | ingest-queue pods (no Service) | `ingest-queue` (1989) |
+| PodMonitor `langsmith-sandbox-host` | sandbox-host pods (host network, no Service); only when sandboxes are deployed | `http` (19190) |
+
+The sandbox-host PodMonitor isn't in the file: `observability.sh` writes it, because
+it needs the `cluster` label the §7 dashboard's "Sandbox cluster" filter reads (from
+tfvars `project`, or `SANDBOX_CLUSTER_NAME`). It mirrors the bundle's
+`components/sandboxes/prometheus/host-scrape.yaml` and keeps only
+`langsmith_sandbox_*` series. JuiceFS panels stay empty: the mount serves its
+metrics on loopback port 9567 unless its mount options are changed, which rolls the
+sandbox host.
 
 The SmithDB and ingest-queue monitors were missing from this file until a
 from-scratch rebuild: the previous cluster had them applied by hand, so the

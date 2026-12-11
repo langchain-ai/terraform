@@ -76,6 +76,44 @@ oc -n openshift-user-workload-monitoring rollout status statefulset/prometheus-u
 header "§3 ServiceMonitors"
 oc apply -f "$VALUES_DIR/langsmith-servicemonitors.yaml"
 
+# Sandbox hosts run on the node network (hostNetwork, port 19190) with no Service, so
+# they need their own PodMonitor. It mirrors the bundle's
+# components/sandboxes/prometheus/host-scrape.yaml: keep only langsmith_sandbox_*
+# series and add the `cluster` label the dashboard's "Sandbox cluster" filter reads
+# (from tfvars `project`). Applied only when sandbox-host is deployed.
+_ls_ns="$(_parse_tfvar langsmith_namespace 2>/dev/null || true)"; _ls_ns="${_ls_ns:-langsmith}"
+if oc -n "$_ls_ns" get deploy -l app.kubernetes.io/component=langsmith-sandbox-host -o name 2>/dev/null | grep -q .; then
+  _cluster="${SANDBOX_CLUSTER_NAME:-$(_parse_tfvar project 2>/dev/null || true)}"
+  [[ "$_cluster" =~ ^[A-Za-z0-9._-]+$ ]] || { fail "Set project in infra/terraform.auto.tfvars, or SANDBOX_CLUSTER_NAME"; exit 1; }
+  oc apply -f - <<EOF
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: langsmith-sandbox-host
+  namespace: ${_ls_ns}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: langsmith-sandbox-host
+      app.kubernetes.io/instance: langsmith
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+      relabelings:
+        - targetLabel: cluster
+          replacement: ${_cluster}
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: 'langsmith_sandbox_(host|egress)_.*'
+EOF
+  pass "Sandbox host PodMonitor (cluster=${_cluster})"
+else
+  skip "No sandbox-host Deployment in ${_ls_ns}; skipped its PodMonitor"
+fi
+
 # ── §6 Grafana ───────────────────────────────────────────────────────────────
 header "§6 Grafana → https://${GRAFANA_HOST}"
 oc apply -f "$VALUES_DIR/grafana-rbac.yaml"
