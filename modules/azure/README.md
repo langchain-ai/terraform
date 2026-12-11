@@ -2321,7 +2321,9 @@ that does not belong to the frequency is refused: AKS does not store it, so the
 next plan would show a change. `duration` is at least 4 hours, the minimum AKS
 needs for an upgrade to run. `start_time` is `HH:MM` in `utc_offset`. Optional
 `start_date` is written `YYYY-MM-DDT00:00:00Z`, the form AKS returns, and
-`not_allowed` holds date ranges (RFC 3339) in which nothing starts.
+`not_allowed` holds date ranges in which nothing starts, each `start` and `end`
+written `YYYY-MM-DDT00:00:00Z`: AKS stores only the date, so a time of day
+would be dropped and show a change on every plan.
 
 **What a window does and does not do.** AKS starts upgrade work only inside the
 window. Work in progress at the end of the window runs to completion, and

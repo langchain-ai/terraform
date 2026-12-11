@@ -346,7 +346,7 @@ run "refuses_a_start_date_without_the_time" {
   expect_failures = [var.aks_maintenance_window_node_os]
 }
 
-run "refuses_a_not_allowed_span_that_is_not_rfc3339" {
+run "refuses_a_not_allowed_span_without_the_time_part" {
   command = plan
 
   variables {
@@ -393,6 +393,26 @@ run "refuses_an_auto_upgrade_window_without_a_week_index" {
 
   variables {
     aks_maintenance_window_auto_upgrade = { frequency = "RelativeMonthly", interval = 1, duration = 4, day_of_week = "Sunday", start_time = "02:00" }
+  }
+
+  expect_failures = [var.aks_maintenance_window_auto_upgrade]
+}
+
+run "refuses_a_not_allowed_span_with_a_time_of_day" {
+  command = plan
+
+  variables {
+    aks_maintenance_window_node_os = { frequency = "Weekly", interval = 1, duration = 4, day_of_week = "Sunday", start_time = "02:00", not_allowed = [{ start = "2026-12-24T18:00:00Z", end = "2026-12-27T00:00:00Z" }] }
+  }
+
+  expect_failures = [var.aks_maintenance_window_node_os]
+}
+
+run "refuses_an_auto_upgrade_not_allowed_span_with_an_offset" {
+  command = plan
+
+  variables {
+    aks_maintenance_window_auto_upgrade = { frequency = "Weekly", interval = 1, duration = 4, day_of_week = "Sunday", start_time = "02:00", not_allowed = [{ start = "2026-12-24T00:00:00Z", end = "2026-12-27T00:00:00+01:00" }] }
   }
 
   expect_failures = [var.aks_maintenance_window_auto_upgrade]

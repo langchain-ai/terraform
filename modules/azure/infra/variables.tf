@@ -1495,7 +1495,7 @@ variable "aks_maintenance_window_node_os" {
       end   = string
     })), [])
   })
-  description = "When AKS may apply node OS updates (the aksManagedNodeOSUpgradeSchedule maintenance configuration). null (default) sets no window, and AKS applies them at any hour. frequency is \"Daily\", \"Weekly\", \"AbsoluteMonthly\" or \"RelativeMonthly\"; interval counts days, weeks or months; duration is 4 to 24 hours; start_time is HH:MM in utc_offset (default \"+00:00\"). day_of_week for Weekly and RelativeMonthly, day_of_month for AbsoluteMonthly, week_index for RelativeMonthly. start_date (\"YYYY-MM-DDT00:00:00Z\") and not_allowed (RFC 3339 start and end) are optional. A window set with az aks and not here is removed by the next apply."
+  description = "When AKS may apply node OS updates (the aksManagedNodeOSUpgradeSchedule maintenance configuration). null (default) sets no window, and AKS applies them at any hour. frequency is \"Daily\", \"Weekly\", \"AbsoluteMonthly\" or \"RelativeMonthly\"; interval counts days, weeks or months; duration is 4 to 24 hours; start_time is HH:MM in utc_offset (default \"+00:00\"). day_of_week for Weekly and RelativeMonthly, day_of_month for AbsoluteMonthly, week_index for RelativeMonthly. start_date (\"YYYY-MM-DDT00:00:00Z\") and not_allowed (start and end dates, \"YYYY-MM-DDT00:00:00Z\"; AKS keeps only the date) are optional. A window set with az aks and not here is removed by the next apply."
   default     = null
 
   validation {
@@ -1544,8 +1544,8 @@ variable "aks_maintenance_window_node_os" {
   }
 
   validation {
-    condition     = var.aks_maintenance_window_node_os == null ? true : alltrue([for d in var.aks_maintenance_window_node_os.not_allowed : can(formatdate("YYYY", d.start)) && can(formatdate("YYYY", d.end))])
-    error_message = "Each aks_maintenance_window_node_os.not_allowed entry needs start and end as RFC 3339 timestamps, such as \"2026-12-24T00:00:00Z\"."
+    condition     = var.aks_maintenance_window_node_os == null ? true : alltrue([for d in var.aks_maintenance_window_node_os.not_allowed : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z$", d.start)) && can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z$", d.end))])
+    error_message = "Each aks_maintenance_window_node_os.not_allowed entry needs start and end as dates written \"YYYY-MM-DDT00:00:00Z\", such as \"2026-12-24T00:00:00Z\": AKS stores only the date, so a time or another offset would be dropped and show a change on every plan."
   }
 
   validation {
@@ -1619,8 +1619,8 @@ variable "aks_maintenance_window_auto_upgrade" {
   }
 
   validation {
-    condition     = var.aks_maintenance_window_auto_upgrade == null ? true : alltrue([for d in var.aks_maintenance_window_auto_upgrade.not_allowed : can(formatdate("YYYY", d.start)) && can(formatdate("YYYY", d.end))])
-    error_message = "Each aks_maintenance_window_auto_upgrade.not_allowed entry needs start and end as RFC 3339 timestamps, such as \"2026-12-24T00:00:00Z\"."
+    condition     = var.aks_maintenance_window_auto_upgrade == null ? true : alltrue([for d in var.aks_maintenance_window_auto_upgrade.not_allowed : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z$", d.start)) && can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z$", d.end))])
+    error_message = "Each aks_maintenance_window_auto_upgrade.not_allowed entry needs start and end as dates written \"YYYY-MM-DDT00:00:00Z\", such as \"2026-12-24T00:00:00Z\": AKS stores only the date, so a time or another offset would be dropped and show a change on every plan."
   }
 }
 
