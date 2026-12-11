@@ -4,7 +4,7 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# upgrade-guard.sh — Refuses a 0.18 apply that would break a running install.
+# upgrade-guard.sh — Refuses an apply that would break a running install.
 # make apply and make quickdeploy run it before terraform apply. It refuses:
 #
 # - any apply while the state still holds the NGINX ingress controller. 0.18
@@ -26,6 +26,12 @@
 #   postgres_engine_version to its default. 0.17 defaulted it to 16 and 0.18 to
 #   18, and the module does not allow a major version upgrade, so RDS rejects the
 #   change and the apply fails partway, as does every apply after it.
+# - any apply of a 0.18 install that runs an option 0.19 removed: the WAF,
+#   CloudTrail, the Network Firewall, the bastion, ALB access logs, an internal
+#   ALB, or a private-only EKS API. The apply would delete the resource (with
+#   the stored audit records and access logs), fail partway on the firewall's
+#   egress route, replace the internal ALB with an internet-facing one, or make
+#   the EKS API public.
 #
 # A new install (no state) passes. A failed read of the state refuses, because
 # it cannot show the apply is safe.
@@ -60,6 +66,46 @@ fi
 if grep -qE 'karpenter|(^|\.)kubectl_manifest\.smithdb_' <<< "$_state"; then
   _refuse "this state still has the Karpenter SmithDB node pools, and 0.18 has no Karpenter. This apply would delete them under the running SmithDB pods. Contact LangChain Support before you upgrade this install, or build a new 0.18 install."
 fi
+
+# 0.19 checks. A state written by 0.19 has none of these, so they pass it.
+_UPGRADE_018_DOC='README.md, "Upgrading from 0.18"'
+
+_KEEP_018='Keep the previous release for this install, or build a new 0.19 install.'
+
+if grep -qE '(^|\.)module\.firewall(\[0\])?\.' <<< "$_state"; then
+  _refuse "this install runs the Network Firewall, which 0.19 removed. Its route sends egress through the firewall, so this apply would fail partway when it routes egress to the NAT gateway. $_KEEP_018" \
+    "$_UPGRADE_018_DOC"
+fi
+
+# <state address pattern>;<what 0.19 removed>;<what else the apply deletes>
+while IFS=';' read -r _pattern _what _also; do
+  if grep -qE "$_pattern" <<< "$_state"; then
+    _refuse "this install runs $_what, which 0.19 removed. This apply would delete it${_also}. $_KEEP_018" "$_UPGRADE_018_DOC"
+  fi
+done <<'EOF'
+(^|\.)module\.waf(\[0\])?\.;the WAF;
+(^|\.)module\.cloudtrail(\[0\])?\.;CloudTrail; and its stored audit records
+(^|\.)module\.bastion(\[0\])?\.;the bastion;
+(^|\.)module\.alb\.aws_s3_bucket\.access_logs(\[0\])?$;ALB access logs; and the stored logs
+EOF
+
+# Reads one attribute of each resource whose state address matches $1, and
+# refuses with $4 when the attribute equals $3.
+_refuse_if_attribute() {
+  local pattern="$1" attribute="$2" value="$3" message="$4" address shown
+  while IFS= read -r address; do
+    shown=$(terraform -chdir="$INFRA_DIR" state show "$address" 2>&1) \
+      || _refuse "could not read $address from the Terraform state, so the upgrade checks cannot run: $shown"
+    if grep -qE "^[[:space:]]*${attribute}[[:space:]]*=[[:space:]]*${value}[[:space:]]*$" <<< "$shown"; then
+      _refuse "$message" "$_UPGRADE_018_DOC"
+    fi
+  done < <(grep -E "$pattern" <<< "$_state" || true)
+}
+
+_refuse_if_attribute '(^|\.)module\.alb\.aws_lb\.this$' internal true \
+  "this install runs an internal ALB, which 0.19 removed. This apply would replace it with an internet-facing ALB. $_KEEP_018"
+_refuse_if_attribute '(^|\.)aws_eks_cluster\.this(\[0\])?$' endpoint_public_access false \
+  "this install has a private-only EKS API, which 0.19 removed. This apply would make the API public. $_KEEP_018"
 
 _outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \
   || _refuse "could not read the Terraform outputs, so the upgrade checks cannot run: $_outputs"
