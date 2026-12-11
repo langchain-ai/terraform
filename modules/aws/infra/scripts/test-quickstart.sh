@@ -4,19 +4,22 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# test-quickstart-dns.sh — Regression tests for QuickStart Route 53 choices.
+# test-quickstart.sh — Regression tests for the AWS QuickStart wizard.
 #
-# Runs the full AWS wizard against temp directories with scripted answers. It
-# covers new-zone and existing-zone output, invalid existing zone IDs, update
-# mode preserving both existing-zone answers, the existing-ACM path that does
-# not activate the DNS module, and the update-mode stop on a file that runs NGINX
-# ingress. No AWS, Terraform, credentials, or state.
+# Runs the wizard in temporary directories with scripted answers and checks
+# generated settings for DNS, certificates, SmithDB, and update mode. Requires
+# terraform fmt, but no AWS, credentials, or state.
 #
 # Usage:
-#   ./infra/scripts/test-quickstart-dns.sh
+#   ./infra/scripts/test-quickstart.sh
 #
 # Also available as: make test-quickstart
 set -uo pipefail
+
+if ! command -v terraform >/dev/null 2>&1; then
+  echo "ERROR: Terraform is required to format the QuickStart test output." >&2
+  exit 2
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$SCRIPT_DIR/quickstart.sh"
