@@ -933,11 +933,6 @@ config:
   # for ingress/HTTPRoute/VirtualService host matching.
   hostname: "${_protocol}://${HOSTNAME}"
   initialOrgAdminEmail: "${ADMIN_EMAIL}"
-  # Instance admins open the built-in Instance page (Settings > Infrastructure >
-  # Instance). They can also restart backfills, create organizations, and run the
-  # usage export. A superAdmins list in langsmith-values-local.yaml replaces this one.
-  superAdmins:
-    - "${ADMIN_EMAIL}"
   deployment:
     # URL used by the operator to build agent deployment endpoints.
     # Must match config.hostname with correct protocol — wrong value keeps

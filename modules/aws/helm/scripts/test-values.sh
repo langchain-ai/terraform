@@ -178,7 +178,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog all"
+CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -230,6 +230,7 @@ case_outputs() {
 case_local() {
   case "$1" in
     local-ssd-unified) printf 'smithdb:\n  topology: unified\n' ;;
+    instance-admins) printf 'config:\n  superAdmins:\n    - platform-oncall@example.com\n' ;;
   esac
 }
 
@@ -495,8 +496,13 @@ check_case() {
   [[ "$name" != tls-none ]] || want_host="http://langsmith.example.com"
   [[ "$(value "$dir" config hostname || true)" == "$want_host" ]] || echo "config.hostname is not $want_host"
   expect_blob_storage "$out" values-test-blob || true
-  grep -qF 'INSTANCE_ADMIN_EMAILS: "[\"admin@example.com\"]"' "$out" ||
-    echo "config.superAdmins does not make admin@example.com an instance admin"
+  # Instance admins get installation-wide power, so only the operator's own list names them.
+  if [[ "$name" == instance-admins ]]; then
+    grep -qF 'INSTANCE_ADMIN_EMAILS: "[\"platform-oncall@example.com\"]"' "$out" ||
+      echo "the superAdmins list in the local file does not reach INSTANCE_ADMIN_EMAILS"
+  else
+    ! grep -q 'INSTANCE_ADMIN_EMAILS' "$out" || echo "an instance admin is rendered although no values file lists one"
+  fi
   for spec in polly:polly insights:insights fleet:fleet; do
     if [[ " $(case_tfvars "$name" | tr '\n' ' ')" == *" enable_${spec%%:*} = true "* ]]; then
       has "$out" Deployment "langsmith-standalone-${spec#*:}-api-server" || echo "${spec%%:*} is on, but its api-server is not rendered"

@@ -29,13 +29,14 @@
 # config:
 #   logLevel: debug
 #
-# Instance admins. make init-values makes langsmith_admin_email an instance admin,
-# who can open Settings > Infrastructure > Instance and can also restart
-# backfills, create organizations, and run the usage export. This list replaces
-# that one, and superAdmins: [] removes the access:
+# Instance admins, who can open Settings > Infrastructure > Instance. No one is
+# an instance admin by default. An instance admin also gets installation-wide
+# power: the health support bundle, backfill restarts, organization creation,
+# the usage export, sandbox clusters, the shared GitHub and Slack App
+# credentials, and OIDC SSO settings. LangSmith matches the list by email, so
+# list only the people who own the installation:
 # config:
 #   superAdmins:
-#     - admin@example.com
 #     - platform-oncall@example.com
 #
 # Traces of the LangSmith services themselves, sent to your OTLP collector

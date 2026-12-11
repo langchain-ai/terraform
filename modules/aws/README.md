@@ -978,12 +978,30 @@ and this module does not use it.
 
 ### Instance page
 
-`make init-values` writes `langsmith_admin_email` into `config.superAdmins`. That admin can open Settings >
-Infrastructure > Instance, the [built-in health page](https://docs.langchain.com/langsmith/self-host-instance-health). It
-shows SmithDB, ingestion, queries, ClickHouse reads, Redis, and Postgres for the last 7 days, with no monitoring stack.
-An instance admin can also restart backfills, create organizations, and run the usage export. To name other admins, set
-`config.superAdmins` in `helm/values/langsmith-values-local.yaml`. Your list replaces the generated one, and
-`superAdmins: []` removes the access.
+LangSmith has a [built-in health page](https://docs.langchain.com/langsmith/self-host-instance-health) at Settings >
+Infrastructure > Instance. It shows SmithDB, ingestion, queries, ClickHouse reads, Redis, and Postgres for the last 7
+days, with no monitoring stack. Only an instance admin can open it, and the module makes no one an instance admin. To
+name them, list them in `helm/values/langsmith-values-local.yaml`, then run `make init-values` and `make deploy`:
+
+```yaml
+config:
+  superAdmins:
+    - platform-oncall@example.com
+```
+
+An instance admin gets installation-wide power, not only the health page. Each action also needs a matching permission
+in the user's organization role, such as Organization Admin. Depending on the features that are on, an instance admin
+can:
+
+- download the instance health support bundle;
+- restart backfills, create organizations when organization creation is off, and export installation usage;
+- register, rotate, cordon, and retire sandbox clusters;
+- set the installation-wide GitHub App and Slack App credentials;
+- create, change, and delete the organization's OIDC SSO settings.
+
+LangSmith matches the list by email address. List only the people who own the installation, and use an identity
+provider where users cannot choose their own email. Review the list when people leave: if an address is given to
+someone else later, that person gets the access.
 
 ### Scrape annotations
 
