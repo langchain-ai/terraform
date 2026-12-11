@@ -359,6 +359,9 @@ locals {
     zones             = var.availability_zones
     os_sku            = null
     os_disk_size_gb   = var.sandbox_host_os_disk_size_gb
+    # The same shape as additional_node_pools entries, so merge() keeps one type.
+    node_soak_duration_in_minutes = null
+    max_surge                     = null
   }
   sandbox_node_pools = local.in_cluster_sandbox_runtime ? { sandboxhost = local.sandbox_host_pool } : {}
 
@@ -1500,6 +1503,13 @@ module "aks" {
   # Internal CAs for every node's trust store, such as the one behind an image
   # mirror. A change to the list replaces every node.
   aks_custom_ca_trust_certificate_files = var.aks_custom_ca_trust_certificate_files
+
+  # Upgrade channels and planned maintenance windows. Unset, the cluster keeps
+  # AKS's defaults and plans no change.
+  automatic_upgrade_channel       = var.aks_automatic_upgrade_channel
+  node_os_upgrade_channel         = var.aks_node_os_upgrade_channel
+  maintenance_window_node_os      = var.aks_maintenance_window_node_os
+  maintenance_window_auto_upgrade = var.aks_maintenance_window_auto_upgrade
 
   # Customer-managed keys for the node OS disks and the CSI data disks: set
   # only at creation; the Reader grant on the set is the module's only with

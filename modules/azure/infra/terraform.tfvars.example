@@ -128,6 +128,28 @@ aks_sku_tier                = "Standard"       # uptime SLA; Free has none, Prem
 # aks_os_sku               = "Ubuntu"          # or AzureLinux; additional pools follow unless they set os_sku. README "Node OS"
 # aks_outbound_type        = "loadBalancer"    # or userDefinedRouting / userAssignedNATGateway on your own subnet. README "Egress through your network"
 
+# Upgrade channels and planned maintenance. All null by default: no Kubernetes
+# version auto-upgrade, and the NodeImage node OS channel with no window, so a
+# new node image can roll through every pool at any hour. README "Planned maintenance".
+# aks_node_os_upgrade_channel = "NodeImage" # or SecurityPatch
+# aks_maintenance_window_node_os = {
+#   frequency   = "Weekly"
+#   interval    = 1
+#   duration    = 4        # hours, 4 to 24
+#   day_of_week = "Sunday"
+#   start_time  = "02:00"
+#   utc_offset  = "+00:00"
+# }
+# aks_automatic_upgrade_channel = "patch"   # or stable, rapid, node-image
+# aks_maintenance_window_auto_upgrade = {
+#   frequency   = "RelativeMonthly"
+#   interval    = 1
+#   duration    = 8
+#   day_of_week = "Saturday"
+#   week_index  = "First"
+#   start_time  = "01:00"
+# }
+
 # Large pool: for ClickHouse isolation + LangGraph agent deployment pods (Pass 3+)
 # ClickHouse production sizing requests 2 vCPU / 8 GiB — fits on the default pool.
 # Use the large pool to dedicate a node to ClickHouse for predictable I/O, or
@@ -138,6 +160,7 @@ additional_node_pools = {
     min_count = 0                   # scales from zero — not needed for Pass 2 alone
     max_count = 2
     # zones   = ["1", "2"]          # this pool only, for a size not offered in every zone; unset follows availability_zones
+    # node_soak_duration_in_minutes = 10  # a pool of stateful pods: wait after each drained node in a roll (0-30; creation only, README "Planned maintenance")
   }
 }
 
