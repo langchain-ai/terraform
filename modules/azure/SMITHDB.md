@@ -188,9 +188,15 @@ Keep ClickHouse enabled in every stage. Set the gates in
 
 | Stage | How | ingestion / query |
 |---|---|---|
-| Off | The defaults | false / false |
+| Off | The module defaults | false / false |
 | Dual write | Set `smithdb_ingestion_enabled = true` | true / false |
 | Cutover | Set `smithdb_query_enabled = true` | true / true |
+
+`make quickstart` writes a new deployment at the dual-write stage: it sets
+`enable_smithdb = true` and `smithdb_ingestion_enabled = true`, and pins
+`availability_zones` to `["1", "2", "3"]` for the cache volumes. It keeps the
+flags and zones of an existing `terraform.tfvars`, and a file that sets none of
+them stays off.
 
 Apply each stage before you start the next one:
 

@@ -336,6 +336,7 @@ BLOB_TTL_ENABLED BLOB_TTL_SHORT_DAYS BLOB_TTL_LONG_DAYS
 NETWORK_MODE AKS_SKU_TIER
 CREATE_WAF CREATE_DIAGNOSTICS CREATE_BASTION
 ENABLE_DEPLOYMENTS ENABLE_AGENT_BUILDER ENABLE_INSIGHTS ENABLE_POLLY
+ENABLE_SMITHDB SMITHDB_INGESTION SMITHDB_QUERY AZ_LINE
 PRESERVE_UNKNOWN"
 
 # Sections the user has actually been through. Profile-driven defaults apply
@@ -377,6 +378,10 @@ _load_state() {
   # node-subnet deployment's tfvars, the migration request _load_tfvars refuses
   # to write.
   grep -q '^NETWORK_MODE=' "$STATE_FILE" || NETWORK_MODE="node-subnet"
+  # An older checkpoint kept these flags in tfvars; absent settings stay disabled.
+  grep -q '^ENABLE_SMITHDB=' "$STATE_FILE" || ENABLE_SMITHDB="$(_parse_tfvar enable_smithdb || echo false)"
+  grep -q '^SMITHDB_INGESTION=' "$STATE_FILE" || SMITHDB_INGESTION="$(_parse_tfvar smithdb_ingestion_enabled || echo false)"
+  grep -q '^SMITHDB_QUERY=' "$STATE_FILE" || SMITHDB_QUERY="$(_parse_tfvar smithdb_query_enabled || echo false)"
 }
 
 # Read one quoted scalar out of an existing terraform.tfvars, preserving spaces
@@ -572,6 +577,16 @@ _load_tfvars() {
   _TF_VAL=$(_parse_tfvar enable_agent_builder) && ENABLE_AGENT_BUILDER="$_TF_VAL"
   _TF_VAL=$(_parse_tfvar enable_insights)      && ENABLE_INSIGHTS="$_TF_VAL"
   _TF_VAL=$(_parse_tfvar enable_polly)         && ENABLE_POLLY="$_TF_VAL"
+  # A file without SmithDB settings keeps the module's disabled defaults, so
+  # editing a deployment that predates them does not turn SmithDB on.
+  ENABLE_SMITHDB="false"
+  SMITHDB_INGESTION="false"
+  SMITHDB_QUERY="false"
+  _TF_VAL=$(_parse_tfvar enable_smithdb)            && ENABLE_SMITHDB="$_TF_VAL"
+  _TF_VAL=$(_parse_tfvar smithdb_ingestion_enabled) && SMITHDB_INGESTION="$_TF_VAL"
+  _TF_VAL=$(_parse_tfvar smithdb_query_enabled)     && SMITHDB_QUERY="$_TF_VAL"
+  # Zones the deployment already pins, kept as the whole assignment line.
+  AZ_LINE=$(_tfvar_line availability_zones)
   # Absent means an existing deployment predating the hash, or one that opted
   # out. Either way it stays off — the writer must not turn it on underneath a
   # deployment whose resources are already named.
@@ -1625,6 +1640,12 @@ ENABLE_DEPLOYMENTS="false"
 ENABLE_AGENT_BUILDER="false"
 ENABLE_INSIGHTS="false"
 ENABLE_POLLY="false"
+# New setups start dual writing: SmithDB and ingestion on, query cutover off.
+# A loaded tfvars replaces these with what the file says.
+ENABLE_SMITHDB="true"
+SMITHDB_INGESTION="true"
+SMITHDB_QUERY="false"
+AZ_LINE=""
 
 _run_section_9() {
   _section "9. Sizing Profile"
@@ -2066,6 +2087,7 @@ while [[ "$NONINTERACTIVE" != "true" ]]; do
   printf "  %-24s %s\n" "   ClickHouse:"      "$CH_SOURCE"
   printf "  %-24s %s\n" "8. KV purge prot.:"  "$KV_PURGE_PROTECTION"
   printf "  %-24s %s\n" "9. Sizing:"          "$SIZING_PROFILE"
+  printf "  %-24s %s\n" "   SmithDB:" "$ENABLE_SMITHDB (ingestion: $SMITHDB_INGESTION, query: $SMITHDB_QUERY)"
   if [[ "$PROFILE" == "prod" ]]; then
     printf "  %-24s %s\n" "10. WAF:"            "$CREATE_WAF"
     printf "  %-24s %s\n" "    Log Analytics:"  "$CREATE_DIAGNOSTICS"
@@ -2167,6 +2189,7 @@ amr_sku redis_high_availability keyvault_purge_protection
 blob_ttl_enabled blob_ttl_short_days blob_ttl_long_days
 langsmith_namespace langsmith_release_name sizing_profile
 enable_deployments enable_agent_builder enable_insights enable_polly
+enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled availability_zones
 create_waf create_diagnostics create_bastion"
 
 PRESERVED=""
@@ -2375,7 +2398,25 @@ enable_insights      = ${ENABLE_INSIGHTS}
 
 # Pass 5 — Polly
 enable_polly         = ${ENABLE_POLLY}
+
+# SmithDB: dual writes first; query cutover is a separate step. See SMITHDB.md.
+enable_smithdb            = ${ENABLE_SMITHDB}
+smithdb_ingestion_enabled = ${SMITHDB_INGESTION}
+smithdb_query_enabled     = ${SMITHDB_QUERY}
 TFVARS
+
+# SmithDB cache volumes are Premium SSD v2, which needs zonal nodes, and plan
+# refuses enable_smithdb without a zone. Zones the previous file pins, or a
+# zonal additional pool it carries, are kept and not overridden here.
+if [[ -n "$AZ_LINE" ]]; then
+  printf '\n%s\n' "$AZ_LINE" >> "$OUTPUT"
+elif [[ "$ENABLE_SMITHDB" == "true" && "$PRESERVED$PRESERVED_PARTIAL" != *additional_node_pools* ]]; then
+  cat >> "$OUTPUT" << TFVARS
+
+# Zones for SmithDB's Premium SSD v2 cache volumes. Applies at creation only.
+availability_zones = ["1", "2", "3"]
+TFVARS
+fi
 
 HAS_SECURITY=false
 SECURITY_BLOCK=""

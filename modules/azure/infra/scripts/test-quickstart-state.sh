@@ -85,12 +85,19 @@ eq "CREATE_WAF survives"       "$CREATE_WAF"    "true"
 # line; that deployment runs node-subnet, and the resumed session must not carry
 # the top-level default of overlay into its tfvars.
 printf 'SECTION=4\nANSWERED=1 2 3\n' > "$STATE_FILE"
-NETWORK_MODE="overlay"
+NETWORK_MODE="overlay"; ENABLE_SMITHDB="true"; SMITHDB_INGESTION="true"
 _load_state
+eq "old checkpoint does not enable SmithDB" "$ENABLE_SMITHDB/$SMITHDB_INGESTION" "false/false"
 eq "old checkpoint seeds node-subnet"  "$NETWORK_MODE" "node-subnet"
 printf 'SECTION=4\nNETWORK_MODE=overlay\n' > "$STATE_FILE"
 _load_state
 eq "checkpoint with a mode keeps it"   "$NETWORK_MODE" "overlay"
+# An old checkpoint for an existing deployment keeps the saved rollout stage.
+printf 'enable_smithdb = true\nsmithdb_ingestion_enabled = true\nsmithdb_query_enabled = true\n' > "$OUTPUT"
+printf 'SECTION=4\n' > "$STATE_FILE"
+_load_state
+eq "old checkpoint reloads existing SmithDB flags" "$ENABLE_SMITHDB/$SMITHDB_INGESTION/$SMITHDB_QUERY" "true/true/true"
+rm -f "$OUTPUT"
 
 echo "2. _STATE_KEYS covers every variable _load_tfvars assigns"
 # _load_state drops a key that is missing from the whitelist without saying so,
@@ -320,6 +327,10 @@ has "dev serves HTTP"                 tls_certificate_source '"none"'
 has "dev DNS label from the name"     dns_label         '"langsmith-dev"'
 has "dev Postgres in-cluster"         postgres_source   '"in-cluster"'
 has "dev sizing"                      sizing_profile    '"dev"'
+has "new dev enables SmithDB"         enable_smithdb true
+has "new dev enables ingestion"       smithdb_ingestion_enabled true
+has "new dev leaves query off"        smithdb_query_enabled false
+has "new dev pins zones for SmithDB"  availability_zones '\["1", "2", "3"\]'
 [[ ! -e "$NI/.quickstart-state" ]] && ok "no checkpoint left behind" || bad "checkpoint left behind"
 
 qs --yes --profile prod --location westus2 --domain langsmith.example.com --email ops@example.com
@@ -395,6 +406,8 @@ has "quick dev serves HTTP"           tls_certificate_source '"none"'
 has "quick dev DNS label"             dns_label         '"langsmith-dev"'
 has "quick dev Postgres in-cluster"   postgres_source   '"in-cluster"'
 has "quick dev purgeable vault"       keyvault_purge_protection false
+has "quick dev enables SmithDB"       enable_smithdb true
+has "quick dev enables ingestion"     smithdb_ingestion_enabled true
 [[ ! -e "$NI/.quickstart-state" ]] && ok "quick leaves no checkpoint" || bad "quick left a checkpoint"
 
 # A bad domain and a bad email are each asked again, not written.
@@ -432,6 +445,26 @@ EOF
 eq "a rerun over a kept map exits 0"   "$?" "0"
 eq "a kept multi-line map is written back whole" "$(awk '/^tags/,/^}/' "$NI/terraform.tfvars")" \
   "$(printf 'tags = {\n  team = "platform" # required by policy\n}')"
+
+has "older deployment keeps SmithDB off" enable_smithdb false
+has "older deployment keeps ingestion off" smithdb_ingestion_enabled false
+eq "older deployment gets no zones" "$(grep -c '^availability_zones' "$NI/terraform.tfvars")" 0
+
+# Editing an existing deployment keeps its rollout stage and its own zones.
+cat > "$NI/terraform.tfvars" << 'TFEOF'
+name_prefix = "dev"
+enable_smithdb = true
+smithdb_ingestion_enabled = false
+smithdb_query_enabled = true
+availability_zones = ["2"]
+TFEOF
+{ printf '1'; printf '%300s' '' | tr ' ' '\n'; } | INFRA_DIR="$NI" "$SRC" > qs.out 2>&1
+eq "existing SmithDB edit exits 0" "$?" "0"
+has "edit keeps ingestion disabled" smithdb_ingestion_enabled false
+has "edit keeps query enabled" smithdb_query_enabled true
+has "edit keeps the deployment's zones" availability_zones '\["2"\]'
+eq "edit writes zones once" "$(grep -c '^availability_zones' "$NI/terraform.tfvars")" 1
+eq "edit writes each gate once" "$(grep -c '^smithdb_query_enabled[[:space:]]*=' "$NI/terraform.tfvars")" 1
 
 echo ""
 echo "passed=$PASS failed=$FAIL"

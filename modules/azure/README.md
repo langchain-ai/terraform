@@ -672,6 +672,7 @@ Guided questionnaire that generates `infra/terraform.tfvars` from scratch. Mirro
 - After the last section, or after quick setup: shows a full summary table and lets you re-run any section by number before writing the file (no need to restart from scratch)
 - Answers are checkpointed to `infra/.quickstart-state` after every section, so quitting or losing the terminal costs at most the section you were on. The next run offers to resume, and every prompt is prefilled with your previous answer. The checkpoint is deleted once `terraform.tfvars` is written
 - Re-running against an existing `terraform.tfvars` offers to load its values as answers, so you can change one setting without retyping the rest
+- Enables SmithDB with ingestion (dual write) for a new setup, query cutover off, and pins `availability_zones = ["1", "2", "3"]` because SmithDB's cache volumes need zonal nodes. Re-running against an existing `terraform.tfvars` keeps its SmithDB flags and zones, and a file without them stays off. See [SMITHDB.md](SMITHDB.md) "Staged rollout"
 - Auto-detects Azure subscription ID from `az account show`
 - Validates deployment name format (`prod`, `staging`, `myco`)
 - Supports all 4 ingress options: `envoy-gateway` (default), `istio-addon`, `istio`, `agic`
