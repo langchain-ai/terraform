@@ -1,0 +1,88 @@
+modules/ocp/E2E_WALKTHROUGH.md
+  s_6b23d1d24d712e::t_41e7e54f025154 100-128,131,135,138,142-145,149,151,186-192,195-197,203,208-213,251-254,301-302
+modules/ocp/OBSERVABILITY_SETUP.md
+  s_6b23d1d24d712e::t_c133b6a3111208 578-584,671-674
+  s_6b23d1d24d712e::t_2747fd525a697e 675
+modules/ocp/infra/scripts/status.sh
+  s_6b23d1d24d712e::t_4a090d0b2778b8 1-156
+modules/ocp/helm/scripts/test-e2e.sh
+  s_6b23d1d24d712e::t_2be3360604ae99 66-70,74
+  s_6b23d1d24d712e::t_73c567582a7a11 1-65,71-73,75-145
+modules/ocp/LANGSMITH_INSTALL.md
+  s_6b23d1d24d712e::t_c133b6a3111208 37-38,121-127,738-742,899-900
+modules/ocp/infra/scripts/04-deploy-sno.sh
+  s_6b23d1d24d712e::t_e2dfa63f9e3afe 167,246-248
+  s_6b23d1d24d712e::t_826bf1564c595e 148-166
+  s_6b23d1d24d712e::t_43e489c6b238fd 213-225,227-228,241-242,252-294
+modules/ocp/infra/scripts/preflight.sh
+  s_6b23d1d24d712e::t_cf570bdc16be14 1-64
+modules/ocp/QUICK_REFERENCE.md
+  s_6b23d1d24d712e::t_a5ed341ad06636 16-43,47,49,54,58-63,68,71-73,76,78-80,84-86
+  s_6b23d1d24d712e::t_eeb9e411246e8a 87
+modules/ocp/helm/values/values-v17.yaml
+  s_6b23d1d24d712e::t_d341fdd94e86c5 31,92
+modules/ocp/helm/scripts/langsmith-prereqs.sh
+  s_6b23d1d24d712e::t_f0c34da985afa2 89-91,93-103
+  s_6b23d1d24d712e::t_83bb0503eabdce 1-88,92,104-187
+modules/ocp/infra/terraform.tfvars.example
+  s_6b23d1d24d712e::t_b40ba06a7a5ee0 1-31
+modules/ocp/infra/scripts/_common.sh
+  s_6b23d1d24d712e::t_cdac07d48300ac 1-24,26-164
+  s_6b23d1d24d712e::t_eafa3dba7dfeda 25
+modules/ocp/Makefile
+  s_6b23d1d24d712e::t_0f9fcf7db727c6 133
+  s_6b23d1d24d712e::t_7ae4d674152c19 1-132,134-142
+modules/ocp/helm/scripts/uninstall.sh
+  s_6b23d1d24d712e::t_f1b277fe872ef6 1-95
+modules/ocp/helm/scripts/install-keda.sh
+  s_6b23d1d24d712e::t_9e817548808ffa 1-39
+modules/ocp/TEARDOWN.md
+  s_6b23d1d24d712e::t_c133b6a3111208 15-20
+modules/ocp/helm/scripts/deploy.sh
+  s_6b23d1d24d712e::t_92392e98ae4465 7-25,29-38,42-44,48-68,71-133,135-138,188,190-196,198-201
+  s_6b23d1d24d712e::t_8c7925459c122b 139-187,189
+  s_6b23d1d24d712e::t_e2c61203c74739 26-28
+modules/ocp/infra/modules/k8s-cluster/main.tf
+  s_6b23d1d24d712e::t_0a6fd7d36c0f60 48-52
+modules/ocp/infra/scripts/01-setup-kvm.sh
+  s_6b23d1d24d712e::t_cfbc04fd2ba2c0 174-206
+modules/ocp/helm/values/values-v18.yaml
+  s_6b23d1d24d712e::t_d341fdd94e86c5 46,222
+modules/ocp/infra/scripts/setup-env.sh
+  s_6b23d1d24d712e::t_1c582cdbf16a6b 1-106,108-110,112-250
+  s_6b23d1d24d712e::t_deca63a9a57bae 111
+  s_6b23d1d24d712e::t_52961e95fe09cf 107
+modules/ocp/helm/scripts/apply-cluster-issuer.sh
+  s_6b23d1d24d712e::t_2d4f610d299c77 11-17,20-35,42-45,61-67,69-70
+modules/ocp/.gitignore
+  s_6b23d1d24d712e::t_0f9fcf7db727c6 27-28,35-36,65
+modules/ocp/helm/scripts/observability.sh
+  s_6b23d1d24d712e::t_4bbeaa1427eff3 1-124
+modules/ocp/infra/scripts/terraform.sh
+  s_6b23d1d24d712e::t_6f7e33b369cf44 1-62
+modules/ocp/infra/scripts/clean.sh
+  s_6b23d1d24d712e::t_a60d0f02505641 1-72
+modules/ocp/README.md
+  s_6b23d1d24d712e::t_526ad97452bbd2 19-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cc8cbb4d76b2146afc0bd51a61cbd94181df7f86",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_6b23d1d24d712e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f2931942-84aa-4098-b825-e94151194736",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
