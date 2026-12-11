@@ -1,0 +1,49 @@
+modules/aws/helm/scripts/test-values.sh
+  s_7abb3a5340a3e8::t_979f9a43beadce 622-633,639
+  s_7abb3a5340a3e8::t_a92f9f1be8f58e 533-534
+  s_7abb3a5340a3e8::t_4ffbfe776d0257 845
+  s_7abb3a5340a3e8::t_4999aade386965 449-490
+  s_7abb3a5340a3e8::t_d6f2d78fa6502a 742-752
+  s_7abb3a5340a3e8::t_79f60e9ba63f3e 212-213,216
+  s_7abb3a5340a3e8::t_e887ce3dc6c317 181
+  s_7abb3a5340a3e8::t_cbbaf07c841b3f 498-499
+  s_7abb3a5340a3e8::t_1fa88b3f5b1cd3 38-40
+modules/aws/helm/values/langsmith-values-local.yaml.example
+  s_7abb3a5340a3e8::t_d7324db95efa93 31-70
+modules/aws/infra/tests/validation.tftest.hcl
+  s_7abb3a5340a3e8::t_fce7a4e003f9be 50,63
+modules/aws/infra/variables.tf
+  s_7abb3a5340a3e8::t_ecec03e3b0fb29 1069-1079
+  s_7abb3a5340a3e8::t_20148fe2000346 1068
+modules/aws/helm/values/examples/langsmith-values-observability-prometheus.yaml
+  s_7abb3a5340a3e8::t_3c881f685e19b4 1-60
+modules/aws/infra/terraform.tfvars.example
+  s_7abb3a5340a3e8::t_8011f7e914a338 820-827
+modules/aws/README.md
+  s_7abb3a5340a3e8::t_efc0413484431b 1663
+  s_7abb3a5340a3e8::t_a71c342bb76c9f 973-1032
+modules/aws/helm/scripts/init-values.sh
+  s_7abb3a5340a3e8::t_bc676d130b89ca 1148-1150
+  s_7abb3a5340a3e8::t_ab414d8e51cf5a 278-288
+  s_7abb3a5340a3e8::t_11c12f9a6e2c01 936-940
+  s_7abb3a5340a3e8::t_e8fa84680cfc2b 14
+  s_7abb3a5340a3e8::t_f8809befb3c52e 1193
+modules/aws/helm/values/examples/langsmith-values-observability-datadog.yaml
+  s_7abb3a5340a3e8::t_98ba3e38e9e6df 1-153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2aca2c364ecc8dc3b5096e15cb09437089d89985",
+  "prompts": {},
+  "sessions": {
+    "s_7abb3a5340a3e8": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a5dc40c8-6158-41de-88f4-ff0ef8f123a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}
