@@ -135,12 +135,21 @@ fi
 OUT_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 SANDBOX_VALUES_FILE="$VALUES_DIR/langsmith-sandbox-values-overrides.yaml"
 
+# A CA bundle for endpoints a private CA signed (config.customCa). The chart mounts it
+# in the pods that include langsmith.tlsVolumes: backend, platform-backend, host-backend,
+# the queues, listener, playground and the agent features. The operator and the agent
+# deployments it creates do not get it. The Secret is yours: deploy.sh checks it exists.
+_custom_ca_secret=$(_parse_tfvar "langsmith_custom_ca_secret_name") || _custom_ca_secret=""
+_custom_ca_key=$(_parse_tfvar "langsmith_custom_ca_secret_key") || _custom_ca_key="ca.crt"
+_custom_ca_block=$(_custom_ca_values_block "$_custom_ca_secret" "$_custom_ca_key")
+
 echo "Parsed terraform.tfvars:"
 echo "  name_prefix            = ${_name_prefix:-(empty)}"
 echo "  environment            = $_environment"
 echo "  region                 = $_region"
 echo "  tls_certificate_source = $_tls_source (protocol: $_protocol)"
 echo "  sandbox_runtime_source = $_sandbox_runtime_source"
+[[ -n "$_custom_ca_secret" ]] && echo "  custom CA bundle       = ${_custom_ca_secret}/${_custom_ca_key}"
 echo ""
 
 # ── Terraform outputs ─────────────────────────────────────────────────────────
@@ -914,7 +923,7 @@ config:
     # URL used by the operator to build agent deployment endpoints.
     # Must match config.hostname with correct protocol — wrong value keeps
     # deployments stuck in DEPLOYING state.
-    url: "${_protocol}://${HOSTNAME}"
+    url: "${_protocol}://${HOSTNAME}"${_custom_ca_block}
   blobStorage:
     bucketName: "${BUCKET_NAME}"
     apiURL: "https://s3.${_region}.amazonaws.com"
@@ -1161,7 +1170,8 @@ _values_plan_tfvars name_prefix environment region tls_certificate_source acm_ce
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \
   engine_sandbox_tenant_id \
   engine_intelligence_base_url enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled \
-  smithdb_metastore_use_ssl smithdb_cache_storage
+  smithdb_metastore_use_ssl smithdb_cache_storage \
+  langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key
 _values_plan_resolved enable_envoy_gateway "$_enable_envoy_gateway"
 _values_plan_resolved enable_istio_gateway "$_enable_istio_gateway"
 _values_plan_resolved enable_smithdb "$_enable_smithdb"

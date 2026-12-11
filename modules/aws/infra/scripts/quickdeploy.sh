@@ -89,12 +89,17 @@ fi
 pass "terraform.tfvars found"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# GATE 3: terraform init (auto-run if .terraform/ missing)
+# GATE 3: terraform init (auto-run if .terraform/ missing; stop if backend.hcl is not in effect yet)
 # ─────────────────────────────────────────────────────────────────────────────
 if [[ ! -d "$INFRA_DIR/.terraform" ]]; then
   warn ".terraform/ not found — running terraform init automatically..."
-  _terraform -chdir="$INFRA_DIR" init
+  "$SCRIPT_DIR/tf-init.sh"
   echo ""
+elif ! bash "$SCRIPT_DIR/backend-check.sh"; then
+  # backend.hcl was added or edited since the last successful init, or the last init
+  # failed: apply would silently keep using the old state location.
+  printf "Then re-run: ${CYAN}make quickdeploy${NC}\n"
+  exit 1
 else
   pass "terraform already initialized (.terraform/ exists)"
 fi
