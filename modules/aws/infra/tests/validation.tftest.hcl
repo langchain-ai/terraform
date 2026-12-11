@@ -47,6 +47,7 @@ run "enums_reject_an_unlisted_value" {
     smithdb_metastore_source = "import"
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"
+    observability_collector  = "grafana"
   }
 
   expect_failures = [
@@ -59,6 +60,7 @@ run "enums_reject_an_unlisted_value" {
     var.smithdb_metastore_source,
     var.smithdb_cache_storage,
     var.eks_network_mode,
+    var.observability_collector,
   ]
 }
 

@@ -817,6 +817,14 @@ enable_polly         = false
 # Default is off. Enable if you want to share usage data.
 enable_usage_telemetry = false
 
+# Scrape annotations for your own monitoring: "prometheus" adds prometheus.io/*
+# annotations, "datadog" adds Datadog Autodiscovery checks, to the SmithDB,
+# ingest-queue, and platform-backend pods. Nothing is installed: your collector
+# must already honor them. A collector that reads annotations cluster-wide starts
+# to ingest these metrics, which Datadog bills as custom metrics. See
+# "Observability" in the README.
+observability_collector = "none"
+
 # SSO login via any standard OIDC provider — Entra ID (Azure AD), Okta,
 # Auth0, Google Workspace, etc. all work through the same generic
 # client_id/secret/issuer_url. Default is off (basic auth). When enabled,

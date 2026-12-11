@@ -11,7 +11,7 @@
 #
 # Reads:
 #   - aws/infra/terraform.tfvars    → name_prefix, environment, region, tls_certificate_source,
-#                                     and the enable_* flags
+#                                     the enable_* flags, and observability_collector
 #   - terraform output              → bucket_name, langsmith_irsa_role_arn, alb outputs,
 #                                     engine_irsa_role_arn, and the SmithDB and sandbox outputs
 #   - helm/values/examples/         → the base values and the values of each enabled feature
@@ -274,6 +274,17 @@ _tfvar_is_true "enable_engine"              && _enable_engine=true
 _tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
 _tfvar_is_true "enable_llm_gateway"         && _enable_llm_gateway=true
 _tfvar_is_true "enable_gateway_pii_redaction" && _enable_gateway_pii_redaction=true
+
+# The collector names an example file below, and Terraform's validation has not
+# run on the tfvars text this script reads, so only a listed value may pass.
+_observability_collector=$(_parse_tfvar "observability_collector") || _observability_collector="none"
+case "$_observability_collector" in
+  none|prometheus|datadog) ;;
+  *)
+    echo "ERROR: observability_collector must be \"none\", \"prometheus\", or \"datadog\" in terraform.tfvars." >&2
+    exit 1
+    ;;
+esac
 
 # Engine runs every analysis in a sandbox, and the chart rejects Engine without them.
 if [[ "$_enable_engine" == "true" && "$_enable_sandboxes" != "true" ]]; then
@@ -922,6 +933,11 @@ config:
   # for ingress/HTTPRoute/VirtualService host matching.
   hostname: "${_protocol}://${HOSTNAME}"
   initialOrgAdminEmail: "${ADMIN_EMAIL}"
+  # Instance admins open the built-in Instance page (Settings > Infrastructure >
+  # Instance). They can also restart backfills, create organizations, and run the
+  # usage export. A superAdmins list in langsmith-values-local.yaml replaces this one.
+  superAdmins:
+    - "${ADMIN_EMAIL}"
   deployment:
     # URL used by the operator to build agent deployment endpoints.
     # Must match config.hostname with correct protocol — wrong value keeps
@@ -1129,6 +1145,9 @@ if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
   _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity, node group and gates from Terraform outputs"
 fi
+if [[ "$_observability_collector" != "none" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-observability-${_observability_collector}.yaml"
+fi
 _values_plan_local "$VALUES_DIR"
 
 # The SmithDB cache volumes and tier resources, worked out from the merged values
@@ -1171,7 +1190,7 @@ _values_plan_tfvars name_prefix environment region tls_certificate_source acm_ce
   sandbox_service_url_base_url enable_envoy_gateway enable_istio_gateway \
   enable_deployments enable_insights enable_polly enable_usage_telemetry enable_fleet \
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \
-  engine_sandbox_tenant_id \
+  observability_collector engine_sandbox_tenant_id \
   engine_intelligence_base_url enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled \
   smithdb_metastore_use_ssl smithdb_cache_storage \
   langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key

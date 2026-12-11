@@ -970,6 +970,66 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
 ---
 
+## Observability
+
+The module makes LangSmith observable by the monitoring you already run. It installs no Prometheus, Grafana, collector,
+or dashboard. LangChain deprecated its [observability stack chart](https://docs.langchain.com/langsmith/observability-stack),
+and this module does not use it.
+
+### Instance page
+
+`make init-values` writes `langsmith_admin_email` into `config.superAdmins`. That admin can open Settings >
+Infrastructure > Instance, the [built-in health page](https://docs.langchain.com/langsmith/self-host-instance-health). It
+shows SmithDB, ingestion, queries, ClickHouse reads, Redis, and Postgres for the last 7 days, with no monitoring stack.
+An instance admin can also restart backfills, create organizations, and run the usage export. To name other admins, set
+`config.superAdmins` in `helm/values/langsmith-values-local.yaml`. Your list replaces the generated one, and
+`superAdmins: []` removes the access.
+
+### Scrape annotations
+
+`observability_collector` selects one overlay from the LangSmith chart's
+[observability examples](https://github.com/langchain-ai/helm/tree/langsmith-0.18.25/charts/langsmith/examples/langsmith-observability).
+The overlay annotates the SmithDB, ingest-queue, and platform-backend pods, which serve the ingestion and SmithDB
+metrics that the LangChain dashboards and alerts use.
+
+| `observability_collector` | Overlay in `helm/values/examples/` | Annotations |
+|---|---|---|
+| `none` (default) | none | none |
+| `prometheus` | `langsmith-values-observability-prometheus.yaml` | `prometheus.io/scrape`, `prometheus.io/path`, and `prometheus.io/port` |
+| `datadog` | `langsmith-values-observability-datadog.yaml` | Datadog Autodiscovery OpenMetrics checks, with the settings that the LangChain Datadog dashboard expects |
+
+```hcl
+# infra/terraform.tfvars
+observability_collector = "prometheus"
+```
+
+Then run `make init-values` and `make deploy`. The new annotations roll the annotated pods one time.
+
+- **Your collector.** A Prometheus that discovers pods by their `prometheus.io/*` annotations scrapes them, as the
+  `prometheus-community/prometheus` chart does by default. The Prometheus Operator does not read these annotations, so
+  add a PodMonitor or a scrape job of your own. The Datadog Agent needs Kubernetes Autodiscovery and the OpenMetrics
+  integration.
+- **Cost.** A collector that reads annotations in every namespace starts to ingest these metrics after the deploy.
+  Datadog bills them as custom metrics.
+- **Access.** The metrics endpoints have no authentication. The module adds no Service, Ingress, or route for them, so
+  they stay inside the cluster. Do not expose them.
+
+After the deploy:
+
+1. Import the dashboards from the same tag into Grafana 13 or later, with a Prometheus data source, or into Datadog. See
+   [Monitor self-hosted LangSmith with Datadog or Grafana](https://docs.langchain.com/langsmith/self-host-observability-dashboards).
+2. Create the alerts in your monitoring platform. LangSmith does not create them. See
+   [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts).
+3. Optionally, send traces of the LangSmith services to your OTLP collector, scrape the automation rule metrics, or
+   collect sandbox host metrics. `helm/values/langsmith-values-local.yaml.example` has a snippet for each. See
+   [Export LangSmith telemetry](https://docs.langchain.com/langsmith/export-backend).
+
+The two overlays are exact copies of the upstream files at the tag `langsmith-0.18.25`, below a five-line header. At
+each chart line cutover, copy them again from a tag of the new line. `test-values.sh` checks that each annotation still
+reaches its pod, on a container and a port that the pod declares.
+
+---
+
 ## Private Cluster with Bastion Host
 
 For customers who require a fully private EKS cluster (`enable_public_eks_cluster = false`), the EKS API endpoint is only reachable from within the VPC. A bastion host provides the access point.
@@ -1600,6 +1660,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_insights` | `false` | no | Enable AI-powered trace analysis |
 | `enable_polly` | `false` | no | Enable LangSmith Chat (formerly Polly); does not require `enable_deployments` |
 | `enable_usage_telemetry` | `false` | no | Enable extended usage telemetry reporting |
+| `observability_collector` | `none` | no | `none`, `prometheus`, or `datadog`: scrape annotations for your own collector on the SmithDB, ingest-queue, and platform-backend pods. See [Observability](#observability) |
 | `enable_engine` | `false` | no | Enable Engine (chart 0.17+). Requires `enable_sandboxes`. Creates the Engine IRSA role with Amazon Bedrock Mantle access. See [ENGINE.md](ENGINE.md) |
 | `engine_bedrock_policy_arn` | `""` | no | IAM policy for the Engine role. Empty uses the AWS managed policy `AmazonBedrockMantleInferenceAccess` in the current partition |
 | `engine_sandbox_tenant_id` | `""` | when the shared organization has more than one workspace | Workspace ID that owns Engine's sandboxes |
