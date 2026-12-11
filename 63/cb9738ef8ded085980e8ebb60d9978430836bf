@@ -1,0 +1,134 @@
+modules/ocp/helm/scripts/deploy.sh
+  s_764a75d34a9f54::t_bb9c616c9266cf 15-30
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/values.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-268
+modules/ocp/helm/values/values-v15.yaml
+  s_e312217bf679f9::t_c0aed00d999b8d 133,135-146,175
+  s_e312217bf679f9::t_8615704f7db926 227-255
+  s_e312217bf679f9::t_ff789dea3be170 21-30,32-33
+  s_e312217bf679f9::t_5b0ef6af5bdd81 163-166,168,172-174
+  s_e312217bf679f9::t_fb751cfeda513c 184-193
+  s_e312217bf679f9::t_6cb34a9c15632c 195-197,212,219-220,256,258,295
+  s_e312217bf679f9::t_edc7c7189d6643 147-162,167,169-171
+  s_e312217bf679f9::t_3e2305129bb237 1-20,31,34-86,176-183,194,296-301
+  s_e312217bf679f9::t_4c013db2ffcf84 125-132,134
+  s_e312217bf679f9::t_9ee7ea60a14558 198-211,213-218,221-226,257,259-294
+  s_e312217bf679f9::t_1c1af435cc643b 87-124
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/_helpers.tpl
+  s_e312217bf679f9::t_cab1edb2a258a4 1-162
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/auth-proxy/service-account.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-18
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/auth-proxy/config-map.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-355
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/auth-proxy/deployment.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-145
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/Chart.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-9
+modules/ocp/helm/values/values-v17.yaml
+  s_e312217bf679f9::t_489b65b78b7192 1-497
+modules/ocp/helm/values/values-v16.yaml
+  s_e312217bf679f9::t_efd83a3ecdb076 367-372,380-381
+  s_e312217bf679f9::t_639a2786952fba 125-130,132
+  s_e312217bf679f9::t_8753b05a17e96b 358-366,377,379
+  s_e312217bf679f9::t_f6cf64750e2501 400-412,418-421,424-425,432-435,438-460
+  s_e312217bf679f9::t_17cb8a2f89c92c 461-478,483-490,498
+  s_e312217bf679f9::t_4bad2ab87a44da 479-482
+  s_e312217bf679f9::t_6c5def24e3d4de 491-497
+  s_e312217bf679f9::t_06a2ba7f48f695 210-219
+  s_e312217bf679f9::t_c21319a6f2d8ad 11-30,40,43-67,74-95,104-124,131,133-145,155,157-168,175-182,190-193,203,220-221,252,254,291-351
+  s_e312217bf679f9::t_fa0efe87d52895 68-73
+  s_e312217bf679f9::t_877972434a0702 228-245
+  s_e312217bf679f9::t_61bd14e9879b5d 96-103
+  s_e312217bf679f9::t_bd737448febbe2 413-417,422-423
+  s_e312217bf679f9::t_67318272446d11 352-357,373-376,378,382-399
+  s_e312217bf679f9::t_08ff30320311d6 426-431,436-437
+  s_e312217bf679f9::t_0499a0a2ab5eb5 1-10,31-39,41-42,146-154,156,169-174,183-189,194-202,204-209,222-227,246-251,253,255-290
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/ingress.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-40
+modules/ocp/helm/values/langsmith-auth-proxy-values.yaml
+  s_e312217bf679f9::t_b84b3ef54ef156 1-19
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/README.md
+  s_e312217bf679f9::t_cab1edb2a258a4 1-206
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/auth-proxy/hpa.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-41
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/auth-proxy/service.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-33
+modules/ocp/helm/scripts/apply-cluster-issuer.sh
+  s_e312217bf679f9::t_0e334ebd4ae94e 14
+  s_3992fe2a46ce43::t_8cc3650107895b 7-10,13,15-39
+modules/ocp/helm/values/values-v14.yaml
+  s_e312217bf679f9::t_35fe1ec00a30e8 42-47,54-65,73-75
+  s_e312217bf679f9::t_f39a5e25ef0cee 84-90
+  s_e312217bf679f9::t_6e968ed1d6bcb8 1-41,76-77,80-83
+  h_7fade051511db5 78-79
+  s_e312217bf679f9::t_9fe4c10a881e46 48-53,66-72
+modules/ocp/helm/values/values-v18.yaml
+  s_e312217bf679f9::t_93516ff8aa0f69 586,593-597
+  s_e312217bf679f9::t_f9d4d3246ae554 123-124
+  s_e312217bf679f9::t_9d27b7fc2afd1e 698-700
+  s_e312217bf679f9::t_078102543f31ad 1-9,19,22-29,31-36
+  s_764a75d34a9f54::t_8b2e0e65a423a2 839-858
+  s_e312217bf679f9::t_1c76a36515ec77 479-496
+  s_764a75d34a9f54::t_39c938e3ab3c7d 104-116,125-161,163-164,171-173
+  s_764a75d34a9f54::t_2229af7a2d9d01 240-247
+  s_e312217bf679f9::t_90d9e13b5c0957 360-365,373-376,378-431,434-437,441,473-478
+  s_764a75d34a9f54::t_82fbf8a48ce3a2 312-322,326-327,335-336
+  s_e312217bf679f9::t_2232ff049e8ee0 175-195,204-205,217
+  s_764a75d34a9f54::t_340127a9592406 208-216
+  s_764a75d34a9f54::t_dd54d8eef022d7 565-570,583-584,587-592,602-606,615-620
+  s_764a75d34a9f54::t_8404b5a6b20315 814-834,836-838,883,885-887,891-895,898-907,916-924,926-927,930-938,940-985,987-1012
+  s_e312217bf679f9::t_c3b1ed6b1b8a24 10-18,20-21,30,37-49,73-103,117-122,162,165-170,174,218-239,248-275,310,341-359,521-564,571,608-614,621-664,696-697,701-799,835,881-882,884,888-890,896-897,908-915,925,928-929,939,986,1013
+  s_e312217bf679f9::t_5f3bd45a83eeff 800-813
+  s_764a75d34a9f54::t_de09ecbb228680 276-288,311
+  s_e312217bf679f9::t_7ee4b5d01ce313 196-203,206-207
+  s_764a75d34a9f54::t_498097de3e337f 665-695
+  s_764a75d34a9f54::t_1a8c0b10f8416a 289-309,323-325,328-334,337-340
+  s_e312217bf679f9::t_474a3774594eae 572-582,585,598-601,607
+  s_e312217bf679f9::t_bb60618bffcd6f 366-372,377,432-433,438-440,514-520
+  s_e312217bf679f9::t_688cf0ca39dfdb 442-472,497-513
+  s_764a75d34a9f54::t_1600bc3f52ba8b 859-880
+  s_764a75d34a9f54::t_c9e81babbff09d 50-72
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/auth-proxy/pdb.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-28
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/templates/http_route.yaml
+  s_e312217bf679f9::t_cab1edb2a258a4 1-38
+modules/ocp/helm/values/langsmith-auth-proxy-chart/langsmith-auth-proxy/.helmignore
+  s_e312217bf679f9::t_cab1edb2a258a4 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "63cb9738ef8ded085980e8ebb60d9978430836bf",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_3992fe2a46ce43": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e71af695-7699-4696-8da7-8dcc972df405",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    },
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    },
+    "s_e312217bf679f9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "826064d3-9dd2-4952-b4a3-36101dbdad0e",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}

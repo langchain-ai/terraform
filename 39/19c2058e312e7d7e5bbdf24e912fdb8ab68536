@@ -1,0 +1,81 @@
+modules/ocp/infra/main.tf
+  s_764a75d34a9f54::t_e806f11d68c8ce 137,139-142
+  s_764a75d34a9f54::t_d0c4f1f9ae35a5 191,198-206
+  s_764a75d34a9f54::t_44f80685c23e76 181-189
+  s_764a75d34a9f54::t_6bdb0b0275d8ba 190
+modules/ocp/TROUBLESHOOTING.md
+  s_764a75d34a9f54::t_b3c89a83c03d73 31
+modules/ocp/LANGSMITH_INSTALL.md
+  s_764a75d34a9f54::t_7ea8c3246657b7 376-381
+  s_764a75d34a9f54::t_fb88822696ee01 3,8,12-26,38,43-53,55,59-60,62,64-65
+  s_764a75d34a9f54::t_fe0f1195364e82 119-129
+  s_764a75d34a9f54::t_8d05ffb6d9d678 137-139
+  s_764a75d34a9f54::t_406894ae3abe8a 41-42
+  s_764a75d34a9f54::t_06feb06b776854 72,82
+  s_764a75d34a9f54::t_6526b0dd63d0f9 160-161
+  s_764a75d34a9f54::t_7d5e3ee2aa7e75 27-31
+  s_764a75d34a9f54::t_33896af95bdd0a 184-189
+  s_764a75d34a9f54::t_859f2439a4fc6b 250-254
+  s_764a75d34a9f54::t_938694ce834bed 752-759
+  s_764a75d34a9f54::t_0050ffabe6bbef 349-369,371-374
+  s_764a75d34a9f54::t_2fe70c60cee513 112-118
+  s_764a75d34a9f54::t_7b1e3791121274 375
+modules/ocp/README.md
+  s_764a75d34a9f54::t_0bc861bf1a7d42 23
+  s_764a75d34a9f54::t_fb36f17dda60fa 33-38
+modules/ocp/E2E_WALKTHROUGH.md
+  s_764a75d34a9f54::t_192d490a8e7dfb 142-143,145-148
+  s_764a75d34a9f54::t_f5893d913ea8bb 241
+  s_764a75d34a9f54::t_6f7b118bebc709 240
+  s_764a75d34a9f54::t_e312ebfb862835 108
+  s_764a75d34a9f54::t_b886f87c6c8e3d 29-34
+  s_764a75d34a9f54::t_6ca1888a4dc924 129-131
+modules/ocp/SCC_PATTERNS.md
+  s_764a75d34a9f54::t_94621a3b69d769 6
+  s_764a75d34a9f54::t_1cf3a93a5d7cb6 559-560
+  s_764a75d34a9f54::t_155d36501f146e 200-213
+modules/ocp/TEARDOWN.md
+  s_764a75d34a9f54::t_58d0591c1abc8d 46,50-52
+  s_764a75d34a9f54::t_e11e81fba762ad 25-30,33-35
+modules/ocp/CLAUDE.md
+  s_764a75d34a9f54::t_edcaab7e6a4509 59-62
+  s_764a75d34a9f54::t_b83a7b14221d7d 86-100
+  s_764a75d34a9f54::t_39597a0c1ab5aa 46
+  s_764a75d34a9f54::t_d98d55c3673796 32-36
+  s_764a75d34a9f54::t_2ac777dfc5f380 125-129
+modules/ocp/ARCHITECTURE.md
+  s_764a75d34a9f54::t_14c2d0ef4d2905 93-98
+  s_764a75d34a9f54::t_432f1c692fbb7b 90-92
+  s_764a75d34a9f54::t_035ec58a2d15c2 501-539
+  s_764a75d34a9f54::t_266aec5878d8f6 482-500
+  s_764a75d34a9f54::t_0c4b6684a74ce2 71-85,88-89,100-101,107-111,114,118-119
+  s_764a75d34a9f54::t_5ef8e7f0d3efc6 218-227
+  s_764a75d34a9f54::t_4a110afa37b0c0 99
+modules/ocp/infra/modules/k8s-bootstrap/main.tf
+  s_764a75d34a9f54::t_91f739e0b043f2 395-401,405-406
+  s_764a75d34a9f54::t_f18d18ea9bf52d 402-404
+modules/ocp/infra/modules/k8s-bootstrap/variables.tf
+  s_764a75d34a9f54::t_806952b1018be7 4-7
+  s_764a75d34a9f54::t_2eb3cc4dc621a4 28-29,42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3919c2058e312e7d7e5bbdf24e912fdb8ab68536",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}

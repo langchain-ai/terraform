@@ -1,0 +1,223 @@
+modules/ocp/infra/scripts/05-post-install.sh
+  s_3992fe2a46ce43::t_7df9618ce614e2 1-9,11-19
+  s_3992fe2a46ce43::t_90f9039ed4d925 10,20-29
+modules/ocp/infra/main.tf
+  s_3992fe2a46ce43::t_6e12bd83eeaa61 89
+  s_e312217bf679f9::t_232fc196b1f118 439-447
+  s_764a75d34a9f54::t_d9f3ee31b6669e 174-177
+  s_e312217bf679f9::t_91dd1c41bdb24e 251-279
+  s_e312217bf679f9::t_950d223fa19ea6 129-133
+  s_e312217bf679f9::t_cd21f8588af2f5 112-119,128,134
+  s_e312217bf679f9::t_c13a4e787dc82c 428-437
+  s_e312217bf679f9::t_de1465785dc3ac 448-450
+  s_e312217bf679f9::t_d6481bc993c6f5 412,418,420-422,424,427,438,464-465
+  s_3992fe2a46ce43::t_98a304154a9535 151,157-158
+  s_e312217bf679f9::t_9779fe3ff979e1 8
+  s_3992fe2a46ce43::t_e9332a3eba34ef 40-44
+  s_e312217bf679f9::t_86988c6efe48cb 311-326,340
+  s_e312217bf679f9::t_2e796e61f5cd90 280-308
+  s_764a75d34a9f54::t_bda7885b7b9695 408-411
+  s_e312217bf679f9::t_0acca0bb7ee025 183
+  s_e312217bf679f9::t_9aa853849eb7f3 136-141
+  s_e312217bf679f9::t_b4049a4b208dbe 184,187,191-192,225-246
+  s_e312217bf679f9::t_3fc5ebee6c62b4 309-310,327-339,341-344,376
+  s_e312217bf679f9::t_522e95a71347ac 120-127
+  s_e312217bf679f9::t_6c6684194f9950 162
+  s_764a75d34a9f54::t_15d9ec73b4127e 345-375
+  s_3992fe2a46ce43::t_4bf226340c863d 90-95
+  s_e312217bf679f9::t_af9e5d0c7740a6 159,377-385,388-406
+  s_e312217bf679f9::t_94e60e772f2866 386-387
+  s_e312217bf679f9::t_c11a1679950ff7 413-417,425-426
+  s_e312217bf679f9::t_bd33bd9c045148 423
+  s_3992fe2a46ce43::t_5156bc7b145833 160
+  s_e312217bf679f9::t_ba76faaaf57d92 407,419,466
+  s_e312217bf679f9::t_f7681473ee892e 185-186,188-190,193-224,247-250
+  s_e312217bf679f9::t_679944a33ac67d 451-463
+  s_e312217bf679f9::t_e4bd1704737fd7 9-22
+  s_3992fe2a46ce43::t_65aca81a504047 3-6,35-39,57-67,83-88,98-104,108-110
+  s_764a75d34a9f54::t_1601ed9f93f05f 161,163-173,178-182
+  s_3992fe2a46ce43::t_3bdc0c166a4c33 68-78
+modules/ocp/infra/modules/k8s-bootstrap/main.tf
+  s_3992fe2a46ce43::t_b6a339d4710a3e 400-405
+  s_3992fe2a46ce43::t_72922bbe04edb8 285,390-392
+  s_e312217bf679f9::t_430b7220643de1 304-310,321
+  s_3992fe2a46ce43::t_0855074ca11848 30-37,44-47
+  s_3992fe2a46ce43::t_01d05a531a644f 1-29,38-43,48-171,395-399,406-441
+  s_e312217bf679f9::t_3c85745f0a51c4 319-320
+  s_3992fe2a46ce43::t_bae65f8b4c96e8 295-297,316
+  s_3992fe2a46ce43::t_20eef1f328ea80 298-303,317
+  s_3992fe2a46ce43::t_26124cbabc2332 172-284,286-294,311-315,318,322-389,393-394
+modules/ocp/infra/azure-host/outputs.tf
+  s_3992fe2a46ce43::t_0e935b4ce99be7 1-24
+modules/ocp/infra/scripts/03-generate-sno-iso.sh
+  s_3992fe2a46ce43::t_5dc6b25e551df6 51-52
+  s_3992fe2a46ce43::t_2e037bbc7d732d 1-4,12-15,20-22,53-69,71-77,97,103-106,113-119,128-133
+  s_39a226a2f5d9df::t_f27450b9913811 70
+  s_e312217bf679f9::t_f9f2df5344f8a3 18-19
+  s_3992fe2a46ce43::t_ee99bb6d8e9698 17
+  s_3992fe2a46ce43::t_3ade9f0b47a3b1 78-79
+  s_e312217bf679f9::t_6edc73d159c014 80-96,98-102
+  s_3992fe2a46ce43::t_1407c284e359f9 107-112
+  s_39a226a2f5d9df::t_672589ff4bb4c9 5-11,16,23-50
+  s_39a226a2f5d9df::t_4f34f53da245ea 120-127
+modules/ocp/infra/modules/secrets/main.tf
+  s_e312217bf679f9::t_959770eefe9aa5 3-14
+modules/ocp/infra/azure-host/templates/cloud-init.yaml.tpl
+  s_3992fe2a46ce43::t_dafe3caf0856a5 1,9-11
+  s_3992fe2a46ce43::t_d061a9248effce 2-8
+modules/ocp/infra/scripts/01-setup-kvm.sh
+  s_e312217bf679f9::t_191ad4123a7506 161
+  s_e312217bf679f9::t_efb7997a61a3ea 139-160
+  s_39a226a2f5d9df::t_7e808d6308d6e1 46,50-52
+  s_3992fe2a46ce43::t_e059fe91c4eb30 29-33,56-58,78,136-137
+  s_e312217bf679f9::t_0c929c1fec763f 41-45
+  s_3992fe2a46ce43::t_7eaf0c69817c5e 47-49
+  s_3992fe2a46ce43::t_3db13981a15872 15,20
+  s_3992fe2a46ce43::t_8a4c12f21fa1ce 1,12-13,19,28,34-40,53-55,59,76-77,79,124,138
+  s_3992fe2a46ce43::t_51a5658e264fe9 80-87,125-135
+  s_e312217bf679f9::t_2255e644cc03ae 88-90,119,121-122
+  s_e312217bf679f9::t_e85104ab276301 3-11,16-17
+  s_39a226a2f5d9df::t_43dc3ec69c9182 2,14,21-27
+  s_3992fe2a46ce43::t_52d236474297a0 18
+  s_39a226a2f5d9df::t_6f37cff2857085 60-75
+  s_e312217bf679f9::t_fd54d040492c22 91-118,120,123
+modules/ocp/infra/modules/k8s-bootstrap/outputs.tf
+  s_3992fe2a46ce43::t_1740dc775d11eb 1-9
+modules/ocp/infra/modules/k8s-cluster/locals.tf
+  s_3992fe2a46ce43::t_b393fe0adac7f7 4
+  s_3992fe2a46ce43::t_22e652ee508017 2-3
+  s_3992fe2a46ce43::t_535a92defd89ba 1,5
+modules/ocp/infra/modules/k8s-cluster/outputs.tf
+  s_3992fe2a46ce43::t_6b8099a4e8069a 7-12
+  s_3992fe2a46ce43::t_f0db1d341af4ba 1,3-6,13-21
+  s_3992fe2a46ce43::t_6d12d45c7be3c6 2
+modules/ocp/infra/variables.tf
+  s_e312217bf679f9::t_52ed8c9d5b50ad 181-214
+  s_e312217bf679f9::t_3634b8f52e66d5 118,127-128,151-155
+  s_3992fe2a46ce43::t_963185f963cb3d 83,85,89,94
+  s_e312217bf679f9::t_68d48dfd81cfba 119-126,129-150
+  s_e312217bf679f9::t_8af20bbe1bb21c 215-234
+  s_3992fe2a46ce43::t_3e07b70a4af1d1 2,4,10,16,29-37,39,41-82,84,86-88,90-93,95-117
+  s_e312217bf679f9::t_c0988d71209f09 174-180
+  s_e312217bf679f9::t_285b5564dfd031 156-173
+  s_3992fe2a46ce43::t_1ba4384a88a4be 38,40
+modules/ocp/infra/azure-host/main.tf
+  s_3992fe2a46ce43::t_925be7049eec21 47-69,75,77-78,80-90
+  s_3992fe2a46ce43::t_088b6f13ad589f 8-16
+  s_3992fe2a46ce43::t_1476cb4f3a14af 108
+  s_3992fe2a46ce43::t_a71131a39fc134 158-167
+  s_3992fe2a46ce43::t_67a85f1e0ef500 177-185,189-218
+  s_3992fe2a46ce43::t_855e9096803983 157
+  s_3992fe2a46ce43::t_45e4ff3c37cecf 110-114
+  s_3992fe2a46ce43::t_6638db9c62c8a3 1-7,17-46,70-74,76,79,91-107,109,115-156,168-176,186-188,219-224
+modules/ocp/infra/scripts/04-deploy-sno.sh
+  s_39a226a2f5d9df::t_0379c05de001af 178,184
+  s_39a226a2f5d9df::t_07a9c21ee0448e 188-191,193,200-210,212
+  s_39a226a2f5d9df::t_750a6559dfc55d 36-45,55-60,63
+  s_39a226a2f5d9df::t_cfc63a30ef76dc 101,103-138,148-153,162,164,166,168-172,174-177,179-183,186,194-195,197-199,211,213-221
+  s_3992fe2a46ce43::t_2adb7f53b60f80 85
+  s_3992fe2a46ce43::t_c84920ad54c7d5 23,90
+  s_39a226a2f5d9df::t_bca412e8ab64ea 2-16,19,24-35,47-54,61-62,64-66,84,86,89,91,95,97-100
+  s_39a226a2f5d9df::t_65cf3d2d7e45a7 46,67-83
+  s_39a226a2f5d9df::t_6df89cf8507b7b 102
+  s_3992fe2a46ce43::t_bb7d2d88bc6716 96,185,187
+  s_3992fe2a46ce43::t_3a434a6fd73019 196
+  s_3992fe2a46ce43::t_50572906e26c0e 20
+  s_3992fe2a46ce43::t_e8dd168fa71136 1,17-18,21-22,87-88,92-94,192,222-223
+  s_39a226a2f5d9df::t_9f004c1e5efe86 158-161,163,167
+  s_39a226a2f5d9df::t_6228f47404b4b5 139-147,154-157,165,173
+modules/ocp/infra/scripts/02-install-ocp-tools.sh
+  s_3992fe2a46ce43::t_60977b6ee40e94 1-36
+modules/ocp/infra/modules/k8s-cluster/variables.tf
+  s_3992fe2a46ce43::t_af596134d79f88 52-57
+  s_3992fe2a46ce43::t_1be8ac8c133ccd 42-43,48-49
+  s_3992fe2a46ce43::t_5e4f87c83a24ee 63,126
+  s_39a226a2f5d9df::t_b456cf1cae27f6 64-76,92-97,99-103
+  s_e312217bf679f9::t_94a5d34b903097 77-91,98,104-125
+  s_3992fe2a46ce43::t_f70c1e070eefd9 1-41,44-47,50-51,58-62
+  s_3992fe2a46ce43::t_25d08b3dc43f99 127-132
+modules/ocp/infra/modules/scc/outputs.tf
+  s_e312217bf679f9::t_b3ceee588e8f7a 3
+modules/ocp/infra/modules/scc/main.tf
+  s_3992fe2a46ce43::t_9de9dd1fb5e1e7 25-29,33
+modules/ocp/infra/modules/dns/main.tf
+  s_3992fe2a46ce43::t_3bdc0c166a4c33 32
+modules/ocp/infra/scripts/00-check-prereqs.sh
+  s_3992fe2a46ce43::t_2b647fbf700815 48
+  s_39a226a2f5d9df::t_b0316940c13f4f 13,16
+  s_3992fe2a46ce43::t_b6fe1eb4caac58 74-86
+  s_3992fe2a46ce43::t_499850e9b56226 1,9-10,17-20,45-47,62,65,69,98-99,101-103
+  s_3992fe2a46ce43::t_20e957efc57991 11-12,21,37-40,43-44
+  s_3992fe2a46ce43::t_8e8fe5a92f1d50 56-60
+  s_3992fe2a46ce43::t_e37e0dd6f8edcb 2-8,49-55,61,63-64,66-68,70-73,87-97,100
+  s_e312217bf679f9::t_7aa02d05793540 14-15,22-36,41-42
+modules/ocp/infra/scripts/local-preflight.sh
+  s_3992fe2a46ce43::t_909afc37a92879 1-65
+modules/ocp/infra/modules/k8s-bootstrap/variables.tf
+  s_3992fe2a46ce43::t_b767635c983cd8 69-70
+  s_3992fe2a46ce43::t_47a686a98de1b2 1-38,40,45-68,71-88
+  s_3992fe2a46ce43::t_33423f39279bf9 39,41-44
+modules/ocp/infra/modules/secrets/outputs.tf
+  s_e312217bf679f9::t_d82d01b3c2a101 1-2
+modules/ocp/infra/modules/k8s-cluster/main.tf
+  s_3992fe2a46ce43::t_3bdc0c166a4c33 40,45-47
+  s_3992fe2a46ce43::t_07e35124b8e9f1 100
+  s_3992fe2a46ce43::t_182f4e339b6772 32-38
+  s_3992fe2a46ce43::t_dc79246585c388 83-87,90
+  s_3992fe2a46ce43::t_e755604ad2aa67 1-31,39,41-44,49-58,68-69,71-80,88-89,105-117,122-129,131-133,142-145,153
+  s_e312217bf679f9::t_cd21c9783f3ce4 101-104
+  s_3992fe2a46ce43::t_af42666faa5eec 59-67
+  s_3992fe2a46ce43::t_6d12d45c7be3c6 48,70,130,134-135
+  s_39a226a2f5d9df::t_51a38a7c6d0dec 94-99
+  s_3992fe2a46ce43::t_07bc6125a0a377 81-82,91-93
+  s_3992fe2a46ce43::t_457d2d0127d514 118-121,136-141,146-152
+modules/ocp/infra/azure-host/variables.tf
+  s_3992fe2a46ce43::t_352d524ec3f0ca 104
+  s_3992fe2a46ce43::t_2bd8dbbfebab9a 1-20,23-103,105-117
+  s_3992fe2a46ce43::t_76a3cb222a47fb 21-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ba4003269facfe5576549fd094c51fe5c5a34ad8",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_3992fe2a46ce43": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e71af695-7699-4696-8da7-8dcc972df405",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    },
+    "s_39a226a2f5d9df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "618b8369-3a9c-438a-8953-b2cd42b85a99",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    },
+    "s_764a75d34a9f54": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77efb8f3-d52e-4636-af67-4c3921971e82",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    },
+    "s_e312217bf679f9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "826064d3-9dd2-4952-b4a3-36101dbdad0e",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+modules/ocp/helm/scripts/generate-secrets.sh
+  s_e312217bf679f9::t_edb7b5a6b7c376 136-142,155-159
+  s_e312217bf679f9::t_d9d92b5a455225 202
+  s_e312217bf679f9::t_8bac66b2c98493 160
+modules/ocp/README.md
+  s_e312217bf679f9::t_812538de5a656d 131-163
+  s_e312217bf679f9::t_0efb97ac1f44af 82
+modules/ocp/helm/values/values.yaml
+  s_e312217bf679f9::t_f76e79b8f12a1e 24-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "73e6820c03dd4ffd345f3b9de7b14b3c9f929327",
+  "prompts": {},
+  "sessions": {
+    "s_e312217bf679f9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "826064d3-9dd2-4952-b4a3-36101dbdad0e",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
