@@ -533,8 +533,8 @@ echo ""
 # wins, and langsmith-values-local.yaml wins over all three.
 if [[ "$_enable_smithdb" == "true" ]]; then
   echo "SmithDB (enable_smithdb = true):"
-  # To change the size or cache, set smithdb_sizing or smithdb_cache_storage in
-  # infra/terraform.tfvars.
+  # To change the size, cache, or node pool, set smithdb_sizing,
+  # smithdb_cache_storage, or smithdb_node_* in infra/terraform.tfvars.
   printf '%s\n' "$SMITHDB_HELM_VALUES" > "$_frag_dir/smithdb-sizing.yaml"
 
   # Cloud SQL Auth Proxy sidecar. commonInitContainers rather than the

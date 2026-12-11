@@ -32,7 +32,5 @@ smithdb:
       # credential fields, so no HMAC keys are needed or possible here.
       type: "gcs"
 
-  # smithdb.metastoreMigration is a transient Helm pre-install hook. It is not
-  # pinned to a SmithDB pool, because it runs before any SmithDB pod exists. The
-  # autoscaler then has no pending pod to scale a pool up from zero. The general
-  # pool always has running nodes. Chart 0.17 sets its requests and limits.
+  # Network mode schedules every SmithDB workload, including the metastore
+  # migration hook and TaskDB, on the dedicated SmithDB pool. resourceTier sets service resources.

@@ -54,7 +54,7 @@ ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
 RELEASE_NAME="${RELEASE_NAME:-langsmith}"
 NAMESPACE="${NAMESPACE:-langsmith}"
-# Pin the chart *line*: deploy the latest 0.17.x, never auto-jump to 0.18.
+# Pin the chart *line*: deploy the latest 0.18.x, never auto-jump to 0.19.
 # Override with the CHART_VERSION env var for an exact patch if needed.
 #
 # Read the pin from the Terraform output, not from terraform.tfvars. That file is
@@ -704,6 +704,21 @@ if [[ "$_external_sandbox_runtime" == "true" ]] \
   fi
 fi
 
+# Network-backed SmithDB caches: the generated values name the SmithDB pool,
+# but a YAML file merges maps and would leave the pool keys of an older overlay
+# (for example in langsmith-values-local.yaml) beside them. --set-json replaces
+# the selector and tolerations, so the services, the metastore hook, and TaskDB
+# end on the SmithDB pool only, and the legacy cache volumes give way to the
+# generated cache. This runs after every file is in VALUES_ARGS.
+if [[ "$_smithdb_enabled" == "true" ]]; then
+  _smithdb_cache_mode=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage)
+  if [[ "$_smithdb_cache_mode" == "network-disk" ]]; then
+    # shellcheck source=../../infra/scripts/_smithdb-transition.sh
+    source "$INFRA_DIR/scripts/_smithdb-transition.sh"
+    _smithdb_managed_values
+  fi
+fi
+
 if ! helm upgrade --install "$RELEASE_NAME" langchain/langsmith \
   --namespace "$NAMESPACE" \
   --create-namespace \
@@ -893,9 +908,8 @@ else
   echo "         Check with: kubectl get pods -n $NAMESPACE"
   if [[ "$_smithdb_enabled" == "true" ]]; then
     echo ""
-    echo "         If SmithDB pods are Pending, confirm the Local SSD nodes came up and"
-    echo "         advertise enough allocatable ephemeral-storage:"
-    echo "           kubectl get nodes -l smithdb-local/instance-store=true"
+    echo "         If SmithDB pods are Pending, check SmithDB node capacity and cache PVC events:"
+    echo "           kubectl get nodes -L langsmith-nodepool/smithdb,smithdb-local/instance-store"
     echo "           kubectl get node NODE -o jsonpath='{.status.allocatable.ephemeral-storage}'"
     echo "         In network-disk mode, check the cache volumes: kubectl get pvc -n $NAMESPACE"
   fi
