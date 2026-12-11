@@ -16,6 +16,29 @@ hard-checked by `infra/scripts/local-preflight.sh`), an **SSH keypair** for the
 install VM, and a **LangSmith license key** for the Helm install itself. See
 `E2E_WALKTHROUGH.md`'s Prerequisites section for the complete list and detail.
 
+## Quick start (make)
+
+Run from this directory. `make help` lists every target; `make status` tells you
+where a build stands and what to run next.
+
+```bash
+make setup-env        # check infra/terraform.auto.tfvars, fill infra/secrets.auto.tfvars (mode 600)
+make preflight        # SSH key, pull secret, tools, az login
+make init
+make apply-cluster    # Apply 1: Azure host + 3-node OCP cluster (30-60+ min)
+make apply            # Apply 2: namespaces, SCC, cert-manager, Helm secrets overlay
+make cluster-issuer   # Let's Encrypt ClusterIssuer (email from letsencrypt_email)
+make apply            # Apply 3: no-op for datastores, kept for the sequence
+make deploy           # KEDA if missing, then LangSmith 0.18.23
+make test-e2e         # pods Ready, PVCs Bound, Route HTTPS 200 with a valid cert
+make observability    # optional: user-workload monitoring, Grafana, alert rules
+```
+
+`make deploy-all` runs the whole sequence above (without `observability`) in order;
+`make quickdeploy` does the same without approval prompts. Teardown is
+`make uninstall` → `make destroy` → `make clean`. The raw Terraform/Helm commands each
+target runs are in `E2E_WALKTHROUGH.md` and `QUICK_REFERENCE.md`.
+
 | I want to... | Read |
 |---|---|
 | Understand the design and why things are built this way | [`CLAUDE.md`](./CLAUDE.md), [`ARCHITECTURE.md`](./ARCHITECTURE.md) |

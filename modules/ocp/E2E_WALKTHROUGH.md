@@ -97,29 +97,58 @@ session operated under exactly this rule.
 
 ## The real command sequence
 
+### With make (primary path)
+
+From the module root (`make help` lists every target, `make status` shows where a
+build stands):
+
+```bash
+make setup-env        # terraform.auto.tfvars checked; secrets.auto.tfvars completed (mode 600)
+make preflight        # SSH key, pull secret, tools, az login
+make init
+make apply-cluster    # Apply 1 (30-60+ min)
+make apply            # Apply 2
+make cluster-issuer   # manual Let's Encrypt step, email from letsencrypt_email
+make apply            # Apply 3
+make deploy           # KEDA if missing, then LangSmith 0.18.23
+make test-e2e         # post-install checklist below, automated
+make observability    # optional, OBSERVABILITY_SETUP.md
+```
+
+`make deploy-all` runs `setup-env → preflight → init → apply-cluster → apply →
+cluster-issuer → apply → deploy → test-e2e` in that order (`test-e2e` waits up to
+10 minutes for pods and PVCs). `make quickdeploy` is the same with
+`ARGS=-auto-approve` and confirmations skipped. Extra terraform flags go through
+`ARGS` (`make apply ARGS="-auto-approve"`, `make tf ARGS="state list"`).
+
+`make apply` refuses to run a full apply until Apply 1 has written
+`generated/kubeconfig`, so the sequence below can't be collapsed by accident.
+
+### What those targets run
+
 ```bash
 cd infra
-terraform init
+terraform init                                                          # make init
 
 # Apply 1 — host + cluster (SSH-drives infra/scripts/00-05-*.sh on the VM;
 # 30-60+ minutes, mostly the OCP agent-based install itself per 04-deploy-sno.sh)
-terraform apply -target=module.azure_host -target=module.k8s_cluster
+terraform apply -target=module.azure_host -target=module.k8s_cluster   # make apply-cluster
 
 # Apply 2 — namespaces, SCC, cert-manager
-terraform apply
+terraform apply                                                         # make apply
 
 # Manual — Let's Encrypt ClusterIssuer (deliberately NOT Terraform: a
 # kubernetes_manifest resource needs cert-manager's CRDs at *plan* time, which
-# only exist after Apply 2 has actually run)
-KUBECONFIG=./generated/kubeconfig LETSENCRYPT_EMAIL=you@example.com \
-  ../helm/scripts/apply-cluster-issuer.sh
+# only exist after Apply 2 has actually run). The kubeconfig lives at the module
+# root's generated/, i.e. ../generated/kubeconfig from infra/.
+KUBECONFIG=../generated/kubeconfig LETSENCRYPT_EMAIL=you@example.com \
+  ../helm/scripts/apply-cluster-issuer.sh                                # make cluster-issuer
 
 # Apply 3 — no-op for datastores now (see "What this builds" above); run anyway for
 # any other Apply-3-scoped resources and to keep the sequence consistent
-terraform apply
+terraform apply                                                         # make apply
 
-# LangSmith itself — see "The real Helm install command" below.
-# Do NOT use helm/scripts/deploy.sh as-is — read why first.
+# LangSmith itself — see "The real Helm install command" below.     # make deploy
 ```
 
 Never run a bare `terraform apply` on a fresh environment expecting one-shot
@@ -154,21 +183,33 @@ operator was still installed here (removed 2026-12-10).
 
 ## The real Helm install command
 
-`helm/scripts/deploy.sh` describes a simpler, generic install (`values.yaml` +
-`values-overrides.yaml`, external Postgres/Redis) that **does not match what's
-actually deployed on this cluster** and never references the Terraform-generated
-secrets overlay at all. Follow `LANGSMITH_INSTALL.md` §2-3 instead — it's the
-current, verified-live process:
+`make deploy` runs `helm/scripts/deploy.sh`, which was rewritten on 2026-12-10 to run
+the `LANGSMITH_INSTALL.md` §2-3 command (the old script layered
+`values-overrides.yaml` for external Postgres/Redis and never matched this cluster).
+It refuses a `~`/`^` chart version, installs KEDA first if the `ScaledObject` CRD is
+missing (values-v18.yaml's queue/ingestQueue ScaledObjects need it — the install
+fails with `no matches for kind "ScaledObject"` otherwise), warns when the
+`letsencrypt-prod` ClusterIssuer isn't Ready, and logs to `infra/logs/`. What it runs:
 
 ```bash
+helm upgrade --install keda kedacore/keda --namespace keda --create-namespace \
+  --version 2.20.1 --wait --timeout 10m            # only when KEDA is missing (make keda)
+
 helm upgrade --install langsmith langchain/langsmith \
   --namespace langsmith --create-namespace \
   --version 0.18.23 \
   -f helm/values/values.yaml \
   -f helm/values/values-v18.yaml \
+  -f helm/values/langsmith-cluster.auto.yaml \
   -f helm/values/langsmith-secrets.auto.yaml \
   --wait --timeout 15m
 ```
+
+`langsmith-cluster.auto.yaml` is gitignored and written by `deploy.sh` from
+`hostname` in `infra/terraform.auto.tfvars`: `config.hostname` and the ingress TLS
+host, so a cluster with a different name doesn't need `values-v18.yaml` edited. It
+can also set `config.initialOrgAdminEmail` from `LANGSMITH_ADMIN_EMAIL`. When the
+tfvars host matches `values-v18.yaml`, the overlay changes nothing.
 
 **Always pin the exact chart patch** (`0.18.23` above), never a `~`/`^` range — doing
 so silently resolved to a newer patch than intended on 2026-12-10, causing more
@@ -206,6 +247,10 @@ HTTPS with a valid cert, and the RustFS StatefulSet + its bucket Job both health
 `LANGSMITH_INSTALL.md` §5 for the known-issues list this check exists to catch.
 
 ## Post-install verification checklist
+
+`make test-e2e` runs these checks (plus the `langsmith-tls` Certificate, a curl
+without `-k` so an untrusted cert fails, `/api/v1/info`, and an optional trace
+ingest when `LANGSMITH_API_KEY` is set). The manual equivalents:
 
 ```bash
 # Pods: everything in the langsmith namespace Running/Ready — including the chart's
@@ -253,7 +298,8 @@ kubectl get pods -n langsmith -l app.kubernetes.io/name=fleet
 
 ## Teardown
 
-See `TEARDOWN.md` — it is current and accurate as of 2026-12-10, not a stale stub.
+`make uninstall` → `make destroy` → `make clean`. See `TEARDOWN.md` for the steps
+those run — it is current and accurate as of 2026-12-10, not a stale stub.
 
 ## What's current vs. what's in flux
 

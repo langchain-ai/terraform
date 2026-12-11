@@ -575,10 +575,13 @@ own entry added by hand:
 127.0.0.1 grafana.apps.ls-ocp-poc.ocp.ingenai.xyz
 ```
 
-**Security note, flag before leaving this up beyond a demo:** Grafana is currently
-reachable at that URL with the chart's default `admin`/`admin` credentials —
-change these (or wire up real auth) before this stays up any longer than a
-short-lived test/demo session.
+**Security note, flag before leaving this up beyond a demo:** installed by hand with
+`grafana-values.yaml` alone, Grafana is reachable at that URL with the chart's default
+`admin`/`admin` credentials — change these (or wire up real auth) before this stays up
+any longer than a short-lived test/demo session. `make observability` doesn't use that
+default: it creates the Secret `grafana/grafana-admin` from `GRAFANA_ADMIN_PASSWORD`
+or a generated password kept in `infra/.grafana_admin_password` (mode 600, gitignored)
+and installs the chart with `admin.existingSecret=grafana-admin`.
 
 **Two real bugs hit and fixed getting here — both worth knowing before deploying
 this chart on any OpenShift cluster, not just this one:**
@@ -664,6 +667,11 @@ It sits next to the §6 "LangSmith Core" dashboard; it doesn't replace it. Both 
 same Thanos datasource and the same §3 ServiceMonitors.
 
 ### 7a. Load it
+
+`make observability` runs §2, §3, §6 and this step in order (the Grafana Route host is
+`grafana.apps.<project>.<dns_zone_name>` from `infra/terraform.auto.tfvars`, or
+`GRAFANA_HOST`; pass `HELM_REF=...` through to this script). It never overwrites an
+existing `cluster-monitoring-config` ConfigMap. By hand:
 
 ```bash
 KUBECONFIG=./generated/kubeconfig \

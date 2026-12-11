@@ -12,6 +12,12 @@ what each step built). `lgps.apps.langchain.ai` below is a real CRD this module
 installs (`templates/operator/crds.yaml` in the LangSmith chart, for the LangGraph
 Platform / Deployments feature, enabled 2026-12-09) — not a stale forward-reference.
 
+**With make:** `make uninstall` runs steps 1-4 below (plus the add-ons the Makefile
+installs: the `langsmith-auth-proxy`, `grafana` and `keda` releases, the Grafana
+namespace/ClusterRoleBinding and the observability PrometheusRule, if present; set
+`KEEP_CERT_MANAGER=1` to skip step 3), then `make destroy` runs step 5 and
+`make clean` removes the generated kubeconfig, kubeadmin password and Helm overlays.
+
 ```bash
 # 1. If LangGraph Platform Deployments (Engine/Fleet) are in use, remove them first —
 #    their CRs should be cleaned up before the operator/CRD that manages them goes away.

@@ -145,6 +145,26 @@ reconcile_pending_reboots() {
   # which is empty/absent entirely once a host moves past the discovery phase
   # into installing — confirmed live (keys: [...] has no "inventory" entry at
   # all for 2 of 3 hosts mid-install).
+  #
+  # First, independent of assisted-service: a guest that is `shut off` with its
+  # cdrom already EMPTY (`virsh domblklist` shows `sda -`) has ejected the install
+  # media itself and powered off to reboot into its installed disk — start it.
+  # Real bug hit live on 2026-12-10: every guest (master-1/master-2 first, then the
+  # rendezvous host master-0) ejected the ISO on its own, so the ISO-still-attached
+  # check below never matched and all three sat `shut off` until started by hand.
+  # For master-0 the API check can't work at all: assisted-service runs ON master-0,
+  # so the API is gone the moment it powers off. Nothing else powers a guest off
+  # during the install, so shut off + empty cdrom means "waiting to be started".
+  for node in ${GUEST_NODES}; do
+    IFS=',' read -r node_name node_ip node_mac <<<"${node}"
+    if [ "$(sudo virsh domstate "${node_name}" 2>/dev/null || true)" = "shut off" ] \
+      && sudo virsh domblklist "${node_name}" 2>/dev/null | grep -Eq '^[[:space:]]*sda[[:space:]]+-[[:space:]]*$'; then
+      echo "  reconcile: ${node_name} is shut off with its install media ejected — starting it from disk"
+      sudo virsh start "${node_name}" || true
+    fi
+  done
+
+  [ -z "${1:-}" ] && return 0
   local hosts_json
   hosts_json="$(curl -sk --max-time 5 "http://${RENDEZVOUS_IP}:8090/api/assisted-install/v2/clusters/${1}/hosts" 2>/dev/null || true)"
   [ -z "${hosts_json}" ] && return 0
@@ -190,10 +210,22 @@ fetch_cluster_id() {
     | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['id'])" 2>/dev/null || true
 }
 
-if [ "${#PENDING_GUEST_NAMES[@]}" -gt 0 ]; then
-  BOOTSTRAP_TIMEOUT="${BOOTSTRAP_TIMEOUT:-90m}"
-  echo "waiting for install to complete (timeout ${BOOTSTRAP_TIMEOUT}), reconciling any host's reboot-from-disk request as it happens..."
+# The wait + reconcile loop runs in a detached session (setsid nohup), not in this
+# SSH session. Real failure, recurring (SESSION_LOG.md, "Terraform SSH-session drops
+# during long silent waits"): Terraform's remote-exec session drops mid-wait with
+# "remote command exited without exit status or exit signal", which used to kill the
+# reconcile loop with it, stranding hosts `shut off` with their cdrom already detached
+# and never restarted. Detached, the loop keeps reconciling after a drop, the install
+# finishes on its own, and a re-run of `make apply-cluster` re-attaches to the same
+# runner (or, if it already finished, sees its exit code) instead of starting over.
+BOOTSTRAP_TIMEOUT="${BOOTSTRAP_TIMEOUT:-90m}"
+RUN_DIR="${WORK_DIR}/.deploy-runner"
+RUNNER_PID_FILE="${RUN_DIR}/pid"
+RUNNER_LOG="${RUN_DIR}/runner.log"
+RUNNER_RC_FILE="${RUN_DIR}/rc"
 
+run_wait_and_reconcile() {
+  echo "waiting for install to complete (timeout ${BOOTSTRAP_TIMEOUT}), reconciling any host's reboot-from-disk request as it happens..."
   timeout "${BOOTSTRAP_TIMEOUT}" openshift-install agent wait-for install-complete --dir "${WORK_DIR}" --log-level=info &
   INSTALL_PID=$!
 
@@ -206,18 +238,60 @@ if [ "${#PENDING_GUEST_NAMES[@]}" -gt 0 ]; then
   # sat stuck "Rebooting"/shut-off for 30+ min with nothing watching, requiring
   # manual intervention again. Fixed: re-fetch every iteration until it resolves
   # (cheap single GET; stop re-fetching once we have it, cluster id doesn't
-  # change mid-install).
+  # change mid-install). Harmless when no guest is pending: it only acts on a host
+  # that is both reported Rebooting and shut off with the install cdrom attached.
   CLUSTER_ID=""
   while kill -0 "${INSTALL_PID}" 2>/dev/null; do
     [ -z "${CLUSTER_ID}" ] && CLUSTER_ID="$(fetch_cluster_id)"
-    [ -n "${CLUSTER_ID}" ] && reconcile_pending_reboots "${CLUSTER_ID}"
+    # Always reconcile: the empty-cdrom restart needs no cluster id (and the id can
+    # never resolve once master-0, which serves the API, is itself shut off).
+    reconcile_pending_reboots "${CLUSTER_ID}"
     sleep 20
   done
   wait "${INSTALL_PID}"
-else
-  BOOTSTRAP_TIMEOUT="${BOOTSTRAP_TIMEOUT:-90m}"
-  echo "no pending guests (all already past cdrom boot) — waiting for install to complete (timeout ${BOOTSTRAP_TIMEOUT})..."
-  timeout "${BOOTSTRAP_TIMEOUT}" openshift-install agent wait-for install-complete --dir "${WORK_DIR}" --log-level=info
+}
+
+if [ "${1:-}" = "--runner" ]; then
+  set +e
+  run_wait_and_reconcile
+  rc=$?
+  echo "${rc}" > "${RUNNER_RC_FILE}"
+  exit "${rc}"
+fi
+
+if [ "${#PENDING_GUEST_NAMES[@]}" -eq 0 ]; then
+  echo "no pending guests (all already past cdrom boot)"
+fi
+
+mkdir -p "${RUN_DIR}"
+RUNNER_PID=""
+if [ -f "${RUNNER_PID_FILE}" ]; then
+  _pid="$(cat "${RUNNER_PID_FILE}")"
+  if kill -0 "${_pid}" 2>/dev/null && grep -q "04-deploy-sno" "/proc/${_pid}/cmdline" 2>/dev/null; then
+    echo "re-attaching to the install runner already in progress (pid ${_pid}; started by an earlier, dropped session)"
+    RUNNER_PID="${_pid}"
+  fi
+fi
+if [ -z "${RUNNER_PID}" ]; then
+  rm -f "${RUNNER_RC_FILE}"
+  : > "${RUNNER_LOG}"
+  setsid nohup "$(readlink -f "$0")" --runner >"${RUNNER_LOG}" 2>&1 </dev/null &
+  RUNNER_PID=$!
+  echo "${RUNNER_PID}" > "${RUNNER_PID_FILE}"
+  echo "started detached install runner (pid ${RUNNER_PID}, log ${RUNNER_LOG})"
+fi
+
+# Stream the runner's log until it exits. Only this tail dies if the SSH session drops.
+tail -n +1 -f --pid="${RUNNER_PID}" "${RUNNER_LOG}"
+for _ in 1 2 3 4 5; do [ -f "${RUNNER_RC_FILE}" ] && break; sleep 1; done
+if [ ! -f "${RUNNER_RC_FILE}" ]; then
+  echo "04-deploy-sno: install runner exited without writing ${RUNNER_RC_FILE} — see ${RUNNER_LOG}" >&2
+  exit 1
+fi
+rc="$(cat "${RUNNER_RC_FILE}")"
+if [ "${rc}" != "0" ]; then
+  echo "04-deploy-sno: install wait failed (exit ${rc}) — see ${RUNNER_LOG}" >&2
+  exit "${rc}"
 fi
 
 echo "04-deploy-sno: OK"

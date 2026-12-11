@@ -45,7 +45,11 @@ resource "null_resource" "sno_bootstrap" {
     host         = var.host_public_ip
     cluster_name = var.cluster_name
     base_domain  = var.base_domain
-    scripts_hash = sha1(join("", [for f in fileset(local.scripts_path, "*.sh") : filesha1("${local.scripts_path}/${f}")]))
+    # Only the host bootstrap scripts (00-05-*.sh) this resource runs. infra/scripts/
+    # also holds the local task-runner helpers (status.sh, terraform.sh, _common.sh,
+    # ...); hashing those would re-run the whole SSH bootstrap on the next apply
+    # whenever one of them is edited.
+    scripts_hash = sha1(join("", [for f in fileset(local.scripts_path, "0[0-5]-*.sh") : filesha1("${local.scripts_path}/${f}")]))
   }
 
   connection {

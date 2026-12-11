@@ -28,7 +28,7 @@
 # ingress.enabled is true ONLY to satisfy this chart's own validate.yaml, which
 # hard-fails when config.deployment.enabled is true unless one of
 # ingress/gateway/istioGateway is also enabled — it doesn't know about
-# OpenShift's native `route` resource. Confirmed 2026-09-24 against BofA's real
+# OpenShift's native `route` resource. Confirmed 2026-09-24 against a real customer's
 # production values (shared for comparison) that this exact combination
 # (ingress.enabled + config.deployment.enabled + operator.enabled/createCRDs/
 # kedaEnabled) is the correct, intended production pattern, not just a
@@ -89,7 +89,7 @@ redis:
     securityContext:
       privileged: true
 
-# Insights disabled 2026-09-24, matching the decision made on BofA's own v16
+# Insights disabled 2026-09-24, matching the decision made on a real customer's own v16
 # prep (their engineInsightsAgent.enabled: false was a no-op — that field
 # doesn't exist; the real switch, unchanged from v15, is insights.enabled).
 # engineInsightsAgent.* below still configures the shared Insights/Engine
