@@ -230,7 +230,7 @@ for rel in "${roots[@]}"; do
   echo "== check $rel"
 
   if [ "$rel" = modules/aws/infra ]; then
-    bash "$dir/scripts/test-quickstart-dns.sh" || fail $?
+    bash "$dir/scripts/test-quickstart.sh" || fail $?
   fi
 
   # Init every run, not only when .terraform is missing: one left from before a
