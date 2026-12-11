@@ -485,7 +485,9 @@ else
   echo "  ✗ LangSmith Chat (formerly Polly) (enable_polly = false)"
 fi
 
-if [[ "$_enable_insights" != "true" ]]; then
+if [[ "$_enable_insights" == "true" ]]; then
+  echo "  ✔ Insights"
+else
   echo "  ✗ Insights (enable_insights = false)"
 fi
 
