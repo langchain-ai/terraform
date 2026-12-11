@@ -48,6 +48,8 @@ run "enums_reject_an_unlisted_value" {
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"
     observability_collector  = "grafana"
+
+    eks_cluster_log_retention_days = 42
   }
 
   expect_failures = [
@@ -61,6 +63,7 @@ run "enums_reject_an_unlisted_value" {
     var.smithdb_cache_storage,
     var.eks_network_mode,
     var.observability_collector,
+    var.eks_cluster_log_retention_days,
   ]
 }
 
@@ -137,6 +140,7 @@ run "names_and_ids_reject_a_malformed_value" {
     cert_manager_hosted_zone_id  = "hostedzone/Z00000000000000000001"
     dns_existing_zone_id         = "hostedzone/Z00000000000000000001"
     langsmith_helm_chart_version = "0.15.0"
+    monitoring_alarm_topic_arn   = "arn:aws:sqs:us-west-2:123456789012:langsmith-alarms"
   }
 
   expect_failures = [
@@ -148,6 +152,7 @@ run "names_and_ids_reject_a_malformed_value" {
     var.cert_manager_hosted_zone_id,
     var.dns_existing_zone_id,
     var.langsmith_helm_chart_version,
+    var.monitoring_alarm_topic_arn,
   ]
 }
 

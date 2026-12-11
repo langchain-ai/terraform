@@ -597,6 +597,26 @@ variable "cloudtrail_log_retention_days" {
 }
 
 #------------------------------------------------------------------------------
+# Monitoring — CloudWatch alarms on the data stores
+#------------------------------------------------------------------------------
+variable "create_monitoring" {
+  type        = bool
+  description = "Create CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS PostgreSQL instance, at the thresholds of LangSmith's recommended self-hosted alerts. They notify monitoring_alarm_topic_arn when it is set."
+  default     = false
+}
+
+variable "monitoring_alarm_topic_arn" {
+  type        = string
+  description = "Existing SNS topic that receives the alarm and OK notifications of create_monitoring. Empty creates the alarms without actions. With server-side encryption, the topic's KMS key policy must allow cloudwatch.amazonaws.com; the AWS managed key alias/aws/sns does not."
+  default     = ""
+
+  validation {
+    condition     = var.monitoring_alarm_topic_arn == "" || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]{1,256}$", var.monitoring_alarm_topic_arn))
+    error_message = "monitoring_alarm_topic_arn must be empty or an SNS topic ARN, such as arn:aws:sns:us-west-2:123456789012:langsmith-alarms."
+  }
+}
+
+#------------------------------------------------------------------------------
 # Network Firewall — egress filtering
 #------------------------------------------------------------------------------
 variable "create_firewall" {
@@ -726,6 +746,17 @@ variable "eks_cluster_enabled_log_types" {
   type        = list(string)
   description = "EKS control plane log types to enable. Logs go to CloudWatch. Set to [] to disable."
   default     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+}
+
+variable "eks_cluster_log_retention_days" {
+  type        = number
+  description = "Days that CloudWatch keeps the EKS control plane logs of the main cluster and of a separate sandbox cluster. 90 is the upstream EKS module's default; 0 keeps them forever."
+  default     = 90
+
+  validation {
+    condition     = contains([0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.eks_cluster_log_retention_days)
+    error_message = "eks_cluster_log_retention_days must be a CloudWatch Logs retention: 0 (forever), 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, or 3653."
+  }
 }
 
 # EKS Blueprints Addons

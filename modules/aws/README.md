@@ -1028,6 +1028,44 @@ The two overlays are exact copies of the upstream files at the tag `langsmith-0.
 each chart line cutover, copy them again from a tag of the new line. `test-values.sh` checks that each annotation still
 reaches its pod, on a container and a port that the pod declares.
 
+### CloudWatch alarms
+
+`create_monitoring = true` adds CloudWatch alarms on the data stores that Terraform creates. Their metrics are in
+CloudWatch, not in the cluster, so a collector that scrapes pods does not see them. The thresholds are those of alerts
+1, 4, and 7 in [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts).
+
+| Alarms | Metric | Fires when |
+|---|---|---|
+| `<base_name>-redis-memory-warning` and `-critical` | `DatabaseMemoryUsagePercentage` | Above 80% and above 90% of maxmemory, the maximum over 10 minutes |
+| `<base_name>-redis-evictions` | `Evictions` | Redis evicts a key, in any 5 minutes |
+| `<base_name>-postgres-cpu-warning` and `-critical`, the same for `metastore` | `CPUUtilization` | The 15-minute average is above 60% and above 80% |
+| `<base_name>-postgres-free-storage`, the same for `metastore` | `FreeStorageSpace` | Below 15% of the storage allocated at create time, the minimum over 30 minutes |
+
+```hcl
+# infra/terraform.tfvars
+create_monitoring          = true
+monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:123456789012:langsmith-alarms"
+```
+
+Then run `make apply`. `terraform -chdir=infra output monitoring_alarm_names` lists the alarms.
+
+- **Notifications.** The alarms notify the SNS topic in `monitoring_alarm_topic_arn` when they fire and when they
+  clear. Terraform does not create the topic, so use the one that your paging tool already reads. Without a topic, the
+  alarms show their state in the CloudWatch console only. [PERMISSIONS.md](PERMISSIONS.md) lists what the topic must allow.
+- **Metastore.** The `metastore` alarms exist only with `enable_smithdb = true`.
+- **Storage autoscaling.** The free storage thresholds come from `postgres_storage_gb` and
+  `smithdb_metastore_allocated_storage`. RDS storage autoscaling can grow the LangSmith instance up to
+  `postgres_max_storage_gb`, but the threshold stays at 15% of the first size, so on a grown volume the alarm fires later.
+- **Not covered.** Connections as a share of `max_connections` (alert 7) need your database monitoring, because RDS
+  does not publish `max_connections` as a metric. The alerts on LangSmith and SmithDB metrics need the scrape
+  annotations above and your own monitoring platform.
+
+### Control plane log retention
+
+The EKS control plane logs go to CloudWatch Logs. `eks_cluster_log_retention_days` sets how long CloudWatch keeps them,
+for the main cluster and for a separate sandbox cluster. The default, 90 days, is the upstream EKS module's, so an
+install that does not set it sees no change. Audit policies often ask for 365 days or more, and `0` keeps the logs forever.
+
 ---
 
 ## Private Cluster with Bastion Host
@@ -1595,6 +1633,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `eks_pod_subnet_ids` | `[]` | when custom networking and !create_vpc | Existing pod subnet IDs, one per cluster AZ |
 | `create_gp3_storage_class` | `true` | no | Create and set gp3 as default StorageClass |
 | `eks_cluster_enabled_log_types` | `["api", "audit", ...]` | no | EKS control plane log types (CloudWatch) |
+| `eks_cluster_log_retention_days` | `90` | no | Days CloudWatch keeps the EKS control plane logs of the main and sandbox clusters; `0` keeps them forever. See [Control plane log retention](#control-plane-log-retention) |
 | `eks_addons` | `{}` | no | EKS managed add-on configurations |
 | `create_langsmith_irsa_role` | `true` | no | Create IRSA role for LangSmith pods (S3 access) |
 | `enable_sandboxes` | `false` | no | Provision sandbox-host nodes, dedicated JuiceFS Redis, and sandbox storage access |
@@ -1651,6 +1690,8 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `create_cloudtrail` | `false` | no | Create CloudTrail trail for AWS API audit |
 | `cloudtrail_multi_region` | `true` | no | Record API calls across all regions |
 | `cloudtrail_log_retention_days` | `365` | no | Days to retain CloudTrail logs |
+| `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
+| `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
 | `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
 | `create_firewall` | `false` | no | Deploy AWS Network Firewall for FQDN-based egress filtering. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB. |
 | `firewall_allowed_fqdns` | `["beacon.langchain.com"]` | no | Domains allowed for outbound internet traffic when `create_firewall = true`. Matched against TLS SNI (HTTPS) and HTTP Host header. All other destinations are dropped. |
