@@ -110,72 +110,32 @@ not the raw port number — get this wrong and the ServiceMonitor is created
 successfully but never actually scrapes anything, with no error to point at the
 mistake.
 
-**Four ServiceMonitors created on this cluster, one per component** (label selector
-matches each Service's real `app.kubernetes.io/component` value; port name confirmed
-per the check above, not assumed) — full manifest, all four, ready to apply as-is:
+**What is scraped** — [`helm/values/langsmith-servicemonitors.yaml`](helm/values/langsmith-servicemonitors.yaml)
+(applied by `make observability`; each selector matches the component's real
+`app.kubernetes.io/component` label and named port, checked as above):
 
-```yaml
-# langsmith-servicemonitors.yaml
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-backend
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-backend
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: backend      # matches the named port on the Service, not the raw number
-      path: /metrics
-      interval: 30s
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-platform-backend
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-platform-backend
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: platform
-      path: /metrics
-      interval: 30s
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-playground
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-playground
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: playground
-      path: /metrics
-      interval: 30s
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: langsmith-clickhouse
-  namespace: langsmith
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: langsmith-clickhouse
-      app.kubernetes.io/instance: langsmith
-  endpoints:
-    - port: metrics
-      path: /metrics
-      interval: 60s   # slower than the app-tier default, per the reference doc — not a typo
-```
+| Monitor | Target | Port |
+|:--|:--|:--|
+| ServiceMonitor `langsmith-backend` | backend Service | `backend` |
+| ServiceMonitor `langsmith-platform-backend` | platform-backend Service | `platform` |
+| ServiceMonitor `langsmith-playground` | playground Service | `playground` |
+| ServiceMonitor `langsmith-smithdb` | `langsmith-smithdb-metrics` Service | `http` (8060) |
+| PodMonitor `langsmith-ingest-queue` | ingest-queue pods (no Service) | `ingest-queue` (1989) |
+| PodMonitor `langsmith-sandbox-host` | sandbox-host pods (host network, no Service); only when sandboxes are deployed | `http` (19190) |
+
+The sandbox-host PodMonitor isn't in the file: `observability.sh` writes it, because
+it needs the `cluster` label the §7 dashboard's "Sandbox cluster" filter reads (from
+tfvars `project`, or `SANDBOX_CLUSTER_NAME`). It mirrors the bundle's
+`components/sandboxes/prometheus/host-scrape.yaml` and keeps only
+`langsmith_sandbox_*` series. JuiceFS panels stay empty: the mount serves its
+metrics on loopback port 9567 unless its mount options are changed, which rolls the
+sandbox host.
+
+The SmithDB and ingest-queue monitors were missing from this file until a
+from-scratch rebuild: the previous cluster had them applied by hand, so the
+rebuilt one scraped no SmithDB metrics and most of the §7 dashboard read "No
+data". A ClickHouse ServiceMonitor that used to be here is gone with ClickHouse
+itself (Tier 1 uses SmithDB). Check every target is `up` after applying (§4).
 
 ```bash
 kubectl apply -f langsmith-servicemonitors.yaml
@@ -575,10 +535,13 @@ own entry added by hand:
 127.0.0.1 grafana.apps.ls-ocp-poc.ocp.ingenai.xyz
 ```
 
-**Security note, flag before leaving this up beyond a demo:** Grafana is currently
-reachable at that URL with the chart's default `admin`/`admin` credentials —
-change these (or wire up real auth) before this stays up any longer than a
-short-lived test/demo session.
+**Security note, flag before leaving this up beyond a demo:** installed by hand with
+`grafana-values.yaml` alone, Grafana is reachable at that URL with the chart's default
+`admin`/`admin` credentials — change these (or wire up real auth) before this stays up
+any longer than a short-lived test/demo session. `make observability` doesn't use that
+default: it creates the Secret `grafana/grafana-admin` from `GRAFANA_ADMIN_PASSWORD`
+or a generated password kept in `infra/.grafana_admin_password` (mode 600, gitignored)
+and installs the chart with `admin.existingSecret=grafana-admin`.
 
 **Two real bugs hit and fixed getting here — both worth knowing before deploying
 this chart on any OpenShift cluster, not just this one:**
@@ -664,6 +627,11 @@ It sits next to the §6 "LangSmith Core" dashboard; it doesn't replace it. Both 
 same Thanos datasource and the same §3 ServiceMonitors.
 
 ### 7a. Load it
+
+`make observability` runs §2, §3, §6 and this step in order (the Grafana Route host is
+`grafana.apps.<project>.<dns_zone_name>` from `infra/terraform.auto.tfvars`, or
+`GRAFANA_HOST`; pass `HELM_REF=...` through to this script). It never overwrites an
+existing `cluster-monitoring-config` ConfigMap. By hand:
 
 ```bash
 KUBECONFIG=./generated/kubeconfig \

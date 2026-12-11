@@ -171,7 +171,38 @@ add_libvirt_inbound_accept() {
   sudo iptables -D LIBVIRT_FWI -o "${BRIDGE_NAME}" -d "${vip}/32" -p tcp -m multiport --dports "${ports_csv}" -j ACCEPT 2>/dev/null || true
   sudo iptables -I LIBVIRT_FWI 1 -o "${BRIDGE_NAME}" -d "${vip}/32" -p tcp -m multiport --dports "${ports_csv}" -j ACCEPT
 }
-add_libvirt_inbound_accept "${API_VIP}" "6443,22623"
-add_libvirt_inbound_accept "${INGRESS_VIP}" "443,80"
+
+# Inserting once is still not enough: libvirt reacts to the `firewall-cmd --reload`
+# above ASYNCHRONOUSLY (it hears firewalld's reload over D-Bus and re-adds its own
+# LIBVIRT_FWI rules at the top a moment later). Real bug hit 2026-12-10 on a re-run of
+# Apply 1: this function ran right after the reload, then libvirt's re-add landed its
+# catch-all REJECT above both ACCEPT rules, and the API/ingress went unreachable from
+# outside (`iptables -L LIBVIRT_FWI -n -v` showed the REJECT counting every packet).
+# So check the order after inserting, re-insert whenever the REJECT is ahead, and only
+# move on once the order has held for 10 consecutive seconds (60s max).
+_fwi_accepts_ahead() {
+  sudo iptables -S LIBVIRT_FWI 2>/dev/null | awk -v br="${BRIDGE_NAME}" -v a="${API_VIP}/32" -v i="${INGRESS_VIP}/32" '
+    index($0, "-o " br " -j REJECT") && !rej { rej = NR }
+    index($0, "-d " a " ") && index($0, "-j ACCEPT") { pa = NR }
+    index($0, "-d " i " ") && index($0, "-j ACCEPT") { pi = NR }
+    END { exit !(pa && pi && (!rej || (pa < rej && pi < rej))) }'
+}
+_stable=0
+for _ in $(seq 1 30); do
+  if _fwi_accepts_ahead; then
+    _stable=$((_stable + 1))
+    [ "${_stable}" -ge 5 ] && break
+  else
+    _stable=0
+    add_libvirt_inbound_accept "${API_VIP}" "6443,22623"
+    add_libvirt_inbound_accept "${INGRESS_VIP}" "443,80"
+  fi
+  sleep 2
+done
+if ! _fwi_accepts_ahead; then
+  echo "01-setup-kvm: LIBVIRT_FWI ACCEPT rules for the VIPs are not ahead of libvirt's REJECT — external API/ingress access will fail" >&2
+  sudo iptables -L LIBVIRT_FWI -n -v --line-numbers >&2
+  exit 1
+fi
 
 echo "01-setup-kvm: OK (bridge=${BRIDGE_NAME}, guest_nodes=${GUEST_NODES}, api_vip=${API_VIP}, ingress_vip=${INGRESS_VIP})"

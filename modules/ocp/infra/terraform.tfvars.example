@@ -1,5 +1,31 @@
-kubeconfig_path = "~/.kube/config"
-kube_context    = "my-ocp-cluster"
-environment     = "dev"
-project         = "my-project"
-hostname        = "langsmith.apps.cluster.example.com"
+# Non-secret config for the OCP module. `make setup-env` copies this to
+# infra/terraform.auto.tfvars (gitignored) when that file is missing; edit the copy.
+# Secrets (SSH key pair, pull secret, LangSmith license/keys) go in
+# infra/secrets.auto.tfvars instead, which `make setup-env` fills in.
+
+project  = "ls-ocp-demo"   # also the OCP cluster name: api.<project>.<dns_zone_name>
+location = "eastus"
+
+# Must support nested virtualization; check your subscription's quota first.
+vm_size           = "Standard_D16s_v3"
+data_disk_size_gb = 1024
+
+# No default — scope to your own public IP.
+admin_source_cidrs = ["203.0.113.10/32"]
+app_source_cidrs   = ["203.0.113.10/32"]
+
+# An existing Azure DNS zone you control; doubles as the cluster's base_domain.
+dns_zone_name                = "ocp.example.com"
+dns_zone_resource_group_name = "dns-rg"
+
+# LangSmith Route host: langsmith.apps.<project>.<dns_zone_name>. Set explicitly —
+# the dns module's Route errors if OpenShift fills spec.host in itself.
+hostname = "langsmith.apps.ls-ocp-demo.ocp.example.com"
+
+# Read by `make cluster-issuer` (Let's Encrypt expiry/revocation notices). Not a
+# declared Terraform variable; Terraform prints an "undeclared variable" warning for
+# it, which is harmless.
+letsencrypt_email = "you@example.com"
+
+# Where module.k8s_cluster writes the kubeconfig, relative to infra/.
+kubeconfig_path = "../generated/kubeconfig"

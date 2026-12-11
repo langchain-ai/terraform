@@ -34,7 +34,8 @@ something you can still open and diff. Don't go looking for them.
 
 ## 1. Prerequisites
 
-- Cluster reachable: `KUBECONFIG=./infra/generated/kubeconfig oc get nodes` returns
+- Cluster reachable: `KUBECONFIG=./generated/kubeconfig oc get nodes` (from the module
+  root — Apply 1 writes `generated/`, not `infra/generated/`) returns
   `master-0`/`master-1`/`master-2`, all `Ready`.
 - `module.k8s_bootstrap` has applied (namespaces, SCC, cert-manager) and the
   `letsencrypt-prod` `ClusterIssuer` is `READY=True` (`E2E_WALKTHROUGH.md` Steps 2–3).
@@ -117,10 +118,13 @@ there avoids this section silently going stale again the way its old `0.14.6` co
 did. This section used to duplicate that command against chart 0.14.6/
 `values-v14.yaml`; don't copy that version, it's long superseded.
 
-`helm/scripts/deploy.sh` still references the pre-`values-vNN.yaml` convention
-(`values-overrides.yaml` from `values-overrides.yaml.example`, written for Tier 2/3
-external Postgres/Redis) and has not been updated to match. Run Helm directly per §6's
-command instead of `deploy.sh` until the script is updated.
+**`make deploy` (`helm/scripts/deploy.sh`) runs that command** — rewritten 2026-12-10;
+it used to layer `values-overrides.yaml` for Tier 2/3 external Postgres/Redis and never
+matched this install. It adds one gitignored overlay between `values-v18.yaml` and the
+secrets file, `langsmith-cluster.auto.yaml`, carrying `config.hostname` and the ingress
+TLS host from `hostname` in `infra/terraform.auto.tfvars` (a no-op when they match
+`values-v18.yaml`), installs KEDA first when its CRDs are missing (§7), and refuses a
+`~`/`^` chart version. Running Helm by hand per §6 still works.
 
 **Historical note (2026-09-23 install, chart 0.14.6, original single-node cluster):**
 app-tier pods reached `ContainerCreating` within ~10s of the install starting; bundled
@@ -731,7 +735,11 @@ is a pointer to it plus this test cluster's own scaled-down convention, not a
 duplicate of its content — read that doc for the general guidance and rationale.
 
 **KEDA install (this cluster):** `kedacore/keda` chart, version `2.20.1`, installed via
-`helm install` into its own `keda` namespace (separate from `langsmith`). All 3
+`helm install` into its own `keda` namespace (separate from `langsmith`) — `make keda`
+(`helm/scripts/install-keda.sh`), which `make deploy` also runs when the
+`scaledobjects.keda.sh` CRD is missing. It must exist before the LangSmith install:
+without it the install fails with `no matches for kind "ScaledObject" in version
+"keda.sh/v1alpha1"` (hit on the 2026-12-10 rebuild). All 3
 operator pods came up healthy immediately — no SCC/privileged-context issues, unlike
 every bundled datastore component in §5. One compatibility note logged by KEDA itself
 at install time: it's tested against Kubernetes 1.33+, and this cluster is on 1.27 —
@@ -888,7 +896,8 @@ every prior revision had run, causing more simultaneous ReplicaSet churn across 
 namespace than a values-only change would have and briefly destabilizing
 `langsmith-host-backend` mid-rollout (self-recovered; not a lasting issue). `0.18.23`
 is kept as the new pin going forward rather than rolled back — see `CLAUDE.md`'s
-"Chart versioning" section and `helm/scripts/deploy.sh`'s `CHART_VERSION` default.
+"Chart versioning" section and `infra/scripts/_common.sh`'s
+`LANGSMITH_CHART_VERSION_DEFAULT` (what `make deploy` uses unless `CHART_VERSION` is set).
 **Always pin the exact patch** in the command below, never a range.
 
 `infra/modules/minio` (referenced below as SmithDB's object store) was deleted
