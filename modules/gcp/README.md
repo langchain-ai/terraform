@@ -21,11 +21,11 @@ This directory contains the Terraform configuration to deploy LangSmith on GCP. 
 | Tier | Postgres | Redis | ClickHouse | Use case |
 |------|---------|-------|-----------|---------|
 | **Light** | In-cluster pod | In-cluster pod | In-cluster pod | Demo / POC |
-| **Production** | Cloud SQL (private IP) | Memorystore (private IP) | [LangChain Managed](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse) | Scalable / persistent |
+| **Production** | Cloud SQL (private IP) | Memorystore (private IP) | External ClickHouse | Scalable / persistent |
 
 > **Blob storage is always required.** Trace payloads must go to GCS — never to ClickHouse.
 >
-> **In-cluster ClickHouse is for dev/POC only.** It runs as a single pod with no replication or backups. For production, use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+> **In-cluster ClickHouse is for dev/POC only.** It runs as a single pod with no replication or backups. For production, use external ClickHouse.
 
 ---
 
@@ -424,8 +424,8 @@ make deploy
 | `redis_memory_size` | `5` | no | Memorystore Redis memory size in GB |
 | `redis_high_availability` | `true` | no | Enable Memorystore HA tier (Standard HA) |
 | `redis_prevent_destroy` | `false` | no | Prevent accidental Terraform destroy of Redis |
-| `clickhouse_source` | `in-cluster` | no | `in-cluster`, `langsmith-managed`, or `external` |
-| `clickhouse_host` | `""` | when external | ClickHouse host (external/managed only) |
+| `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
+| `clickhouse_host` | `""` | when external | Hostname of the ClickHouse endpoint you provide |
 | `clickhouse_port` | `9440` | no | ClickHouse native protocol port |
 | `clickhouse_http_port` | `8443` | no | ClickHouse HTTP port |
 | `clickhouse_user` | `default` | no | ClickHouse username |

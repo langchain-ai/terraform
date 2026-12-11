@@ -226,7 +226,7 @@ location        = "eastus"        # Azure region
 # ── Data sources ──────────────────────────────────────────────────────────────
 postgres_source   = "external"    # Azure DB for PostgreSQL Flexible Server
 redis_source      = "external"    # Azure Managed Redis
-clickhouse_source = "in-cluster"  # in-cluster (dev/POC) or managed
+clickhouse_source = "in-cluster"  # "in-cluster" or "external" (an endpoint you provide)
 
 # ── AKS ───────────────────────────────────────────────────────────────────────
 default_node_pool_vm_size   = "Standard_D8s_v5"

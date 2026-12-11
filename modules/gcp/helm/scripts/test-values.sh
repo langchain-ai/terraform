@@ -184,7 +184,7 @@ case_tfvars() {
     agent-builder) printf '%s\n' 'enable_deployments = true' 'enable_agent_builder = true' ;;
     fleet) echo 'enable_fleet = true' ;;
     insights) echo 'enable_insights = true' ;;
-    clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
+    clickhouse-external) printf '%s\n' 'enable_insights = false' 'clickhouse_source = "external"' ;;
     polly) printf '%s\n' 'enable_deployments = true' 'enable_polly = true' ;;
     standalone-polly) echo 'enable_standalone_polly = true' ;;
     standalone-insights) echo 'enable_standalone_insights = true' ;;

@@ -298,16 +298,15 @@ fi
 echo ""
 _ask_choice "ClickHouse:" \
   "In-cluster — single pod, dev/POC only" \
-  "LangSmith-managed — production-grade, managed by LangChain"
+  "External — provide your own ClickHouse endpoint"
 
 CH_SOURCE="in-cluster"
 CH_HOST=""
-[[ "$_CHOICE" == "2" ]] && CH_SOURCE="langsmith-managed"
+[[ "$_CHOICE" == "2" ]] && CH_SOURCE="external"
 
 if [[ "$PROFILE" == "prod" && "$CH_SOURCE" == "in-cluster" ]]; then
   echo ""
   _yellow "NOTE"; printf ": In-cluster ClickHouse is not recommended for production.\n"
-  printf "  See: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse\n"
 fi
 
 if [[ "$CH_SOURCE" != "in-cluster" ]]; then

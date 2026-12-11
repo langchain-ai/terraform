@@ -141,12 +141,12 @@ resource "terraform_data" "validate_inputs" {
 
     precondition {
       condition     = var.clickhouse_source == "in-cluster" || var.clickhouse_host != ""
-      error_message = "clickhouse_host is required when clickhouse_source is 'langsmith-managed' or 'external'."
+      error_message = "clickhouse_host is required when clickhouse_source is 'external'."
     }
 
     precondition {
       condition     = var.clickhouse_source == "in-cluster" || var.clickhouse_password != ""
-      error_message = "clickhouse_password is required when clickhouse_source is 'langsmith-managed' or 'external'."
+      error_message = "clickhouse_password is required when clickhouse_source is 'external'."
     }
 
     precondition {

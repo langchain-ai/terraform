@@ -743,7 +743,7 @@ variable "redis_source" {
 # tflint-ignore: terraform_unused_declarations
 variable "clickhouse_source" {
   type        = string
-  description = "ClickHouse deployment type. 'in-cluster' deploys ClickHouse as a pod via Helm (dev/POC only). 'external' for LangChain Managed ClickHouse (recommended for production) — see https://docs.langchain.com/langsmith/langsmith-managed-clickhouse"
+  description = "ClickHouse deployment type. 'in-cluster' deploys ClickHouse as a pod via Helm (dev/POC only). 'external' connects to a ClickHouse endpoint you provide"
   default     = "in-cluster"
 
   validation {

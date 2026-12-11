@@ -429,13 +429,13 @@ else
   echo "  ✗ Sandboxes (enable_sandboxes = false)"
 fi
 
-# Insights. In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
+# In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
 # The chart reads every connection field of an external ClickHouse from the
 # langsmith-clickhouse Secret, so the values hold only the pointer to it. As on
 # 0.17, the details are asked for on the first run only: an earlier overrides
 # file or langsmith-values-local.yaml that names the Secret means it was set up,
 # and a re-run then needs no cluster. deploy.sh checks that the Secret exists.
-if [[ "$_enable_insights" == "true" && "$_clickhouse_source" != "in-cluster" ]]; then
+if [[ "$_clickhouse_source" == "external" ]]; then
   cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
 clickhouse:
   external:
@@ -460,7 +460,7 @@ CHEOF
       exit 1
     fi
     echo ""
-    echo "Insights requires an external ClickHouse instance."
+    echo "Enter the external ClickHouse connection details."
     printf "  ClickHouse host: "
     read -r _ch_host
     if [[ -z "$_ch_host" ]]; then
@@ -893,9 +893,9 @@ if [[ "$_enable_agent_builder" == "true" ]]; then
 fi
 if [[ "$_enable_insights" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-insights.yaml"
-  if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
-    _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the pointer to the langsmith-clickhouse Secret (clickhouse_source = ${_clickhouse_source})"
-  fi
+fi
+if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
+  _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the pointer to the langsmith-clickhouse Secret (clickhouse_source = ${_clickhouse_source})"
 fi
 for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet" \
   standalone-polly:"$_enable_standalone_polly" standalone-insights:"$_enable_standalone_insights"; do

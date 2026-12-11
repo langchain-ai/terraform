@@ -165,7 +165,6 @@ listener:
 # -- In-cluster ClickHouse (dev/POC only — production should use external) -----
 # High/High pattern: 14+ CPU / 24+ Gi per node, 3-node cluster recommended.
 # In-cluster ClickHouse is a single StatefulSet pod — it cannot do 3-node.
-# If you're at this scale, use LangChain Managed ClickHouse.
 # Bare metal: StatefulSets use the default StorageClass (local-path on node NVMe).
 
 clickhouse:

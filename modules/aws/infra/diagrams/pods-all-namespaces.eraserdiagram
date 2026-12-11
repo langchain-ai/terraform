@@ -29,9 +29,8 @@ ElastiCache Redis [icon: aws-elasticache, color: blue]
 // Accessed via IRSA + VPC Gateway Endpoint (no NAT traversal)
 S3 Traces Bucket [icon: aws-simple-storage-service, color: green]
 
-// LangChain Managed ClickHouse — external production ClickHouse
-// Accessed via PrivateLink or NAT egress
-LangChain Managed ClickHouse [icon: database, color: yellow]
+// External ClickHouse endpoint, reachable via PrivateLink or NAT in this diagram
+external ClickHouse [icon: database, color: yellow]
 
 // Route 53 Hosted Zone — cert-manager performs DNS-01 challenge here
 Route 53 Hosted Zone [icon: aws-route-53, color: blue]
@@ -263,7 +262,7 @@ EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
 
     // ── In-cluster data stores (dev/POC ONLY) ──────────────
     // NOT production-grade — single pod per service, no HA, no backups
-    // Use RDS + ElastiCache + LangChain Managed ClickHouse for production
+    // Use RDS + ElastiCache + external ClickHouse for production
     In-Cluster Data Stores [color: red] {
 
       // ClickHouse StatefulSet — single pod, no replication
@@ -341,8 +340,8 @@ langsmith-ingest-queue > S3 Traces Bucket: :443 HTTPS (write payloads)
 langsmith-host-backend > RDS PostgreSQL: :5432 agent state
 
 // ── ClickHouse writes ─────────────────────────────────────────
-// Production: external managed ClickHouse
-langsmith-ingest-queue --> LangChain Managed ClickHouse: :9000 analytics writes
+// Production: external ClickHouse
+langsmith-ingest-queue --> external ClickHouse: :9000 analytics writes
 // Dev/POC: in-cluster ClickHouse
 langsmith-ingest-queue > langsmith-clickhouse: :9000 (dev/POC only)
 

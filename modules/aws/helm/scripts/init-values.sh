@@ -386,96 +386,93 @@ else
   echo "  ✗ Deployments (enable_deployments = false)"
 fi
 
-# Insights. In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
+# In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
 # The chart reads every connection field of an external ClickHouse from the
 # langsmith-clickhouse Secret, so the values hold only the pointer to it. As on
 # 0.17, the details are asked for on the first run only: an earlier overrides
 # file or langsmith-values-local.yaml that names the Secret means it was set up,
 # and a re-run then needs no cluster. deploy.sh checks that the Secret exists.
-if [[ "$_enable_insights" == "true" ]]; then
-  echo "  ✔ Insights (ClickHouse: $_clickhouse_source)"
-  if [[ "$_clickhouse_source" != "in-cluster" ]]; then
-    cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
+if [[ "$_clickhouse_source" == "external" ]]; then
+  cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
 clickhouse:
   external:
     enabled: true
     existingSecretName: "langsmith-clickhouse"
 CHEOF
-    _ch_ref=""
-    for _ch_file in "$VALUES_DIR/$_VALUES_OVERRIDES" "$VALUES_DIR/$_VALUES_LOCAL"; do
-      [[ -z "$_ch_ref" && -f "$_ch_file" ]] || continue
-      _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
-    done
-    _ch_state=present
-    if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
-      echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
+  _ch_ref=""
+  for _ch_file in "$VALUES_DIR/$_VALUES_OVERRIDES" "$VALUES_DIR/$_VALUES_LOCAL"; do
+    [[ -z "$_ch_ref" && -f "$_ch_file" ]] || continue
+    _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
+  done
+  _ch_state=present
+  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
+    echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
+    echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
+    exit 1
+  fi
+  if [[ "$_ch_state" == missing ]]; then
+    if [[ ! -t 0 ]]; then
+      echo "ERROR: clickhouse_source = external, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
+      echo "       Run make init-values in a terminal to enter the ClickHouse connection details." >&2
+      exit 1
+    fi
+    echo ""
+    echo "  Enter the external ClickHouse connection details."
+    printf "  ClickHouse host: "
+    read -r _ch_host
+    if [[ -z "$_ch_host" ]]; then
+      echo "ERROR: ClickHouse host is required." >&2
+      exit 1
+    fi
+    printf "  ClickHouse port [8123]: "
+    read -r _ch_port
+    _ch_port="${_ch_port:-8123}"
+    printf "  ClickHouse native port [9000]: "
+    read -r _ch_native_port
+    _ch_native_port="${_ch_native_port:-9000}"
+    if ! [[ "$_ch_port" =~ ^[0-9]+$ && "$_ch_native_port" =~ ^[0-9]+$ ]]; then
+      echo "ERROR: ClickHouse ports must be numeric." >&2
+      exit 1
+    fi
+    printf "  ClickHouse database [default]: "
+    read -r _ch_db
+    _ch_db="${_ch_db:-default}"
+    printf "  ClickHouse username [default]: "
+    read -r _ch_user
+    _ch_user="${_ch_user:-default}"
+    printf "  ClickHouse password: "
+    read -rs _ch_pass
+    echo ""
+    printf "  Enable TLS? [Y/n]: "
+    read -r _ch_tls
+    _ch_tls="${_ch_tls:-Y}"
+    [[ "$_ch_tls" =~ ^[Yy] ]] && _ch_tls_val="true" || _ch_tls_val="false"
+
+    # The password goes through a file only its owner can read, never
+    # --from-literal: argv is world-readable in the process list for as long
+    # as kubectl runs. The EXIT trap removes $_frag_dir and the file.
+    _ch_pass_file="$_frag_dir/clickhouse-password"
+    (umask 077 && printf '%s' "$_ch_pass" > "$_ch_pass_file")
+    unset _ch_pass
+
+    echo ""
+    echo "  Creating langsmith-clickhouse K8s Secret..."
+    # A failure stops here, before any overrides file names a Secret that the
+    # next run would then take as set up.
+    if ! kubectl create secret generic langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
+      --from-literal=clickhouse_host="${_ch_host}" \
+      --from-literal=clickhouse_port="${_ch_port}" \
+      --from-literal=clickhouse_native_port="${_ch_native_port}" \
+      --from-literal=clickhouse_user="${_ch_user}" \
+      --from-file=clickhouse_password="$_ch_pass_file" \
+      --from-literal=clickhouse_db="${_ch_db}" \
+      --from-literal=clickhouse_tls="${_ch_tls_val}" \
+      --dry-run=client -o yaml | kubectl apply -f -; then
+      echo "ERROR: could not create the Secret langsmith-clickhouse in namespace ${NAMESPACE:-langsmith} (message above)." >&2
       echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
       exit 1
     fi
-    if [[ "$_ch_state" == missing ]]; then
-      if [[ ! -t 0 ]]; then
-        echo "ERROR: clickhouse_source = external, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
-        echo "       Run make init-values in a terminal to enter the ClickHouse connection details." >&2
-        exit 1
-      fi
-      echo ""
-      echo "  Insights requires an external ClickHouse instance."
-      printf "  ClickHouse host: "
-      read -r _ch_host
-      if [[ -z "$_ch_host" ]]; then
-        echo "ERROR: ClickHouse host is required." >&2
-        exit 1
-      fi
-      printf "  ClickHouse port [8123]: "
-      read -r _ch_port
-      _ch_port="${_ch_port:-8123}"
-      printf "  ClickHouse native port [9000]: "
-      read -r _ch_native_port
-      _ch_native_port="${_ch_native_port:-9000}"
-      if ! [[ "$_ch_port" =~ ^[0-9]+$ && "$_ch_native_port" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: ClickHouse ports must be numeric." >&2
-        exit 1
-      fi
-      printf "  ClickHouse database [default]: "
-      read -r _ch_db
-      _ch_db="${_ch_db:-default}"
-      printf "  ClickHouse username [default]: "
-      read -r _ch_user
-      _ch_user="${_ch_user:-default}"
-      printf "  ClickHouse password: "
-      read -rs _ch_pass
-      echo ""
-      printf "  Enable TLS? [Y/n]: "
-      read -r _ch_tls
-      _ch_tls="${_ch_tls:-Y}"
-      [[ "$_ch_tls" =~ ^[Yy] ]] && _ch_tls_val="true" || _ch_tls_val="false"
-
-      # The password goes through a file only its owner can read, never
-      # --from-literal: argv is world-readable in the process list for as long
-      # as kubectl runs. The EXIT trap removes $_frag_dir and the file.
-      _ch_pass_file="$_frag_dir/clickhouse-password"
-      (umask 077 && printf '%s' "$_ch_pass" > "$_ch_pass_file")
-      unset _ch_pass
-
-      echo ""
-      echo "  Creating langsmith-clickhouse K8s Secret..."
-      # A failure stops here, before any overrides file names a Secret that the
-      # next run would then take as set up.
-      if ! kubectl create secret generic langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
-        --from-literal=clickhouse_host="${_ch_host}" \
-        --from-literal=clickhouse_port="${_ch_port}" \
-        --from-literal=clickhouse_native_port="${_ch_native_port}" \
-        --from-literal=clickhouse_user="${_ch_user}" \
-        --from-file=clickhouse_password="$_ch_pass_file" \
-        --from-literal=clickhouse_db="${_ch_db}" \
-        --from-literal=clickhouse_tls="${_ch_tls_val}" \
-        --dry-run=client -o yaml | kubectl apply -f -; then
-        echo "ERROR: could not create the Secret langsmith-clickhouse in namespace ${NAMESPACE:-langsmith} (message above)." >&2
-        echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
-        exit 1
-      fi
-      echo "  Secret langsmith-clickhouse created/updated."
-    fi
+    echo "  Secret langsmith-clickhouse created/updated."
   fi
 fi
 
@@ -497,7 +494,9 @@ else
   echo "  ✗ LangSmith Chat (formerly Polly) (enable_polly = false)"
 fi
 
-if [[ "$_enable_insights" != "true" ]]; then
+if [[ "$_enable_insights" == "true" ]]; then
+  echo "  ✔ Insights"
+else
   echo "  ✗ Insights (enable_insights = false)"
 fi
 
@@ -1106,9 +1105,9 @@ if [[ "$_enable_engine" == "true" ]]; then
 fi
 if [[ "$_enable_insights" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-insights.yaml"
-  if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
-    _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the external ClickHouse Secret, from clickhouse_source"
-  fi
+fi
+if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
+  _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the external ClickHouse Secret, from clickhouse_source"
 fi
 if [[ "$_enable_polly" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-polly.yaml"

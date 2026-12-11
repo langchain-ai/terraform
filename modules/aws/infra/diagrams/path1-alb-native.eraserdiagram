@@ -38,8 +38,8 @@ LangChain Beacon [icon: globe, color: orange] {
 // ─────────────────────────────────────────────
 // ClickHouse Options (choose one per deployment)
 // ─────────────────────────────────────────────
-Option A: LangChain Managed ClickHouse [icon: database, color: yellow] {
-  LangChain ClickHouse Cloud [icon: database, color: yellow]
+Option A: external ClickHouse [icon: database, color: yellow] {
+  ClickHouse endpoint [icon: database, color: yellow]
 }
 
 Option B: In-Cluster ClickHouse [icon: database, color: red] {
@@ -197,10 +197,10 @@ ingestQueue > RDS PostgreSQL: :5432
 ingestQueue > S3 Gateway Endpoint: :443 HTTPS
 S3 Gateway Endpoint > S3 Traces Bucket: :443 VPC Gateway (no NAT)
 
-// ── ClickHouse — Option A: LangChain Managed ──
-// Requires network path from cluster egress to LangChain's ClickHouse Cloud
-backend --> LangChain ClickHouse Cloud: :9000 TCP (egress via NAT)
-ingestQueue --> LangChain ClickHouse Cloud: :9000 TCP (egress via NAT)
+// ── ClickHouse — Option A: External ──
+// Requires network path from cluster egress to the ClickHouse endpoint
+backend --> ClickHouse endpoint: :9000 TCP (egress via NAT)
+ingestQueue --> ClickHouse endpoint: :9000 TCP (egress via NAT)
 
 // ── ClickHouse — Option B: In-Cluster (dev/POC) ─
 // Single StatefulSet pod — no replication, no backups
@@ -223,7 +223,7 @@ ESO Controller --> langsmith: inject langsmith-config-secret
 // ── Controlled egress (private → internet via NAT) ─
 Private Subnets AZ1-3 > NAT Gateway: controlled egress only
 NAT Gateway --> beacon.langchain.com: :443 HTTPS (required)
-NAT Gateway --> LangChain ClickHouse Cloud: :9000 TCP (Option A only)
+NAT Gateway --> ClickHouse endpoint: :9000 TCP (Option A only)
 
 // ── Observability ─────────────────────────────
 backend --> CloudWatch Logs: :443 HTTPS
@@ -242,7 +242,7 @@ legend [position: bottom-right] {
   [color: green, label: LangGraph agent deployments (optional)]
   [color: yellow, label: Async trace ingestion pipeline]
   [color: red, label: Option B — In-cluster ClickHouse (dev/POC only — no HA)]
-  [color: yellow, label: Option A — LangChain Managed ClickHouse (production)]
+  [color: yellow, label: Option A — external ClickHouse (production)]
   [color: orange, label: Required egress — beacon.langchain.com]
   [color: purple, label: langsmith Kubernetes namespace]
   [color: green, label: S3 — always via VPC Gateway Endpoint (no NAT cost)]

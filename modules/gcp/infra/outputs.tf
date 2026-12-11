@@ -187,7 +187,7 @@ output "sandbox_runtime_secret_name" {
 # ClickHouse Outputs
 #------------------------------------------------------------------------------
 output "clickhouse_source" {
-  description = "ClickHouse deployment type: in-cluster, langsmith-managed, or external"
+  description = "ClickHouse deployment type: in-cluster or external"
   value       = var.clickhouse_source
 }
 
