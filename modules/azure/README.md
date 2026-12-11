@@ -2359,6 +2359,19 @@ described in these variables is removed by the next `make apply`: the plan shows
 an in-place update of the cluster that drops the block. A channel set with
 `az aks update` is planned back the same way. Set them here.
 
+**A pause between nodes for stateful pools.** A node-image roll drains one node
+after another. A replica that failed over, or a store that resyncs after its pod
+returns, may still be settling when AKS drains the next node, and two drains
+close together can take a quorum or two primaries at once. Set
+`node_soak_duration_in_minutes` (0 to 30) on that pool in `additional_node_pools`,
+and AKS waits that long after each drained node before it moves on.
+`max_surge` sets the extra nodes the roll adds ("1" or a percentage; unset
+leaves AKS's default). Both are written when the pool is created only: this
+module ignores a pool's `upgrade_settings` afterwards, because AKS changes them
+during upgrades. For an existing pool, set the soak once with
+`az aks nodepool update -g <resource group> --cluster-name <cluster> -n <pool> --node-soak-duration <minutes>`;
+the module leaves it as set.
+
 Sources: [Planned maintenance](https://learn.microsoft.com/en-us/azure/aks/planned-maintenance)
 and [Autoupgrade node OS images](https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image).
 

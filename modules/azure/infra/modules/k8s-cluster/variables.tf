@@ -188,6 +188,9 @@ variable "additional_node_pools" {
     os_sku            = optional(string)
     zones             = optional(list(string))
     os_disk_size_gb   = optional(number)
+    # Upgrade settings, applied when the pool is created (see the description).
+    node_soak_duration_in_minutes = optional(number)
+    max_surge                     = optional(string)
   }))
   description = "Node pools to be created. os_sku falls back to default_node_pool_os_sku and zones to availability_zones; both are validated in the root module."
   default = {

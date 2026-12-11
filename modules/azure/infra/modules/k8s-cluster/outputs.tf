@@ -312,3 +312,8 @@ output "upgrade_settings" {
     maintenance_window_auto_upgrade = azurerm_kubernetes_cluster.main[0].maintenance_window_auto_upgrade
   } : null
 }
+
+output "node_pool_upgrade_settings" {
+  description = "Each additional pool's upgrade_settings as planned (an empty list when the pool sets neither node_soak_duration_in_minutes nor max_surge). The tests read it."
+  value       = { for k, p in azurerm_kubernetes_cluster_node_pool.node_pool : k => p.upgrade_settings }
+}

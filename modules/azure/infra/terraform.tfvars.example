@@ -160,6 +160,7 @@ additional_node_pools = {
     min_count = 0                   # scales from zero — not needed for Pass 2 alone
     max_count = 2
     # zones   = ["1", "2"]          # this pool only, for a size not offered in every zone; unset follows availability_zones
+    # node_soak_duration_in_minutes = 10  # a pool of stateful pods: wait after each drained node in a roll (0-30; creation only, README "Planned maintenance")
   }
 }
 

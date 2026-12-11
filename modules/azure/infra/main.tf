@@ -359,6 +359,9 @@ locals {
     zones             = var.availability_zones
     os_sku            = null
     os_disk_size_gb   = var.sandbox_host_os_disk_size_gb
+    # The same shape as additional_node_pools entries, so merge() keeps one type.
+    node_soak_duration_in_minutes = null
+    max_surge                     = null
   }
   sandbox_node_pools = local.in_cluster_sandbox_runtime ? { sandboxhost = local.sandbox_host_pool } : {}
 

@@ -964,6 +964,17 @@ resource "azurerm_kubernetes_cluster_node_pool" "node_pool" {
   # plans no change here. Set once: see ignore_changes below.
   zones = length(local.node_pool_zones[each.key]) > 0 ? local.node_pool_zones[each.key] : null
 
+  # Written only when the pool sets a soak or a surge, so a pool without them
+  # plans no change; an unset max_surge leaves AKS's default. Applied at
+  # creation only: upgrade_settings is in ignore_changes below.
+  dynamic "upgrade_settings" {
+    for_each = each.value.node_soak_duration_in_minutes == null && each.value.max_surge == null ? [] : [each.value]
+    content {
+      max_surge                     = upgrade_settings.value.max_surge
+      node_soak_duration_in_minutes = upgrade_settings.value.node_soak_duration_in_minutes
+    }
+  }
+
   lifecycle {
     # upgrade_settings change during rolling node upgrades; ignore to prevent
     # drift between Terraform state and live cluster configuration.

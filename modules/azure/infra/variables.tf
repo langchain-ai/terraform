@@ -1295,8 +1295,11 @@ variable "additional_node_pools" {
     os_sku            = optional(string)
     zones             = optional(list(string))
     os_disk_size_gb   = optional(number)
+    # Upgrade settings, applied when the pool is created (see the description).
+    node_soak_duration_in_minutes = optional(number)
+    max_surge                     = optional(string)
   }))
-  description = "Additional node pools. The 'large' pool (Standard_D16s_v5, 16 vCPU / 64 GiB) is required for ClickHouse (requests 3.5 vCPU / 15 GiB) and LangGraph Platform agent pods. min_count = 0 means it scales to zero when idle. Increase max_count to 3+ for Pass 4 (Agent Builder) with multiple simultaneous deployments. os_sku takes the same values as aks_os_sku and falls back to it when unset; a change between those values updates the pool in place. zones is the pool's availability zones, each \"1\", \"2\" or \"3\"; unset (default) means availability_zones. Set it for a pool whose VM size is not offered in every zone, or [] for a regional pool under a zoned availability_zones. Zones apply at creation only: an existing pool keeps the zones it was created with, and plan warns when they differ from the request. A pool with zones of its own satisfies the SmithDB zone requirement on a cluster whose default pool is nonzonal (see SMITHDB.md). os_disk_size_gb sets the OS disk in GB; unset means the AKS default for the VM size, and a change rotates the pool through a temporary pool."
+  description = "Additional node pools. The 'large' pool (Standard_D16s_v5, 16 vCPU / 64 GiB) is required for ClickHouse (requests 3.5 vCPU / 15 GiB) and LangGraph Platform agent pods. min_count = 0 means it scales to zero when idle. Increase max_count to 3+ for Pass 4 (Agent Builder) with multiple simultaneous deployments. os_sku takes the same values as aks_os_sku and falls back to it when unset; a change between those values updates the pool in place. zones is the pool's availability zones, each \"1\", \"2\" or \"3\"; unset (default) means availability_zones. Set it for a pool whose VM size is not offered in every zone, or [] for a regional pool under a zoned availability_zones. Zones apply at creation only: an existing pool keeps the zones it was created with, and plan warns when they differ from the request. A pool with zones of its own satisfies the SmithDB zone requirement on a cluster whose default pool is nonzonal (see SMITHDB.md). os_disk_size_gb sets the OS disk in GB; unset means the AKS default for the VM size, and a change rotates the pool through a temporary pool. node_soak_duration_in_minutes (0 to 30) makes AKS wait that long after draining each node of the pool during an upgrade, before it reimages the node and moves on, so workloads that recover in place (a Redis or ClickHouse replica resyncing) settle before the next node drains; max_surge is the extra nodes an upgrade adds (\"1\", or a percentage such as \"33%\"; unset leaves AKS's default). Both apply when the pool is created only: this module ignores a pool's upgrade_settings afterwards, because AKS changes them during upgrades. For an existing pool, run once: az aks nodepool update -g <resource group> --cluster-name <cluster> -n <pool> --node-soak-duration <minutes>. Unset (default), no upgrade_settings are written and an existing pool plans no change."
   default = {
     large = {
       vm_size   = "Standard_D16s_v5" # 16 vCPU, 64 GiB — ClickHouse (3.5 vCPU/15Gi request) + dataplane agent pods
@@ -1307,6 +1310,16 @@ variable "additional_node_pools" {
 
   # A ternary, not ||: Terraform before 1.12 evaluates both operands, so contains()
   # would get the null os_sku of a pool that sets none, and versions.tf allows 1.11.
+  validation {
+    condition     = alltrue([for pool in values(var.additional_node_pools) : pool.node_soak_duration_in_minutes == null ? true : (floor(pool.node_soak_duration_in_minutes) == pool.node_soak_duration_in_minutes && pool.node_soak_duration_in_minutes >= 0 && pool.node_soak_duration_in_minutes <= 30)])
+    error_message = "additional_node_pools: node_soak_duration_in_minutes must be a whole number of minutes from 0 to 30, the range AKS accepts."
+  }
+
+  validation {
+    condition     = alltrue([for pool in values(var.additional_node_pools) : pool.max_surge == null ? true : can(regex("^[1-9][0-9]*%?$", pool.max_surge))])
+    error_message = "additional_node_pools: max_surge must be a whole number of nodes such as \"1\", or a percentage such as \"33%\"."
+  }
+
   validation {
     condition     = alltrue([for pool in values(var.additional_node_pools) : pool.os_sku == null ? true : contains(["AzureLinux", "AzureLinux3", "Ubuntu", "Ubuntu2204"], pool.os_sku)])
     error_message = "additional_node_pools: os_sku must be one of AzureLinux, AzureLinux3, Ubuntu or Ubuntu2204, or left unset to follow aks_os_sku."
