@@ -302,3 +302,13 @@ output "additional_disk_encryption_set_reader_scopes" {
   description = "Scopes of the Reader assignments the module made on further disk encryption sets for the cluster identity; empty when none."
   value       = sort([for a in azurerm_role_assignment.additional_disk_encryption_set_reader : a.scope])
 }
+
+output "upgrade_settings" {
+  description = "The cluster resource's upgrade channels and maintenance windows as planned: automatic_upgrade_channel, node_os_upgrade_channel, and the two window blocks as lists (empty when unset). Null without a created cluster."
+  value = var.create_cluster ? {
+    automatic_upgrade_channel       = azurerm_kubernetes_cluster.main[0].automatic_upgrade_channel
+    node_os_upgrade_channel         = azurerm_kubernetes_cluster.main[0].node_os_upgrade_channel
+    maintenance_window_node_os      = azurerm_kubernetes_cluster.main[0].maintenance_window_node_os
+    maintenance_window_auto_upgrade = azurerm_kubernetes_cluster.main[0].maintenance_window_auto_upgrade
+  } : null
+}

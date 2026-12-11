@@ -1501,6 +1501,13 @@ module "aks" {
   # mirror. A change to the list replaces every node.
   aks_custom_ca_trust_certificate_files = var.aks_custom_ca_trust_certificate_files
 
+  # Upgrade channels and planned maintenance windows. Unset, the cluster keeps
+  # AKS's defaults and plans no change.
+  automatic_upgrade_channel       = var.aks_automatic_upgrade_channel
+  node_os_upgrade_channel         = var.aks_node_os_upgrade_channel
+  maintenance_window_node_os      = var.aks_maintenance_window_node_os
+  maintenance_window_auto_upgrade = var.aks_maintenance_window_auto_upgrade
+
   # Customer-managed keys for the node OS disks and the CSI data disks: set
   # only at creation; the Reader grant on the set is the module's only with
   # the flag, the platform team's otherwise.

@@ -95,6 +95,58 @@ variable "aks_custom_ca_trust_certificate_files" {
   default     = []
 }
 
+variable "automatic_upgrade_channel" {
+  type        = string
+  description = "Kubernetes version auto-upgrade channel: patch, rapid, stable or node-image. Null (default) sends none, AKS's own default, so no automatic version upgrade. Validated in the root module."
+  default     = null
+}
+
+variable "node_os_upgrade_channel" {
+  type        = string
+  description = "Node OS upgrade channel: None, Unmanaged, SecurityPatch or NodeImage. Null (default) leaves the provider's default, NodeImage, which is what a cluster created before this setting already runs. Validated in the root module."
+  default     = null
+}
+
+variable "maintenance_window_node_os" {
+  type = object({
+    frequency    = string
+    interval     = number
+    duration     = number
+    start_time   = string
+    utc_offset   = optional(string, "+00:00")
+    day_of_week  = optional(string)
+    day_of_month = optional(number)
+    week_index   = optional(string)
+    start_date   = optional(string)
+    not_allowed = optional(list(object({
+      start = string
+      end   = string
+    })), [])
+  })
+  description = "The aksManagedNodeOSUpgradeSchedule window. Null (default) sets no block. Validated in the root module."
+  default     = null
+}
+
+variable "maintenance_window_auto_upgrade" {
+  type = object({
+    frequency    = string
+    interval     = number
+    duration     = number
+    start_time   = string
+    utc_offset   = optional(string, "+00:00")
+    day_of_week  = optional(string)
+    day_of_month = optional(number)
+    week_index   = optional(string)
+    start_date   = optional(string)
+    not_allowed = optional(list(object({
+      start = string
+      end   = string
+    })), [])
+  })
+  description = "The aksManagedAutoUpgradeSchedule window. Null (default) sets no block. Validated in the root module."
+  default     = null
+}
+
 variable "disk_encryption_set_id" {
   type        = string
   description = "Resource ID of the disk encryption set AKS encrypts the node OS disks and, by default, the CSI data disks with. Set only at creation: a change replaces the cluster. Validated in the root module (aks_disk_encryption_set_id); empty keeps platform-managed keys."

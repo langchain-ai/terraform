@@ -2262,6 +2262,104 @@ cycles the default pool through `defaulttmp`. Because an additional pool with no
 `os_sku` follows `aks_os_sku`, changing `aks_os_sku` reimages those pools too.
 Plan it for a maintenance window, and read the plan before applying.
 
+## Planned maintenance
+
+AKS updates a cluster on two schedules of its own: node OS updates, and, if you
+choose a channel, Kubernetes version upgrades. With nothing set, the module keeps
+AKS's defaults: no automatic version upgrade, and the `NodeImage` node OS channel
+with no maintenance window. A new node image ships about weekly, and AKS can roll
+it through every pool at any hour, reimaging each node in turn.
+
+Four variables set both schedules. All default to `null`, which keeps those
+defaults, so an existing cluster plans no change until you set one:
+
+```hcl
+aks_node_os_upgrade_channel = "NodeImage" # or SecurityPatch; null keeps NodeImage
+aks_maintenance_window_node_os = {
+  frequency   = "Weekly"
+  interval    = 1
+  duration    = 4        # hours, 4 to 24
+  day_of_week = "Sunday"
+  start_time  = "02:00"
+  utc_offset  = "-05:00" # default "+00:00"
+}
+
+# aks_automatic_upgrade_channel = "patch" # null (default) upgrades the version only when you do
+# aks_maintenance_window_auto_upgrade = {
+#   frequency   = "RelativeMonthly"
+#   interval    = 1
+#   duration    = 8
+#   day_of_week = "Saturday"
+#   week_index  = "First"
+#   start_time  = "01:00"
+# }
+```
+
+**Node OS channel** (`aks_node_os_upgrade_channel`):
+
+| Channel | What AKS does | Window applies |
+|---|---|---|
+| `NodeImage` (the default) | a new node image about weekly, with security and bug fixes, applied by reimaging every node | yes |
+| `SecurityPatch` | security-only patches, applied live where it can and by reimage where it must | yes |
+| `Unmanaged` | nothing; the OS patches itself (about daily on Ubuntu and Azure Linux), and reboots are yours | no |
+| `None` | nothing | no |
+
+A node OS window with `None` or `Unmanaged` is refused, because AKS applies no
+updates for it to govern. A change to or from `Unmanaged` reimages the nodes.
+
+**Version channel** (`aks_automatic_upgrade_channel`): `patch` (the latest patch
+of the current minor version), `stable` (the latest patch of minor N-1), `rapid`
+(the latest patch of the newest minor) or `node-image`, the legacy channel that
+fixes the node OS channel at `NodeImage`. The module refuses any other node OS
+channel alongside it.
+
+**The window's fields.** `frequency` is `Daily`, `Weekly`, `AbsoluteMonthly` or
+`RelativeMonthly`, and `interval` counts days, weeks or months to match. `Weekly`
+takes `day_of_week`; `AbsoluteMonthly` takes `day_of_month`; `RelativeMonthly`
+takes `day_of_week` and `week_index` (`First` to `Fourth`, or `Last`). A field
+that does not belong to the frequency is refused: AKS does not store it, so the
+next plan would show a change. `duration` is at least 4 hours, the minimum AKS
+needs for an upgrade to run. `start_time` is `HH:MM` in `utc_offset`. Optional
+`start_date` is written `YYYY-MM-DDT00:00:00Z`, the form AKS returns, and
+`not_allowed` holds date ranges (RFC 3339) in which nothing starts.
+
+**What a window does and does not do.** AKS starts upgrade work only inside the
+window. Work in progress at the end of the window runs to completion, and
+anything left waits for the next window. AKS can still run urgent maintenance
+outside it, and a platform-initiated upgrade of a cluster left on an unsupported
+Kubernetes version ignores it.
+
+**What a node upgrade does to stateful pods in the cluster.** Each reimaged
+node is cordoned and drained, so every pod on it is rescheduled, possibly on a
+node already upgraded. That matters most for whatever keeps state in the cluster:
+
+- **An in-cluster Redis Cluster.** Each node's `nodes.conf` stores its peers by
+  IP address. When every Redis pod moves in one event, all of them come back on
+  new addresses, and the cluster stays in `cluster_state:fail` until the nodes
+  are introduced to each other again, unless the manifest re-forms the cluster
+  itself.
+- **ClickHouse and Keeper.** A replica or a Keeper member that is drained loses
+  quorum or replication only if its peers are drained at the same time. Spread
+  them across nodes and zones, and give each a PodDisruptionBudget.
+- **The core pods.** A pool already near its autoscaler maximum may have no room
+  for pods evicted from the node being drained, and they wait `Pending` until it
+  finishes.
+
+**For production**, set a weekly `aks_maintenance_window_node_os` outside
+business hours and choose `SecurityPatch` or `NodeImage` deliberately. Watch the
+first window from start to end. Give clusters in the same subscription different
+windows: Microsoft advises against one window for many clusters because of ARM
+throttling.
+
+**A window set by hand does not last.** azurerm reads both windows back from the
+cluster, so a window added with `az aks maintenanceconfiguration add` and not
+described in these variables is removed by the next `make apply`: the plan shows
+an in-place update of the cluster that drops the block. A channel set with
+`az aks update` is planned back the same way. Set them here.
+
+Sources: [Planned maintenance](https://learn.microsoft.com/en-us/azure/aks/planned-maintenance)
+and [Autoupgrade node OS images](https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-os-image).
+
 ## Multi-AZ Support
 
 `availability_zones` defaults to `[]`, which leaves placement to Azure: the AKS
