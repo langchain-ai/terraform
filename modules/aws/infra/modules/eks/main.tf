@@ -133,6 +133,7 @@ module "eks" {
   endpoint_public_access_cidrs             = var.public_access_cidrs
   enable_cluster_creator_admin_permissions = true
   enabled_log_types                        = var.cluster_enabled_log_types
+  cloudwatch_log_group_retention_in_days   = var.cluster_log_retention_days
 
   # The community module ignores desired_size changes (lifecycle ignore_changes) so
   # the cluster autoscaler can manage it. min_size and max_size DO propagate through

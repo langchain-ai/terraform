@@ -28,3 +28,44 @@
 # More detailed logs:
 # config:
 #   logLevel: debug
+#
+# Instance admins, who can open Settings > Infrastructure > Instance. No one is
+# an instance admin by default. An instance admin also gets installation-wide
+# power: the health support bundle, backfill restarts, organization creation,
+# the usage export, sandbox clusters, the shared GitHub and Slack App
+# credentials, and OIDC SSO settings. LangSmith matches the list by email, so
+# list only the people who own the installation:
+# config:
+#   superAdmins:
+#     - platform-oncall@example.com
+#
+# Traces of the LangSmith services themselves, sent to your OTLP collector
+# (https://docs.langchain.com/langsmith/export-backend). SmithDB exports traces
+# only with exporter: grpc, and adds the scheme from useTls, so give host:port:
+# config:
+#   observability:
+#     tracing:
+#       enabled: true
+#       endpoint: "otel-collector.monitoring.svc.cluster.local:4317"
+#       useTls: false
+#       exporter: grpc
+#
+# Automation rule metrics from the queue pods
+# (https://docs.langchain.com/langsmith/self-host-run-rules-metrics). The chart
+# creates no Service for queue, so your collector scrapes the pods:
+# queue:
+#   deployment:
+#     extraEnv:
+#       - name: SAQ_METRICS_PORT
+#         value: "9090"
+#     annotations:
+#       prometheus.io/scrape: "true"
+#       prometheus.io/path: "/metrics"
+#       prometheus.io/port: "9090"
+#
+# Datadog checks for sandbox hosts, with observability_collector = "datadog" and
+# enable_sandboxes = true: copy the sandboxes block of
+# charts/langsmith/examples/langsmith-observability/components/sandboxes/datadog-values.yaml
+# in langchain-ai/helm, at the tag of your chart. A change to these annotations
+# rolls the sandbox-host pods and suspends their running sandboxes, so apply it in
+# a maintenance window.

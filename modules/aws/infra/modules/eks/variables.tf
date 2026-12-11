@@ -37,6 +37,12 @@ variable "cluster_enabled_log_types" {
   default     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
 }
 
+variable "cluster_log_retention_days" {
+  type        = number
+  description = "Days that CloudWatch keeps the control plane logs. 0 keeps them forever."
+  default     = 90
+}
+
 variable "eks_managed_node_group_defaults" {
   type        = any
   description = "Default configuration for EKS managed node groups. Merged over local.v20_node_group_defaults (group settings win) because the upstream module (>= 21.x) dropped its own eks_managed_node_group_defaults input. A partial value keeps the IMDS hop limit, monitoring, and AMI pins."

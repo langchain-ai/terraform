@@ -30,9 +30,12 @@ A custom policy needs these services. The **Required when** column is the config
 | WAF | `wafv2:*` | Web ACL and its ALB association | `create_waf = true` |
 | Network Firewall | `network-firewall:*` | Egress firewall, policy, rule group | `create_firewall = true` |
 | CloudTrail | `cloudtrail:*` | Trail | `create_cloudtrail = true` |
+| CloudWatch | `cloudwatch:PutMetricAlarm`, `cloudwatch:DescribeAlarms`, `cloudwatch:DeleteAlarms`, `cloudwatch:ListTagsForResource`, `cloudwatch:TagResource`, `cloudwatch:UntagResource` on the `<base_name>-*` alarms | Alarms on Redis and the PostgreSQL instances | `create_monitoring = true` |
 | KMS | `kms:Decrypt`, `kms:GenerateDataKey` on the key | Bucket encryption with a customer-managed key | `s3_kms_key_arn` is set |
 
 The existing S3 key already has to allow the deploying identity; Terraform does not edit its key policy.
+
+The alarms publish to `monitoring_alarm_topic_arn`, a topic that Terraform does not create or edit. Its access policy must let CloudWatch publish to it. With server-side encryption, its KMS key policy must also allow `cloudwatch.amazonaws.com` to use the key; the AWS managed key `alias/aws/sns` does not, so use a customer managed key.
 
 ### IAM actions
 

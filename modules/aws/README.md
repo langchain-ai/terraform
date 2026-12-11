@@ -970,6 +970,122 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
 ---
 
+## Observability
+
+The module makes LangSmith observable by the monitoring you already run. It installs no Prometheus, Grafana, collector,
+or dashboard. LangChain deprecated its [observability stack chart](https://docs.langchain.com/langsmith/observability-stack),
+and this module does not use it.
+
+### Instance page
+
+LangSmith has a [built-in health page](https://docs.langchain.com/langsmith/self-host-instance-health) at Settings >
+Infrastructure > Instance. It shows SmithDB, ingestion, queries, ClickHouse reads, Redis, and Postgres for the last 7
+days, with no monitoring stack. Only an instance admin can open it, and the module makes no one an instance admin. To
+name them, list them in `helm/values/langsmith-values-local.yaml`, then run `make init-values` and `make deploy`:
+
+```yaml
+config:
+  superAdmins:
+    - platform-oncall@example.com
+```
+
+An instance admin gets installation-wide power, not only the health page. Each action also needs a matching permission
+in the user's organization role, such as Organization Admin. Depending on the features that are on, an instance admin
+can:
+
+- download the instance health support bundle;
+- restart backfills, create organizations when organization creation is off, and export installation usage;
+- register, rotate, cordon, and retire sandbox clusters;
+- set the installation-wide GitHub App and Slack App credentials;
+- create, change, and delete the organization's OIDC SSO settings.
+
+LangSmith matches the list by email address. List only the people who own the installation, and use an identity
+provider where users cannot choose their own email. Review the list when people leave: if an address is given to
+someone else later, that person gets the access.
+
+### Scrape annotations
+
+`observability_collector` selects one overlay from the LangSmith chart's
+[observability examples](https://github.com/langchain-ai/helm/tree/langsmith-0.18.25/charts/langsmith/examples/langsmith-observability).
+The overlay annotates the SmithDB, ingest-queue, and platform-backend pods, which serve the ingestion and SmithDB
+metrics that the LangChain dashboards and alerts use.
+
+| `observability_collector` | Overlay in `helm/values/examples/` | Annotations |
+|---|---|---|
+| `none` (default) | none | none |
+| `prometheus` | `langsmith-values-observability-prometheus.yaml` | `prometheus.io/scrape`, `prometheus.io/path`, and `prometheus.io/port` |
+| `datadog` | `langsmith-values-observability-datadog.yaml` | Datadog Autodiscovery OpenMetrics checks, with the settings that the LangChain Datadog dashboard expects |
+
+```hcl
+# infra/terraform.tfvars
+observability_collector = "prometheus"
+```
+
+Then run `make init-values` and `make deploy`. The new annotations roll the annotated pods one time.
+
+- **Your collector.** A Prometheus that discovers pods by their `prometheus.io/*` annotations scrapes them, as the
+  `prometheus-community/prometheus` chart does by default. The Prometheus Operator does not read these annotations, so
+  add a PodMonitor or a scrape job of your own. The Datadog Agent needs Kubernetes Autodiscovery and the OpenMetrics
+  integration.
+- **Cost.** A collector that reads annotations in every namespace starts to ingest these metrics after the deploy.
+  Datadog bills them as custom metrics.
+- **Access.** The metrics endpoints have no authentication. The module adds no Service, Ingress, or route for them, so
+  they stay inside the cluster. Do not expose them.
+
+After the deploy:
+
+1. Import the dashboards from the same tag into Grafana 13 or later, with a Prometheus data source, or into Datadog. See
+   [Monitor self-hosted LangSmith with Datadog or Grafana](https://docs.langchain.com/langsmith/self-host-observability-dashboards).
+2. Create the alerts in your monitoring platform. LangSmith does not create them. See
+   [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts).
+3. Optionally, send traces of the LangSmith services to your OTLP collector, scrape the automation rule metrics, or
+   collect sandbox host metrics. `helm/values/langsmith-values-local.yaml.example` has a snippet for each. See
+   [Export LangSmith telemetry](https://docs.langchain.com/langsmith/export-backend).
+
+The two overlays are exact copies of the upstream files at the tag `langsmith-0.18.25`, below a five-line header. At
+each chart line cutover, copy them again from a tag of the new line. `test-values.sh` checks that each annotation still
+reaches its pod, on a container and a port that the pod declares.
+
+### CloudWatch alarms
+
+`create_monitoring = true` adds CloudWatch alarms on the data stores that Terraform creates. Their metrics are in
+CloudWatch, not in the cluster, so a collector that scrapes pods does not see them. The thresholds are those of alerts
+1, 4, and 7 in [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts).
+
+| Alarms | Metric | Fires when |
+|---|---|---|
+| `<base_name>-redis-memory-warning` and `-critical` | `DatabaseMemoryUsagePercentage` | Above 80% and above 90% of maxmemory, the maximum over 10 minutes |
+| `<base_name>-redis-evictions` | `Evictions` | Redis evicts a key, in any 5 minutes |
+| `<base_name>-postgres-cpu-warning` and `-critical`, the same for `metastore` | `CPUUtilization` | The 15-minute average is above 60% and above 80% |
+| `<base_name>-postgres-free-storage`, the same for `metastore` | `FreeStorageSpace` | Below 15% of the storage allocated at create time, the minimum over 30 minutes |
+
+```hcl
+# infra/terraform.tfvars
+create_monitoring          = true
+monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:123456789012:langsmith-alarms"
+```
+
+Then run `make apply`. `terraform -chdir=infra output monitoring_alarm_names` lists the alarms.
+
+- **Notifications.** The alarms notify the SNS topic in `monitoring_alarm_topic_arn` when they fire and when they
+  clear. Terraform does not create the topic, so use the one that your paging tool already reads. Without a topic, the
+  alarms show their state in the CloudWatch console only. [PERMISSIONS.md](PERMISSIONS.md) lists what the topic must allow.
+- **Metastore.** The `metastore` alarms exist only with `enable_smithdb = true`.
+- **Storage autoscaling.** The free storage thresholds come from `postgres_storage_gb` and
+  `smithdb_metastore_allocated_storage`. RDS storage autoscaling can grow the LangSmith instance up to
+  `postgres_max_storage_gb`, but the threshold stays at 15% of the first size, so on a grown volume the alarm fires later.
+- **Not covered.** Connections as a share of `max_connections` (alert 7) need your database monitoring, because RDS
+  does not publish `max_connections` as a metric. The alerts on LangSmith and SmithDB metrics need the scrape
+  annotations above and your own monitoring platform.
+
+### Control plane log retention
+
+The EKS control plane logs go to CloudWatch Logs. `eks_cluster_log_retention_days` sets how long CloudWatch keeps them,
+for the main cluster and for a separate sandbox cluster. The default, 90 days, is the upstream EKS module's, so an
+install that does not set it sees no change. Audit policies often ask for 365 days or more, and `0` keeps the logs forever.
+
+---
+
 ## Private Cluster with Bastion Host
 
 For customers who require a fully private EKS cluster (`enable_public_eks_cluster = false`), the EKS API endpoint is only reachable from within the VPC. A bastion host provides the access point.
@@ -1535,6 +1651,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `eks_pod_subnet_ids` | `[]` | when custom networking and !create_vpc | Existing pod subnet IDs, one per cluster AZ |
 | `create_gp3_storage_class` | `true` | no | Create and set gp3 as default StorageClass |
 | `eks_cluster_enabled_log_types` | `["api", "audit", ...]` | no | EKS control plane log types (CloudWatch) |
+| `eks_cluster_log_retention_days` | `90` | no | Days CloudWatch keeps the EKS control plane logs of the main and sandbox clusters; `0` keeps them forever. See [Control plane log retention](#control-plane-log-retention) |
 | `eks_addons` | `{}` | no | EKS managed add-on configurations |
 | `create_langsmith_irsa_role` | `true` | no | Create IRSA role for LangSmith pods (S3 access) |
 | `enable_sandboxes` | `false` | no | Provision sandbox-host nodes, dedicated JuiceFS Redis, and sandbox storage access |
@@ -1591,6 +1708,8 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `create_cloudtrail` | `false` | no | Create CloudTrail trail for AWS API audit |
 | `cloudtrail_multi_region` | `true` | no | Record API calls across all regions |
 | `cloudtrail_log_retention_days` | `365` | no | Days to retain CloudTrail logs |
+| `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
+| `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
 | `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
 | `create_firewall` | `false` | no | Deploy AWS Network Firewall for FQDN-based egress filtering. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB. |
 | `firewall_allowed_fqdns` | `["beacon.langchain.com"]` | no | Domains allowed for outbound internet traffic when `create_firewall = true`. Matched against TLS SNI (HTTPS) and HTTP Host header. All other destinations are dropped. |
@@ -1600,6 +1719,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_insights` | `false` | no | Enable AI-powered trace analysis |
 | `enable_polly` | `false` | no | Enable LangSmith Chat (formerly Polly); does not require `enable_deployments` |
 | `enable_usage_telemetry` | `false` | no | Enable extended usage telemetry reporting |
+| `observability_collector` | `none` | no | `none`, `prometheus`, or `datadog`: scrape annotations for your own collector on the SmithDB, ingest-queue, and platform-backend pods. See [Observability](#observability) |
 | `enable_engine` | `false` | no | Enable Engine (chart 0.17+). Requires `enable_sandboxes`. Creates the Engine IRSA role with Amazon Bedrock Mantle access. See [ENGINE.md](ENGINE.md) |
 | `engine_bedrock_policy_arn` | `""` | no | IAM policy for the Engine role. Empty uses the AWS managed policy `AmazonBedrockMantleInferenceAccess` in the current partition |
 | `engine_sandbox_tenant_id` | `""` | when the shared organization has more than one workspace | Workspace ID that owns Engine's sandboxes |

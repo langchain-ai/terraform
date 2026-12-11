@@ -105,6 +105,7 @@ module "eks" {
 
   enable_cluster_creator_admin_permissions = true
   enabled_log_types                        = var.cluster_enabled_log_types
+  cloudwatch_log_group_retention_in_days   = var.cluster_log_retention_days
 
   eks_managed_node_groups = {
     sandbox_host = local.sandbox_host_node_group
