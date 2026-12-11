@@ -1,0 +1,66 @@
+modules/aws/infra/modules/sandbox-eks/main.tf
+  s_7abb3a5340a3e8::t_ddaaf708213991 108
+modules/aws/infra/modules/postgres/outputs.tf
+  s_7abb3a5340a3e8::t_0019e2d09a86ed 17-21
+modules/aws/infra/main.tf
+  s_7abb3a5340a3e8::t_6356cfe20e5cf3 327
+  s_7abb3a5340a3e8::t_bdaa5f986ab038 344
+  s_7abb3a5340a3e8::t_5349798bad220c 852-864
+  s_7abb3a5340a3e8::t_3fded6f8cdef91 850-851
+modules/aws/infra/terraform.tfvars.example
+  s_7abb3a5340a3e8::t_b7d0f0c1412776 679-687
+  s_7abb3a5340a3e8::t_86d9c877d9b642 216-218
+modules/aws/infra/modules/monitoring/outputs.tf
+  s_7abb3a5340a3e8::t_aba9412457fbe7 1-4
+modules/aws/infra/variables.tf
+  s_7abb3a5340a3e8::t_2d5804989aa01b 751-761
+  s_7abb3a5340a3e8::t_e7af7b2b7fab0d 599-618
+modules/aws/infra/modules/monitoring/main.tf
+  s_7abb3a5340a3e8::t_3d5dc461e2f73e 25
+  s_7abb3a5340a3e8::t_52f668b2e6ce39 1-24,26-99
+modules/aws/infra/modules/smithdb/outputs.tf
+  s_7abb3a5340a3e8::t_9d416a4c3c27a6 11-15
+modules/aws/infra/modules/redis/outputs.tf
+  s_7abb3a5340a3e8::t_835e6bcc20fc37 23-27
+modules/aws/infra/tests/monitoring.tftest.hcl
+  s_7abb3a5340a3e8::t_5ee7673d0bbbcd 1-195
+modules/aws/PERMISSIONS.md
+  s_7abb3a5340a3e8::t_8345a19ebdfcf8 33,38
+  s_7abb3a5340a3e8::t_a13b67253c0d71 39
+modules/aws/README.md
+  s_7abb3a5340a3e8::t_d38d140d32e702 1031-1068
+  s_7abb3a5340a3e8::t_20b802a840db4a 1636
+  s_7abb3a5340a3e8::t_03146d07ff6d77 1693-1694
+modules/aws/infra/tests/validation.tftest.hcl
+  s_7abb3a5340a3e8::t_4288919ffddbd5 143,155
+  s_7abb3a5340a3e8::t_4f3347c596dd81 51-52,66
+modules/aws/infra/modules/monitoring/variables.tf
+  s_7abb3a5340a3e8::t_656f60ac7c1bcf 1-31
+modules/aws/infra/outputs.tf
+  s_7abb3a5340a3e8::t_cb37ddcb4f16b6 324-331
+modules/aws/infra/modules/sandbox-eks/variables.tf
+  s_7abb3a5340a3e8::t_d14e996e7f7f02 56-61
+modules/aws/infra/modules/eks/variables.tf
+  s_7abb3a5340a3e8::t_c1e62707480287 40-45
+modules/aws/infra/tests/wiring.tftest.hcl
+  s_7abb3a5340a3e8::t_d747ff46c4b0f7 32,48-50
+  s_7abb3a5340a3e8::t_9b7fce590b4aa4 51
+modules/aws/infra/modules/eks/main.tf
+  s_7abb3a5340a3e8::t_b6ffb295ead844 136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0551a278d8d33d9ac282c508d6ef633ef0b99e38",
+  "prompts": {},
+  "sessions": {
+    "s_7abb3a5340a3e8": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a5dc40c8-6158-41de-88f4-ff0ef8f123a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}
