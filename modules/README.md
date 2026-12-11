@@ -105,12 +105,10 @@ Each provider then has its own secret and cluster-access steps, so follow its RE
 | Tier | Description |
 |---|---|
 | **1 — All internal** | Everything runs in-cluster (dev/POC only) |
-| **2 — External services** | External Redis + Postgres + Blob, internal ClickHouse (dev/POC only) |
-| **3 — All external** | Production recommended — uses external ClickHouse |
+| **2 — External services** | External Redis + Postgres + Blob, in-cluster ClickHouse |
+| **3 — All external** | External Redis + Postgres + Blob + ClickHouse |
 
-> Blob storage is always required — payloads in ClickHouse cause cluster issues.
->
-> **In-cluster ClickHouse is for dev/POC only.** For production deployments, use external ClickHouse.
+> Blob storage is always required — payloads in ClickHouse cause cluster issues. See your provider guide for production recommendations.
 
 ## Per-provider guides
 

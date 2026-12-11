@@ -29,8 +29,7 @@ ElastiCache Redis [icon: aws-elasticache, color: blue]
 // Accessed via IRSA + VPC Gateway Endpoint (no NAT traversal)
 S3 Traces Bucket [icon: aws-simple-storage-service, color: green]
 
-// external ClickHouse — external production ClickHouse
-// Accessed via PrivateLink or NAT egress
+// External ClickHouse endpoint, reachable via PrivateLink or NAT in this diagram
 external ClickHouse [icon: database, color: yellow]
 
 // Route 53 Hosted Zone — cert-manager performs DNS-01 challenge here
@@ -341,7 +340,7 @@ langsmith-ingest-queue > S3 Traces Bucket: :443 HTTPS (write payloads)
 langsmith-host-backend > RDS PostgreSQL: :5432 agent state
 
 // ── ClickHouse writes ─────────────────────────────────────────
-// Production: external managed ClickHouse
+// Production: external ClickHouse
 langsmith-ingest-queue --> external ClickHouse: :9000 analytics writes
 // Dev/POC: in-cluster ClickHouse
 langsmith-ingest-queue > langsmith-clickhouse: :9000 (dev/POC only)

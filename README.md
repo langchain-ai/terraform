@@ -70,8 +70,6 @@ infrastructure these examples add.
 
 > **AWS and GCP upgrade:** If you set `clickhouse_source = "external"` with Insights off, your deployment may still be using in-cluster ClickHouse. Before redeploying, verify that the external endpoint contains the data you need. Redeploying switches the connection; it does not copy data.
 
-> In-cluster ClickHouse is for dev / POC only. Production deployments should use external ClickHouse.
-
 ## Getting started
 
 1. **Check out the latest release tag, not `main`** — see [Versioning and releases](#versioning-and-releases) for the one-line command. `main` is the development branch and may move under you.

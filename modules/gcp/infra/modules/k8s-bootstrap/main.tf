@@ -114,7 +114,7 @@ resource "kubernetes_secret" "langsmith_license" {
 }
 
 #------------------------------------------------------------------------------
-# ClickHouse Credentials Secret (for external/managed ClickHouse)
+# ClickHouse Credentials Secret (for external ClickHouse)
 #------------------------------------------------------------------------------
 resource "kubernetes_secret" "clickhouse_credentials" {
   count = var.clickhouse_source != "in-cluster" && var.clickhouse_host != "" ? 1 : 0

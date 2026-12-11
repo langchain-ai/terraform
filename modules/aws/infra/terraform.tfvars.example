@@ -43,8 +43,8 @@
 #
 #   External ClickHouse
 #     clickhouse_source  = "external"
-#     → Requires a ClickHouse Cloud subscription or self-managed ClickHouse.
-#       Connection details are configured in Helm values, not here.
+#     → Provide a reachable ClickHouse endpoint. Use make init-values to set up
+#       its connection Secret, not terraform.tfvars.
 #     → Good for: large-scale production with dedicated ClickHouse ops.
 #
 # The rest of this file is organized top-to-bottom — fill it out in order.

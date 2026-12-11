@@ -208,7 +208,7 @@ variable "clickhouse_source" {
 }
 
 variable "clickhouse_host" {
-  description = "ClickHouse host (for external/managed)"
+  description = "Host of the external ClickHouse endpoint"
   type        = string
   default     = ""
 }
