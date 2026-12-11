@@ -1,0 +1,28 @@
+modules/ocp/helm/values/langsmith-servicemonitors.yaml
+  s_6b23d1d24d712e::t_365da5d524f02c 46-48,52,57,60,62-79
+modules/ocp/OBSERVABILITY_SETUP.md
+  s_6b23d1d24d712e::t_1f15b32af7a78e 113-129
+modules/ocp/helm/scripts/test-e2e.sh
+  s_6b23d1d24d712e::t_e1ec583018f218 128-131,133-143,145,148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "047b2731532c46c00e299696d32e2cc9da187e95",
+  "prompts": {},
+  "humans": {
+    "h_7fade051511db5": {
+      "author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_6b23d1d24d712e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f2931942-84aa-4098-b825-e94151194736",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dzmitry Dubarau <dzmitry.dubarau@langchain.dev>"
+    }
+  }
+}
