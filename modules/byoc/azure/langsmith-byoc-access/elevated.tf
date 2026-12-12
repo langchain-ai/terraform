@@ -46,7 +46,7 @@ resource "azurerm_pim_active_role_assignment" "langsmith_byoc_elevated" {
 
   scope              = azurerm_resource_group.data_plane[each.value.data_plane].id
   role_definition_id = each.value.role_definition_id
-  principal_id       = azuread_service_principal.langsmith.object_id
+  principal_id       = local.langsmith_service_principal_object_id
   justification      = "LangSmith BYOC upgrade"
 
   schedule {
