@@ -214,9 +214,11 @@ You can set it to `true` again afterwards. [`roles.tf`](roles.tf) has the full l
 
 ### Protect resources from deletion (optional)
 
+</summary>
+
 We do not recommend this option for most data planes. Upgrades that remove or replace a resource stop until you turn it off.
 
-When the data plane is active, set `deletion_protection = true`. Then run `terraform apply`. The LangSmith role loses every `*/delete` action, so LangSmith cannot delete a resource in the data plane resource group. You can use it with or without `reduced_access` and `byo_iam`:
+When the data plane is active, set `deletion_protection = true`. Then run `terraform apply`. The custom role loses its `*/delete` actions. This setting does not remove other role assignments. The default User Access Administrator role still permits role assignments. Use `reduced_access` or `byo_iam` to remove that grant.
 
 ```hcl
 data_planes = {
@@ -228,6 +230,11 @@ LangSmith can still upgrade, scale, and repair the data plane. Set `deletion_pro
 
 - delete or recreate the data plane.
 - apply an upgrade that removes or replaces a resource, such as a node pool, a DNS record, or a private endpoint connection. LangChain tells you when an upgrade needs this.
+
+</details>
+
+<details>
+<summary>
 
 ### Let Engine use Azure AI Foundry (optional)
 
