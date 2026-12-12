@@ -189,3 +189,20 @@ run "builds_before_the_cluster" {
 
   expect_failures = [data.azurerm_resources.deployment_builds_cluster["prod"]]
 }
+
+run "builds_with_ambiguous_cluster" {
+  command = plan
+
+  variables {
+    data_planes = { prod = { location = "eastus", byo_iam = true, deployment_builds = true } }
+  }
+
+  override_data {
+    target = data.azurerm_resources.deployment_builds_cluster["prod"]
+    values = {
+      resources = [{ name = "first-aks" }, { name = "second-aks" }]
+    }
+  }
+
+  expect_failures = [data.azurerm_resources.deployment_builds_cluster["prod"]]
+}
