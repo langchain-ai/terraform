@@ -181,6 +181,11 @@ run "byo_iam" {
     condition     = !contains(keys(google_service_account.byo_iam), "langsmith-cell-operator")
     error_message = "No cell operator service account without scale_to_zero."
   }
+
+  assert {
+    condition     = !contains(keys(google_service_account.byo_iam), "langsmith-image-mirror") && length(google_artifact_registry_repository_iam_member.byo_iam_image_mirror) == 0
+    error_message = "No mirror service account without image_mirror_repository."
+  }
 }
 
 run "role_ids_fit_with_longest_prefix" {
@@ -377,4 +382,66 @@ run "scale_to_zero_byo_iam" {
     condition     = contains(keys(google_service_account_iam_member.byo_iam_iam_manager), "langsmith-cell-operator") && !contains(keys(google_service_account_iam_member.byo_iam_service_account_user), "langsmith-cell-operator")
     error_message = "The provisioner may set the cell operator's IAM policy for its Workload Identity binding, but not act as it."
   }
+}
+
+run "image_mirror_repository" {
+  command = plan
+
+  variables {
+    image_mirror_repository = { location = "us-central1", repository_id = "langsmith-mirror" }
+  }
+
+  assert {
+    condition     = length(google_service_account.byo_iam) == 0 && length(google_artifact_registry_repository_iam_member.byo_iam_image_mirror) == 0
+    error_message = "Without byo_iam, LangSmith creates the mirror service account and grants it writer on the repository."
+  }
+
+  assert {
+    condition     = contains(google_project_iam_custom_role.provisioner.permissions, "artifactregistry.repositories.setIamPolicy")
+    error_message = "Without byo_iam, the provisioner can grant the mirror service account writer on the repository."
+  }
+}
+
+run "image_mirror_repository_byo_iam" {
+  command = plan
+
+  variables {
+    byo_iam                 = true
+    image_mirror_repository = { location = "us-central1", repository_id = "langsmith-mirror" }
+  }
+
+  assert {
+    condition     = google_service_account.byo_iam["langsmith-image-mirror"].account_id == "langsmith-image-mirror" && length(google_service_account.byo_iam) == 7
+    error_message = "With byo_iam, the module creates langsmith-image-mirror next to the other six accounts."
+  }
+
+  assert {
+    condition     = length([for k in keys(google_project_iam_member.byo_iam) : k if startswith(k, "langsmith-image-mirror/")]) == 0
+    error_message = "The mirror service account gets no project roles."
+  }
+
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.byo_iam_image_mirror[0].role == "roles/artifactregistry.writer" &&
+      google_artifact_registry_repository_iam_member.byo_iam_image_mirror[0].project == "p" &&
+      google_artifact_registry_repository_iam_member.byo_iam_image_mirror[0].location == "us-central1" &&
+      google_artifact_registry_repository_iam_member.byo_iam_image_mirror[0].repository == "langsmith-mirror"
+    )
+    error_message = "The mirror service account is a writer on the customer's repository only."
+  }
+
+  assert {
+    condition     = contains(keys(google_service_account_iam_member.byo_iam_iam_manager), "langsmith-image-mirror") && !contains(keys(google_service_account_iam_member.byo_iam_service_account_user), "langsmith-image-mirror")
+    error_message = "The provisioner may set the mirror service account's Workload Identity grant, but not act as it."
+  }
+}
+
+run "image_mirror_repository_rejects_bad_id" {
+  command = plan
+
+  variables {
+    image_mirror_repository = { location = "us-central1", repository_id = "Bad_Repo" }
+  }
+
+  expect_failures = [var.image_mirror_repository]
 }

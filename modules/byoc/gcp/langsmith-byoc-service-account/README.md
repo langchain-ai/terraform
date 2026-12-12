@@ -171,6 +171,7 @@ The module then creates these service accounts in the project. LangSmith finds t
 | `langsmith-sandbox-host` | Sandbox GKE nodes | `roles/container.defaultNodeServiceAccount`, `roles/artifactregistry.reader`, `roles/redis.dbConnectionUser` |
 | `langsmith-deployment-builds` | In-cluster deployment build Jobs. Only with [deployment builds](#deployment-builds). | None. LangSmith grants `roles/artifactregistry.writer` on each data plane's build repository. |
 | `langsmith-cell-operator` | The operator of the scale-to-zero cell. Only with [scale to zero](#scale-to-zero). | `roles/cloudsql.client`, `roles/cloudsql.instanceUser` |
+| `langsmith-image-mirror` | The Job that copies LangSmith images into your repository. Only with an [image mirror repository](#image-mirror-repository). | None. The module grants `roles/artifactregistry.writer` on that repository. |
 
 Name any secrets of your own in the project so their IDs don't start with `ls-`. Otherwise External Secrets can read them.
 
@@ -246,6 +247,19 @@ Name your own Cloud SQL instances so they don't start with `lg-`. Before you set
 
 `scale_to_zero = true` lets LangSmith run scale-to-zero deployments, which share one Cloud SQL instance per data plane, the cell. With `byo_iam`, it creates the `langsmith-cell-operator` service account, which logs in to the cell to create each deployment's database, with `roles/cloudsql.client` and `roles/cloudsql.instanceUser` limited to `langsmith-` instances. It lets the provisioner manage that account's IAM, so LangSmith can bind it to the cell operator's Kubernetes service account. Without `byo_iam`, it changes nothing. Apply it before LangSmith turns scale to zero on, and keep it while the data plane has the cell.
 
+## Image mirror repository
+
+`image_mirror_repository` names an Artifact Registry Docker repository in `project_id` that LangSmith copies its images into, so the data plane pulls them from your repository. Create the repository first. LangSmith never deletes images from it.
+
+```hcl
+image_mirror_repository = {
+  location      = "us-central1"
+  repository_id = "langsmith"
+}
+```
+
+With `byo_iam`, the module creates the `langsmith-image-mirror` service account with `roles/artifactregistry.writer` on that repository only, and lets the provisioner manage that account's IAM, so LangSmith can bind it to the mirror Job's Kubernetes service account. The node accounts already read the repository through their project `roles/artifactregistry.reader`. Without `byo_iam`, it changes nothing: LangSmith creates the mirror account and grants it writer on the repository. Apply it before you give LangSmith the repository, and keep it while any data plane pulls from it.
+
 ## Inputs
 
 | Name | Description | Default |
@@ -262,6 +276,7 @@ Name your own Cloud SQL instances so they don't start with `lg-`. Before you set
 | `dedicated_deployments` | Let LangSmith run dedicated deployments. Only changes anything with `byo_iam`. See [Dedicated deployments](#dedicated-deployments). | `false` |
 | `deployment_builds` | Let LangSmith turn on in-cluster deployment builds. Only changes anything with `byo_iam`. See [Deployment builds](#deployment-builds). | `false` |
 | `scale_to_zero` | Let LangSmith turn on scale-to-zero deployments. Only changes anything with `byo_iam`. See [Scale to zero](#scale-to-zero). | `false` |
+| `image_mirror_repository` | The Artifact Registry repository in `project_id` that LangSmith copies its images into (`location`, `repository_id`). Only changes anything with `byo_iam`. See [Image mirror repository](#image-mirror-repository). | `null` |
 
 ## Outputs
 
