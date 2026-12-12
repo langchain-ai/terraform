@@ -332,6 +332,33 @@ Remove `flow_logs` before you delete the data plane.
 
 </details>
 
+<details>
+<summary>
+
+### Give break glass access (optional)
+
+</summary>
+
+To let LangChain engineers examine a data plane, set `break_glass`. Then run `terraform apply`:
+
+```hcl
+data_planes = {
+  prod = {
+    location    = "eastus"
+    break_glass = { principal_ids = ["<object-id>"], until = "2026-11-12T18:00:00Z" }
+  }
+}
+```
+
+Terraform creates time-bound Privileged Identity Management (PIM) assignments on the resource group for each principal: `Reader`, `Azure Kubernetes Service Cluster User Role`, and `Azure Kubernetes Service RBAC Reader`. The engineers can read the Azure resources and the Kubernetes objects, but not the secrets.
+
+- `principal_ids` are object IDs in your tenant. Invite each engineer as a guest user first.
+- Azure removes the assignments at `until`. PIM rejects a window with less than 5 minutes left. To end the access early, remove `break_glass` and run `terraform apply`.
+- `kubernetes_role` sets a different role in the cluster, for example `Azure Kubernetes Service RBAC Writer`.
+- PIM requires Microsoft Entra ID P2.
+
+</details>
+
 ### Remove a data plane
 
 > **CAUTION:** Delete the data plane in LangSmith before you remove its entry. LangSmith needs its role assignments to delete the resources.
@@ -368,6 +395,7 @@ Fields of each `data_planes` entry:
 | `deployment_builds` | `bool` | no | `false` | With `byo_iam`, create the identities and roles that deployment builds and `langgraph deploy` need. Set it after the data plane is active. See [Deployment builds](#deployment-builds-optional). |
 | `byo_vnet` | `object` | no | `null` | Use your VNet. Fields: `vnet_id`, `subnets.aks` (/22+), `subnets.private_endpoints` (/26+), and `outbound_type` (`NAT_GATEWAY`, or `USER_DEFINED_ROUTING` for a route table with `0.0.0.0/0`). Needs `byo_iam`. Not with `dedicated_deployments` or `flow_logs`. The VNet must be in the subscription and region of the data plane. The VNet must use Azure DNS, and must not link privatelink zones for Blob, Key Vault, PostgreSQL, Redis or Container Registry. Send the `byovnet` output in the create request, without `vpc_cidr`. Do not change it later. |
 | `flow_logs` | `object` | no | `null` | VNet flow logs: `storage_account_id`, `retention_days` (30), and an optional `network_watcher_name` and `network_watcher_resource_group_name`. See [Turn on flow logs](#turn-on-flow-logs-optional). |
+| `break_glass` | `object` | no | `null` | Time-bound access for LangChain engineers: `principal_ids`, `until`, and an optional `kubernetes_role` (`Azure Kubernetes Service RBAC Reader`). See [Give break glass access](#give-break-glass-access-optional). |
 
 A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and hyphens. Start with a letter, end with a letter or a digit, and do not use two hyphens in sequence.
 
