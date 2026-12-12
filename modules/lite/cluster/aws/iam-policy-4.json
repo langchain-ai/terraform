@@ -1,0 +1,128 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AwsCloudwatchLogGroup",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:TagLogGroup",
+        "logs:UntagLogGroup"
+      ],
+      "Resource": [
+        "arn:aws:logs:*:*:log-group:/aws/eks/${aws:PrincipalTag/langsmith-lite}/cluster",
+        "arn:aws:logs:*:*:log-group:/aws/eks/${aws:PrincipalTag/langsmith-lite}/cluster:*",
+        "arn:aws:logs:*:*:log-group:/aws/vpc-flow-log/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsCloudwatchLogGroupCreate",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:TagResource"
+      ],
+      "Resource": [
+        "arn:aws:logs:*:*:log-group:/aws/eks/${aws:PrincipalTag/langsmith-lite}/cluster",
+        "arn:aws:logs:*:*:log-group:/aws/eks/${aws:PrincipalTag/langsmith-lite}/cluster:*",
+        "arn:aws:logs:*:*:log-group:/aws/vpc-flow-log/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsBackupVault",
+      "Effect": "Allow",
+      "Action": [
+        "backup:DescribeBackupVault",
+        "backup:DeleteBackupVault",
+        "backup:ListTags",
+        "backup:TagResource",
+        "backup:UntagResource"
+      ],
+      "Resource": "arn:aws:backup:*:*:backup-vault:${aws:PrincipalTag/langsmith-lite}-tenants",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsBackupVaultCreate",
+      "Effect": "Allow",
+      "Action": "backup:CreateBackupVault",
+      "Resource": "arn:aws:backup:*:*:backup-vault:${aws:PrincipalTag/langsmith-lite}-tenants",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsBackupVaultKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateGrant",
+        "kms:DescribeKey",
+        "kms:RetireGrant",
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "arn:aws:kms:*:*:key/*",
+      "Condition": {
+        "StringLike": {
+          "kms:ViaService": "backup.*.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "AwsBackupVaultStorage",
+      "Effect": "Allow",
+      "Action": "backup-storage:MountCapsule",
+      "Resource": "*"
+    },
+    {
+      "Sid": "AwsBackupPlan",
+      "Effect": "Allow",
+      "Action": [
+        "backup:GetBackupPlan",
+        "backup:UpdateBackupPlan",
+        "backup:DeleteBackupPlan",
+        "backup:ListTags",
+        "backup:TagResource",
+        "backup:UntagResource",
+        "backup:CreateBackupSelection",
+        "backup:GetBackupSelection",
+        "backup:DeleteBackupSelection"
+      ],
+      "Resource": "arn:aws:backup:*:*:backup-plan:*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    },
+    {
+      "Sid": "AwsBackupPlanCreate",
+      "Effect": "Allow",
+      "Action": "backup:CreateBackupPlan",
+      "Resource": "arn:aws:backup:*:*:backup-plan:*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+        }
+      }
+    }
+  ]
+}
