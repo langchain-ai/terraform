@@ -11,10 +11,12 @@ output "data_planes" {
       region            = rg.location
       key_vault_name    = azurerm_key_vault.data_plane[key].name
       byovnet = var.data_planes[key].byo_vnet == null ? null : {
-        vnet_id                     = var.data_planes[key].byo_vnet.vnet_id
-        aks_subnet_id               = var.data_planes[key].byo_vnet.aks_subnet_id
-        private_endpoints_subnet_id = var.data_planes[key].byo_vnet.private_endpoints_subnet_id
-        outbound_type               = var.data_planes[key].byo_vnet.outbound_type
+        vnet_id = var.data_planes[key].byo_vnet.vnet_id
+        subnets = {
+          aks               = var.data_planes[key].byo_vnet.subnets.aks
+          private_endpoints = var.data_planes[key].byo_vnet.subnets.private_endpoints
+        }
+        outbound_type = var.data_planes[key].byo_vnet.outbound_type
       }
     }
   }

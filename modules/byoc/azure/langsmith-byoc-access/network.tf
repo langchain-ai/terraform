@@ -47,18 +47,8 @@ resource "azurerm_role_assignment" "langsmith_byoc_network" {
 resource "azurerm_role_assignment" "aks_subnet" {
   for_each = local.byo_vnets
 
-  scope                = each.value.aks_subnet_id
+  scope                = each.value.subnets.aks
   role_definition_name = "Network Contributor"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/aks"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# USER_DEFINED_ROUTING: AKS reads the route table. Azure CNI writes no routes.
-resource "azurerm_role_assignment" "aks_route_table" {
-  for_each = { for key, network in local.byo_vnets : key => network if network.route_table_id != null }
-
-  scope                = each.value.route_table_id
-  role_definition_name = "Reader"
   principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/aks"].principal_id
   principal_type       = "ServicePrincipal"
 }

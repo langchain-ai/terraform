@@ -66,6 +66,9 @@ module "langsmith_byoc_access" {
   langsmith_app_client_id = "5b0a74cb-9f37-4797-b557-c15d7be80d3b"
   external_id             = var.external_id # from Settings > Data Planes
 
+  # Run `az ad sp create --id <client-id>` first, or set this to true.
+  create_service_principal = false
+
   data_planes = {
     prod = { location = "eastus" }
   }
@@ -101,7 +104,12 @@ Each entry in `data_planes` is one data plane. The key is the data plane name.
 6. Enter a VNet CIDR. Use a private range from `/16` to `/18`, for example `10.80.0.0/16`.
 7. Click **Create data plane**.
 
+<details>
+<summary>
+
 ### Bring your own identities (optional)
+
+</summary>
 
 > **CAUTION:** Set `byo_iam` before you create the data plane. Do not change it later.
 
@@ -150,7 +158,14 @@ With `byo_iam`, LangSmith does not need these permissions:
 
 LangSmith still creates the federated identity credentials. The AKS OIDC issuer exists only after LangSmith creates the cluster.
 
+</details>
+
+<details>
+<summary>
+
 ### Reduce access after deployment
+
+</summary>
 
 When the data plane is active, set `reduced_access = true`. Then run `terraform apply`:
 
@@ -192,7 +207,14 @@ Set `reduced_access = false` again, and run `terraform apply`, before:
 
 You can set it to `true` again afterwards. [`roles.tf`](roles.tf) has the full lists.
 
+</details>
+
+<details>
+<summary>
+
 ### Let Engine use Azure AI Foundry (optional)
+
+</summary>
 
 When the data plane is active, add the Foundry resource ID. Then run `terraform apply`:
 
@@ -209,7 +231,14 @@ To get the ID, run `az cognitiveservices account show -g <resource-group> -n <fo
 
 The workload identity gets `Cognitive Services User` on that resource, so Engine can call models without an API key. Remove the ID before you delete the data plane.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on deployment observability (optional)
+
+</summary>
 
 Deployment observability shows metrics and runtime and build logs for each LangGraph deployment. The data stays in the data plane resource group. Set `deployment_observability = true` and run `terraform apply` before LangSmith turns it on:
 
@@ -238,7 +267,14 @@ With `byo_iam`, you create the collector identity and its role assignments (see 
 
 When observability is turned off, LangSmith deletes the rules, the endpoint, the collector, and the identity and role assignments that it created. It keeps both workspaces with their data. Before you set `deployment_observability` back to `false`, have LangSmith turn observability off or delete the data plane. The role needs its delete actions for that.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on dedicated deployments (optional)
+
+</summary>
 
 Each dedicated LangGraph deployment gets its own private PostgreSQL flexible server in the data plane resource group. LangSmith creates the network and the identity that manages the servers.
 
@@ -254,11 +290,25 @@ The module then creates `langsmith-host-backend-identity` and its roles on the r
 
 Before you set `dedicated_deployments` back to `false`, delete the dedicated deployments and have LangSmith turn the feature off. Otherwise their servers stay and you pay for them.
 
+</details>
+
+<details>
+<summary>
+
 ### Deployment builds (optional)
+
+</summary>
 
 With `byo_iam`, `deployment_builds = true` lets LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. The module creates `langsmith-deployment-builds-identity` and `langsmith-host-backend-identity`, the registry and source storage roles, and their assignments, all on the data plane resource group. Apply it after the data plane is active and before LangSmith turns builds on, with `reduced_access = false` until builds are rolled out. Before you set it back to `false`, have LangSmith turn builds off.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on flow logs (optional)
+
+</summary>
 
 When the data plane is active, add your storage account. Then run `terraform apply`:
 
@@ -280,7 +330,14 @@ Terraform creates a VNet flow log for the data plane VNet. Azure writes the logs
 
 Remove `flow_logs` before you delete the data plane.
 
+</details>
+
+<details>
+<summary>
+
 ### Give break glass access (optional)
+
+</summary>
 
 To let LangChain engineers examine a data plane, set `break_glass`. Then run `terraform apply`:
 
@@ -299,6 +356,8 @@ Terraform creates time-bound Privileged Identity Management (PIM) assignments on
 - Azure removes the assignments at `until`. PIM rejects a window with less than 5 minutes left. To end the access early, remove `break_glass` and run `terraform apply`.
 - `kubernetes_role` sets a different role in the cluster, for example `Azure Kubernetes Service RBAC Writer`.
 - PIM requires Microsoft Entra ID P2.
+
+</details>
 
 ### Remove a data plane
 
@@ -334,7 +393,7 @@ Fields of each `data_planes` entry:
 | `deployment_observability` | `bool` | no | `false` | Let LangSmith turn on deployment observability for this data plane. Adds actions to its custom role. See [Turn on deployment observability](#turn-on-deployment-observability-optional). |
 | `dedicated_deployments` | `bool` | no | `false` | With `byo_iam`, create `langsmith-host-backend-identity` and grant it the roles that dedicated deployments need. See [Turn on dedicated deployments](#turn-on-dedicated-deployments-optional). |
 | `deployment_builds` | `bool` | no | `false` | With `byo_iam`, create the identities and roles that deployment builds and `langgraph deploy` need. Set it after the data plane is active. See [Deployment builds](#deployment-builds-optional). |
-| `byo_vnet` | `object` | no | `null` | Use your VNet. Fields: `vnet_id`, `aks_subnet_id` (/22+), `private_endpoints_subnet_id` (/26+), `outbound_type` (`NAT_GATEWAY` or `USER_DEFINED_ROUTING`), and `route_table_id` (only with `USER_DEFINED_ROUTING`). Needs `byo_iam`. Not with `dedicated_deployments` or `flow_logs`. The VNet must be in the subscription and region of the data plane. Custom DNS servers must forward the privatelink zones to Azure DNS (`168.63.129.16`). Send the `byovnet` output in the create request, without `vpc_cidr`. Do not change it later. |
+| `byo_vnet` | `object` | no | `null` | Use your VNet. Fields: `vnet_id`, `subnets.aks` (/22+), `subnets.private_endpoints` (/26+), and `outbound_type` (`NAT_GATEWAY`, or `USER_DEFINED_ROUTING` for a route table with `0.0.0.0/0`). Needs `byo_iam`. Not with `dedicated_deployments` or `flow_logs`. The VNet must be in the subscription and region of the data plane. The VNet must use Azure DNS, and must not link privatelink zones for Blob, Key Vault, PostgreSQL, Redis or Container Registry. Send the `byovnet` output in the create request, without `vpc_cidr`. Do not change it later. |
 | `flow_logs` | `object` | no | `null` | VNet flow logs: `storage_account_id`, `retention_days` (30), and an optional `network_watcher_name` and `network_watcher_resource_group_name`. See [Turn on flow logs](#turn-on-flow-logs-optional). |
 | `break_glass` | `object` | no | `null` | Time-bound access for LangChain engineers: `principal_ids`, `until`, and an optional `kubernetes_role` (`Azure Kubernetes Service RBAC Reader`). See [Give break glass access](#give-break-glass-access-optional). |
 
@@ -350,7 +409,7 @@ A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and
 ## Security model
 
 - **Service principal:** no Microsoft Graph permissions and no role on the subscription.
-- **Role assignments:** on each data plane resource group, and with `byo_vnet` on the VNet, the AKS subnet and the route table, with the `external_id` as description. The custom role ([`roles.tf`](roles.tf)), and with full access `User Access Administrator`. LangSmith uses it to assign roles to its workload identities, one blob role, and, with CLI builds, two custom roles and `AcrDelete`.
+- **Role assignments:** on each data plane resource group, and with `byo_vnet` on the VNet and the AKS subnet, with the `external_id` as description. The custom role ([`roles.tf`](roles.tf)), and with full access `User Access Administrator`. LangSmith uses it to assign roles to its workload identities, one blob role, and, with CLI builds, two custom roles and `AcrDelete`.
 - **Key Vault:** Azure RBAC, no public network access, a deny-all network ACL, soft delete for 90 days, and purge protection. Terraform writes nothing into the vault.
 
 ## Operational notes
