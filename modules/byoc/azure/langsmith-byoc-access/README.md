@@ -335,6 +335,35 @@ Remove `flow_logs` before you delete the data plane.
 <details>
 <summary>
 
+### Turn on audit logs (optional)
+
+</summary>
+
+When the data plane is active, add your storage account. Then run `terraform apply`:
+
+```hcl
+data_planes = {
+  prod = {
+    location   = "eastus"
+    audit_logs = { storage_account_id = "<storage-account-id>" }
+  }
+}
+```
+
+Terraform creates a diagnostic setting on the AKS cluster of the data plane. Azure writes the `kube-audit-admin` and `guard` logs to your storage account: the Kubernetes API calls without get and list, the Entra ID authentication, and the Azure RBAC checks. LangSmith cannot change the diagnostic setting or the storage account.
+
+- Register `Microsoft.Insights` first (see [Usage](#usage)).
+- The storage account must be in the region of the data plane.
+- If the storage account has a firewall, let trusted Microsoft services through.
+- To delete old logs, add a lifecycle management rule to the storage account.
+
+Remove `audit_logs` before you delete the data plane.
+
+</details>
+
+<details>
+<summary>
+
 ### Give break glass access (optional)
 
 </summary>
@@ -363,7 +392,7 @@ Terraform creates time-bound Privileged Identity Management (PIM) assignments on
 
 > **CAUTION:** Delete the data plane in LangSmith before you remove its entry. LangSmith needs its role assignments to delete the resources.
 
-1. If `reduced_access = true`, set it to `false`. If `flow_logs` is set, remove it. Run `terraform apply`. Wait 5 minutes.
+1. If `reduced_access = true`, set it to `false`. If `flow_logs` or `audit_logs` is set, remove it. Run `terraform apply`. Wait 5 minutes.
 2. Delete the data plane in LangSmith.
 3. LangSmith keeps the resource group, the Key Vault, the trace and SmithDB storage accounts, and, if used, the container registry, the CLI build source storage account, and the observability workspaces. A new data plane with the same name uses them again.
 4. When you do not need the data, delete the storage accounts, the registry and the workspaces. Deleting the Azure Monitor workspace also deletes its managed resource group.
@@ -395,6 +424,7 @@ Fields of each `data_planes` entry:
 | `deployment_builds` | `bool` | no | `false` | With `byo_iam`, create the identities and roles that deployment builds and `langgraph deploy` need. Set it after the data plane is active. See [Deployment builds](#deployment-builds-optional). |
 | `byo_vnet` | `object` | no | `null` | Use your VNet. Fields: `vnet_id`, `subnets.aks` (/22+), `subnets.private_endpoints` (/26+), and `outbound_type` (`NAT_GATEWAY`, or `USER_DEFINED_ROUTING` for a route table with `0.0.0.0/0`). Needs `byo_iam`. Not with `dedicated_deployments` or `flow_logs`. The VNet must be in the subscription and region of the data plane. The VNet must use Azure DNS, and must not link privatelink zones for Blob, Key Vault, PostgreSQL, Redis or Container Registry. Send the `byovnet` output in the create request, without `vpc_cidr`. Do not change it later. |
 | `flow_logs` | `object` | no | `null` | VNet flow logs: `storage_account_id`, `retention_days` (30), and an optional `network_watcher_name` and `network_watcher_resource_group_name`. See [Turn on flow logs](#turn-on-flow-logs-optional). |
+| `audit_logs` | `object` | no | `null` | AKS audit logs in your storage account: `storage_account_id`. See [Turn on audit logs](#turn-on-audit-logs-optional). |
 | `break_glass` | `object` | no | `null` | Time-bound access for LangChain engineers: `principal_ids`, `until`, and an optional `kubernetes_role` (`Azure Kubernetes Service RBAC Reader`). See [Give break glass access](#give-break-glass-access-optional). |
 
 A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and hyphens. Start with a letter, end with a letter or a digit, and do not use two hyphens in sequence.
