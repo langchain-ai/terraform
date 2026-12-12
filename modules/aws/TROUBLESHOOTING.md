@@ -574,7 +574,7 @@ Error: Failed to get existing workspaces: S3 bucket "<your-tf-state-bucket>" doe
 The referenced S3 bucket must have been previously created.
 ```
 
-**Cause:** `infra/backend.tf` was populated from `backend.tf.example` with a bucket that does not exist yet. Terraform cannot bootstrap its own state bucket — the bucket has to exist before `terraform init` runs. The shipped `backend.tf` uses local state, so this only appears once you opt into the S3 backend.
+**Cause:** `infra/backend.hcl` (or a backend block you added to `backend.tf`) names a bucket that does not exist yet. Terraform cannot bootstrap its own state bucket — the bucket has to exist before `terraform init` runs. The shipped default is local state, so this only appears once you opt into the S3 backend.
 
 **Fix — create the bucket first** (recommended whenever more than one person applies against the deployment):
 
@@ -599,7 +599,7 @@ aws s3api put-public-access-block \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 ```
 
-**Fix — fall back to local state:** remove or rename `infra/backend.tf`. Terraform then writes `terraform.tfstate` into `infra/`. Acceptable for single-operator testing only, since the state file is not shared, locked, or versioned.
+**Fix — fall back to local state:** delete `infra/backend.hcl` (or remove the backend block you added to `backend.tf`) and run `make init`. Terraform then writes `terraform.tfstate` into `infra/`. Acceptable for single-operator testing only, since the state file is not shared, locked, or versioned.
 
 ---
 
@@ -623,6 +623,54 @@ bastion_root_volume_size_gb = 30   # 40 leaves headroom for kubectl and helm cac
 ```
 
 If the bastion is not needed — for example when the EKS endpoint is public with an IP allowlist (Issue #13) — set `create_bastion = false` instead.
+
+---
+
+### Issue #23 — make init-values or make deploy stops on the values files
+
+**Symptom:** one of these messages from `make init-values` or `make deploy`:
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `... holds values files from the 0.17 layout` | A file from the 0.17 layout is in `helm/values`. A deploy no longer applies it. | Move your changes into `langsmith-values-local.yaml`, then move the files out. See [Move from the 0.17 values layout](README.md#move-from-the-017-values-layout). |
+| `... was edited after make init-values wrote it` | A generated file was edited by hand. `make init-values` prints the edit (the lines marked `+`) and writes nothing. | Move the change into `helm/values/langsmith-values-local.yaml`, delete the edited file, then run `make init-values`. |
+| `langsmith-values-overrides.yaml is out of date` | `terraform.tfvars`, a module file, the local file, or an applied Terraform setting changed after `make init-values`. | Run `make init-values`, then `make deploy`. |
+| `helm could not merge the values files` | A values source is not valid YAML, often `langsmith-values-local.yaml`. Nothing was written. | Fix the file that Helm names, then run `make init-values`. |
+| `kubectl could not check namespace ... for the Secret langsmith-clickhouse` | On its first run with an external ClickHouse, `make init-values` looks up the Secret, and kubectl could not answer: no context, expired credentials, or no permission. Nothing was written. | Point kubectl at the cluster (`make kubeconfig`), then run `make init-values`. |
+| `the values read the external ClickHouse connection from the Secret ...` | `make deploy` found no ClickHouse Secret in the namespace. `make init-values` creates it on its first run only, so it does not create a deleted Secret again, or one for a new namespace. | Delete `helm/values/langsmith-values-overrides.yaml` and run `make init-values` in a terminal to enter the details. Or create the Secret with the keys that the message lists. |
+
+The header of `helm/values/langsmith-values-overrides.yaml` lists the sources of the file in merge order, and the inputs that `make deploy` compares.
+
+---
+
+### Issue #24 — make deploy or make apply-eso stops: ESO webhook not ready
+
+**Symptom:** `apply-eso.sh` stops after it waits for the webhook:
+```
+ERROR: the External Secrets webhook was not ready after 300s, so its resources cannot be created: no ready endpoint
+```
+A module version without the wait stops at once:
+```
+failed calling webhook "validate.clustersecretstore.external-secrets.io": ... no endpoints available for service "external-secrets-webhook"
+```
+
+**Cause:** The API server sends every `ClusterSecretStore` and `ExternalSecret` write to the ESO webhook, and rejects the write while no webhook pod is ready. The webhook runs two replicas behind a PodDisruptionBudget, so the error means that neither replica is ready. Common reasons: the pods cannot be scheduled, they crash, or they wait for a new node.
+
+**Fix:**
+
+```bash
+# apply-eso.sh prints these two on a timeout
+kubectl get pods,endpointslices -n external-secrets -o wide
+kubectl get events -n external-secrets --sort-by=.metadata.creationTimestamp
+
+# Logs of a webhook pod
+kubectl logs -n external-secrets deploy/external-secrets-webhook --tail=50
+
+# When a webhook pod is Ready, re-apply the ESO resources
+./helm/scripts/apply-eso.sh
+```
+
+When the webhook needs more time, for example while the cluster autoscaler adds a node, set `ESO_WEBHOOK_WAIT_SECONDS` (default 300) and re-run.
 
 ---
 
@@ -681,6 +729,7 @@ kubectl get clusterissuer
 kubectl get externalsecret -n langsmith
 kubectl describe externalsecret langsmith-config -n langsmith
 kubectl get clustersecretstore langsmith-ssm
+kubectl get pods,endpointslices -n external-secrets -o wide
 kubectl get secret langsmith-config -n langsmith -o jsonpath='{.data}' | jq 'keys'
 ./infra/scripts/manage-ssm.sh validate
 ./infra/scripts/manage-ssm.sh diff
