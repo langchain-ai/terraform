@@ -78,9 +78,13 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+      {{- with $.Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
       affinity:
         podAntiAffinity:
           {{- include "datastores.antiAffinityTerms" $ | nindent 10 }}
+      {{- include "datastores.placement" $ | nindent 6 }}
       containers:
         - name: rustfs
           image: {{ .image }}
@@ -141,19 +145,26 @@ spec:
       spec:
         {{- include "datastores.claimSpec" (dict "root" $ "ns" $ns "name" "rustfs" "size" .volumeSize) | nindent 8 }}
 {{- /*
-Buckets: a Job each, head-bucket first, so every run after the first is a no-op. SmithDB's bucket
-takes no lifecycle rules: SmithDB manages its own retention. LangSmith's blob bucket takes the two
-prefix rules the cloud modules set: LangSmith writes payloads under ttl_s/ and ttl_l/ and expects the
-bucket to expire them; without them it grows without bound (57 GB in two lab days). Hooks, so they run
-once RustFS is ready.
+Bucket hooks create missing buckets after RustFS is ready. Only ttlBuckets get object expiry rules
+for LangSmith's ttl_s/ and ttl_l/ payloads; SmithDB manages its own retention. When opted in, every
+bucket aborts abandoned multipart uploads without expiring objects. Buckets with no configured
+rules keep their existing lifecycle configuration.
 */}}
 {{- $ttl := .ttlDays }}
 {{- $ttlBuckets := .ttlBuckets }}
+{{- $abortDays := int .abortIncompleteUploadDays }}
 {{- $awsCli := .awsCliImage }}
 {{- range (uniq .buckets) }}
-{{- $lifecycle := "" }}
+{{- $rules := list }}
+{{- if gt $abortDays 0 }}
+{{- $rules = append $rules (dict "ID" "abandoned-uploads" "Status" "Enabled" "Filter" (dict "Prefix" "") "AbortIncompleteMultipartUpload" (dict "DaysAfterInitiation" $abortDays)) }}
+{{- end }}
 {{- if has . $ttlBuckets }}
-{{- $lifecycle = dict "Rules" (list (dict "ID" "ttl-short" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_s/") "Expiration" (dict "Days" $ttl.short)) (dict "ID" "ttl-long" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_l/") "Expiration" (dict "Days" $ttl.long))) | toJson }}
+{{- $rules = concat $rules (list (dict "ID" "ttl-short" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_s/") "Expiration" (dict "Days" $ttl.short)) (dict "ID" "ttl-long" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_l/") "Expiration" (dict "Days" $ttl.long))) }}
+{{- end }}
+{{- $lifecycle := "" }}
+{{- if $rules }}
+{{- $lifecycle = dict "Rules" $rules | toJson }}
 {{- end }}
 ---
 apiVersion: batch/v1
@@ -172,6 +183,7 @@ spec:
         app.kubernetes.io/name: rustfs-bucket-init
     spec:
       restartPolicy: OnFailure
+      {{- include "datastores.placement" $ | nindent 6 }}
       securityContext:
         runAsUser: 10001
         runAsGroup: 10001
@@ -191,7 +203,7 @@ spec:
               if [ -n "$LIFECYCLE" ]; then
                 aws --endpoint-url "$S3_ENDPOINT" s3api put-bucket-lifecycle-configuration \
                   --bucket "$BUCKET" --lifecycle-configuration "$LIFECYCLE"
-                echo "bucket $BUCKET expires ttl_s/ and ttl_l/ objects"
+                echo "bucket $BUCKET lifecycle: $LIFECYCLE"
               fi
           env:
             - name: S3_ENDPOINT

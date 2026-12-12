@@ -102,9 +102,13 @@ spec:
     spec:
       # SIGTERM makes Redis save (RDB) or fsync (AOF) before exiting.
       terminationGracePeriodSeconds: 30
+      {{- with $.Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
       affinity:
         podAntiAffinity:
           {{- include "datastores.antiAffinityTerms" $ | nindent 10 }}
+      {{- include "datastores.placement" $ | nindent 6 }}
       containers:
         - name: redis
           image: {{ $.Values.redis.image }}
@@ -208,6 +212,7 @@ spec:
   affinity:
     podAntiAffinity:
       {{- include "datastores.antiAffinityTerms" $ | nindent 6 }}
+  {{- include "datastores.placement" $ | nindent 2 }}
   {{- if gt (int $r.replicas) 1 }}
   # Three Sentinels, a quorum of two, watch the primary and promote a replica when it fails; the
   # operator then moves the redis-role label, and the Service below with it.
@@ -217,6 +222,7 @@ spec:
     size: 3
     resources:
       {{- toYaml $.Values.redis.sentinelResources | nindent 6 }}
+    {{- include "datastores.placement" $ | nindent 4 }}
   {{- end }}
 ---
 # The name the StatefulSet's Service has, on the primary only: a ClusterIP, so a failover moves the

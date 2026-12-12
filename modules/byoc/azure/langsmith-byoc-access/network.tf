@@ -1,7 +1,5 @@
-# The data planes that set byo_vnet use your VNet. You keep the VNet,
-# its subnets, its NSGs, and its egress. LangSmith joins the subnets and links
-# the private DNS zones of the data plane to the VNet. It cannot change the
-# network.
+# byo_vnet: the data plane uses your VNet. You own the VNet, subnets, NSGs
+# and egress. LangSmith joins the subnets and cannot change the network.
 
 locals {
   byo_vnets = {
@@ -16,13 +14,12 @@ locals {
     "Microsoft.Network/virtualNetworks/subnets/join/action",
     # The private DNS zones link to the VNet.
     "Microsoft.Network/virtualNetworks/join/action",
-    # LangSmith checks the role of the AKS identity on the AKS subnet.
+    # The preflight checks the AKS identity grant on the AKS subnet.
     "Microsoft.Authorization/roleAssignments/read",
   ]
 }
 
-# Azure limits a custom role to a resource group or a larger scope, so the
-# role is in the resource group of the VNet.
+# A custom role needs a resource group scope or larger. It is assigned on the VNet only.
 resource "azurerm_role_definition" "langsmith_byoc_network" {
   for_each = local.byo_vnets
 
@@ -36,13 +33,12 @@ resource "azurerm_role_definition" "langsmith_byoc_network" {
   }
 }
 
-# Scoped to the VNet only.
 resource "azurerm_role_assignment" "langsmith_byoc_network" {
   for_each = local.byo_vnets
 
   scope              = each.value.vnet_id
   role_definition_id = azurerm_role_definition.langsmith_byoc_network[each.key].role_definition_resource_id
-  principal_id       = azuread_service_principal.langsmith.object_id
+  principal_id       = local.langsmith_service_principal_object_id
   principal_type     = "ServicePrincipal"
   description        = var.external_id
 }
@@ -51,7 +47,7 @@ resource "azurerm_role_assignment" "langsmith_byoc_network" {
 resource "azurerm_role_assignment" "aks_subnet" {
   for_each = local.byo_vnets
 
-  scope                = each.value.aks_subnet_id
+  scope                = each.value.subnets.aks
   role_definition_name = "Network Contributor"
   principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/aks"].principal_id
   principal_type       = "ServicePrincipal"

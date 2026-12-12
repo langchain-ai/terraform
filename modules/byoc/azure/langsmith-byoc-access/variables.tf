@@ -3,6 +3,12 @@ variable "langsmith_app_client_id" {
   type        = string
 }
 
+variable "create_service_principal" {
+  description = "true: create or update the LangSmith service principal (needs Entra ID permission). false: only read it, after an Entra admin ran `az ad sp create`. Do not change from true to false later, or Terraform deletes it."
+  type        = bool
+  default     = true
+}
+
 variable "external_id" {
   description = "External ID from Settings > Data Planes in the LangSmith UI. The module writes it as the description of each LangSmith role assignment. LangSmith reads it to verify that you own the subscription."
   type        = string
@@ -36,17 +42,26 @@ variable "data_planes" {
     # Analytics workspace and an Azure Monitor workspace in the resource group.
     # Adds the actions in local.langsmith_byoc_observability_actions.
     deployment_observability = optional(bool, false)
-    # Let LangSmith put an Azure Firewall on the outbound traffic of the data
-    # plane. Adds the actions in local.langsmith_byoc_firewall_actions.
-    egress_firewall = optional(bool, false)
-    # Use your VNet. LangSmith joins the two subnets and cannot change the
-    # network. Needs byo_iam. Do not change after creation. See network.tf.
+    # Let LangSmith turn on dedicated deployments, each with its own PostgreSQL
+    # flexible server in the resource group. With byo_iam, the module creates
+    # the host-backend identity and its roles in identities.tf. Without it,
+    # LangSmith creates them itself and this setting changes nothing.
+    dedicated_deployments = optional(bool, false)
+    # Let LangSmith build GitHub deployments and langgraph deploy images in the
+    # cluster, pushing to a container registry in the resource group. With
+    # byo_iam, the module creates the build and host-backend identities and
+    # their roles in deployment_builds.tf; set it after the data plane is
+    # active. Without byo_iam, LangSmith creates them itself and this setting
+    # changes nothing.
+    deployment_builds = optional(bool, false)
+    # Use your VNet. Needs byo_iam. Do not change after creation. See network.tf.
     byo_vnet = optional(object({
-      vnet_id                     = string
-      aks_subnet_id               = string
-      private_endpoints_subnet_id = string
-      # The egress that you attach to the AKS subnet: NAT_GATEWAY, or
-      # USER_DEFINED_ROUTING for a route table with a 0.0.0.0/0 route.
+      vnet_id = string
+      subnets = object({
+        aks               = string
+        private_endpoints = string
+      })
+      # NAT_GATEWAY, or USER_DEFINED_ROUTING for a route table with 0.0.0.0/0.
       outbound_type = optional(string, "NAT_GATEWAY")
     }))
     # VNet flow logs in your storage account. Set it after the data plane is
@@ -93,19 +108,18 @@ variable "data_planes" {
     error_message = "Each data_planes key must be 1 to 63 characters of lowercase letters, digits, and hyphens, start with a letter, end with a letter or digit, and contain no consecutive hyphens."
   }
 
-  # flow_logs.tf finds the VNet in the data plane resource group, so it cannot
-  # apply to your VNet.
+  # flow_logs and dedicated_deployments need a VNet that LangSmith creates.
   validation {
     condition = alltrue([
       for data_plane in values(var.data_planes) : (
-        data_plane.byo_iam && data_plane.flow_logs == null &&
+        data_plane.byo_iam && data_plane.flow_logs == null && !data_plane.dedicated_deployments &&
         can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+$", data_plane.byo_vnet.vnet_id)) &&
-        startswith(data_plane.byo_vnet.aks_subnet_id, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
-        startswith(data_plane.byo_vnet.private_endpoints_subnet_id, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
+        startswith(data_plane.byo_vnet.subnets.aks, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
+        startswith(data_plane.byo_vnet.subnets.private_endpoints, "${data_plane.byo_vnet.vnet_id}/subnets/") &&
         contains(["NAT_GATEWAY", "USER_DEFINED_ROUTING"], data_plane.byo_vnet.outbound_type)
       ) if data_plane.byo_vnet != null
     ])
-    error_message = "byo_vnet needs byo_iam = true and no flow_logs. vnet_id must be a VNet resource ID, the two subnets must be in that VNet, and outbound_type must be NAT_GATEWAY or USER_DEFINED_ROUTING."
+    error_message = "byo_vnet needs byo_iam, and no flow_logs or dedicated_deployments. Both subnets must be in vnet_id. outbound_type is NAT_GATEWAY or USER_DEFINED_ROUTING."
   }
 }
 
