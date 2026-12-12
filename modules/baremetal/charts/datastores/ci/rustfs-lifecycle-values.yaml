@@ -1,0 +1,6 @@
+existingSecrets: true
+rustfs:
+  buckets: [smithdb, blobs]
+  ttlBuckets: [blobs]
+  ttlDays: { short: 7, long: 30 }
+  abortIncompleteUploadDays: 7
