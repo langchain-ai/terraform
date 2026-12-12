@@ -1,0 +1,20 @@
+# The operator runtime with every pod held to one tenant's nodes, replicas so the Sentinels render.
+runtime: operator
+namespace: langsmith-data
+nodeSelector:
+  tenant: ci
+tolerations:
+  - key: tenant
+    operator: Equal
+    value: ci
+    effect: NoSchedule
+postgres:
+  instances:
+    langsmith: { password: ciPassword, databases: [langsmith_polly], replicas: 2 }
+    smithdb: { password: ciPassword }
+redis:
+  instances:
+    langsmith: { password: ciPassword, replicas: 3 }
+rustfs:
+  accessKey: ciAccessKey
+  secretKey: ciSecretKey
