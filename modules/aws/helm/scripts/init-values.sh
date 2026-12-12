@@ -73,7 +73,6 @@ _environment=$(_parse_tfvar "environment") || _environment=""
 _region=$(_parse_tfvar "region") || _region="${AWS_REGION:-}"
 _tls_source=$(_parse_tfvar "tls_certificate_source") || _tls_source="none"
 _acm_arn=$(_parse_tfvar "acm_certificate_arn") || _acm_arn=""
-_alb_scheme=$(_parse_tfvar "alb_scheme") || _alb_scheme="internet-facing"
 _clickhouse_source=$(_parse_tfvar "clickhouse_source") || _clickhouse_source="in-cluster"
 _langsmith_domain=$(_parse_tfvar "langsmith_domain") || _langsmith_domain=""
 _sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source="in-cluster"
@@ -164,7 +163,6 @@ IRSA_ROLE_ARN=$(terraform -chdir="$INFRA_DIR" output -raw langsmith_irsa_role_ar
 }
 ALB_ARN=$(terraform -chdir="$INFRA_DIR" output -raw alb_arn 2>/dev/null) || ALB_ARN=""
 ALB_DNS_NAME=$(terraform -chdir="$INFRA_DIR" output -raw alb_dns_name 2>/dev/null) || ALB_DNS_NAME=""
-ALB_SCHEME=$(terraform -chdir="$INFRA_DIR" output -raw alb_scheme 2>/dev/null) || ALB_SCHEME="$_alb_scheme"
 ACM_CERT_ARN=$(terraform -chdir="$INFRA_DIR" output -raw acm_certificate_arn 2>/dev/null) || ACM_CERT_ARN=""
 # Fallback to tfvars if the output isn't available (older infra module)
 if [[ -z "$ACM_CERT_ARN" && -n "$_acm_arn" ]]; then
@@ -175,7 +173,6 @@ echo "  bucket_name            = $BUCKET_NAME"
 echo "  langsmith_irsa_role_arn = $IRSA_ROLE_ARN"
 echo "  alb_arn                = ${ALB_ARN:-(not provisioned)}"
 echo "  alb_dns_name           = ${ALB_DNS_NAME:-(not provisioned)}"
-echo "  alb_scheme             = $ALB_SCHEME"
 echo "  acm_certificate_arn    = ${ACM_CERT_ARN:-(not set)}"
 echo ""
 
@@ -616,7 +613,7 @@ else
   _ingress_annotations=()
 
   # Always set scheme — the base values file no longer hardcodes it.
-  _ingress_annotations+=("    alb.ingress.kubernetes.io/scheme: \"${ALB_SCHEME}\"")
+  _ingress_annotations+=("    alb.ingress.kubernetes.io/scheme: \"internet-facing\"")
   _ingress_annotations+=("    alb.ingress.kubernetes.io/group.name: \"${_name_prefix}-${_environment}\"")
 
   if [[ "$_tls_source" == "acm" || "$_tls_source" == "letsencrypt" ]]; then
@@ -1167,7 +1164,7 @@ done
 
 # Recorded in the header, so make deploy stops when one of them changes.
 _values_plan_tfvars name_prefix environment region tls_certificate_source acm_certificate_arn \
-  alb_scheme clickhouse_source langsmith_domain langsmith_admin_email sandbox_runtime_source \
+  clickhouse_source langsmith_domain langsmith_admin_email sandbox_runtime_source \
   sandbox_service_url_base_url enable_envoy_gateway enable_istio_gateway \
   enable_deployments enable_insights enable_polly enable_usage_telemetry enable_fleet \
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \

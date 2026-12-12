@@ -116,32 +116,22 @@ resource "terraform_data" "validate_inputs" {
       error_message = "sandbox_runtime_source = \"external\" requires langsmith_helm_chart_version to be an exact langsmith chart version on 0.18 or later, such as \"0.18.5\". The langsmith-sandbox chart is paired with that exact chart by appVersion, so the default ~0.18.0 range is not enough."
     }
 
-    # Separate-cluster sandboxes call the LangSmith API through the ALB. With an
-    # internal ALB a security group rule covers that automatically; with an
-    # internet-facing ALB the call arrives from the NAT gateway and is matched by
+    # Separate-cluster sandboxes call the LangSmith API through the public ALB.
+    # The call arrives from the NAT gateway and is matched by
     # alb_allowed_cidr_blocks, so a narrowed allowlist silently breaks it. Fail at
     # plan time rather than letting sandboxes come up unable to register.
     precondition {
       condition = (
         !local.external_sandbox_runtime
-        || var.alb_scheme == "internal"
         || local.alb_allowlist_is_open
         || var.sandbox_alb_allow_nat_egress
       )
-      error_message = "with sandbox_runtime_source = \"external\", sandboxes cannot reach the LangSmith API: alb_scheme is 'internet-facing' and alb_allowed_cidr_blocks is narrowed, so the sandbox cluster's callback (which egresses via the NAT gateway) is blocked. Preferred fix: set alb_scheme = 'internal'. Otherwise add your NAT egress address to alb_allowed_cidr_blocks, or set sandbox_alb_allow_nat_egress = true to add it automatically — note that this grants ALB access to everything sharing the NAT gateway, including untrusted sandbox code."
+      error_message = "with sandbox_runtime_source = \"external\", sandboxes cannot reach the LangSmith API: alb_allowed_cidr_blocks is narrowed, so the sandbox cluster's callback (which egresses via the NAT gateway) is blocked. Add your NAT egress address to alb_allowed_cidr_blocks, or set sandbox_alb_allow_nat_egress = true to add it automatically. Note that this grants ALB access to everything sharing the NAT gateway, including untrusted sandbox code."
     }
 
     precondition {
       condition     = !var.sandbox_alb_allow_nat_egress || var.create_vpc
       error_message = "sandbox_alb_allow_nat_egress = true requires create_vpc = true, because the NAT gateway Elastic IPs are only known when Terraform manages the VPC. For bring-your-own-VPC, add your NAT egress address to alb_allowed_cidr_blocks explicitly."
-    }
-
-    # Egress filtering is FQDN-based, so the sandbox callback needs the LangSmith
-    # hostname allowed. locals.firewall_allowed_fqdns appends it automatically,
-    # which is only possible when the hostname is known.
-    precondition {
-      condition     = !local.external_sandbox_runtime || !var.create_firewall || var.langsmith_domain != ""
-      error_message = "sandbox_runtime_source = \"external\" with create_firewall = true require langsmith_domain, so the sandbox cluster's callback to the LangSmith API can be added to the Network Firewall allowlist. Without it the callback is dropped as unmatched egress."
     }
 
     precondition {
@@ -195,13 +185,8 @@ resource "terraform_data" "validate_inputs" {
     }
 
     precondition {
-      condition     = !var.create_firewall || var.create_vpc
-      error_message = "create_firewall = true requires create_vpc = true. Bring-your-own-VPC deployments must configure firewall routing manually."
-    }
-
-    precondition {
-      condition     = var.create_vpc || var.alb_scheme == "internal" || length(var.public_subnets) > 0
-      error_message = "When create_vpc = false and alb_scheme = 'internet-facing', public_subnets must be provided."
+      condition     = var.create_vpc || length(var.public_subnets) > 0
+      error_message = "When create_vpc = false, public_subnets must be provided for the internet-facing ALB."
     }
 
     precondition {
@@ -266,31 +251,14 @@ check "envoy_gateway_kubernetes_range" {
 module "vpc" {
   source = "./modules/vpc"
 
-  count            = var.create_vpc ? 1 : 0
-  vpc_name         = local.vpc_name
-  cluster_name     = local.cluster_name
-  firewall_enabled = var.create_firewall
+  count        = var.create_vpc ? 1 : 0
+  vpc_name     = local.vpc_name
+  cluster_name = local.cluster_name
 
   private_subnets = length(var.vpc_private_subnets) > 0 ? var.vpc_private_subnets : ["10.0.0.0/21", "10.0.8.0/21", "10.0.16.0/21"]
   public_subnets  = length(var.vpc_public_subnets) > 0 ? var.vpc_public_subnets : ["10.0.40.0/21", "10.0.48.0/21", "10.0.56.0/21"]
 
   pod_cidr = local.custom_networking ? var.eks_pod_cidr : null
-}
-
-module "firewall" {
-  source = "./modules/firewall"
-  count  = var.create_firewall ? 1 : 0
-
-  name                    = local.firewall_name
-  vpc_id                  = local.vpc_id
-  nat_gateway_id          = module.vpc[0].nat_gateway_id
-  nat_gateway_az          = module.vpc[0].nat_gateway_az
-  firewall_subnet_cidr    = var.firewall_subnet_cidr
-  private_route_table_ids = module.vpc[0].private_route_table_ids
-  allowed_fqdns           = local.firewall_allowed_fqdns
-  tags                    = local.common_tags
-
-  depends_on = [module.vpc]
 }
 
 # BYO VPC with custom networking: the pod subnets' AZs and CIDRs, and the AZs of
@@ -317,7 +285,6 @@ module "eks" {
   eks_managed_node_group_defaults = var.eks_managed_node_group_defaults
   eks_managed_node_groups         = var.eks_managed_node_groups
   extra_eks_managed_node_groups   = local.extra_eks_managed_node_groups
-  public_cluster_enabled          = var.enable_public_eks_cluster
   public_access_cidrs             = var.eks_public_access_cidrs
   create_langsmith_irsa_role      = var.create_langsmith_irsa_role
   langsmith_namespace             = var.langsmith_namespace
@@ -337,7 +304,6 @@ module "sandbox_eks" {
   subnet_ids                  = local.private_subnets
   managed_node_group_defaults = var.eks_managed_node_group_defaults
   cluster_addons              = var.eks_addons
-  public_cluster_enabled      = var.enable_public_eks_cluster
   public_access_cidrs         = var.eks_public_access_cidrs
   cluster_enabled_log_types   = var.eks_cluster_enabled_log_types
   tags                        = merge(local.common_tags, { component = "sandbox" })
@@ -777,21 +743,17 @@ resource "aws_route53_record" "langsmith_alb_alias" {
 module "alb" {
   source = "./modules/alb"
 
-  name                       = local.alb_name
-  vpc_id                     = local.vpc_id
-  vpc_cidr_block             = local.vpc_cidr_block
-  pod_cidr_blocks            = local.pod_cidr_blocks
-  subnets                    = var.alb_scheme == "internal" ? local.private_subnets : local.public_subnets
-  internal                   = var.alb_scheme == "internal"
-  allowed_cidr_blocks        = local.alb_ingress_cidr_blocks
-  allowed_security_group_ids = local.alb_allowed_security_group_ids
-  tls_certificate_source     = var.tls_certificate_source
-  acm_certificate_arn        = var.acm_certificate_arn != "" ? var.acm_certificate_arn : (local.dns_enabled && var.tls_certificate_source == "acm" ? module.dns[0].certificate_arn : "")
-  access_logs_enabled        = var.alb_access_logs_enabled
-  bucket_suffix              = random_id.bucket_suffix.hex
-  enable_envoy_gateway       = local.enable_envoy_gateway
-  enable_istio_gateway       = var.enable_istio_gateway
-  tags                       = local.common_tags
+  name                   = local.alb_name
+  vpc_id                 = local.vpc_id
+  vpc_cidr_block         = local.vpc_cidr_block
+  pod_cidr_blocks        = local.pod_cidr_blocks
+  subnets                = local.public_subnets
+  allowed_cidr_blocks    = local.alb_ingress_cidr_blocks
+  tls_certificate_source = var.tls_certificate_source
+  acm_certificate_arn    = var.acm_certificate_arn != "" ? var.acm_certificate_arn : (local.dns_enabled && var.tls_certificate_source == "acm" ? module.dns[0].certificate_arn : "")
+  enable_envoy_gateway   = local.enable_envoy_gateway
+  enable_istio_gateway   = var.enable_istio_gateway
+  tags                   = local.common_tags
 
   existing_security_group_id = var.alb_existing_security_group_id
 
@@ -833,51 +795,6 @@ resource "aws_vpc_security_group_ingress_rule" "alb_to_istio" {
   description                  = "Allow ALB to reach Istio ingress gateway pods on HTTP (target-type: ip)"
 
   tags = local.common_tags
-}
-
-module "cloudtrail" {
-  source = "./modules/cloudtrail"
-  count  = var.create_cloudtrail ? 1 : 0
-
-  trail_name            = "${local.base_name}-trail"
-  bucket_name           = "${local.base_name}-cloudtrail-logs-${random_id.bucket_suffix.hex}"
-  is_multi_region_trail = var.cloudtrail_multi_region
-  log_retention_days    = var.cloudtrail_log_retention_days
-  force_destroy         = true
-  tags                  = local.common_tags
-}
-
-module "waf" {
-  source = "./modules/waf"
-  count  = var.create_waf ? 1 : 0
-
-  name    = "${local.base_name}-waf"
-  alb_arn = module.alb.alb_arn
-  tags    = local.common_tags
-
-  depends_on = [module.alb]
-}
-
-module "bastion" {
-  source = "./modules/bastion"
-  count  = var.create_bastion ? 1 : 0
-
-  name                = local.bastion_name
-  vpc_id              = local.vpc_id
-  subnet_id           = var.bastion_enable_ssh ? local.public_subnets[0] : local.private_subnets[0]
-  associate_public_ip = var.bastion_enable_ssh
-  cluster_name        = module.eks.cluster_name
-  region              = var.region
-  instance_type       = var.bastion_instance_type
-  key_name            = var.bastion_key_name
-  enable_ssh          = var.bastion_enable_ssh
-  ssh_allowed_cidrs   = var.bastion_ssh_allowed_cidrs
-  root_volume_size_gb = var.bastion_root_volume_size_gb
-  tags                = local.common_tags
-
-  existing_security_group_id = var.bastion_existing_security_group_id
-
-  depends_on = [module.vpc]
 }
 
 # The ALB controller (installed by EKS blueprints) registers a mutating webhook

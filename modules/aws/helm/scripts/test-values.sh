@@ -158,7 +158,6 @@ smithdb_query_enabled = true'
 BASE_OUTPUTS='bucket_name=values-test-blob
 langsmith_irsa_role_arn=arn:aws:iam::123456789012:role/values-test
 alb_dns_name=values-test-alb.us-west-2.elb.amazonaws.com
-alb_scheme=internet-facing
 acm_certificate_arn=arn:aws:acm:us-west-2:123456789012:certificate/values-test
 enable_envoy_gateway=true
 smithdb_object_store_bucket=values-test-smithdb
