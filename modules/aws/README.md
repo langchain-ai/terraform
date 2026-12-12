@@ -924,10 +924,6 @@ The manifest grants the `langsmith-host-backend` ServiceAccount (in the `langsmi
 
 To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Envoy Gateway and Istio keep the Terraform ALB and its hostname. ALB mode moves traffic to an ALB that the AWS Load Balancer Controller owns, so point DNS at its hostname. Upgrade after the deploy finishes.
 
-### Upgrading from 0.18
-
-0.19 removed the WAF, CloudTrail, the Network Firewall, the bastion, ALB access logs, the internal ALB, and the private-only EKS API. `make apply` and `make quickdeploy` refuse a 0.18 install that runs any of them (`infra/scripts/upgrade-guard.sh`), because the apply would delete it, with the stored audit records and access logs, fail partway, replace the ALB with an internet-facing one, or make the EKS API public. Keep the previous release for that install, or build a new 0.19 install.
-
 ---
 
 ## LLM Gateway
