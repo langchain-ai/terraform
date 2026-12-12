@@ -4,39 +4,47 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# init-values.sh — Generate Helm values files from Terraform outputs.
+# init-values.sh — Writes the two Helm values files from Terraform outputs.
 #
 # Usage (from azure/):
 #   make init-values  (or: ./helm/scripts/init-values.sh)
 #
 # Reads:
 #   - infra/terraform.tfvars    → name_prefix, environment, location, tls_certificate_source,
-#                                 postgres_source, redis_source, sizing_profile
+#                                 postgres_source, redis_source, sizing_profile, the enable_* flags
 #   - terraform output          → storage_account_name, storage_container_name,
 #                                 storage_account_k8s_managed_identity_client_id,
 #                                 langsmith_admin_email, langsmith_namespace, aks_cluster_name
+#   - helm/values/examples/     → the base values, the sizing profile, and each enabled feature
+#   - helm/values/langsmith-values-local.yaml → your own changes (optional), merged last
 #
-# Prompts for (on first run):
-#   - Admin email (if not in terraform outputs)
-#   - Sizing profile
-#   - Product tier (LangSmith / +Deployments / +Agent Builder / +Insights)
+# Prompts for (when Terraform does not supply them):
+#   - Hostname and admin email
+#   - The external ClickHouse connection, while the langsmith-clickhouse secret does not exist
 #
-# Creates:
-#   - helm/values/values-overrides.yaml              (auto-generated)
-#   - helm/values/langsmith-values-sizing-*.yaml     (based on sizing choice)
-#   - helm/values/langsmith-values-agent-*.yaml      (based on product tier)
-#   - helm/values/langsmith-values-insights.yaml     (if Insights chosen)
+# Writes, on every run:
+#   - helm/values/langsmith-values.yaml            (the base, copied from examples/)
+#   - helm/values/langsmith-values-overrides.yaml  (everything else, merged into one file)
+#   - helm/values/langsmith-sandbox-values-overrides.yaml
+#                                                  (langsmith-sandbox chart, if
+#                                                   sandbox_runtime_source = external)
 #
-# Re-running is safe: terraform outputs are refreshed; choices preserved if files exist.
+# make deploy applies langsmith-values.yaml, then langsmith-values-overrides.yaml.
+# Neither file holds a secret: they live in langsmith-config-secret. A re-run
+# rewrites both files. No script writes langsmith-values-local.yaml. When a
+# generated file was edited by hand, the run stops and prints the change instead.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELM_DIR="$SCRIPT_DIR/.."
-INFRA_DIR="$HELM_DIR/../infra"
-VALUES_DIR="$HELM_DIR/values"
-EXAMPLES_DIR="$VALUES_DIR/examples"
+MODULE_DIR="$(cd "$HELM_DIR/.." && pwd)"
+INFRA_DIR="${LANGSMITH_INFRA_DIR:-$HELM_DIR/../infra}"
+VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
+EXAMPLES_DIR="$HELM_DIR/values/examples"
 
-source "$INFRA_DIR/scripts/_common.sh"
+source "$HELM_DIR/../infra/scripts/_common.sh"
+# shellcheck source=_values.sh
+source "$SCRIPT_DIR/_values.sh"
 
 # ── Parse terraform.tfvars ────────────────────────────────────────────────
 if [[ ! -f "$INFRA_DIR/terraform.tfvars" ]]; then
@@ -44,6 +52,28 @@ if [[ ! -f "$INFRA_DIR/terraform.tfvars" ]]; then
   action "cp $INFRA_DIR/terraform.tfvars.example $INFRA_DIR/terraform.tfvars"
   exit 1
 fi
+
+# Below, an unset ingress_controller means envoy-gateway, so a deployment still on
+# ingress-nginx would get routing for a controller Terraform has not installed.
+INFRA_DIR="$INFRA_DIR" bash "$HELM_DIR/../infra/scripts/guard-ingress-nginx.sh" || exit 1
+
+if ! command -v helm >/dev/null 2>&1; then
+  fail "helm is not installed. init-values.sh merges the values files with it."
+  exit 1
+fi
+# A 0.17 values-overrides.yaml written under the previous default of
+# langsmith_image_registry_keeps_source_host (true, host kept) with the key still
+# unset in terraform.tfvars: the new file would switch the layout under a mirror
+# that serves the host-kept one. Stop first (_common.sh), before the 0.17 layout
+# stop below asks to move that file away.
+if [[ -f "$VALUES_DIR/values-overrides.yaml" ]]; then
+  _stop_if_values_layout_from_old_default "$VALUES_DIR/values-overrides.yaml" || exit 1
+fi
+_values_legacy_stop "$VALUES_DIR" "$EXAMPLES_DIR" || exit 1
+
+# The generated pieces of the overrides file, merged by _values_write below.
+_frag_dir=$(mktemp -d)
+trap 'rm -rf "$_frag_dir"' EXIT
 
 _name_prefix=$(_parse_tfvar "name_prefix") || _name_prefix=""
 _environment=$(_parse_tfvar "environment") || _environment="${_name_prefix:-dev}"
@@ -57,6 +87,9 @@ _langsmith_domain=$(_parse_tfvar "langsmith_domain") || _langsmith_domain=""
 _dns_label=$(_parse_tfvar "dns_label") || _dns_label=""
 _ingress_controller=$(_parse_tfvar "ingress_controller") || _ingress_controller="envoy-gateway"
 _enable_smithdb=$(_parse_tfvar "enable_smithdb") || _enable_smithdb="false"
+_enable_sandboxes=$(_parse_tfvar "enable_sandboxes") || _enable_sandboxes="false"
+_sandbox_service_url_base_url=$(_parse_tfvar "sandbox_service_url_base_url") || _sandbox_service_url_base_url=""
+_sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source="in-cluster"
 _langsmith_release_name=$(_parse_tfvar "langsmith_release_name") || _langsmith_release_name="langsmith"
 if [[ "$_langsmith_release_name" == *langsmith* ]]; then
   _langsmith_release_fullname="$_langsmith_release_name"
@@ -64,7 +97,6 @@ else
   _langsmith_release_fullname="${_langsmith_release_name}-langsmith"
 fi
 _smithdb_ingestion_enabled=$(_parse_tfvar "smithdb_ingestion_enabled") || _smithdb_ingestion_enabled="false"
-_smithdb_migration_enabled=$(_parse_tfvar "smithdb_migration_enabled") || _smithdb_migration_enabled="false"
 _smithdb_query_enabled=$(_parse_tfvar "smithdb_query_enabled") || _smithdb_query_enabled="false"
 
 # Derive protocol from TLS source
@@ -74,9 +106,7 @@ else
   _protocol="http"
 fi
 
-OUT_FILE="$VALUES_DIR/values-overrides.yaml"
-_first_run="false"
-[[ ! -f "$OUT_FILE" ]] && _first_run="true"
+OUT_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
 echo ""
 echo "Parsed terraform.tfvars:"
@@ -132,6 +162,7 @@ SMITHDB_METASTORE_AUTH_MODE="password"
 SMITHDB_METASTORE_USERNAME=""
 SMITHDB_CACHE_STORAGE_CLASS=""
 SMITHDB_STORAGE_BLOB_ENDPOINT=""
+SMITHDB_HELM_VALUES=""
 if [[ "${_enable_smithdb:-false}" == "true" ]]; then
   SMITHDB_STORAGE_ACCOUNT=$(_tf_out smithdb_storage_account_name) || SMITHDB_STORAGE_ACCOUNT=""
   SMITHDB_STORAGE_CONTAINER=$(_tf_out smithdb_storage_container_name) || SMITHDB_STORAGE_CONTAINER=""
@@ -140,9 +171,33 @@ if [[ "${_enable_smithdb:-false}" == "true" ]]; then
   SMITHDB_METASTORE_AUTH_MODE=$(_tf_out smithdb_metastore_auth_mode) || SMITHDB_METASTORE_AUTH_MODE="password"
   SMITHDB_METASTORE_USERNAME=$(_tf_out smithdb_metastore_username) || SMITHDB_METASTORE_USERNAME=""
   SMITHDB_CACHE_STORAGE_CLASS=$(_tf_out smithdb_cache_storage_class_name) || SMITHDB_CACHE_STORAGE_CLASS=""
+  SMITHDB_HELM_VALUES=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_helm_values 2>/dev/null) || SMITHDB_HELM_VALUES=""
   if [[ "$AZURE_ENVIRONMENT" != "public" ]]; then
     SMITHDB_STORAGE_BLOB_ENDPOINT=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_storage_blob_endpoint 2>/dev/null) || SMITHDB_STORAGE_BLOB_ENDPOINT=""
   fi
+fi
+
+SANDBOX_WI_CLIENT_ID=""
+SANDBOX_JUICEFS_SECRET=""
+SANDBOX_MIN_REPLICAS=""
+SANDBOX_MAX_REPLICAS=""
+if [[ "$_enable_sandboxes" == "true" ]]; then
+  SANDBOX_WI_CLIENT_ID=$(_tf_out sandbox_host_workload_identity_client_id) || SANDBOX_WI_CLIENT_ID=""
+  SANDBOX_JUICEFS_SECRET=$(_tf_out sandbox_juicefs_secret_name) || SANDBOX_JUICEFS_SECRET=""
+  SANDBOX_MIN_REPLICAS=$(_tf_out sandbox_host_min_replicas) || SANDBOX_MIN_REPLICAS=""
+  SANDBOX_MAX_REPLICAS=$(_tf_out sandbox_host_max_replicas) || SANDBOX_MAX_REPLICAS=""
+fi
+SANDBOX_CLUSTER_NAME=""
+SANDBOX_SERVICE_ACCOUNT_NAME=""
+SANDBOX_RUNTIME_SECRET_NAME=""
+if [[ "$_enable_sandboxes" == "true" && "$_sandbox_runtime_source" == "external" ]]; then
+  SANDBOX_CLUSTER_NAME=$(_tf_out sandbox_cluster_name) || SANDBOX_CLUSTER_NAME=""
+  # The sandbox-host federated credential trusts exactly this ServiceAccount, so
+  # read the name back from Terraform rather than repeat it here: the chart's
+  # own default would not match, and Workload Identity would fail at runtime
+  # with a 403 that points nowhere near this file.
+  SANDBOX_SERVICE_ACCOUNT_NAME=$(_tf_out sandbox_service_account_name) || SANDBOX_SERVICE_ACCOUNT_NAME=""
+  SANDBOX_RUNTIME_SECRET_NAME=$(_tf_out sandbox_runtime_secret_name) || SANDBOX_RUNTIME_SECRET_NAME=""
 fi
 
 echo ""
@@ -165,9 +220,9 @@ echo ""
 #   1. langsmith_domain from terraform.tfvars (custom domain — DNS-01 or CNAME)
 #   2. dns_label from terraform.tfvars → <label>.<region>.cloudapp.azure.com
 #      (cloudapp.usgovcloudapi.net in Azure Government)
-#      Works for ALL ingress controllers (nginx, istio, istio-addon, envoy-gateway).
+#      Works for ALL ingress controllers (istio, istio-addon, envoy-gateway).
 #      Azure assigns the DNS label to whichever LB service has the annotation set.
-#   3. Existing value in values-overrides.yaml (keep on re-run)
+#   3. Existing value in langsmith-values-overrides.yaml (keep on re-run)
 #   4. Interactive prompt
 HOSTNAME=""
 
@@ -196,8 +251,7 @@ fi
 
 # Keep existing hostname on re-run
 if [[ -z "$HOSTNAME" && -f "$OUT_FILE" ]]; then
-  _existing_hostname=$(grep -E '^\s*hostname:' "$OUT_FILE" 2>/dev/null \
-    | sed 's/.*:[[:space:]]*"\(.*\)".*/\1/' | tr -d '[:space:]') || _existing_hostname=""
+  _existing_hostname=$(_values_get "$OUT_FILE" -- config hostname) || _existing_hostname=""
   if [[ -n "$_existing_hostname" && "$_existing_hostname" != *"<"* ]]; then
     HOSTNAME="$_existing_hostname"
     info "Keeping existing hostname: $HOSTNAME"
@@ -222,8 +276,7 @@ fi
 # ── Admin email ────────────────────────────────────────────────────────────
 if [[ -z "$ADMIN_EMAIL" ]]; then
   if [[ -f "$OUT_FILE" ]]; then
-    _existing_email=$(grep -E '^\s*initialOrgAdminEmail:' "$OUT_FILE" 2>/dev/null \
-      | sed 's/.*:[[:space:]]*"\(.*\)".*/\1/' | tr -d '[:space:]') || _existing_email=""
+    _existing_email=$(_values_get "$OUT_FILE" -- config initialOrgAdminEmail) || _existing_email=""
     if [[ -n "$_existing_email" && "$_existing_email" != *"<"* ]]; then
       ADMIN_EMAIL="$_existing_email"
       info "Keeping existing admin email: $ADMIN_EMAIL"
@@ -255,25 +308,13 @@ if [[ -z "$ADMIN_EMAIL" ]]; then
 fi
 
 # ── Sizing profile ─────────────────────────────────────────────────────────
+# sizing_profile in terraform.tfvars is the only input, so a re-run writes the
+# same file and make deploy can tell when it changed.
 echo ""
-if [[ "$_sizing_profile" == "default" ]]; then
-  echo "  Sizing profile:"
-  echo "    1) default  — chart defaults (start here)"
-  echo "    2) minimum  — absolute floor, dev/POC/CI (may OOM under load)"
-  echo "    3) dev      — light dev profile"
-  echo "    4) production — HA production (3+ replicas, higher CPU/mem)"
-  echo ""
-  printf "  Sizing choice [1]: "
-  # EOF here is not an error: the block only runs when sizing_profile is already
-  # "default" in terraform.tfvars, so falling through to 1 preserves exactly what
-  # was configured rather than aborting a headless run.
-  read -r _sizing_choice || _sizing_choice=""
-  case "${_sizing_choice:-1}" in
-    2) _sizing_profile="minimum" ;;
-    3) _sizing_profile="dev" ;;
-    4) _sizing_profile="production" ;;
-    *) _sizing_profile="default" ;;
-  esac
+info "sizing_profile = ${_sizing_profile} (terraform.tfvars: default, minimum, dev, production, production-large)"
+if [[ "$_sizing_profile" != "default" && ! -f "$EXAMPLES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml" ]]; then
+  fail "sizing_profile = ${_sizing_profile}, and examples/ has no langsmith-values-sizing-${_sizing_profile}.yaml"
+  exit 1
 fi
 
 # ── Product tier — read from terraform.tfvars (enable_* flags) ─────────────
@@ -282,6 +323,46 @@ _enable_agent_builder=$(_parse_tfvar "enable_agent_builder") || _enable_agent_bu
 _enable_insights=$(_parse_tfvar "enable_insights") || _enable_insights="false"
 _enable_fleet=$(_parse_tfvar "enable_fleet") || _enable_fleet="false"
 _enable_polly=$(_parse_tfvar "enable_polly") || _enable_polly="false"
+_enable_sso_oidc=$(_parse_tfvar "enable_sso_oidc") || _enable_sso_oidc="false"
+_enable_llm_gateway=$(_parse_tfvar "enable_llm_gateway") || _enable_llm_gateway="false"
+_enable_gateway_pii_redaction=$(_parse_tfvar "enable_gateway_pii_redaction") || _enable_gateway_pii_redaction="false"
+
+# ── LangSmith images from a mirror — read from terraform.tfvars ───────────
+_ls_image_registry=$(_parse_tfvar "langsmith_image_registry") || _ls_image_registry=""
+_ls_image_keeps_host=$(_parse_tfvar "langsmith_image_registry_keeps_source_host") || _ls_image_keeps_host="false"
+_ls_pull_secret=$(_parse_tfvar "langsmith_image_pull_secret_name") || _ls_pull_secret=""
+# A chart that writes docker.io into the operator's per-deployment Redis and
+# PostgreSQL templates (the 0.17 line, 0.18 before rc.30) gets both written
+# into the agent-deploys file with the mirror (_deployment_templates_block); a
+# chart that reads images.deploymentRedisImage and images.deploymentDbImage
+# (0.18 from rc.30) takes them from the images: block. Decided from the chart
+# deploy.sh will resolve, read through helm; by version when it cannot be read.
+_chart_version=$(_resolve_chart_version)
+_chart_line=$(_chart_line_of "$_chart_version")
+_deployment_templates="false"
+if [[ -n "$_ls_image_registry" ]]; then
+  _reads_rc=0
+  _chart_reads_deployment_image_keys "$_chart_version" || _reads_rc=$?
+  if [[ "$_reads_rc" -eq 1 ]]; then
+    _deployment_templates="true"
+  elif [[ "$_reads_rc" -eq 2 ]]; then
+    warn "chart ${_chart_version} could not be read through helm; deciding the per-deployment templates from the version (deploy.sh checks the file against the chart it installs)"
+    _chart_templates_need_mirror_by_version "$_chart_version" && _deployment_templates="true"
+  fi
+fi
+if [[ -n "$_ls_image_registry" || -n "$_ls_pull_secret" ]]; then
+  echo ""
+  echo "  Images (from terraform.tfvars):"
+  info "langsmith_image_registry                   = ${_ls_image_registry:-<docker.io>}"
+  info "langsmith_image_registry_keeps_source_host = $_ls_image_keeps_host"
+  info "langsmith_image_pull_secret_name           = ${_ls_pull_secret:-<none>}"
+  if [[ "$_deployment_templates" == "true" ]]; then
+    info "operator.templates.redis and db (chart ${_chart_version}) = written with the mirror when enable_deployments = true"
+  elif [[ -n "$_ls_image_registry" ]]; then
+    info "operator.templates.redis and db (chart ${_chart_version}) = from the images: block"
+  fi
+fi
+_images_block=$(_langsmith_images_block "$_ls_image_registry" "$_ls_image_keeps_host" "$_ls_pull_secret")
 
 echo ""
 echo "  Product tier (from terraform.tfvars enable_* flags):"
@@ -291,8 +372,21 @@ info "enable_insights      = $_enable_insights"
 info "enable_polly         = $_enable_polly"
 info "enable_fleet         = $_enable_fleet"
 info "enable_smithdb       = $_enable_smithdb"
+info "enable_sandboxes     = $_enable_sandboxes"
+[[ "$_enable_sandboxes" == "true" ]] && info "sandbox_runtime_source = $_sandbox_runtime_source"
+info "enable_sso_oidc      = $_enable_sso_oidc"
+info "enable_llm_gateway   = $_enable_llm_gateway"
+info "enable_gateway_pii_redaction = $_enable_gateway_pii_redaction"
 echo ""
 echo "  To change: set enable_deployments / enable_agent_builder / enable_insights / enable_fleet in terraform.tfvars → make init-values"
+
+# ── LLM Gateway dependency guard ───────────────────────────────────────────
+# Checked here, before any values file is written, so a refused combination
+# leaves the existing files as they were.
+if [[ "$_enable_gateway_pii_redaction" == "true" && "$_enable_llm_gateway" != "true" ]]; then
+  fail "enable_gateway_pii_redaction = true requires enable_llm_gateway = true"
+  exit 1
+fi
 
 # ── Fleet dependency guards ────────────────────────────────────────────────
 # Fleet is the standalone successor to Agent Builder. It needs host-backend
@@ -315,30 +409,77 @@ if [[ "$_enable_fleet" == "true" && "$_postgres_source" != "external" ]]; then
   fail "enable_fleet = true requires postgres_source = external in terraform.tfvars"
   exit 1
 fi
-if [[ "$_enable_smithdb" != "true" && ("$_smithdb_ingestion_enabled" == "true" || "$_smithdb_migration_enabled" == "true" || "$_smithdb_query_enabled" == "true") ]]; then
+if [[ "$_enable_smithdb" != "true" && ("$_smithdb_ingestion_enabled" == "true" || "$_smithdb_query_enabled" == "true") ]]; then
   fail "SmithDB integration gates require enable_smithdb = true"
   exit 1
 fi
-if [[ "$_smithdb_ingestion_enabled" != "true" && ("$_smithdb_migration_enabled" == "true" || "$_smithdb_query_enabled" == "true") ]]; then
-  fail "smithdb_migration_enabled and smithdb_query_enabled require smithdb_ingestion_enabled = true"
+if [[ "$_smithdb_ingestion_enabled" != "true" && "$_smithdb_query_enabled" == "true" ]]; then
+  fail "smithdb_query_enabled requires smithdb_ingestion_enabled = true"
   exit 1
 fi
 
-# ── Generate values-overrides.yaml ────────────────────────────────────────
+# ── SSO/OIDC secret guard ───────────────────────────────────────────────────
+# Fail fast rather than let this surface later as a CreateContainerConfigError.
+# create-k8s-secrets.sh only adds oauth_client_id/secret/issuer_url to
+# langsmith-config-secret when they exist in Key Vault — but this script
+# unconditionally disables config.basicAuth the moment enable_sso_oidc is true,
+# regardless of Key Vault state. With no admin login path and secretKeyRef
+# optional: false on the missing key, backend/platformBackend would otherwise
+# just fail to start with no message pointing back at the actual cause.
+if [[ "$_enable_sso_oidc" == "true" ]]; then
+  if ! KV_NAME=$(cd "$INFRA_DIR" && terraform output -raw keyvault_name 2>/dev/null) || [[ -z "$KV_NAME" ]]; then
+    KV_NAME=$(_derive_kv_name)
+  fi
+  _sso_timeout_bin=""
+  for _t in timeout gtimeout; do
+    if command -v "$_t" >/dev/null 2>&1; then _sso_timeout_bin="$_t"; break; fi
+  done
+  _sso_az() {
+    if [[ -n "$_sso_timeout_bin" ]]; then
+      "$_sso_timeout_bin" 10 az "$@"
+    else
+      az "$@"
+    fi
+  }
+  _sso_check() {
+    _sso_az keyvault secret show --vault-name "$KV_NAME" --name "$1" --query name --output tsv >/dev/null 2>&1
+  }
+  _sso_missing=""
+  for _key in langsmith-oauth-client-id langsmith-oauth-client-secret langsmith-oauth-issuer-url; do
+    _sso_check "$_key" || _sso_missing="$_sso_missing $_key"
+  done
+  if [[ -n "$_sso_missing" ]]; then
+    fail "enable_sso_oidc = true but the following Key Vault secrets are missing from '$KV_NAME':"
+    for _m in $_sso_missing; do
+      echo "         $_m" >&2
+    done
+    echo "" >&2
+    echo "       basicAuth is disabled the moment this flag is on, so without these," >&2
+    echo "       backend/platformBackend would fail to start (CreateContainerConfigError)" >&2
+    echo "       instead of failing here with a clear reason." >&2
+    echo "" >&2
+    echo "       Populate all three, then re-run:" >&2
+    echo "         ./infra/scripts/manage-keyvault.sh set langsmith-oauth-client-id '<value>'" >&2
+    echo "         ./infra/scripts/manage-keyvault.sh set langsmith-oauth-client-secret '<value>'" >&2
+    echo "         ./infra/scripts/manage-keyvault.sh set langsmith-oauth-issuer-url '<value>'" >&2
+    exit 1
+  fi
+fi
+
+# ── The core of langsmith-values-overrides.yaml ───────────────────────────
 echo ""
-info "Generating values-overrides.yaml..."
+info "Generating $_VALUES_OVERRIDES..."
 
 # Build ingress/TLS block
 # The ingressClassName varies by ingress controller:
-#   nginx         → "nginx"
 #   istio         → "istio"  (self-managed via Helm)
 #   istio-addon   → "istio"  (AKS managed add-on)
 #   agic          → "azure-application-gateway"  (IngressClass created by AKS add-on)
 #   envoy-gateway → ""     (uses Gateway API, not Ingress — see the gateway block below)
-#   none          → ""       (bring your own)
+#   none          → ""       (the cluster's default IngressClass, or the
+#                             ingress.ingressClassName in langsmith-values-local.yaml)
 case "$_ingress_controller" in
   istio|istio-addon) _ingress_class="istio" ;;
-  nginx)             _ingress_class="nginx" ;;
   agic)              _ingress_class="azure-application-gateway" ;;
   *)                 _ingress_class="" ;;
 esac
@@ -353,10 +494,56 @@ if [[ "$_tls_source" == "dns01" || "$_tls_source" == "letsencrypt" ]]; then
     - secretName: langsmith-tls
       hosts:
         - "'"${HOSTNAME}"'"'
+elif [[ "$_tls_source" == "existing" ]]; then
+  # The operator supplies the Secret (deploy.sh checks it before the Helm
+  # upgrade). No cert-manager annotation: nothing here issues or renews it.
+  _ingress_block='ingress:
+  enabled: true'"${_ingress_class:+
+  ingressClassName: \"${_ingress_class}\"}"'
+  tls:
+    - secretName: langsmith-tls
+      hosts:
+        - "'"${HOSTNAME}"'"'
 else
   _ingress_block='ingress:
   enabled: true'"${_ingress_class:+
   ingressClassName: \"${_ingress_class}\"}"
+fi
+
+# Build auth block — basicAuth (chart default) and oauth (SSO) are mutually
+# exclusive per chart validation. Client id/secret/issuer URL are never
+# written here: the chart reads them from the langsmith-config-secret K8s
+# secret (config.existingSecretName, set below) at keys oauth_client_id /
+# oauth_client_secret / oauth_issuer_url, which create-k8s-secrets.sh
+# populates from Key Vault. Works with any standard OIDC provider (Entra ID,
+# Okta, Auth0, Google Workspace, etc.) — nothing here is Entra-specific.
+# WARNING: only set enable_sso_oidc = true after the initial install —
+# confirm org-admin login with basic auth first. Enabling this before an
+# admin account exists locks you out of the UI the moment basicAuth is
+# disabled below. Set up SCIM (if you're using it) after this, not before —
+# SCIM's user matching depends on the OIDC provider this creates.
+if [[ "$_enable_sso_oidc" == "true" ]]; then
+  _auth_block='  basicAuth:
+    enabled: false
+  oauth:
+    enabled: true'
+else
+  _auth_block='  basicAuth:
+    enabled: true'
+fi
+
+# A CA bundle for endpoints a private CA signed. The chart (config.customCa)
+# mounts it in the pods that include langsmith.tlsVolumes: backend,
+# platform-backend, host-backend, the queues, listener, playground and the agent
+# features. The operator and the agent deployments it creates do not get it.
+_custom_ca_secret=$(_parse_tfvar "langsmith_custom_ca_secret_name") || _custom_ca_secret=""
+_custom_ca_key=$(_parse_tfvar "langsmith_custom_ca_secret_key") || _custom_ca_key="ca.crt"
+_custom_ca_block=""
+if [[ -n "$_custom_ca_secret" ]]; then
+  _custom_ca_block="
+  customCa:
+    secretName: \"${_custom_ca_secret}\"
+    secretKey: \"${_custom_ca_key}\""
 fi
 
 # Build postgres block
@@ -407,14 +594,7 @@ fi
 # whether or not the insights add-on is on. The chart reads every connection field
 # (host, ports, user, password, db, tls) from the secret, so the values file only
 # carries the pointer to it.
-if [[ "$_clickhouse_source" == "external" ]]; then
-  _clickhouse_block='clickhouse:
-  external:
-    enabled: true
-    existingSecretName: "langsmith-clickhouse"'
-else
-  _clickhouse_block='# clickhouse: in-cluster (managed by Helm chart)'
-fi
+_clickhouse_block=$(_clickhouse_values_block "$_clickhouse_source")
 
 if [[ -n "$STORAGE_BLOB_ENDPOINT" ]]; then
   _blob_endpoint_line="    azureStorageServiceUrlOverride: \"${STORAGE_BLOB_ENDPOINT}\""
@@ -422,25 +602,13 @@ else
   _blob_endpoint_line="    # azureStorageServiceUrlOverride: unset, commercial Azure (<account>.blob.core.windows.net)"
 fi
 
-cat > "$OUT_FILE" << EOF
-# LangSmith Azure — Helm values overrides
-# Auto-generated by init-values.sh — edit to customize, re-run to refresh from terraform outputs.
-# values-overrides.yaml is gitignored — never commit it.
-#
-# Values chain: values.yaml (base) → this file → addon overlays → sizing overlay
-#
-# Generated from these terraform.tfvars values. deploy.sh reads them back and
-# stops the deploy if any has changed since this file was written — editing
-# terraform.tfvars does not regenerate this file. Re-run make init-values.
-$(_values_input_stamp)
-
+cat > "$_frag_dir/core.yaml" << EOF
 config:
   hostname: "${HOSTNAME}"
   authType: "mixed"
   initialOrgAdminEmail: "${ADMIN_EMAIL}"
   existingSecretName: "langsmith-config-secret"
-  basicAuth:
-    enabled: true
+${_auth_block}
   blobStorage:
     enabled: true
     engine: "Azure"
@@ -452,7 +620,9 @@ ${_blob_endpoint_line}
   deployment:
     # Full URL used by the operator to build agent deployment endpoints.
     # Must include protocol — wrong value keeps deployments stuck in DEPLOYING state.
-    url: "${_protocol}://${HOSTNAME}"
+    url: "${_protocol}://${HOSTNAME}"${_custom_ca_block}
+
+${_images_block}
 
 ${_postgres_block}
 
@@ -568,106 +738,255 @@ fi)
 # config.existingSecretName, so the chart finds an encryption key and deploys both
 # agents without complaint — a base install would quietly grow workloads nobody
 # asked for. Make the terraform enable_* flags authoritative. The addon overlays
-# load after this file, so an enabled feature still turns itself back on.
+# merge after this block, so an enabled feature still turns itself back on.
 insights:
   enabled: ${_enable_insights}
 polly:
   enabled: ${_enable_polly}
 EOF
 
-pass "Generated: ${OUT_FILE}"
-
-# ── Generate sizing file ──────────────────────────────────────────────────
-if [[ "$_sizing_profile" != "default" ]]; then
-  _sizing_src="$EXAMPLES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml"
-  _sizing_dst="$VALUES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml"
-  if [[ -f "$_sizing_src" ]]; then
-    cp "$_sizing_src" "$_sizing_dst"
-    pass "Generated: langsmith-values-sizing-${_sizing_profile}.yaml"
-  else
-    warn "No example found for sizing_profile '${_sizing_profile}' in examples/ — skipping"
+# ── Deployments ───────────────────────────────────────────────────────────
+# The example leaves config.deployment.url empty and tlsEnabled false, and it
+# merges after the core values, so this fragment sets both again. The operator
+# builds the agent endpoint URLs from them: a wrong value keeps deployments in
+# DEPLOYING.
+if [[ "$_enable_deployments" == "true" ]]; then
+  _tls_enabled="false"
+  [[ "$_tls_source" == "letsencrypt" || "$_tls_source" == "dns01" || "$_tls_source" == "existing" ]] && _tls_enabled="true"
+  printf 'config:\n  deployment:\n    url: "%s"\n    tlsEnabled: %s\n' "${_protocol}://${HOSTNAME}" "$_tls_enabled" \
+    > "$_frag_dir/agent-deploys.yaml"
+  if [[ "$_deployment_templates" == "true" ]]; then
+    { printf 'operator:\n  templates:\n'; _deployment_templates_block "$_ls_image_registry" "$_ls_image_keeps_host"; } \
+      > "$_frag_dir/deployment-templates.yaml"
+    info "operator.templates.redis and db point at ${_ls_image_registry} (chart ${_chart_version})"
   fi
 fi
 
-# ── Generate addon files ──────────────────────────────────────────────────
-_copy_addon() {
-  local addon_file="$1"
-  local _src="$EXAMPLES_DIR/langsmith-values-${addon_file}.yaml"
-  local _dst="$VALUES_DIR/langsmith-values-${addon_file}.yaml"
-  if [[ -f "$_src" ]]; then
-    cp "$_src" "$_dst"
-    # Inject deployment URL and tlsEnabled into agent-deploys after copy
-    if [[ "$addon_file" == "agent-deploys" ]]; then
-      local _tls_enabled="false"
-      [[ "$_tls_source" == "letsencrypt" || "$_tls_source" == "dns01" || "$_tls_source" == "existing" ]] && _tls_enabled="true"
-      # macOS-safe sed: use python3 for in-place substitution
-      python3 -c "
-import sys
-content = open('${_dst}').read()
-content = content.replace('url: \"\"        # populated by init-values.sh → https://<dns_label>.<region>.cloudapp.azure.com',
-                          'url: \"${_protocol}://${HOSTNAME}\"')
-content = content.replace('tlsEnabled: false  # populated by init-values.sh',
-                          'tlsEnabled: ${_tls_enabled}')
-open('${_dst}', 'w').write(content)
-"
-    fi
-    pass "Generated: langsmith-values-${addon_file}.yaml"
-  else
-    warn "Example file not found: $EXAMPLES_DIR/langsmith-values-${addon_file}.yaml"
-  fi
-}
-
-[[ "$_enable_deployments"   == "true" ]] && _copy_addon "agent-deploys"
-[[ "$_enable_agent_builder" == "true" ]] && _copy_addon "agent-builder"
-# Fleet reuses the agent_builder encryption key already in langsmith-config-secret
-# (see infra/scripts/create-k8s-secrets.sh) — no key injection needed here.
-[[ "$_enable_fleet"         == "true" ]] && _copy_addon "fleet"
-
-# Insights: this overlay only turns the feature on. The ClickHouse connection is
-# configured in values-overrides.yaml from clickhouse_source, so insights no
-# longer decides whether ClickHouse runs in-cluster or points at an external one.
-if [[ "$_enable_insights" == "true" ]]; then
-  cat > "$VALUES_DIR/langsmith-values-insights.yaml" << 'INSIGHTS_EOF'
-# Insights — ClickHouse-backed analytics.
-# Auto-generated by init-values.sh.
-#
-# ClickHouse connection (in-cluster vs external) lives in values-overrides.yaml,
-# driven by clickhouse_source in terraform.tfvars — not this file.
-#
-# Chart 0.15.1 removed config.insights → top-level insights block. encryptionKey read from
-# langsmith-config-secret (insights_encryption_key) via config.existingSecretName.
-insights:
+# LLM Gateway — generated rather than copied, because it carries the Workload
+# Identity client ID. The longer ingress timeout for /gateway/ is not set here:
+# deploy.sh gives /gateway/ an Ingress of its own, so that no other path gets it
+# (see helm/scripts/llm-gateway-ingress.py). Both pods take
+# langsmith.commonEnv (the blob storage settings), so both get the identity label
+# and the service account annotation that k8s-cluster federates for them.
+# Presidio has a fragment of its own, merged only while
+# enable_gateway_pii_redaction = true.
+_llm_gateway_file="$_frag_dir/llm-gateway.yaml"
+if [[ "$_enable_llm_gateway" == "true" ]]; then
+  {
+    cat << LLMGW_EOF
+# LLM Gateway (chart agentGateway, private beta). Auto-generated by init-values.sh
+# from enable_llm_gateway in terraform.tfvars.
+# Clients: https://${HOSTNAME}/gateway/v1 (OpenAI formats) or /gateway (Anthropic).
+agentGateway:
   enabled: true
-INSIGHTS_EOF
-  pass "Generated: langsmith-values-insights.yaml"
+  deployment:
+    labels:
+      azure.workload.identity/use: "true"
+  serviceAccount:
+    annotations:
+      azure.workload.identity/client-id: "${WI_CLIENT_ID}"
+LLMGW_EOF
+  } > "$_llm_gateway_file"
+  pass "LLM Gateway (agentGateway)"
+  if [[ "$_enable_gateway_pii_redaction" == "true" ]]; then
+    cat > "$_frag_dir/gateway-pii.yaml" << LLMGW_EOF
+# LLM Gateway PII redaction (chart presidioAnalyzer). Auto-generated by
+# init-values.sh from enable_gateway_pii_redaction in terraform.tfvars.
+presidioAnalyzer:
+  enabled: true
+  deployment:
+    labels:
+      azure.workload.identity/use: "true"
+  serviceAccount:
+    annotations:
+      azure.workload.identity/client-id: "${WI_CLIENT_ID}"
+LLMGW_EOF
+    pass "LLM Gateway PII redaction (presidioAnalyzer)"
+  fi
+  if [[ "$_ingress_controller" == "envoy-gateway" || "$_ingress_controller" == "none" ]]; then
+    warn "enable_llm_gateway with ingress_controller = ${_ingress_controller}: model calls longer than that controller's request timeout will fail at the ingress. Raise it there to 900 s to match the gateway."
+  fi
 fi
 
-[[ "$_enable_polly"         == "true" ]] && _copy_addon "polly"
-
-# Patch tlsEnabled in agent-deploys — derive from tls_certificate_source.
-# Example file defaults to false; patch so operator builds https:// agent URLs.
-_deploys_file="$VALUES_DIR/langsmith-values-agent-deploys.yaml"
-if [[ -f "$_deploys_file" && "$_enable_deployments" == "true" ]]; then
-  if [[ "$_tls_source" == "letsencrypt" || "$_tls_source" == "acm" ]]; then
-    sed -i.bak 's/tlsEnabled: false/tlsEnabled: true/' "$_deploys_file" && rm -f "$_deploys_file.bak"
+# ── Sandboxes ─────────────────────────────────────────────────────────────
+# Generated rather than copied, because it carries the sandbox-host Workload
+# Identity client ID. The JuiceFS format Job runs under the sandbox-host
+# ServiceAccount, so both pods take the identity label: sandbox-host mounts the
+# JuiceFS Blob container with that identity, and the Job formats it. The JuiceFS
+# Secret and the callback signing key come from Terraform and langsmith-config-
+# secret, so these values hold no secret. images.sandboxHostImage.tag is not
+# written here: deploy.sh sets it from the appVersion of the chart it resolves.
+# safe-to-evict=false stops the cluster autoscaler from removing a node that
+# runs sandbox-host and its sandbox VMs. The format Job needs no KVM: it prefers
+# a sandbox node, but runs on any Linux node rather than wait for the sandbox
+# pool to scale up from 0.
+# The elected sandbox-host scales its own Deployment between the sandboxhost
+# pool's min_count (at least 1) and max_count, and each new replica's Pending
+# pod makes the cluster autoscaler add a node. To scale further, raise
+# sandbox_host_max_count, apply, and re-run make init-values and make deploy.
+_sandboxes_file="$_frag_dir/sandboxes.yaml"
+# Copied to helm/values once the two values files are written.
+_sandbox_runtime_file="$_frag_dir/sandbox-runtime.yaml"
+if [[ "$_enable_sandboxes" == "true" && "$_sandbox_runtime_source" == "external" ]]; then
+  # External runtime: the langsmith release runs no sandbox-host, so its overlay
+  # carries the deployment mode and the dedicated service-auth key instead of
+  # the sandbox-host block, and the runtime gets its own values file for the
+  # langsmith-sandbox chart, which deploy.sh installs in the sandbox cluster.
+  # Neither file holds a secret: the runtime reads its JuiceFS config and its
+  # runtime Secret from the sandbox cluster, where Terraform and
+  # create-k8s-secrets.sh wrote them.
+  if [[ -z "$SANDBOX_WI_CLIENT_ID" || -z "$SANDBOX_JUICEFS_SECRET" || -z "$SANDBOX_CLUSTER_NAME" \
+    || -z "$SANDBOX_SERVICE_ACCOUNT_NAME" || -z "$SANDBOX_RUNTIME_SECRET_NAME" ]] \
+    || ! [[ "$SANDBOX_MIN_REPLICAS" =~ ^[0-9]+$ && "$SANDBOX_MAX_REPLICAS" =~ ^[0-9]+$ ]]; then
+    fail "sandbox_runtime_source = external but the sandbox cluster's Terraform outputs are missing"
+    action "Run make apply with sandbox_runtime_source = \"external\", then re-run make init-values"
+    exit 1
   fi
+  _sandbox_service_url_line=""
+  if [[ -n "$_sandbox_service_url_base_url" ]]; then
+    _sandbox_service_url_line="
+  serviceUrlBaseUrl: \"${_sandbox_service_url_base_url}\""
+  fi
+  cat > "$_sandboxes_file" << SANDBOXES_EOF
+# Sandboxes in a dedicated cluster (sandbox_runtime_source = external).
+# Auto-generated by init-values.sh. sandbox-host runs from the langsmith-sandbox
+# release in ${SANDBOX_CLUSTER_NAME}; see langsmith-sandbox-values-overrides.yaml.
+# sandbox_service_auth_secret is the dedicated key create-k8s-secrets.sh writes
+# into langsmith-config-secret: the chart refuses api_key_salt here.
+sandboxes:
+  enabled: true
+  external:
+    enabled: true${_sandbox_service_url_line}
+  serviceAuth:
+    secretKey: "sandbox_service_auth_secret"
+SANDBOXES_EOF
+  pass "Sandboxes (external runtime in ${SANDBOX_CLUSTER_NAME})"
+
+  cat > "$_sandbox_runtime_file" << RUNTIME_EOF
+# Auto-generated by init-values.sh for the dedicated sandbox cluster
+# (${SANDBOX_CLUSTER_NAME}). deploy.sh installs the langsmith-sandbox chart whose
+# appVersion matches the langsmith chart's, with this file.
+# create-k8s-secrets.sh writes the runtime Secret (config.existingSecretName)
+# in the sandbox namespace from Key Vault, with exactly these two keys. Both
+# values match the same keys in langsmith-config-secret; neither is the API
+# key salt.
+config:
+  endpoint: "${_protocol}://${HOSTNAME}/api"
+  existingSecretName: "${SANDBOX_RUNTIME_SECRET_NAME}"
+  callbackSigningJwkSecretKey: "sandbox_callback_signing_jwk"
+serviceAuth:
+  secretKey: "sandbox_service_auth_secret"
+
+# Workload Identity for sandbox-host and the JuiceFS format Job. The chart
+# annotates the ServiceAccount and labels both pods from this block.
+workloadIdentity:
+  provider: azure
+  azure:
+    clientId: "${SANDBOX_WI_CLIENT_ID}"
+
+# Terraform writes this Secret in the sandbox namespace.
+juicefs:
+  existingSecretName: "${SANDBOX_JUICEFS_SECRET}"
+
+# safe-to-evict=false stops the cluster autoscaler from removing a node that
+# runs sandbox-host and its sandbox VMs. The elected sandbox-host scales its
+# own Deployment between the sandboxhost pool's bounds.
+sandboxHost:
+  enabled: true
+  deployment:
+    nodeSelector:
+      sandbox.langsmith.com/host: "true"
+    podAnnotations:
+      cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+  autoscaling:
+    enabled: true
+    minReplicas: ${SANDBOX_MIN_REPLICAS}
+    maxReplicas: ${SANDBOX_MAX_REPLICAS}
+  # serviceAccount.name is the Workload Identity contract with the federated
+  # credential's subject (Terraform: sandbox_service_account_name). Do not
+  # rename it here alone: change the tfvar, apply, and re-run init-values.
+  serviceAccount:
+    name: "${SANDBOX_SERVICE_ACCOUNT_NAME}"
+RUNTIME_EOF
+  pass "Sandbox runtime values for the langsmith-sandbox chart (cluster: ${SANDBOX_CLUSTER_NAME})"
+elif [[ "$_enable_sandboxes" == "true" ]]; then
+  if [[ -z "$SANDBOX_WI_CLIENT_ID" || -z "$SANDBOX_JUICEFS_SECRET" ]] \
+    || ! [[ "$SANDBOX_MIN_REPLICAS" =~ ^[0-9]+$ && "$SANDBOX_MAX_REPLICAS" =~ ^[0-9]+$ ]]; then
+    fail "enable_sandboxes = true but the sandbox Terraform outputs are missing"
+    action "Run terraform apply with enable_sandboxes = true, then re-run make init-values"
+    exit 1
+  fi
+  _sandbox_service_url_line=""
+  if [[ -n "$_sandbox_service_url_base_url" ]]; then
+    _sandbox_service_url_line="
+  serviceUrlBaseUrl: \"${_sandbox_service_url_base_url}\""
+  fi
+  cat > "$_sandboxes_file" << SANDBOXES_EOF
+# Sandboxes (chart sandboxes, sandbox-host with JuiceFS on Blob). Auto-generated
+# by init-values.sh from enable_sandboxes in terraform.tfvars.
+sandboxes:
+  enabled: true${_sandbox_service_url_line}
+  juicefs:
+    existingSecretName: "${SANDBOX_JUICEFS_SECRET}"
+  sandboxHost:
+    deployment:
+      labels:
+        azure.workload.identity/use: "true"
+      nodeSelector:
+        sandbox.langsmith.com/host: "true"
+      podAnnotations:
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    autoscaling:
+      enabled: true
+      minReplicas: ${SANDBOX_MIN_REPLICAS}
+      maxReplicas: ${SANDBOX_MAX_REPLICAS}
+    serviceAccount:
+      annotations:
+        azure.workload.identity/client-id: "${SANDBOX_WI_CLIENT_ID}"
+  juicefsFormatJob:
+    labels:
+      azure.workload.identity/use: "true"
+    nodeSelector:
+      kubernetes.io/os: linux
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: sandbox.langsmith.com/host
+                  operator: In
+                  values: ["true"]
+SANDBOXES_EOF
+  pass "Sandboxes (in-cluster runtime)"
 fi
 
 # ── SmithDB ───────────────────────────────────────────────────────────────
+# Three sources, in merge order: the sizing (terraform output
+# smithdb_helm_values), the SmithDB example, and the storage, identity,
+# metastore and gate values from the other Terraform outputs. A later source
+# wins, and langsmith-values-local.yaml wins over all three.
 if [[ "$_enable_smithdb" == "true" ]]; then
-  _smithdb_base="$VALUES_DIR/langsmith-values-smithdb.yaml"
-  _smithdb_overrides="$VALUES_DIR/langsmith-values-smithdb-overrides.yaml"
-
-  if [[ ! -f "$_smithdb_base" ]]; then
-    cp "$EXAMPLES_DIR/langsmith-values-smithdb.yaml" "$_smithdb_base"
-    pass "Generated: langsmith-values-smithdb.yaml"
-  fi
+  _smithdb_sizing="$_frag_dir/smithdb-sizing.yaml"
+  _smithdb_overrides="$_frag_dir/smithdb-overrides.yaml"
 
   if [[ -z "$SMITHDB_STORAGE_ACCOUNT" || -z "$SMITHDB_STORAGE_CONTAINER" || -z "$SMITHDB_WI_CLIENT_ID" || -z "$SMITHDB_CACHE_STORAGE_CLASS" ]]; then
     fail "enable_smithdb = true but the SmithDB Terraform outputs are missing"
     action "Run terraform apply with enable_smithdb = true, then re-run make init-values"
     exit 1
   fi
+
+  # terraform output -raw can exit 0 with a warning on stdout, so check the
+  # content rather than the exit code. yamlencode quotes keys: "smithdb":
+  if [[ "$SMITHDB_HELM_VALUES" != '"smithdb":'* ]]; then
+    fail "enable_smithdb = true but the smithdb_helm_values Terraform output is missing"
+    action "The state is older than this module. Run terraform apply, then re-run make init-values"
+    exit 1
+  fi
+
+  # To change the size, set smithdb_sizing in infra/terraform.tfvars.
+  printf '%s\n' "$SMITHDB_HELM_VALUES" > "$_smithdb_sizing"
+  pass "SmithDB sizing (terraform output smithdb_helm_values)"
 
   # Outside the public cloud the chart needs the account's blob endpoint: left
   # empty, SmithDB falls back to the commercial blob suffix and cannot reach a
@@ -743,19 +1062,84 @@ smithdb:
     job:
       labels:
         azure.workload.identity/use: "true"
-  migration:
-    job:
-      labels:
-        azure.workload.identity/use: "true"
   langsmith:
     ingestion:
       enabled: ${_smithdb_ingestion_enabled}
-    migration:
-      enabled: ${_smithdb_migration_enabled}
     query:
       enabled: ${_smithdb_query_enabled}
 SMITHDB_YAML
-  pass "Generated: langsmith-values-smithdb-overrides.yaml"
+  pass "SmithDB storage, identity, metastore and gates (Terraform outputs)"
+fi
+
+# ── Merge everything into langsmith-values-overrides.yaml ─────────────────
+# The sources merge in the order deploy.sh layered them on 0.17, after the base
+# values, so a later one wins. The sizing profile comes after the addons,
+# because agent-deploys carries hostBackend, listener and operator resources
+# for the default profile. The local file is the last file. The JuiceFS digest
+# applies after every file, so the sandbox-host pods restart when Terraform
+# changes the JuiceFS Redis URL.
+_values_plan_reset
+_values_plan_file generated "$_frag_dir/core.yaml" "core values from Terraform outputs: hostname, auth, blob storage, images, databases, ClickHouse, Workload Identity, ingress"
+if [[ "$_enable_deployments" == "true" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-agent-deploys.yaml"
+  _values_plan_file generated "$_frag_dir/agent-deploys.yaml" "config.deployment.url and tlsEnabled from the hostname and tls_certificate_source"
+  if [[ -f "$_frag_dir/deployment-templates.yaml" ]]; then
+    _values_plan_file generated "$_frag_dir/deployment-templates.yaml" "operator.templates.redis and db from langsmith_image_registry"
+  fi
+fi
+for _addon in agent-builder:"$_enable_agent_builder" fleet:"$_enable_fleet" insights:"$_enable_insights" polly:"$_enable_polly"; do
+  if [[ "${_addon#*:}" == "true" ]]; then
+    _values_plan_file example "$EXAMPLES_DIR/langsmith-values-${_addon%%:*}.yaml"
+  fi
+done
+if [[ "$_enable_llm_gateway" == "true" ]]; then
+  _values_plan_file generated "$_frag_dir/llm-gateway.yaml" "the LLM Gateway and its Workload Identity"
+  if [[ "$_enable_gateway_pii_redaction" == "true" ]]; then
+    _values_plan_file generated "$_frag_dir/gateway-pii.yaml" "the LLM Gateway PII redaction and its Workload Identity"
+  fi
+fi
+if [[ "$_enable_sandboxes" == "true" ]]; then
+  _values_plan_file generated "$_sandboxes_file" "sandboxes from the sandbox Terraform outputs"
+fi
+if [[ "$_sizing_profile" != "default" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml"
+fi
+if [[ "$_enable_smithdb" == "true" ]]; then
+  _values_plan_file generated "$_smithdb_sizing" "SmithDB sizing from terraform output smithdb_helm_values"
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
+  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity, metastore and gates from Terraform outputs"
+fi
+_values_plan_local "$VALUES_DIR"
+# The chart hashes only the name of an existing JuiceFS Secret, so a new Redis
+# password or URL would reach the Secret and leave sandbox-host on the old one.
+# Terraform's digest of the metaurl (in-cluster and external sources) goes on
+# the pod template, and a change rolls sandbox-host.
+_juicefs_config_digest=""
+if [[ "$_enable_sandboxes" == "true" && "$_sandbox_runtime_source" != "external" ]]; then
+  if _juicefs_config_digest=$(_tf_out sandbox_juicefs_redis_config_digest); then
+    _values_plan_set --set-string "sandboxes.sandboxHost.deployment.podAnnotations.checksum/juicefs-redis=$_juicefs_config_digest"
+  else
+    _juicefs_config_digest=""
+  fi
+  _values_plan_resolved sandbox_juicefs_redis_config_digest "$_juicefs_config_digest"
+fi
+
+# Recorded in the header, so make deploy stops when one of them changes.
+# shellcheck disable=SC2086  # the key list splits on spaces
+_values_plan_tfvars $_VALUES_INPUT_KEYS
+_values_plan_resolved clickhouse_cluster "$(_clickhouse_cluster_resolved || true)"
+_values_plan_resolved deployment_templates "$_deployment_templates"
+_values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh infra/scripts/_common.sh
+
+_values_write "$VALUES_DIR" "$EXAMPLES_DIR" || exit 1
+pass "Written: $VALUES_DIR/$_VALUES_BASE (the base values, from examples/)"
+pass "Written: $OUT_FILE"
+if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
+  info "with your changes from $_VALUES_LOCAL"
+fi
+if [[ -f "$_sandbox_runtime_file" ]]; then
+  cp "$_sandbox_runtime_file" "$VALUES_DIR/langsmith-sandbox-values-overrides.yaml"
+  pass "Written: $VALUES_DIR/langsmith-sandbox-values-overrides.yaml"
 fi
 
 # ── External ClickHouse secret ────────────────────────────────────────────
@@ -770,9 +1154,19 @@ fi
 if [[ "$_clickhouse_source" == "external" ]]; then
   header "External ClickHouse"
 
+  # Terraform owns the Secret when the clickhouse_secret_name output is set:
+  # that reflects clickhouse_host wherever it was configured, terraform.tfvars
+  # or an *.auto.tfvars file. The tfvars read is the fallback for a run before
+  # the apply that would set the output.
+  _clickhouse_tf_secret=$(_tf_out clickhouse_secret_name) || _clickhouse_tf_secret=""
+  _clickhouse_tf_host=$(_parse_tfvar "clickhouse_host") || _clickhouse_tf_host=""
   # Probe before prompting — discovering an unreachable cluster after the
   # operator has typed a password is a bad trade.
-  if ! kubectl auth can-i create secret -n "$NAMESPACE" &>/dev/null; then
+  if _clickhouse_detail=$(_clickhouse_owner_detail "$_clickhouse_tf_secret" "$_clickhouse_tf_host"); then
+    pass "langsmith-clickhouse secret is Terraform's (${_clickhouse_detail}), so make apply writes it from the clickhouse_* variables"
+    info "To change the connection, edit the clickhouse_* variables and run make apply; deploy.sh checks the secret's keys before deploying."
+    info "If this install's secret predates clickhouse_host (an earlier init-values.sh created it), make preflight says so and prints the import that adopts it; apply cannot adopt it on its own."
+  elif ! kubectl auth can-i create secret -n "$NAMESPACE" &>/dev/null; then
     warn "clickhouse_source = \"external\" needs a langsmith-clickhouse secret, but kubectl cannot create secrets in namespace $NAMESPACE."
     info "Values files are written and complete — only the secret is outstanding."
     action "Run: make kubeconfig   (then re-run: make init-values)"
@@ -820,7 +1214,7 @@ if [[ "$_clickhouse_source" == "external" ]]; then
     # The password goes through a 0600 temp file, never --from-literal: argv is
     # world-readable in the process list for as long as kubectl runs.
     _ch_pass_file=$(mktemp "${TMPDIR:-/tmp}/langsmith-ch.XXXXXX")
-    trap 'rm -f "$_ch_pass_file"' EXIT
+    trap 'rm -f "$_ch_pass_file"; rm -rf "$_frag_dir"' EXIT
     printf '%s' "$_ch_pass" > "$_ch_pass_file"
     unset _ch_pass
 
@@ -845,7 +1239,7 @@ if [[ "$_clickhouse_source" == "external" ]]; then
     fi
 
     rm -f "$_ch_pass_file"
-    trap - EXIT
+    trap 'rm -rf "$_frag_dir"' EXIT
   fi
 fi
 

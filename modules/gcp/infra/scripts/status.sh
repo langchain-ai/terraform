@@ -21,7 +21,9 @@ source "$SCRIPT_DIR/_common.sh"
 
 GCP_DIR="$INFRA_DIR/.."
 HELM_DIR="$GCP_DIR/helm"
-VALUES_DIR="$HELM_DIR/values"
+VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
+# shellcheck source=../../helm/scripts/_values.sh
+source "$HELM_DIR/scripts/_values.sh"
 
 QUICK=false
 [[ "${1:-}" == "--quick" ]] && QUICK=true
@@ -38,8 +40,12 @@ header "1. Configuration (terraform.tfvars)"
 if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
   pass "terraform.tfvars exists"
   _project_id=$(_read_tfvar project_id)
+  # Same order Terraform uses: terraform.tfvars, then TF_VAR_*, then the
+  # variables.tf default. Keep identical across the GCP scripts.
   _name_prefix=$(_read_tfvar name_prefix)
+  _name_prefix="${_name_prefix:-${TF_VAR_name_prefix:-ls}}"
   _environment=$(_read_tfvar environment)
+  _environment="${_environment:-${TF_VAR_environment:-prod}}"
   _region=$(_read_tfvar region)
   _region="${_region:-us-west2}"
   _tls=$(_read_tfvar tls_certificate_source)
@@ -47,14 +53,14 @@ if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
   _redis_source=$(_read_tfvar redis_source)
   _ch_source=$(_read_tfvar clickhouse_source)
 
-  if [[ -n "$_project_id" && -n "$_name_prefix" && -n "$_environment" ]]; then
+  if [[ -n "$_project_id" ]]; then
     pass "Required fields: project_id=${_project_id}  name_prefix=${_name_prefix}  environment=${_environment}"
     _base_name="${_name_prefix}-${_environment}"
     _sm_prefix="langsmith-${_base_name}"
   else
-    fail "Missing required fields (project_id, name_prefix, or environment)"
-    action "Edit infra/terraform.tfvars — fill in project_id, name_prefix, environment"
-    set_next "Edit infra/terraform.tfvars — fill in project_id, name_prefix, environment"
+    fail "Missing required field: project_id"
+    action "Edit infra/terraform.tfvars — fill in project_id"
+    set_next "Edit infra/terraform.tfvars — fill in project_id"
   fi
   [[ -n "$_tls" ]] && info "TLS: ${_tls}" || info "TLS: not set (defaults to none)"
   info "Services: postgres=${_pg_source:-external}  redis=${_redis_source:-external}  clickhouse=${_ch_source:-in-cluster}"
@@ -133,7 +139,7 @@ header "4. Secret Manager (${_sm_prefix:-?})"
 if [[ "$QUICK" == "true" ]]; then
   skip "Skipped (--quick mode)"
 elif [[ -z "${_sm_prefix:-}" ]]; then
-  skip "Cannot check — terraform.tfvars missing project_id/name_prefix/environment"
+  skip "Cannot check — terraform.tfvars missing project_id"
 elif ! gcloud services list --project="$_project_id" --filter="NAME=secretmanager.googleapis.com" \
     --format="value(NAME)" 2>/dev/null | grep -q secretmanager; then
   skip "Secret Manager API not enabled yet (enabled by terraform apply)"
@@ -210,6 +216,10 @@ if [[ -n "$_tf_output" ]] && echo "$_tf_output" | grep -q '"cluster_name"'; then
   [[ -n "$_bucket_name" ]]  && info "GCS bucket: ${_bucket_name}"           || warn "No bucket_name output"
   [[ -n "$_wi_annotation" ]] && info "Workload Identity GSA: ${_wi_annotation}"
   [[ -n "$_langsmith_url" ]] && info "LangSmith URL: ${_langsmith_url}"
+  # null (sandboxes off or in-cluster) prints as a bare null, not a string.
+  _sandbox_cluster_name=$(echo "$_tf_output" | grep -A2 '"sandbox_cluster_name"' | grep '"value"' \
+    | sed -n 's/.*"value":[[:space:]]*"\(.*\)".*/\1/p') || _sandbox_cluster_name=""
+  [[ -n "$_sandbox_cluster_name" ]] && info "Sandbox GKE cluster: ${_sandbox_cluster_name} (external runtime; kubectl checks below cover the LangSmith cluster only)"
   info "Services: postgres=${_pg_source:-?}  redis=${_redis_source:-?}  tls=${_tls:-?}"
 else
   fail "terraform output — empty (no state file or infra not yet applied)"
@@ -252,41 +262,54 @@ fi
 # ── 7. Helm Values ────────────────────────────────────────────────────────────
 header "7. Helm Values"
 
-_base_values="$VALUES_DIR/values.yaml"
-_overrides="$VALUES_DIR/values-overrides.yaml"
+_overrides="$VALUES_DIR/$_VALUES_OVERRIDES"
 
-if [[ -f "$_base_values" ]]; then
-  pass "values.yaml (base)"
-else
-  fail "values.yaml (base) — missing"
+# make deploy stops while a file from the 0.17 layout is in helm/values.
+_legacy=$(_values_legacy_files "$VALUES_DIR" "$HELM_DIR/values/examples")
+while IFS= read -r _old_file; do
+  [[ -n "$_old_file" ]] || continue
+  fail "${_old_file} — from the 0.17 layout; make deploy stops while it is in helm/values"
+done <<< "$_legacy"
+if [[ -n "$_legacy" ]]; then
+  action "Move your changes into $_VALUES_LOCAL and the files out of helm/values (README.md, \"Move from the 0.17 values layout\")"
+  set_next "Move the 0.17 values files out of helm/values (make init-values prints the steps)"
 fi
 
-if [[ -f "$_overrides" ]]; then
-  pass "values-overrides.yaml exists"
-  _hostname=$(grep -E '^\s*hostname:' "$_overrides" 2>/dev/null \
-    | sed 's/.*:[[:space:]]*"\(.*\)".*/\1/' | tr -d '[:space:]') || _hostname=""
+for _name in "$_VALUES_BASE" "$_VALUES_OVERRIDES"; do
+  case "$(_values_seal_state "$VALUES_DIR/$_name")" in
+    intact) pass "$_name (written by make init-values)" ;;
+    edited)
+      fail "$_name — edited by hand after make init-values wrote it"
+      action "Move the change into $_VALUES_LOCAL, delete the file, then run make init-values"
+      set_next "Move your change into $_VALUES_LOCAL, then run make init-values"
+      ;;
+    missing)
+      fail "$_name — not generated"
+      action "make init-values  (or: ./helm/scripts/init-values.sh)"
+      set_next "make init-values"
+      ;;
+  esac
+done
+
+if [[ "$(_values_seal_state "$_overrides")" == intact && -z "$_legacy" ]]; then
+  _drift=$(_values_drift "$_overrides" "$GCP_DIR" "$VALUES_DIR")
+  if [[ -n "$_drift" ]]; then
+    warn "$_VALUES_OVERRIDES is out of date: ${_drift//$'\n'/; }"
+    action "make init-values"
+    set_next "make init-values"
+  fi
+  _hostname=$(_values_get "$_overrides" -- config hostname) || _hostname=""
   if [[ -n "$_hostname" ]]; then
     info "hostname: ${_hostname}"
   else
-    warn "hostname is blank in values-overrides.yaml"
-    action "Edit values/values-overrides.yaml — set config.hostname"
-    set_next "Edit values/values-overrides.yaml — set config.hostname"
+    warn "hostname is blank in $_VALUES_OVERRIDES"
+    action "Set langsmith_domain in terraform.tfvars, or deploy once for the Gateway IP, then make init-values"
+    set_next "make init-values"
   fi
-else
-  fail "values-overrides.yaml — not generated"
-  action "make init-values  (or: ./helm/scripts/init-values.sh)"
-  set_next "make init-values"
 fi
-
-# Addon files
-for addon in sizing-ha sizing-light agent-deploys agent-builder insights; do
-  f="$VALUES_DIR/langsmith-values-${addon}.yaml"
-  if [[ -f "$f" ]]; then
-    pass "langsmith-values-${addon}.yaml (addon)"
-  else
-    skip "langsmith-values-${addon}.yaml — not enabled"
-  fi
-done
+if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
+  info "$_VALUES_LOCAL (your changes, merged last by make init-values)"
+fi
 
 # ── 8. Kubernetes Resources ───────────────────────────────────────────────────
 header "8. Kubernetes Resources"
@@ -325,36 +348,6 @@ else
       skip "Secret: ${secret} — not created yet"
     fi
   done
-
-  # Namespace quota headroom. Exhausting this quota does not report itself as a
-  # quota problem: a Deployment records FailedCreate on its ReplicaSet, and a Job
-  # reports Running with no pod at all. Both look like scheduling or image
-  # problems, so surface the remaining CPU here.
-  _quota_cpu=$(kubectl get resourcequota langsmith-quota -n "$_NAMESPACE" \
-    -o jsonpath='{.status.hard.requests\.cpu} {.status.used.requests\.cpu}' 2>/dev/null) || _quota_cpu=""
-  if [[ -z "${_quota_cpu// /}" ]]; then
-    skip "ResourceQuota langsmith-quota not found (created by terraform)"
-  else
-    # Each figure arrives either as whole cores ("50") or as milli-CPU ("43850m").
-    _quota_free=$(awk '
-      function cores(v) {
-        if (v ~ /m$/) { sub(/m$/, "", v); return (v + 0) / 1000 }
-        return v + 0
-      }
-      { printf "%.2f", cores($1) - cores($2) }
-    ' <<< "$_quota_cpu")
-    _quota_hard=${_quota_cpu%% *}
-    _quota_used=${_quota_cpu##* }
-    if (( $(awk -v f="$_quota_free" 'BEGIN { print (f < 5) ? 1 : 0 }') )); then
-      warn "ResourceQuota CPU: ${_quota_used} of ${_quota_hard} used — only ${_quota_free} free"
-      info "  A rolling update needs a second copy of the largest pod, and the"
-      info "  SmithDB backfill Job alone requests 8 CPU. Under ~5 free, an upgrade"
-      info "  can wedge: the new pod is refused, so the old one never terminates."
-      info "  Raise it via resource_quota_extra_cpu on modules/k8s-bootstrap."
-    else
-      pass "ResourceQuota CPU: ${_quota_used} of ${_quota_hard} used (${_quota_free} free)"
-    fi
-  fi
 
   _smithdb_ingestion=$(kubectl get configmap langsmith-config -n "$_NAMESPACE" \
     -o jsonpath='{.data.SMITHDB_INGESTION_ENABLED}' 2>/dev/null) || _smithdb_ingestion=""

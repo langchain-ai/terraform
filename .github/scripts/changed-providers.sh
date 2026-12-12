@@ -8,12 +8,12 @@
 #
 # Reads NUL-separated paths on stdin, so git never quotes an unusual filename
 # out of the match. A path under modules/<provider>/ selects that provider. A
-# change to the gate itself (agents/, this script, or the workflow) selects
+# change to the gate itself (scripts/, this script, or the workflow) selects
 # every provider. Anything else, modules/ocp and docs included, selects none.
 set -euo pipefail
 
 # The providers with a check and plan-tests leg. A new provider goes here.
-PROVIDERS=(aws azure byoc gcp)
+PROVIDERS=(aws azure baremetal byoc gcp lite)
 
 all=0
 selected=" "
@@ -22,8 +22,15 @@ if [[ "${1:-}" == "--all" ]]; then
 else
   while IFS= read -r -d '' path; do
     case "$path" in
-      agents/* | .github/workflows/checks.yaml | .github/scripts/changed-providers.sh)
+      scripts/* | .github/workflows/checks.yaml | .github/scripts/changed-providers.sh)
         all=1 ;;
+      # Lite installs the bare-metal module's datastores chart, so a change there checks Lite too.
+      modules/baremetal/charts/*)
+        selected+="baremetal lite " ;;
+      # Lite's verify, soak and report run the load test, and its figures are drawn with the sizing package:
+      # a change to either checks Lite too (their own tests are sizing.yml's).
+      utils/langsmith-load-test/* | utils/langsmith-sizing/*)
+        selected+="lite " ;;
       modules/*/*)
         p=${path#modules/}
         selected+="${p%%/*} " ;;

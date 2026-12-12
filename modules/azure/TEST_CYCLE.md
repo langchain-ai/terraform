@@ -110,7 +110,7 @@ Review the plan. Expected resource categories with `terraform.tfvars.minimum`:
 - Azure Blob storage account + container
 - Azure Key Vault, its RBAC role assignments, and two secrets (`postgres-admin-password`, `langsmith-license-key`)
 - cert-manager, KEDA, and Envoy Gateway Helm releases
-- Kubernetes namespace `langsmith` with its ServiceAccounts, ResourceQuota, LimitRange, NetworkPolicies and the `langsmith-license` secret
+- Kubernetes namespace `langsmith` with its ServiceAccounts, LimitRange, NetworkPolicies and the `langsmith-license` secret
 
 With external Postgres and Redis the plan also has the Postgres and Redis subnets, a
 PostgreSQL Flexible Server and an Azure Managed Redis with their private DNS zones and
@@ -200,8 +200,6 @@ keda-operator-metrics-apiserver-5bd8f8bb6-vvblq   1/1     Running   0          9
 NAME                    READY   STATUS    RESTARTS   AGE
 envoy-gateway-<hash>    1/1     Running   0          16m
 
-# With ingress_controller = "nginx", check ingress-nginx instead:
-# kubectl get pods -n ingress-nginx
 ```
 
 #### LangSmith namespace
@@ -275,7 +273,7 @@ These fail on a correct Pass 1 and are not part of this cycle. Check them after
 `make init-values && make deploy`:
 
 - The `letsencrypt-prod` ClusterIssuer, `READY=True`
-- `values-overrides.yaml` and the Helm release, sections 7 to 9 of `make status`
+- `langsmith-values-overrides.yaml` and the Helm release, sections 7 to 9 of `make status`
 - `All checks passed — deployment looks healthy` as the final line of `make status`
 
 ---
@@ -312,11 +310,11 @@ regions.
 create_waf = true
 ```
 
-**Expected plan**: `+1` resource — `azurerm_cdn_frontdoor_firewall_policy.waf`.
+**Expected plan**: `+1` resource — `azurerm_web_application_firewall_policy.waf`.
 
 **Verify**:
 ```bash
-az network front-door waf-policy list -g <resource-group> --query '[].name'
+az network application-gateway waf-policy list -g <resource-group> --query '[].name'
 ```
 
 ---
@@ -371,12 +369,12 @@ zone to Azure.
 > Zone-redundant PostgreSQL requires `GeneralPurpose` or `MemoryOptimized` SKU.
 
 > Set `availability_zones` before the first apply. On an existing cluster the
-> AKS node pool keeps the zones it was created with: the module ignores zone
+> AKS node pools keep the zones they were created with: the module ignores zone
 > changes so the provider cannot cycle the system node pool out from under
-> running pods. Plan reports the mismatch as a `Check block assertion failed`
-> warning naming both the live and the requested zones, and exits 0. Expect that
-> warning here rather than a node pool change. The `[]` default requests no zone
-> and never warns.
+> running pods, or rotate an additional pool and drain it. Plan reports the
+> mismatch as a `Check block assertion failed` warning naming both the live and
+> the requested zones, and exits 0. Expect that warning here rather than a node
+> pool change. The `[]` default requests no zone and never warns.
 
 ---
 
@@ -394,7 +392,6 @@ zone to Azure.
 | PostgreSQL provisioning takes >20 min | `apply` appears hung on postgres module | Normal for Azure DB for PostgreSQL — it can take 10–15 min. Wait for it to complete. |
 | `secrets.auto.tfvars` not found | `terraform plan` fails: variables have no value | Run `make setup-env` first. The file is gitignored and must be generated locally. |
 | Envoy LB IP pending | `kubectl get gateway langsmith-gateway -n langsmith` shows no address | Wait 1–3 min for Azure LB provisioning. Check the proxy service: `kubectl get svc -n envoy-gateway-system -l gateway.envoyproxy.io/owning-gateway-name=langsmith-gateway`. If still pending after 5 min, check AKS node status: `kubectl get nodes`. |
-| NGINX LB IP pending | `kubectl get svc -n ingress-nginx` shows `<pending>` for EXTERNAL-IP | Wait 1–3 min for Azure LB provisioning. If still pending after 5 min, check AKS node status: `kubectl get nodes`. |
 
 ---
 
@@ -420,7 +417,7 @@ make clean
 **Before destroy, verify this is set in `terraform.tfvars`:**
 - `keyvault_purge_protection    = false`
 
-**If destroy hangs on the VNet**: the ingress controller's LoadBalancer service (the Envoy proxy service, or ingress-nginx with `nginx`) may have created Azure LB rules
+**If destroy hangs on the VNet**: the ingress controller's LoadBalancer service (the Envoy proxy service) may have created Azure LB rules
 that hold the subnet. Delete the LB manually from Azure Portal → Load Balancers → find the
 `kubernetes` LB → delete, then re-run `make destroy`.
 

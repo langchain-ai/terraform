@@ -33,8 +33,8 @@ modules/<provider>/
 Not every provider has every file in that sketch. In particular:
 
 - AWS gets cluster credentials from `infra/scripts/set-kubeconfig.sh`; Azure and GCP use `helm/scripts/get-kubeconfig.sh`.
-- There is no shared `generate-secrets.sh` for AWS, Azure, and GCP. AWS uses `helm/scripts/apply-eso.sh`, Azure uses `infra/scripts/seed-keyvault-secrets.sh` and `infra/scripts/create-k8s-secrets.sh`, and GCP uses `infra/scripts/setup-env.sh` plus `helm/scripts/init-values.sh`. `generate-secrets.sh` exists only in the OpenShift preview.
-- Among AWS, Azure, and GCP, only GCP checks in `helm/values/values-overrides.yaml.example`. AWS and Azure generate their local Helm values through `init-values.sh`. OpenShift also carries an example file for its preview flow.
+- There is no shared `generate-secrets.sh` for AWS, Azure, and GCP. AWS uses `helm/scripts/apply-eso.sh`, Azure uses `infra/scripts/seed-keyvault-secrets.sh` and `infra/scripts/create-k8s-secrets.sh`, and GCP uses `infra/scripts/setup-env.sh` plus `helm/scripts/deploy.sh`. `generate-secrets.sh` exists only in the OpenShift preview.
+- AWS, Azure, and GCP write the same two Helm values files with `make init-values`: `helm/values/langsmith-values.yaml`, a copy of `helm/values/examples/langsmith-values.yaml`, and `helm/values/langsmith-values-overrides.yaml`, which merges everything else. `make deploy` applies only those two files, and an optional `helm/values/langsmith-values-local.yaml`, which no script writes, holds the operator's own changes. The three copies of `helm/scripts/_values.sh` are identical. OpenShift carries an example file for its preview flow.
 - OpenShift currently contains stub infrastructure modules and Helm helpers, but no provider `Makefile` or quickstart wizard.
 
 ## Providers
@@ -45,6 +45,15 @@ Not every provider has every file in that sketch. In particular:
 | `azure/` | Microsoft Azure |
 | `gcp/` | Google Cloud Platform |
 | `ocp/` | OpenShift Container Platform |
+
+## Reference examples
+
+Worked examples of one way to run LangSmith outside the supported providers. LangChain supports the LangSmith application under your agreement, not the infrastructure these examples add.
+
+| Directory | Example | Status |
+|---|---|---|
+| `baremetal/` | LangSmith with SmithDB on an existing self-managed Kubernetes cluster (tested on kubeadm and k3s): in-cluster load balancing, ingress, storage, Postgres, Redis and S3-compatible storage | Example |
+| `lite/` | A tenant's LangSmith, tracing only, with its own stores: on a box (k3s on a machine you have, an EC2 instance, an Azure VM or a Compute Engine instance, installed over ssh) or as one of many tenants on a cluster (EKS, AKS, GKE or yours, each on nodes of its own or shared) | Preview |
 
 ## Capabilities
 
@@ -70,7 +79,7 @@ The cloud-native store is not the Kubernetes delivery mechanism, and marking a T
 |---|---|---|---|
 | AWS | `infra/scripts/setup-env.sh` writes application secrets to SSM Parameter Store. | `helm/scripts/apply-eso.sh` applies an ESO `ClusterSecretStore` and `ExternalSecret`, which sync `langsmith-config`. | SSM-backed application secrets are not managed by Terraform. Terraform-managed database, cache, and feature connection Kubernetes Secrets are stored in state. |
 | Azure | `infra/scripts/seed-keyvault-secrets.sh` writes generated application secrets directly to Key Vault. By default, Terraform also writes the Postgres password and license key to the vault because it already consumes those values. | `infra/scripts/create-k8s-secrets.sh` reads Key Vault and applies `langsmith-config-secret`; Terraform separately creates Postgres, Redis, Fleet, and license Kubernetes Secrets. | Generated application secrets bypass Terraform. Postgres, Redis, Fleet, and license values used by Terraform remain in state. |
-| GCP | `infra/scripts/setup-env.sh` stores setup values in Secret Manager and exports them for the deployment tools. | `helm/scripts/init-values.sh` writes application values to the gitignored `values-overrides.yaml`; Terraform separately creates database, cache, license, ClickHouse, and optional TLS Kubernetes Secrets. | Application values consumed only by Helm are not stored in Terraform state. Values used by Terraform-managed Secret resources remain in state. |
+| GCP | `infra/scripts/setup-env.sh` stores setup values in Secret Manager and exports them for the deployment tools. | `helm/scripts/deploy.sh` writes the application secrets into `langsmith-config` from the exported values; the Helm values files hold none. Terraform separately creates database, cache, license, ClickHouse, and optional TLS Kubernetes Secrets. | Application values consumed only by Helm are not stored in Terraform state. Values used by Terraform-managed Secret resources remain in state. |
 
 Treat every Terraform backend that contains one of these deployments as sensitive data. Gitignored `tfvars`, state files, and generated Helm values still need access controls and secure storage.
 

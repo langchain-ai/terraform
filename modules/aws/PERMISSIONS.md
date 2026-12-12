@@ -23,11 +23,10 @@ A custom policy needs these services. The **Required when** column is the config
 | CloudWatch Logs | `logs:CreateLogGroup`, `logs:PutRetentionPolicy`, `logs:TagResource`, `logs:DescribeLogGroups`, `logs:DeleteLogGroup` | The EKS control plane log group | Always |
 | S3 | `s3:*` on the deployment's buckets | LangSmith bucket, bucket policy, encryption, lifecycle | Always |
 | Elastic Load Balancing | `elasticloadbalancing:*` | ALB, listeners, target group | Always |
-| RDS | `rds:*` | PostgreSQL instance and subnet group | `postgres_source = "external"` (the default), or `enable_smithdb = true` |
-| ElastiCache | `elasticache:*` | Redis replication group | `redis_source = "external"` (the default), or `enable_sandboxes = true` |
+| RDS | `rds:*` | PostgreSQL instance and subnet group | Always |
+| ElastiCache | `elasticache:*` | Redis replication group | Always |
 | ACM | `acm:*` | The LangSmith certificate and its validation | `langsmith_domain` is set and `acm_certificate_arn` is not |
 | Route 53 | `route53:*` | Hosted zone and records | `langsmith_domain` is set and `acm_certificate_arn` is not |
-| SQS, EventBridge | `sqs:*`, `events:*` | Karpenter's interruption queue and rules | `enable_smithdb = true` |
 | WAF | `wafv2:*` | Web ACL and its ALB association | `create_waf = true` |
 | Network Firewall | `network-firewall:*` | Egress firewall, policy, rule group | `create_firewall = true` |
 | CloudTrail | `cloudtrail:*` | Trail | `create_cloudtrail = true` |
@@ -117,6 +116,7 @@ Run `make preflight`. It confirms credentials with `aws sts get-caller-identity`
 | ACM | `acm:ListCertificates` | Yes |
 | Route 53 | `route53:ListHostedZones` | Yes |
 | WAF | `wafv2:ListWebACLs` | No, warns only |
+| IAM | `iam:GetPolicy` on the Engine policy | Only when `enable_engine = true`. A missing policy stops the script. A denial warns only |
 
 A read-only call that succeeds does not prove the create action behind it is allowed. The read-only pass never tests `iam:PassRole`, KMS, CloudWatch Logs, SQS, or EventBridge, and never checks service quotas.
 
@@ -161,9 +161,10 @@ The deployment creates the following roles. IRSA roles trust the cluster's OIDC 
 | `<base_name>-eso` | `external-secrets/external-secrets` | `ssm:GetParameter`, `ssm:GetParameters`, `ssm:GetParametersByPath` on `/langsmith/<base_name>/*` | Always |
 | `<cluster-name>-irsa-role` | Every service account in `langsmith_namespace` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on the LangSmith bucket | `create_langsmith_irsa_role = true` (the default) |
 | `<cluster-name>-cert-manager` | `cert-manager/cert-manager` | `route53:ChangeResourceRecordSets` and `route53:ListResourceRecordSets` on the hosted zone, `route53:GetChange`, `route53:ListHostedZonesByName` | `create_cert_manager_irsa = true` |
+| `<base_name>-engine-irsa` | Engine's API server and queue service accounts | `AmazonBedrockMantleInferenceAccess` (AWS managed), or the policy in `engine_bedrock_policy_arn`. Also the `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` access of the LangSmith role, and its Bedrock `InvokeModel` access when `enable_bedrock_access = true` | `enable_engine = true` |
 | `<base_name>-smithdb-irsa` | The SmithDB service account | Object access on the SmithDB bucket, plus `kms:Decrypt` and `kms:GenerateDataKey` when `s3_kms_key_arn` is set | `enable_smithdb = true` |
-| Karpenter controller and node roles | The Karpenter service account, and `ec2.amazonaws.com` | Policies the module creates for node provisioning and the interruption queue | `enable_smithdb = true` |
 | `<base_name>-sandbox-host` | `ec2.amazonaws.com` | The node group policies above | `enable_sandboxes = true` |
+| `<sandbox-cluster-name>-irsa-role` | The sandbox-host service account in the separate sandbox cluster | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` under the JuiceFS prefix, `s3:ListBucket` limited to that prefix, plus `kms:Decrypt` and `kms:GenerateDataKey` when `s3_kms_key_arn` is set | `sandbox_runtime_source = "external"` |
 | `<name>-bastion`, with an instance profile | `ec2.amazonaws.com` | `AmazonSSMManagedInstanceCore`, plus `eks:DescribeCluster` and `eks:ListClusters` | `create_bastion = true` |
 
 The LangSmith role also gets `rds-db:connect` for one database user when `postgres_iam_database_user` is set.

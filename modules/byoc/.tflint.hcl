@@ -4,7 +4,12 @@ plugin "aws" {
   source  = "github.com/terraform-linters/tflint-ruleset-aws"
 }
 
-# Same pin as modules/azure/.tflint.hcl, for the roots under byoc/azure.
+plugin "google" {
+  enabled = true
+  version = "0.34.0"
+  source  = "github.com/terraform-linters/tflint-ruleset-google"
+}
+
 plugin "azurerm" {
   enabled = true
   version = "0.28.0"

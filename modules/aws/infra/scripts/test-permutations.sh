@@ -30,7 +30,6 @@
 #
 # Prerequisites (set in terraform.tfvars before running):
 #   - name_prefix, environment, region
-#   - postgres_source, redis_source (external or in-cluster)
 #   - For destructive external-RDS tests: postgres_skip_final_snapshot = true
 #   - For a managed SmithDB metastore: smithdb_metastore_skip_final_snapshot = true
 #   - For permutations 2-6: langsmith_domain (must be Route 53 delegated)
@@ -90,19 +89,23 @@ _le_email=$(_parse_tfvar "letsencrypt_email") || _le_email=""
 _hosted_zone=$(_parse_tfvar "cert_manager_hosted_zone_id") || _hosted_zone=""
 
 if [[ "$DRY_RUN" != "true" && "$SKIP_DESTROY" != "true" ]]; then
-  _postgres_source=$(_parse_tfvar "postgres_source") || _postgres_source="external"
   _postgres_skip_snapshot=$(_parse_tfvar "postgres_skip_final_snapshot") || _postgres_skip_snapshot="false"
-  if [[ "$_postgres_source" == "external" && "$_postgres_skip_snapshot" != "true" ]]; then
+  if [[ "$_postgres_skip_snapshot" != "true" ]]; then
     echo "ERROR: destructive permutation tests require postgres_skip_final_snapshot = true." >&2
     exit 1
   fi
 
-  _smithdb_enabled=$(_parse_tfvar "enable_smithdb") || _smithdb_enabled="false"
-  _smithdb_source=$(_parse_tfvar "smithdb_metastore_source") || _smithdb_source="create"
-  _smithdb_skip_snapshot=$(_parse_tfvar "smithdb_metastore_skip_final_snapshot") || _smithdb_skip_snapshot="false"
-  if [[ "$_smithdb_enabled" == "true" && "$_smithdb_source" == "create" && "$_smithdb_skip_snapshot" != "true" ]]; then
-    echo "ERROR: destructive permutation tests require smithdb_metastore_skip_final_snapshot = true." >&2
-    exit 1
+  # SmithDB is on unless turned off, and its defaults keep the metastore and the
+  # bucket, so teardown would stop partway.
+  _smithdb_enabled=$(_parse_tfvar "enable_smithdb") || _smithdb_enabled="true"
+  if [[ "$_smithdb_enabled" == "true" ]]; then
+    for _setting in smithdb_metastore_skip_final_snapshot=true smithdb_metastore_deletion_protection=false smithdb_s3_force_destroy=true; do
+      _value=$(_parse_tfvar "${_setting%%=*}") || _value=""
+      if [[ "$_value" != "${_setting#*=}" ]]; then
+        echo "ERROR: destructive permutation tests require ${_setting%%=*} = ${_setting#*=}." >&2
+        exit 1
+      fi
+    done
   fi
 fi
 
@@ -162,7 +165,7 @@ _tf() {
 _kubeconfig() {
   _step "Updating kubeconfig for $_cluster_name"
   [[ "$DRY_RUN" == "true" ]] && return 0
-  aws eks update-kubeconfig --name "$_cluster_name" --region "$_region" >/dev/null 2>&1
+  _use_cluster_kubeconfig "$_cluster_name" "$_region" >/dev/null 2>&1
 }
 
 _helm_uninstall() {

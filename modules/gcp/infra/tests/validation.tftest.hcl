@@ -47,7 +47,7 @@ run "enums_reject_an_unlisted_value" {
     postgres_source                           = "cloudsql"
     postgres_ssl_mode                         = "REQUIRED"
     redis_source                              = "memorystore"
-    ingress_type                              = "nginx"
+    ingress_type                              = "unsupported"
     clickhouse_source                         = "clickhouse-cloud"
     tls_certificate_source                    = "acm"
     sizing_profile                            = "small"
@@ -55,6 +55,8 @@ run "enums_reject_an_unlisted_value" {
     smithdb_metastore_ssl_mode                = "REQUIRED"
     sandbox_juicefs_redis_rdb_snapshot_period = "THIRTY_MINUTES"
     smithdb_instance_store_local_ssd_count    = 3
+    smithdb_sizing                            = "tiny"
+    smithdb_cache_storage                     = "nvme"
   }
 
   expect_failures = [
@@ -72,6 +74,8 @@ run "enums_reject_an_unlisted_value" {
     var.smithdb_metastore_ssl_mode,
     var.sandbox_juicefs_redis_rdb_snapshot_period,
     var.smithdb_instance_store_local_ssd_count,
+    var.smithdb_sizing,
+    var.smithdb_cache_storage,
   ]
 }
 
@@ -190,6 +194,25 @@ run "local_ssd_count_rejects_a_fraction" {
   expect_failures = [var.sandbox_host_ephemeral_local_ssd_count]
 }
 
+# Compute Engine accepts only 0, 1, 2, 4, 8, 16 or 24 local SSDs on N2 types.
+run "local_ssd_count_accepts_a_supported_count" {
+  command = plan
+
+  variables {
+    sandbox_host_ephemeral_local_ssd_count = 24
+  }
+}
+
+run "local_ssd_count_rejects_an_unsupported_count" {
+  command = plan
+
+  variables {
+    sandbox_host_ephemeral_local_ssd_count = 3
+  }
+
+  expect_failures = [var.sandbox_host_ephemeral_local_ssd_count]
+}
+
 # An empty password is how in-cluster Postgres is expressed, so the validation
 # accepts "" and rejects anything shorter than 8 characters.
 run "postgres_password_rejects_a_short_value" {
@@ -200,4 +223,23 @@ run "postgres_password_rejects_a_short_value" {
   }
 
   expect_failures = [var.postgres_password]
+}
+
+# With SmithDB off, the metastore TLS variables have no effect, so an old
+# smithdb_metastore_use_ssl = true line must still plan.
+run "smithdb_disabled_ignores_the_metastore_tls_variables" {
+  command = plan
+
+  variables {
+    enable_smithdb            = false
+    smithdb_metastore_use_ssl = true
+  }
+
+  assert {
+    condition = (
+      output.smithdb_metastore_use_auth_proxy == null && output.smithdb_metastore_use_ssl == null &&
+      output.smithdb_metastore_tier == null && output.smithdb_helm_values == null
+    )
+    error_message = "With SmithDB disabled, the metastore TLS outputs, the metastore tier, or the Helm values are not empty"
+  }
 }

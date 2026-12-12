@@ -4,33 +4,42 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# init-values.sh — Generates Helm values files from Terraform outputs.
+# init-values.sh — Writes the two Helm values files from Terraform outputs.
 #
 # Usage (from gcp/):
-#   ./helm/scripts/init-values.sh
+#   make init-values  (or: ./helm/scripts/init-values.sh)
 #
 # Reads:
 #   - gcp/infra/terraform.tfvars    → project_id, region, name_prefix, environment,
-#                                     tls_certificate_source, langsmith_domain,
-#                                     postgres_source, redis_source
-#   - terraform output              → storage_bucket_name, workload_identity_annotation,
-#                                     cluster_name, ingress_ip
+#                                     tls_certificate_source, postgres_source, redis_source,
+#                                     clickhouse_source, sizing_profile, the enable_* flags
+#   - terraform output              → langsmith_domain, storage_bucket_name, cluster_name,
+#                                     workload_identity_annotation, ingress_ip, and the
+#                                     SmithDB and sandbox outputs
+#   - helm/values/examples/         → the base values, the sizing profile, and each enabled feature
+#   - helm/values/langsmith-values-local.yaml → your own changes (optional), merged last
 #
-# Prompts for (on first run):
-#   - Admin email
-#   - Sizing profile (ha / light / none)
-#   - Product tier (LangSmith only / +Deployments / +Agent Builder / +Insights)
+# Prompts for the admin email when terraform.tfvars does not set it, and for the
+# external ClickHouse connection while the langsmith-clickhouse Secret does not exist.
 #
-# Creates:
-#   - values/values-overrides.yaml              (auto-generated: hostname, WI annotations, GCS)
-#   - values/langsmith-values-sizing-*.yaml     (based on sizing choice)
-#   - values/langsmith-values-agent-*.yaml      (based on product tier)
-#   - values/langsmith-values-insights.yaml     (if Insights tier chosen)
-#   - values/langsmith-values-smithdb.yaml           (if enable_smithdb)
-#   - values/langsmith-values-smithdb-overrides.yaml (if enable_smithdb)
+# Writes, on every run:
+#   - values/langsmith-values.yaml            (the base, copied from examples/)
+#   - values/langsmith-values-overrides.yaml  (everything else, merged into one file:
+#                                              Terraform outputs, the sizing profile,
+#                                              each enabled feature, SmithDB, and the
+#                                              local file)
+#   - values/langsmith-sandbox-values-overrides.yaml (langsmith-sandbox chart, if
+#                                                     sandbox_runtime_source = external)
 #
-# Re-running is safe: Terraform outputs are refreshed; choices are preserved
-# if the files already exist.
+# make deploy applies langsmith-values.yaml, then langsmith-values-overrides.yaml.
+# Neither file holds a secret: deploy.sh writes them into the langsmith-config
+# Secret from the TF_VAR_* values that setup-env.sh exports. A re-run rewrites
+# both files. No script writes langsmith-values-local.yaml. When a generated file
+# was edited by hand, the run stops and prints the change instead.
+#
+# LANGSMITH_INFRA_DIR and LANGSMITH_VALUES_DIR point the script at another
+# terraform.tfvars and values directory. The values tests use them.
+#
 # This script has to run in its own process. Sourced directly, the `set -euo
 # pipefail` below would leak into the caller's shell and stay armed after the
 # script finishes, so that shell would then die on the next non-zero command or
@@ -49,9 +58,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELM_DIR="$SCRIPT_DIR/.."
-INFRA_DIR="$HELM_DIR/../infra"
-VALUES_DIR="$HELM_DIR/values"
-EXAMPLES_DIR="$VALUES_DIR/examples"
+MODULE_DIR="$(cd "$HELM_DIR/.." && pwd)"
+INFRA_DIR="${LANGSMITH_INFRA_DIR:-$MODULE_DIR/infra}"
+VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
+EXAMPLES_DIR="$HELM_DIR/values/examples"
 
 # ── tfvars parser ─────────────────────────────────────────────────────────────
 # Values are cut at the closing quote, or at an inline # for bare booleans and
@@ -73,16 +83,32 @@ _tfvar_is_true() {
   [[ "$val" == "true" ]]
 }
 
+# shellcheck source=_values.sh
+source "$SCRIPT_DIR/_values.sh"
+
 # ── Parse terraform.tfvars ────────────────────────────────────────────────────
 if [[ ! -f "$INFRA_DIR/terraform.tfvars" ]]; then
   echo "ERROR: terraform.tfvars not found at $INFRA_DIR/terraform.tfvars" >&2
   echo "Run: cp $INFRA_DIR/terraform.tfvars.example $INFRA_DIR/terraform.tfvars" >&2
   exit 1
 fi
+if ! command -v helm >/dev/null 2>&1; then
+  echo "ERROR: helm is not installed. init-values.sh merges the values files with it." >&2
+  exit 1
+fi
+_values_legacy_stop "$VALUES_DIR" "$EXAMPLES_DIR" || exit 1
+
+# The generated pieces of the overrides file, merged by _values_write below.
+_frag_dir=$(mktemp -d)
+trap 'rm -rf "$_frag_dir"' EXIT
 
 _project_id=$(_parse_tfvar "project_id")
+# Same order Terraform uses: terraform.tfvars, then TF_VAR_*, then the
+# variables.tf default. Keep identical across the GCP scripts.
 _name_prefix=$(_parse_tfvar "name_prefix")
+_name_prefix="${_name_prefix:-${TF_VAR_name_prefix:-ls}}"
 _environment=$(_parse_tfvar "environment")
+_environment="${_environment:-${TF_VAR_environment:-prod}}"
 _region=$(_parse_tfvar "region")
 _region="${_region:-us-west2}"
 _tls_source=$(_parse_tfvar "tls_certificate_source")
@@ -119,25 +145,23 @@ _enable_smithdb=false
 _tfvar_is_true "enable_smithdb" && _enable_smithdb=true
 _smithdb_ingestion_enabled=false
 _tfvar_is_true "smithdb_ingestion_enabled" && _smithdb_ingestion_enabled=true
-_smithdb_migration_enabled=false
-_tfvar_is_true "smithdb_migration_enabled" && _smithdb_migration_enabled=true
 _smithdb_query_enabled=false
 _tfvar_is_true "smithdb_query_enabled" && _smithdb_query_enabled=true
 
 if [[ "$_enable_smithdb" != "true" ]] && \
-   [[ "$_smithdb_ingestion_enabled" == "true" || "$_smithdb_migration_enabled" == "true" || "$_smithdb_query_enabled" == "true" ]]; then
+   [[ "$_smithdb_ingestion_enabled" == "true" || "$_smithdb_query_enabled" == "true" ]]; then
   echo "ERROR: SmithDB integration gates require enable_smithdb = true." >&2
   exit 1
 fi
 if [[ "$_smithdb_ingestion_enabled" != "true" ]] && \
-   [[ "$_smithdb_migration_enabled" == "true" || "$_smithdb_query_enabled" == "true" ]]; then
-  echo "ERROR: smithdb_migration_enabled and smithdb_query_enabled both require smithdb_ingestion_enabled = true." >&2
+   [[ "$_smithdb_query_enabled" == "true" ]]; then
+  echo "ERROR: smithdb_query_enabled requires smithdb_ingestion_enabled = true." >&2
   exit 1
 fi
 
-if [[ -z "$_project_id" || -z "$_name_prefix" || -z "$_environment" ]]; then
-  echo "ERROR: Could not read project_id, name_prefix, and/or environment from $INFRA_DIR/terraform.tfvars." >&2
-  echo "       Ensure terraform.tfvars has these values set." >&2
+if [[ -z "$_project_id" ]]; then
+  echo "ERROR: Could not read project_id from $INFRA_DIR/terraform.tfvars." >&2
+  echo "       Ensure terraform.tfvars has it set." >&2
   exit 1
 fi
 
@@ -148,9 +172,7 @@ else
   _protocol="http"
 fi
 
-OUT_FILE="$VALUES_DIR/values-overrides.yaml"
-_first_run="false"
-[[ ! -f "$OUT_FILE" ]] && _first_run="true"
+OUT_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
 echo "Parsed terraform.tfvars:"
 echo "  project_id             = $_project_id"
@@ -188,32 +210,40 @@ echo "  ingress_ip                    = ${INGRESS_IP:-(pending — deploy Helm f
 SMITHDB_BUCKET=""
 SMITHDB_GSA=""
 SMITHDB_METASTORE_PORT="5432"
-SMITHDB_METASTORE_USE_SSL="true"
+SMITHDB_METASTORE_USE_SSL=""
 SMITHDB_SECRET_NAME="smithdb-metastore"
-SMITHDB_TASKDB_SECRET_NAME="smithdb-taskdb"
-SMITHDB_USE_AUTH_PROXY="false"
+SMITHDB_USE_AUTH_PROXY=""
 SMITHDB_CONNECTION_NAME=""
 SMITHDB_AUTH_PROXY_IMAGE=""
+SMITHDB_HELM_VALUES=""
 if [[ "$_enable_smithdb" == "true" ]]; then
   SMITHDB_BUCKET=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_object_store_bucket 2>/dev/null) || SMITHDB_BUCKET=""
   SMITHDB_GSA=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_gsa_email 2>/dev/null) || SMITHDB_GSA=""
   SMITHDB_METASTORE_PORT=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_port 2>/dev/null) || SMITHDB_METASTORE_PORT="5432"
-  SMITHDB_METASTORE_USE_SSL=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_use_ssl 2>/dev/null) || SMITHDB_METASTORE_USE_SSL="true"
+  # Terraform resolves the TLS mode from smithdb_metastore_source when the tfvars
+  # leave it unset. No fixed fallback here, because it could be the wrong mode.
+  SMITHDB_METASTORE_USE_SSL=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_use_ssl 2>/dev/null) || SMITHDB_METASTORE_USE_SSL=""
   SMITHDB_SECRET_NAME=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_secret_name 2>/dev/null) || SMITHDB_SECRET_NAME="smithdb-metastore"
-  SMITHDB_TASKDB_SECRET_NAME=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_taskdb_secret_name 2>/dev/null) || SMITHDB_TASKDB_SECRET_NAME="smithdb-taskdb"
-  SMITHDB_USE_AUTH_PROXY=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_use_auth_proxy 2>/dev/null) || SMITHDB_USE_AUTH_PROXY="false"
+  SMITHDB_USE_AUTH_PROXY=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_use_auth_proxy 2>/dev/null) || SMITHDB_USE_AUTH_PROXY=""
   SMITHDB_CONNECTION_NAME=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_metastore_connection_name 2>/dev/null) || SMITHDB_CONNECTION_NAME=""
   SMITHDB_AUTH_PROXY_IMAGE=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_auth_proxy_image 2>/dev/null) || SMITHDB_AUTH_PROXY_IMAGE=""
+  SMITHDB_HELM_VALUES=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_helm_values 2>/dev/null) || SMITHDB_HELM_VALUES=""
 
   echo "  smithdb_object_store_bucket   = ${SMITHDB_BUCKET:-(not available)}"
   echo "  smithdb_gsa_email             = ${SMITHDB_GSA:-(not available)}"
   echo "  smithdb_metastore_port        = $SMITHDB_METASTORE_PORT (useSsl: $SMITHDB_METASTORE_USE_SSL)"
   echo "  smithdb auth proxy            = $SMITHDB_USE_AUTH_PROXY${SMITHDB_CONNECTION_NAME:+ ($SMITHDB_CONNECTION_NAME)}"
-  echo "  smithdb gates                 = ingestion:$_smithdb_ingestion_enabled migration:$_smithdb_migration_enabled query:$_smithdb_query_enabled"
+  echo "  smithdb gates                 = ingestion:$_smithdb_ingestion_enabled query:$_smithdb_query_enabled"
 
   if [[ -z "$SMITHDB_BUCKET" || -z "$SMITHDB_GSA" ]]; then
     echo "ERROR: enable_smithdb = true but the SmithDB Terraform outputs are missing." >&2
     echo "       Run 'terraform apply' in infra/ before init-values.sh." >&2
+    exit 1
+  fi
+
+  if [[ -z "$SMITHDB_HELM_VALUES" || -z "$SMITHDB_USE_AUTH_PROXY" || -z "$SMITHDB_METASTORE_USE_SSL" ]]; then
+    echo "ERROR: enable_smithdb = true but smithdb_helm_values or the resolved metastore TLS" >&2
+    echo "       outputs are missing. The state is older than this module. Run 'make apply'." >&2
     exit 1
   fi
 
@@ -230,11 +260,10 @@ fi
 echo ""
 
 # ── Hostname ──────────────────────────────────────────────────────────────────
-# Priority: langsmith_domain > existing OUT_FILE > ingress IP > empty
+# Priority: langsmith_domain > existing overrides file > ingress IP > empty
 EXISTING_HOSTNAME=""
 if [[ -f "$OUT_FILE" ]]; then
-  EXISTING_HOSTNAME=$(grep -E '^\s*hostname:' "$OUT_FILE" 2>/dev/null \
-    | sed 's/.*:[[:space:]]*"\(.*\)".*/\1/' | tr -d '[:space:]') || EXISTING_HOSTNAME=""
+  EXISTING_HOSTNAME=$(_values_get "$OUT_FILE" -- config hostname) || EXISTING_HOSTNAME=""
 fi
 
 if [[ -n "$EXISTING_HOSTNAME" && -n "$_domain" && "$EXISTING_HOSTNAME" != "$_domain" ]]; then
@@ -260,24 +289,26 @@ else
 fi
 
 # ── Admin email ───────────────────────────────────────────────────────────────
+ADMIN_EMAIL=$(_parse_tfvar "langsmith_admin_email") || ADMIN_EMAIL=""
 EXISTING_EMAIL=""
 if [[ -f "$OUT_FILE" ]]; then
-  EXISTING_EMAIL=$(grep -E '^\s*initialOrgAdminEmail:' "$OUT_FILE" 2>/dev/null \
-    | sed 's/.*:[[:space:]]*"\(.*\)".*/\1/' | tr -d '[:space:]') || EXISTING_EMAIL=""
+  EXISTING_EMAIL=$(_values_get "$OUT_FILE" -- config initialOrgAdminEmail) || EXISTING_EMAIL=""
 fi
 
-if [[ -n "$EXISTING_EMAIL" ]]; then
+if [[ -n "$ADMIN_EMAIL" ]]; then
+  echo "Admin email (from terraform.tfvars): $ADMIN_EMAIL"
+elif [[ -n "$EXISTING_EMAIL" ]]; then
   ADMIN_EMAIL="$EXISTING_EMAIL"
   echo "Reusing existing admin email: $ADMIN_EMAIL"
 elif [[ -n "${LANGSMITH_ADMIN_EMAIL:-}" ]]; then
   ADMIN_EMAIL="$LANGSMITH_ADMIN_EMAIL"
   echo "Admin email (from LANGSMITH_ADMIN_EMAIL): $ADMIN_EMAIL"
 else
-  # read returns 1 at EOF and set -euo pipefail (line 48) aborts there, so a
-  # headless run exits 1 with nothing printed. Tolerate the failure and report on
-  # the empty value instead. Testing "is there a tty" would be the wrong gate:
-  # piped stdin is not a tty either, and several prompts below have no env
-  # override, so `printf ... | init-values.sh` is the only way to drive them.
+  # read returns 1 at EOF and set -euo pipefail aborts there, so a headless run
+  # exits 1 with nothing printed. Tolerate the failure and report on the empty
+  # value instead. Testing "is there a tty" would be the wrong gate: piped stdin
+  # is not a tty either, and `printf ... | init-values.sh` is how a script drives
+  # this prompt.
   #
   # Keep whatever read assigned: `|| true`, not `|| ADMIN_EMAIL=""`. read assigns
   # the partial line and then returns 1 when the input has no trailing newline,
@@ -296,335 +327,139 @@ else
 fi
 echo ""
 
-# ── Stable runtime secrets (apiKeySalt / jwtSecret / admin password) ─────────
-# Prefer TF_VAR_* from setup-env.sh, then existing file values.
-_extract_yaml_value() {
-  local key="$1"
-  awk -F': ' -v k="$key" '
-    $1 ~ "^[[:space:]]*"k"$" {
-      v = $2
-      gsub(/[[:space:]]+$/, "", v)
-      if ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") ||
-          (substr(v, 1, 1) == "\047" && substr(v, length(v), 1) == "\047")) {
-        v = substr(v, 2, length(v) - 2)
-      }
-      print v
-      exit
-    }
-  ' "$OUT_FILE" 2>/dev/null || true
-}
-
-EXISTING_API_KEY_SALT=""
-EXISTING_JWT_SECRET=""
-EXISTING_ADMIN_PASSWORD=""
-EXISTING_LICENSE_KEY=""
-EXISTING_SANDBOX_CALLBACK_SIGNING_JWK=""
-if [[ -f "$OUT_FILE" ]]; then
-  EXISTING_API_KEY_SALT=$(_extract_yaml_value "apiKeySalt")
-  EXISTING_JWT_SECRET=$(_extract_yaml_value "jwtSecret")
-  EXISTING_ADMIN_PASSWORD=$(_extract_yaml_value "initialOrgAdminPassword")
-  EXISTING_LICENSE_KEY=$(_extract_yaml_value "langsmithLicenseKey")
-  EXISTING_SANDBOX_CALLBACK_SIGNING_JWK=$(_extract_yaml_value "callbackSigningJwk")
-fi
-
-API_KEY_SALT="${TF_VAR_langsmith_api_key_salt:-$EXISTING_API_KEY_SALT}"
-if [[ -z "$API_KEY_SALT" ]]; then
-  API_KEY_SALT="$(openssl rand -base64 32 | tr -d '\n')"
-  echo "WARNING: TF_VAR_langsmith_api_key_salt not set; generated a new apiKeySalt."
-  echo "         To avoid API key invalidation across redeploys, run: source infra/scripts/setup-env.sh"
-fi
-
-JWT_SECRET="${TF_VAR_langsmith_jwt_secret:-$EXISTING_JWT_SECRET}"
-if [[ -z "$JWT_SECRET" ]]; then
-  JWT_SECRET="$(openssl rand -base64 32 | tr -d '\n')"
-  echo "WARNING: TF_VAR_langsmith_jwt_secret not set; generated a new jwtSecret."
-  echo "         To avoid session invalidation across redeploys, run: source infra/scripts/setup-env.sh"
-fi
-
-ADMIN_PASSWORD="${TF_VAR_langsmith_admin_password:-$EXISTING_ADMIN_PASSWORD}"
-if [[ -z "$ADMIN_PASSWORD" ]]; then
-  printf "Initial admin password: "
-  # `|| true`, not `|| ADMIN_PASSWORD=""` — see the admin email prompt above.
-  # A password piped without a trailing newline is otherwise silently dropped,
-  # and the operator sees "password is required" for a password they supplied.
-  read -rs ADMIN_PASSWORD || true
-  echo
-  if [[ -z "$ADMIN_PASSWORD" ]]; then
-    echo "ERROR: initial admin password is required." >&2
-    echo "       Source infra/scripts/setup-env.sh first so" >&2
-    echo "       TF_VAR_langsmith_admin_password is exported from Secret Manager." >&2
+# ── Sizing profile (from terraform.tfvars) ────────────────────────────────────
+# sizing_profile is the only input, so a re-run writes the same file and make
+# deploy can tell when it changed.
+if [[ "$_sizing_profile" != "default" ]]; then
+  if [[ ! -f "$EXAMPLES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml" ]]; then
+    echo "ERROR: sizing_profile = ${_sizing_profile}, and examples/ has no langsmith-values-sizing-${_sizing_profile}.yaml." >&2
     exit 1
   fi
-fi
-
-LANGSMITH_LICENSE_KEY="${TF_VAR_langsmith_license_key:-$EXISTING_LICENSE_KEY}"
-if [[ -z "$LANGSMITH_LICENSE_KEY" ]]; then
-  echo "ERROR: LangSmith license key is required." >&2
-  echo "       Set TF_VAR_langsmith_license_key (or run: source infra/scripts/setup-env.sh)." >&2
-  exit 1
-fi
-
-# ── Sizing profile (from terraform.tfvars) ────────────────────────────────────
-if [[ "$_sizing_profile" != "default" ]]; then
-  _sizing_file="$VALUES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml"
-  _sizing_example="$EXAMPLES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml"
-  if [[ ! -f "$_sizing_file" ]]; then
-    if [[ -f "$_sizing_example" ]]; then
-      cp "$_sizing_example" "$_sizing_file"
-      echo "Sizing: ${_sizing_profile} (created langsmith-values-sizing-${_sizing_profile}.yaml)"
-    else
-      echo "WARNING: Example file not found for sizing_profile = ${_sizing_profile}. Skipping sizing file." >&2
-    fi
-  else
-    echo "Sizing: ${_sizing_profile} (existing langsmith-values-sizing-${_sizing_profile}.yaml)"
-  fi
+  echo "Sizing: ${_sizing_profile} (examples/langsmith-values-sizing-${_sizing_profile}.yaml)"
 else
-  echo "Sizing: chart defaults (sizing_profile = default)"
+  echo "Sizing: the base values (sizing_profile = default)"
 fi
 echo ""
 
-# ── Product addons (from terraform.tfvars, with interactive fallback) ─────────
-_deploys_file="$VALUES_DIR/langsmith-values-agent-deploys.yaml"
-_builder_file="$VALUES_DIR/langsmith-values-agent-builder.yaml"
-_insights_file="$VALUES_DIR/langsmith-values-insights.yaml"
-
+# ── Product addons (from terraform.tfvars) ────────────────────────────────────
+# An unset flag is off. terraform.tfvars is the only input, so a re-run writes the
+# same file and make deploy can tell when a flag changed.
 _enable_deployments=false
 _enable_agent_builder=false
 _enable_insights=false
 _enable_polly=false
-_enable_usage_telemetry=false
 _enable_fleet=false
 _enable_standalone_polly=false
 _enable_standalone_insights=false
 _enable_sandboxes=false
-_tfvars_drive_addons=false
+_enable_sso_oidc=false
+_tfvar_is_true "enable_deployments"         && _enable_deployments=true
+_tfvar_is_true "enable_agent_builder"       && _enable_agent_builder=true
+_tfvar_is_true "enable_insights"            && _enable_insights=true
+_tfvar_is_true "enable_polly"               && _enable_polly=true
+_tfvar_is_true "enable_fleet"               && _enable_fleet=true
+_tfvar_is_true "enable_standalone_polly"    && _enable_standalone_polly=true
+_tfvar_is_true "enable_standalone_insights" && _enable_standalone_insights=true
+_tfvar_is_true "enable_sandboxes"           && _enable_sandboxes=true
+_tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
 
-# Resolve encryption keys up front so the standalone copy+inject blocks below
-# can reference them before the _addon_keys_block section runs.
-_agent_builder_key="${TF_VAR_langsmith_agent_builder_encryption_key:-}"
-_insights_key="${TF_VAR_langsmith_insights_encryption_key:-}"
-_polly_key="${TF_VAR_langsmith_polly_encryption_key:-}"
-
-# Read enable_* flags from terraform.tfvars if set
-_tfvar_is_true "enable_deployments"        && { _enable_deployments=true;        _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_agent_builder"      && { _enable_agent_builder=true;      _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_insights"           && { _enable_insights=true;           _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_polly"              && { _enable_polly=true;              _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_usage_telemetry"    && { _enable_usage_telemetry=true;    _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_fleet"              && { _enable_fleet=true;              _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_standalone_polly"   && { _enable_standalone_polly=true;   _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_standalone_insights" && { _enable_standalone_insights=true; _tfvars_drive_addons=true; }
-_tfvar_is_true "enable_sandboxes"          && { _enable_sandboxes=true;          _tfvars_drive_addons=true; }
-# An explicit `enable_* = false` is still a flag. Only a tfvars with none of the
-# addon keys falls back to the interactive prompt or the files already on disk.
-for _k in enable_deployments enable_agent_builder enable_insights enable_polly \
-          enable_usage_telemetry enable_fleet enable_standalone_polly \
-          enable_standalone_insights enable_sandboxes; do
-  if [[ -n "$(_parse_tfvar "$_k")" ]]; then _tfvars_drive_addons=true; fi
-done
-
-_sandbox_host_image_tag=$(_parse_tfvar "sandbox_host_image_tag") || _sandbox_host_image_tag=""
 _sandbox_service_url_base_url=$(_parse_tfvar "sandbox_service_url_base_url") || _sandbox_service_url_base_url=""
-SANDBOX_CALLBACK_SIGNING_JWK="${TF_VAR_sandbox_callback_signing_jwk:-$EXISTING_SANDBOX_CALLBACK_SIGNING_JWK}"
+_sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source=""
+_sandbox_runtime_source="${_sandbox_runtime_source:-in-cluster}"
+SANDBOX_CLUSTER_NAME=""
+SANDBOX_RUNTIME_SECRET_NAME=""
 if [[ "$_enable_sandboxes" == "true" ]]; then
-  if [[ -z "$_sandbox_host_image_tag" ]]; then
-    echo "ERROR: sandbox_host_image_tag is required when enable_sandboxes = true." >&2
-    exit 1
-  fi
-  if [[ -z "$SANDBOX_CALLBACK_SIGNING_JWK" ]]; then
-    echo "ERROR: TF_VAR_sandbox_callback_signing_jwk is required when enable_sandboxes = true." >&2
-    echo "       Run: source infra/scripts/setup-env.sh" >&2
-    exit 1
-  fi
-  if [[ -z "$WI_ANNOTATION" ]]; then
+  if [[ "$_sandbox_runtime_source" == "external" ]]; then
+    # The sandbox cluster calls ${_protocol}://${HOSTNAME}/api, so the name has
+    # to resolve to the Envoy Gateway from inside the VPC. langsmith_domain = ""
+    # with an internal gateway uses its private IP.
+    if [[ -z "$HOSTNAME" || "$HOSTNAME" == "langsmith.example.com" ]]; then
+      echo "ERROR: an external sandbox runtime needs a LangSmith hostname the sandbox cluster can resolve (now: '${HOSTNAME}')." >&2
+      echo "       Set langsmith_domain to a name that resolves from the VPC, or set langsmith_domain = \"\"" >&2
+      echo "       and run deploy.sh once so the gateway IP is known, then re-run init-values." >&2
+      exit 1
+    fi
+    SANDBOX_CLUSTER_NAME=$(terraform -chdir="$INFRA_DIR" output -raw sandbox_cluster_name 2>/dev/null) || SANDBOX_CLUSTER_NAME=""
+    SANDBOX_RUNTIME_SECRET_NAME=$(terraform -chdir="$INFRA_DIR" output -raw sandbox_runtime_secret_name 2>/dev/null) || SANDBOX_RUNTIME_SECRET_NAME=""
+    if [[ -z "$SANDBOX_CLUSTER_NAME" || "$SANDBOX_CLUSTER_NAME" == "null" || -z "$SANDBOX_RUNTIME_SECRET_NAME" || "$SANDBOX_RUNTIME_SECRET_NAME" == "null" ]]; then
+      echo "ERROR: Could not read sandbox_cluster_name and sandbox_runtime_secret_name. Is 'terraform apply' complete?" >&2
+      exit 1
+    fi
+  elif [[ -z "$WI_ANNOTATION" ]]; then
     echo "ERROR: enable_sandboxes requires Workload Identity. Set enable_gcp_iam_module = true and re-run terraform apply." >&2
     exit 1
   fi
 fi
 
+if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]]; then
+  echo "ERROR: enable_agent_builder requires enable_deployments = true in terraform.tfvars." >&2
+  exit 1
+fi
+if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
+  echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
+  exit 1
+fi
+# Fleet is the standalone successor to Agent Builder. Chart 0.16 removed the
+# bundled agent-bootstrap Job, so the two paths can no longer be combined and
+# the legacy one has no agent runtime of its own.
+if [[ "$_enable_fleet" == "true" && "$_enable_agent_builder" == "true" ]]; then
+  echo "ERROR: enable_fleet and enable_agent_builder are mutually exclusive — Fleet replaces the legacy Agent Builder path." >&2
+  echo "       Set enable_agent_builder = false in terraform.tfvars." >&2
+  exit 1
+fi
+
 echo "Product addons (from terraform.tfvars):"
-
-if [[ "$_tfvars_drive_addons" == "true" ]]; then
-  # Validate addon dependencies
-  if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]]; then
-    echo "ERROR: enable_agent_builder requires enable_deployments = true in terraform.tfvars." >&2
-    exit 1
-  fi
-  if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
-    echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
-    exit 1
-  fi
-  # Fleet is the standalone successor to Agent Builder. Chart 0.16 removed the
-  # bundled agent-bootstrap Job, so the two paths can no longer be combined and
-  # the legacy one has no agent runtime of its own.
-  if [[ "$_enable_fleet" == "true" && "$_enable_agent_builder" == "true" ]]; then
-    echo "ERROR: enable_fleet and enable_agent_builder are mutually exclusive — Fleet replaces the legacy Agent Builder path." >&2
-    echo "       Set enable_agent_builder = false in terraform.tfvars." >&2
-    exit 1
-  fi
-
-  if [[ "$_enable_deployments" == "true" ]]; then
-    if [[ ! -f "$_deploys_file" ]]; then
-      cp "$EXAMPLES_DIR/langsmith-values-agent-deploys.yaml" "$_deploys_file"
-      echo "  ✔ Deployments (created langsmith-values-agent-deploys.yaml)"
-    else
-      echo "  ✔ Deployments (existing)"
-    fi
+for _addon in "Deployments:$_enable_deployments:enable_deployments" \
+  "Agent Builder:$_enable_agent_builder:enable_agent_builder" \
+  "Insights:$_enable_insights:enable_insights" \
+  "Polly:$_enable_polly:enable_polly" \
+  "Fleet:$_enable_fleet:enable_fleet" \
+  "Standalone Polly:$_enable_standalone_polly:enable_standalone_polly" \
+  "Standalone Insights:$_enable_standalone_insights:enable_standalone_insights"; do
+  IFS=: read -r _label _on _flag <<< "$_addon"
+  if [[ "$_on" == "true" ]]; then
+    echo "  ✔ $_label"
   else
-    echo "  ✗ Deployments (enable_deployments = false)"
+    echo "  ✗ $_label ($_flag = false)"
   fi
-
-  if [[ "$_enable_agent_builder" == "true" ]]; then
-    if [[ ! -f "$_builder_file" ]]; then
-      cp "$EXAMPLES_DIR/langsmith-values-agent-builder.yaml" "$_builder_file"
-      echo "  ✔ Agent Builder (created langsmith-values-agent-builder.yaml)"
-    else
-      echo "  ✔ Agent Builder (existing)"
-    fi
-  else
-    echo "  ✗ Agent Builder (enable_agent_builder = false)"
-  fi
-
-  if [[ "$_enable_insights" == "true" ]]; then
-    echo "  ✔ Insights (enable_insights = true)"
-    # File creation + ClickHouse prompt handled below
-  else
-    echo "  ✗ Insights (enable_insights = false)"
-  fi
-
-  if [[ "$_enable_polly" == "true" ]]; then
-    _polly_file="$VALUES_DIR/langsmith-values-polly.yaml"
-    if [[ ! -f "$_polly_file" ]]; then
-      cp "$EXAMPLES_DIR/langsmith-values-polly.yaml" "$_polly_file"
-      echo "  ✔ Polly (created langsmith-values-polly.yaml)"
-    else
-      echo "  ✔ Polly (existing)"
-    fi
-  else
-    echo "  ✗ Polly (enable_polly = false)"
-  fi
-
-  if [[ "$_enable_fleet" == "true" ]]; then
-    _fleet_file="$VALUES_DIR/langsmith-values-fleet.yaml"
-    if [[ ! -f "$_fleet_file" ]]; then
-      cp "$EXAMPLES_DIR/langsmith-values-fleet.yaml" "$_fleet_file"
-      echo "  ✔ Fleet (created langsmith-values-fleet.yaml)"
-    else
-      echo "  ✔ Fleet (existing)"
-    fi
-  else
-    echo "  ✗ Fleet (enable_fleet = false)"
-  fi
-
-  if [[ "$_enable_standalone_polly" == "true" ]]; then
-    _sp_file="$VALUES_DIR/langsmith-values-standalone-polly.yaml"
-    if [[ ! -f "$_sp_file" ]]; then
-      cp "$EXAMPLES_DIR/langsmith-values-standalone-polly.yaml" "$_sp_file"
-      echo "  ✔ Standalone Polly (created langsmith-values-standalone-polly.yaml; encryptionKey written to values-overrides.yaml)"
-    else
-      echo "  ✔ Standalone Polly (existing; encryptionKey in values-overrides.yaml)"
-    fi
-  else
-    echo "  ✗ Standalone Polly (enable_standalone_polly = false)"
-  fi
-
-  if [[ "$_enable_standalone_insights" == "true" ]]; then
-    _si_file="$VALUES_DIR/langsmith-values-standalone-insights.yaml"
-    if [[ ! -f "$_si_file" ]]; then
-      cp "$EXAMPLES_DIR/langsmith-values-standalone-insights.yaml" "$_si_file"
-      echo "  ✔ Standalone Insights (created langsmith-values-standalone-insights.yaml; encryptionKey written to values-overrides.yaml)"
-    else
-      echo "  ✔ Standalone Insights (existing; encryptionKey in values-overrides.yaml)"
-    fi
-  else
-    echo "  ✗ Standalone Insights (enable_standalone_insights = false)"
-  fi
-
-  if [[ "$_enable_sandboxes" == "true" ]]; then
-    echo "  ✔ Sandboxes (sandbox-host; JuiceFS CSI config secret: ${SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME})"
-  else
-    echo "  ✗ Sandboxes (enable_sandboxes = false)"
-  fi
-
-elif [[ "$_first_run" == "true" && "$_enable_sandboxes" != "true" ]]; then
-  # No tfvars flags set — interactive fallback on first run
-  echo "  (no enable_* flags in terraform.tfvars — prompting interactively)"
-  echo ""
-  echo "  Product tier:"
-  echo "  1) LangSmith only"
-  echo "  2) LangSmith + Deployments (LangGraph Platform)"
-  echo "  3) LangSmith + Deployments + Agent Builder"
-  echo "  4) LangSmith + Deployments + Agent Builder + Insights"
-  echo ""
-  printf "  Choice [1]: "
-  # EOF falls through to choice 1 rather than aborting: this block only runs on a
-  # first run with no enable_* flags set in terraform.tfvars, and 1 is
-  # "LangSmith only", which is what no flags already means.
-  #
-  # `|| true`, not `|| _tier_choice=""` — see the admin email prompt above. Here
-  # the cleared value is not caught by any check: it defaults to 1 below, so
-  # `printf 4 | init-values.sh` would deploy LangSmith only and report nothing.
-  read -r _tier_choice || true
-  _tier_choice="${_tier_choice:-1}"
-
-  case "$_tier_choice" in
-    1)
-      ;;
-    2|3|4)
-      cp "$EXAMPLES_DIR/langsmith-values-agent-deploys.yaml" "$_deploys_file"
-      echo "  Created: langsmith-values-agent-deploys.yaml"
-      _enable_deployments=true
-
-      if [[ "$_tier_choice" == "3" || "$_tier_choice" == "4" ]]; then
-        cp "$EXAMPLES_DIR/langsmith-values-agent-builder.yaml" "$_builder_file"
-        echo "  Created: langsmith-values-agent-builder.yaml"
-        _enable_agent_builder=true
-      fi
-
-      if [[ "$_tier_choice" == "4" ]]; then
-        _enable_insights=true
-      fi
-      ;;
-    *)
-      echo "ERROR: Invalid choice '$_tier_choice'. Expected 1–4." >&2
-      exit 1
-      ;;
-  esac
-  echo ""
-  echo "  Tip: set enable_deployments / enable_agent_builder / enable_insights"
-  echo "  in terraform.tfvars to skip this prompt on future runs."
+done
+if [[ "$_enable_sandboxes" == "true" ]]; then
+  echo "  ✔ Sandboxes (${_sandbox_runtime_source}; JuiceFS config secret: ${SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME})"
 else
-  # Re-run with no tfvars flags — report what's already on disk
-  [[ -f "$_deploys_file" ]]  && { _enable_deployments=true;  echo "  ✔ Deployments (existing file)"; } || echo "  ✗ Deployments"
-  [[ -f "$_builder_file" ]]  && { _enable_agent_builder=true; echo "  ✔ Agent Builder (existing file)"; } || echo "  ✗ Agent Builder"
-  [[ -f "$_insights_file" ]] && { _enable_insights=true;      echo "  ✔ Insights (existing file)"; } || echo "  ✗ Insights"
-  [[ -f "$VALUES_DIR/langsmith-values-fleet.yaml" ]]               && echo "  ✔ Fleet (existing file)"               || echo "  ✗ Fleet"
-  [[ -f "$VALUES_DIR/langsmith-values-standalone-polly.yaml" ]]    && echo "  ✔ Standalone Polly (existing file)"    || echo "  ✗ Standalone Polly"
-  [[ -f "$VALUES_DIR/langsmith-values-standalone-insights.yaml" ]] && echo "  ✔ Standalone Insights (existing file)" || echo "  ✗ Standalone Insights"
+  echo "  ✗ Sandboxes (enable_sandboxes = false)"
 fi
 
-if [[ "$_tfvars_drive_addons" != "true" ]]; then
-  if [[ "$_enable_sandboxes" == "true" ]]; then
-    echo "  ✔ Sandboxes (sandbox-host; JuiceFS CSI config secret: ${SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME})"
-  else
-    echo "  ✗ Sandboxes (enable_sandboxes = false)"
-  fi
-fi
-
-# Insights — create file based on clickhouse_source
-if [[ "$_enable_insights" == "true" && ! -f "$_insights_file" ]]; then
-  echo ""
-  if [[ "$_clickhouse_source" == "in-cluster" ]]; then
-    cat > "$_insights_file" <<CHEOF
-# Auto-generated by init-values.sh — in-cluster ClickHouse.
-# ClickHouse runs as a StatefulSet pod in the cluster (dev/POC only).
-# For production, set clickhouse_source = "external" in terraform.tfvars
-# and re-run init-values.sh to configure an external ClickHouse connection.
-insights:
-  enabled: true
+# Insights. In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
+# The chart reads every connection field of an external ClickHouse from the
+# langsmith-clickhouse Secret, so the values hold only the pointer to it. As on
+# 0.17, the details are asked for on the first run only: an earlier overrides
+# file or langsmith-values-local.yaml that names the Secret means it was set up,
+# and a re-run then needs no cluster. deploy.sh checks that the Secret exists.
+if [[ "$_enable_insights" == "true" && "$_clickhouse_source" != "in-cluster" ]]; then
+  cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
+clickhouse:
+  external:
+    enabled: true
+    existingSecretName: "langsmith-clickhouse"
 CHEOF
-    echo "  ✔ Insights (in-cluster ClickHouse — created langsmith-values-insights.yaml)"
-  else
+  _ch_ref=""
+  for _ch_file in "$VALUES_DIR/$_VALUES_OVERRIDES" "$VALUES_DIR/$_VALUES_LOCAL"; do
+    [[ -z "$_ch_ref" && -f "$_ch_file" ]] || continue
+    _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
+  done
+  _ch_state=present
+  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
+    echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
+    echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
+    exit 1
+  fi
+  if [[ "$_ch_state" == missing ]]; then
+    if [[ ! -t 0 ]]; then
+      echo "ERROR: clickhouse_source = ${_clickhouse_source}, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
+      echo "       Run make init-values in a terminal to enter the ClickHouse connection details." >&2
+      exit 1
+    fi
+    echo ""
     echo "Insights requires an external ClickHouse instance."
     printf "  ClickHouse host: "
     read -r _ch_host
@@ -635,8 +470,11 @@ CHEOF
     printf "  ClickHouse port [8123]: "
     read -r _ch_port
     _ch_port="${_ch_port:-8123}"
-    if ! [[ "$_ch_port" =~ ^[0-9]+$ ]]; then
-      echo "ERROR: ClickHouse port must be numeric." >&2
+    printf "  ClickHouse native port [9000]: "
+    read -r _ch_native_port
+    _ch_native_port="${_ch_native_port:-9000}"
+    if ! [[ "$_ch_port" =~ ^[0-9]+$ && "$_ch_native_port" =~ ^[0-9]+$ ]]; then
+      echo "ERROR: ClickHouse ports must be numeric." >&2
       exit 1
     fi
     printf "  ClickHouse database [default]: "
@@ -653,67 +491,51 @@ CHEOF
     _ch_tls="${_ch_tls:-Y}"
     [[ "$_ch_tls" =~ ^[Yy] ]] && _ch_tls_val="true" || _ch_tls_val="false"
 
-    cat > "$_insights_file" <<CHEOF
-# Auto-generated by init-values.sh — ClickHouse connection details.
-# Re-run init-values.sh or edit this file to update.
-# Password is stored in the langsmith-clickhouse K8s Secret (not this file).
-insights:
-  enabled: true
+    # The password goes through a file only its owner can read, never
+    # --from-literal: argv is world-readable in the process list for as long
+    # as kubectl runs. The EXIT trap removes $_frag_dir and the file.
+    _ch_pass_file="$_frag_dir/clickhouse-password"
+    (umask 077 && printf '%s' "$_ch_pass" > "$_ch_pass_file")
+    unset _ch_pass
 
-clickhouse:
-  external:
-    enabled: true
-    host: "${_ch_host}"
-    port: "${_ch_port}"
-    database: "${_ch_db}"
-    user: "${_ch_user}"
-    tls: ${_ch_tls_val}
-    existingSecretName: "langsmith-clickhouse"
-CHEOF
-
-    echo "  Created: langsmith-values-insights.yaml"
     echo ""
     echo "  Creating langsmith-clickhouse K8s Secret..."
+    # A failure stops here, before any overrides file names a Secret that the
+    # next run would then take as set up.
     if ! kubectl create secret generic langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
       --from-literal=clickhouse_host="${_ch_host}" \
       --from-literal=clickhouse_port="${_ch_port}" \
+      --from-literal=clickhouse_native_port="${_ch_native_port}" \
       --from-literal=clickhouse_user="${_ch_user}" \
-      --from-literal=clickhouse_password="${_ch_pass}" \
+      --from-file=clickhouse_password="$_ch_pass_file" \
       --from-literal=clickhouse_db="${_ch_db}" \
       --from-literal=clickhouse_tls="${_ch_tls_val}" \
       --dry-run=client -o yaml | kubectl apply -f -; then
-      echo "  WARNING: Could not create langsmith-clickhouse K8s Secret." >&2
-      echo "           Ensure kubectl is configured and re-run, or create the secret manually." >&2
-    else
-      echo "  Secret langsmith-clickhouse created/updated."
+      echo "ERROR: could not create the Secret langsmith-clickhouse in namespace ${NAMESPACE:-langsmith} (message above)." >&2
+      echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
+      exit 1
     fi
+    echo "  Secret langsmith-clickhouse created/updated."
   fi
 fi
 
-# Patch tlsEnabled in agent-deploys if TLS is configured
-if [[ -f "$_deploys_file" && "$_enable_deployments" == "true" ]]; then
-  if [[ "$_tls_source" == "letsencrypt" || "$_tls_source" == "existing" ]]; then
-    sed -i.bak 's/tlsEnabled: false/tlsEnabled: true/' "$_deploys_file" && rm -f "$_deploys_file.bak"
-  fi
+# Deployments: the example leaves config.deployment.tlsEnabled false, and the
+# operator builds the agent endpoint URLs from it.
+if [[ "$_enable_deployments" == "true" && ( "$_tls_source" == "letsencrypt" || "$_tls_source" == "existing" ) ]]; then
+  printf 'config:\n  deployment:\n    tlsEnabled: true\n' > "$_frag_dir/agent-deploys-tls.yaml"
 fi
 echo ""
 
-# ── SmithDB (chart 0.16+) ─────────────────────────────────────────────────────
-# Two files: the overlay (copied once from examples/, safe to hand-edit for
-# scheduling and sizing) and the overrides file (regenerated every run from
-# Terraform outputs). deploy.sh loads them in that order, so the overrides win.
-_smithdb_file="$VALUES_DIR/langsmith-values-smithdb.yaml"
-_smithdb_overrides_file="$VALUES_DIR/langsmith-values-smithdb-overrides.yaml"
-
+# ── SmithDB (chart 0.17) ──────────────────────────────────────────────────────
+# Three sources, in merge order: the sizing (terraform output
+# smithdb_helm_values), the SmithDB example, and the bucket, Workload Identity,
+# metastore and gate values from the other Terraform outputs. A later source
+# wins, and langsmith-values-local.yaml wins over all three.
 if [[ "$_enable_smithdb" == "true" ]]; then
   echo "SmithDB (enable_smithdb = true):"
-
-  if [[ ! -f "$_smithdb_file" ]]; then
-    cp "$EXAMPLES_DIR/langsmith-values-smithdb.yaml" "$_smithdb_file"
-    echo "  ✔ Created langsmith-values-smithdb.yaml (from examples/)"
-  else
-    echo "  ○ langsmith-values-smithdb.yaml already exists — left as-is"
-  fi
+  # To change the size or cache, set smithdb_sizing or smithdb_cache_storage in
+  # infra/terraform.tfvars.
+  printf '%s\n' "$SMITHDB_HELM_VALUES" > "$_frag_dir/smithdb-sizing.yaml"
 
   # Cloud SQL Auth Proxy sidecar. commonInitContainers rather than the
   # per-component deployment.sidecars key: the chart injects this one into every
@@ -771,9 +593,8 @@ if [[ "$_enable_smithdb" == "true" ]]; then
         periodSeconds: 10
         timeoutSeconds: 1
       # A native sidecar's requests are added to the Pod total rather than
-      # merged into the init-container maximum, so this lands against the
-      # namespace ResourceQuota once per SmithDB Pod. Both are set because the
-      # quota rejects any container that omits limits.
+      # merged into the init-container maximum, so the scheduler counts them
+      # once per SmithDB Pod.
       resources:
         requests:
           cpu: "100m"
@@ -792,16 +613,15 @@ PROXYYAML
     )
   fi
 
-  cat > "$_smithdb_overrides_file" << SMITHDBYAML
-# Auto-generated by init-values.sh — do not edit manually.
-# Re-run init-values.sh to refresh from Terraform outputs.
-#
-# Loaded after langsmith-values-smithdb.yaml, so anything here wins.
-#
-# The integration gates below come from infra/terraform.tfvars. Advance them one
-# stage at a time (ingestion, then any historical migration, then query), and
-# keep ClickHouse enabled throughout.
-
+  # The integration gates come from infra/terraform.tfvars. Change them there,
+  # and keep ClickHouse enabled throughout.
+  #
+  # The metastore-migration hook Job inherits useSsl. The chart builds its env
+  # from the shared smithdb.serviceEnv helper, which reads
+  # config.metastore.useSsl for METASTORE__USE_SSL on every component, the Job
+  # included, so no separate metastoreMigration.useSsl leaf is needed - the chart
+  # does not read one.
+  cat > "$_frag_dir/smithdb-overrides.yaml" << SMITHDBYAML
 smithdb:
   serviceAccount:
     annotations:
@@ -824,55 +644,18 @@ ${_smithdb_proxy_block}
       # same mapping covers both modes.
       port: "${SMITHDB_METASTORE_PORT}"
       useSsl: ${SMITHDB_METASTORE_USE_SSL}
-
-  # The metastore-migration hook Job inherits this useSsl. The chart builds its
-  # env from the shared smithdb.serviceEnv helper, which reads
-  # config.metastore.useSsl for METASTORE__USE_SSL on every component, the Job
-  # included, so no separate metastoreMigration.useSsl leaf is needed - the chart
-  # does not read one. Earlier prereleases did, which is why this file used to set
-  # it; it is redundant on 0.16.6+.
-
-  # The chart refuses to render with the migration gate on unless taskdb has a
-  # credential, so always point it at the Terraform-created secret.
-  #
-  # The backfill's *source* blob store - the traces bucket holding the run
-  # payloads LangSmith offloaded out of ClickHouse - needs nothing here. From
-  # chart 0.16.6 the migration Job follows config.blobStorage.engine, so a GCS
-  # engine renders the native GCS provider, which takes no credential fields and
-  # authenticates as the Pod's Workload Identity principal. deploy.sh refuses to
-  # deploy an older patch with this gate on, because chart 0.16.5 and earlier
-  # asked for s3 regardless of engine and failed every read on GCP.
-  #
-  # What the source store does need is the read grant, and that is Terraform's
-  # side: modules/smithdb holds roles/storage.objectViewer on the traces bucket
-  # while smithdb_migration_enabled is true. Helm cannot create a GCP IAM
-  # binding, so the chart fix alone is not sufficient.
-  migration:
-    taskdb:
-      postgres:
-        auth:
-          existingSecretName: "${SMITHDB_TASKDB_SECRET_NAME}"
-
   langsmith:
     ingestion:
       enabled: ${_smithdb_ingestion_enabled}
-    migration:
-      enabled: ${_smithdb_migration_enabled}
     query:
       enabled: ${_smithdb_query_enabled}
 SMITHDBYAML
-
-  echo "  ✔ Written langsmith-values-smithdb-overrides.yaml"
+  echo "  ✔ SmithDB sizing, bucket, Workload Identity, metastore and gates (Terraform outputs)"
   echo ""
-else
-  if [[ -f "$_smithdb_file" ]]; then
-    echo "NOTE: langsmith-values-smithdb.yaml exists but enable_smithdb = false — deploy.sh will skip it."
-    echo ""
-  fi
 fi
 
 # ── In-cluster postgres/redis overrides ───────────────────────────────────────
-# values.yaml names the Secrets that k8s-bootstrap creates for Cloud SQL and
+# The base values name the Secrets that k8s-bootstrap creates for Cloud SQL and
 # Memorystore. k8s-bootstrap creates them only for external services. The chart
 # uses existingSecretName whenever it is set, so clear it here, and the chart
 # creates its own in-cluster Secret.
@@ -892,99 +675,88 @@ redis:
     existingSecretName: \"\""
 fi
 
+# ── Sandboxes ─────────────────────────────────────────────────────────────────
+# The callback signing key is not written here: the chart reads it from the
+# langsmith-config Secret (sandbox_callback_signing_jwk), which deploy.sh writes.
 _sandbox_config_block=""
-_sandbox_top_level_block=""
-if [[ "$_enable_sandboxes" == "true" ]]; then
-  _sandbox_service_url_block=""
-  if [[ -n "$_sandbox_service_url_base_url" ]]; then
-    _sandbox_service_url_block="
+_sandbox_service_url_block=""
+if [[ "$_enable_sandboxes" == "true" && -n "$_sandbox_service_url_base_url" ]]; then
+  _sandbox_service_url_block="
   serviceUrlBaseUrl: \"${_sandbox_service_url_base_url}\""
-  fi
+fi
+if [[ "$_enable_sandboxes" == "true" && "$_sandbox_runtime_source" == "external" ]]; then
+  # The control plane stays here; the langsmith-sandbox chart runs sandbox-host
+  # in the sandbox cluster. The sandbox cluster runs untrusted code, so sandbox
+  # service auth uses a dedicated key in langsmith-config (deploy.sh writes it
+  # from Secret Manager), never api_key_salt. Terraform writes the same value
+  # into the runtime Secret.
+  _sandbox_config_block="
+sandboxes:
+  enabled: true
+  external:
+    enabled: true${_sandbox_service_url_block}
+  serviceAuth:
+    secretKey: \"sandbox_service_auth_secret\""
+elif [[ "$_enable_sandboxes" == "true" ]]; then
+  # The chart's JuiceFS format Job runs under the sandbox-host ServiceAccount, so
+  # the Workload Identity annotation goes on sandboxHost. infra binds
+  # langsmith-sandbox-host to the LangSmith GSA. sandbox-host itself runs on the
+  # host network, gets the node service account instead, and mounts JuiceFS
+  # through the bucket grant that infra gives that account.
+  # images.sandboxHostImage.tag is not written here: deploy.sh sets it from the
+  # appVersion of the chart it resolves, so it cannot lag a chart upgrade.
+  # safe-to-evict=false stops the cluster autoscaler from removing a node that
+  # runs sandbox-host (and its sandbox VMs) to consolidate the pool.
+  # The format Job needs no KVM and no host path, and its deadline is 300 s. The
+  # sandbox-host pool can be at 0 nodes. So the Job prefers a sandbox node, but
+  # it can also run on any Linux node and does not wait for a new node to boot.
   _sandbox_config_block="
 sandboxes:
   enabled: true${_sandbox_service_url_block}
-  callbackSigningJwk: '${SANDBOX_CALLBACK_SIGNING_JWK}'
   juicefs:
-    csi:
-      existingSecretName: \"${SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME}\"
-      node:
-        serviceAccount:
-          annotations:
-            iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
+    existingSecretName: \"${SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME}\"
   sandboxHost:
     deployment:
       nodeSelector:
-        sandbox.langsmith.com/host: \"true\""
-  _sandbox_top_level_block="
-images:
-  sandboxHostImage:
-    tag: \"${_sandbox_host_image_tag}\""
+        sandbox.langsmith.com/host: \"true\"
+      podAnnotations:
+        cluster-autoscaler.kubernetes.io/safe-to-evict: \"false\"
+    serviceAccount:
+      annotations:
+        iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
+  juicefsFormatJob:
+    nodeSelector:
+      kubernetes.io/os: linux
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: sandbox.langsmith.com/host
+                  operator: In
+                  values: [\"true\"]"
 fi
 
-# ── Optional addon encryption keys (from setup-env.sh) ───────────────────────
-_addon_keys_block=""
-_fleet_key_block=""
-_standalone_polly_key_block=""
-_standalone_insights_key_block=""
-if [[ "$_enable_agent_builder" == "true" || "$_enable_fleet" == "true" || \
-      "$_enable_insights" == "true" || "$_enable_standalone_insights" == "true" || \
-      "$_enable_polly" == "true" || "$_enable_standalone_polly" == "true" ]]; then
-
-  if [[ ( "$_enable_agent_builder" == "true" || "$_enable_fleet" == "true" ) && -z "$_agent_builder_key" ]]; then
-    echo "ERROR: TF_VAR_langsmith_agent_builder_encryption_key is not set." >&2
-    echo "       Run: source infra/scripts/setup-env.sh" >&2
-    exit 1
-  fi
-
-  if [[ ( "$_enable_insights" == "true" || "$_enable_standalone_insights" == "true" ) && -z "$_insights_key" ]]; then
-    echo "ERROR: TF_VAR_langsmith_insights_encryption_key is not set." >&2
-    echo "       Run: source infra/scripts/setup-env.sh" >&2
-    exit 1
-  fi
-
-  if [[ ( "$_enable_polly" == "true" || "$_enable_standalone_polly" == "true" ) && -z "$_polly_key" ]]; then
-    echo "ERROR: TF_VAR_langsmith_polly_encryption_key is not set." >&2
-    echo "       Run: source infra/scripts/setup-env.sh" >&2
-    exit 1
-  fi
-
-  # config.agentBuilder is still the Agent Builder enablement path in chart 0.16.
-  # config.insights and config.polly were removed in 0.15.1 — validate.yaml rejects
-  # them on presence alone, so their keys go on the top-level blocks below.
-  if [[ "$_enable_agent_builder" == "true" ]]; then
-    _addon_keys_block="
-  agentBuilder:
-    encryptionKey: \"${_agent_builder_key}\""
-  fi
-
-  if [[ "$_enable_fleet" == "true" ]]; then
-    _fleet_key_block="
-fleet:
-  encryptionKey: \"${_agent_builder_key}\""
-  fi
-
-  # One top-level block per feature regardless of which flag turned it on. Writing
-  # a legacy and a standalone variant separately would emit the key twice in the
-  # same document, and the second mapping would win silently.
-  if [[ "$_enable_polly" == "true" || "$_enable_standalone_polly" == "true" ]]; then
-    _standalone_polly_key_block="
-polly:
-  encryptionKey: \"${_polly_key}\""
-  fi
-
-  if [[ "$_enable_insights" == "true" || "$_enable_standalone_insights" == "true" ]]; then
-    _standalone_insights_key_block="
-insights:
-  encryptionKey: \"${_insights_key}\""
-  fi
+# ── SSO/OIDC login (optional) ─────────────────────────────────────────────────
+# WARNING: enable only after the initial install has completed with basic auth
+# and you've confirmed org-admin access — flipping this on before an admin
+# account exists locks you out of the UI. The chart reads the client ID, secret
+# and issuer URL from the langsmith-config Secret, which deploy.sh writes.
+_auth_block=""
+if [[ "$_enable_sso_oidc" == "true" ]]; then
+  _auth_block="
+  basicAuth:
+    enabled: false
+  oauth:
+    enabled: true"
 fi
 
 # ── Agent defaults ────────────────────────────────────────────────────────────
 # Chart 0.16 ships insights.enabled and polly.enabled as true. Without an explicit
-# false a base install grows two agent deployments nobody asked for, and because
-# this module sets no config.existingSecretName the chart then hard-fails on the
-# missing encryptionKey. Make the terraform enable_* flags authoritative. The
-# addon overlays load after this file, so an enabled feature still turns itself on.
+# false a base install grows two agent deployments nobody asked for. Make the
+# terraform enable_* flags authoritative. The feature examples merge after the
+# core values, so an enabled feature still turns itself on.
 _agent_defaults_block=""
 if [[ "$_enable_insights" != "true" && "$_enable_standalone_insights" != "true" ]]; then
   _agent_defaults_block+="
@@ -998,73 +770,48 @@ polly:
 fi
 
 # ── Workload Identity annotation block ────────────────────────────────────────
+# langsmith-ksa, the account of the agent deployment pods the operator creates,
+# is not part of the release: deploy.sh annotates it after each deploy.
 _wi_block=""
 if [[ -n "$WI_ANNOTATION" ]]; then
   _wi_block="
-# Workload Identity — annotate each component's service account.
-# The chart does not support a global serviceAccount block.
 platformBackend:
   serviceAccount:
     annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-
 backend:
   serviceAccount:
     annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-
 queue:
   serviceAccount:
     annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-
 ingestQueue:
   serviceAccount:
     annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-
-# Deployments feature components — annotations are harmless if the addon is not enabled.
 hostBackend:
   serviceAccount:
     annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-
 listener:
   serviceAccount:
     annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-
 operator:
   serviceAccount:
     annotations:
-      iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
-# langsmith-ksa is used by operator-spawned agent deployment pods and must also
-# carry the Workload Identity annotation. Apply it after Helm creates the SA:
-#   kubectl annotate serviceaccount langsmith-ksa -n langsmith \\
-#     iam.gke.io/gcp-service-account=${WI_ANNOTATION} --overwrite"
+      iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\""
 fi
 
-# ── Write values-overrides.yaml ───────────────────────────────────────────────
-cat > "$OUT_FILE" << YAML
-# Auto-generated by init-values.sh — do not edit auto-filled fields manually.
-# Re-run init-values.sh to refresh Terraform outputs.
-#
-# GCS blob storage: LangSmith accesses GCS via the S3-compatible API.
-# Set accessKey and accessKeySecret to HMAC credentials created in:
-#   GCP Console → Cloud Storage → Settings → Interoperability → Service Account HMAC Keys
-# The service account must have Storage Admin on the ${BUCKET_NAME} bucket.
-
+# ── The core of langsmith-values-overrides.yaml ───────────────────────────────
+# GCS blob storage: LangSmith accesses GCS natively (the base values set engine
+# GCS), with Workload Identity, so no access keys are written.
+cat > "$_frag_dir/core.yaml" << YAML
 config:
-  # Envoy Gateway IP — required for OAuth and Deployments features.
-  # Find it with: kubectl get gateway -n envoy-gateway-system -o jsonpath='{.items[0].status.addresses[0].value}'
   hostname: "${HOSTNAME}"
-  langsmithLicenseKey: "${LANGSMITH_LICENSE_KEY}"
-  apiKeySalt: "${API_KEY_SALT}"
-  initialOrgAdminEmail: "${ADMIN_EMAIL}"
-  basicAuth:
-    jwtSecret: "${JWT_SECRET}"
-    initialOrgAdminPassword: "${ADMIN_PASSWORD}"
-${_addon_keys_block}
+  initialOrgAdminEmail: "${ADMIN_EMAIL}"${_auth_block}
   deployment:
     # URL used by the operator to build agent deployment endpoints.
     # Must match config.hostname with correct protocol — wrong value keeps
@@ -1072,10 +819,6 @@ ${_addon_keys_block}
     url: "${_protocol}://${HOSTNAME}"
   blobStorage:
     bucketName: "${BUCKET_NAME}"
-    # TODO: Set HMAC credentials for GCS S3-compatible API access.
-    # Leave empty only if you are using Workload Identity + the chart's native GCS support.
-    accessKey: ""
-    accessKeySecret: ""
     region: "${_region}"
     apiURL: "https://storage.googleapis.com"
     s3UsePathStyle: false
@@ -1086,14 +829,112 @@ gateway:
   namespace: "envoy-gateway-system"
 ${_wi_block}
 ${_external_services_block}
-${_fleet_key_block}
-${_standalone_polly_key_block}
-${_standalone_insights_key_block}
-${_sandbox_top_level_block}
 ${_agent_defaults_block}
 YAML
 
+if [[ "$_enable_sandboxes" == "true" && "$_sandbox_runtime_source" == "external" ]]; then
+  # No secrets in this file: Terraform writes both Secrets it names into the
+  # sandbox cluster. Its keys are the chart defaults, spelled out because the
+  # Secret depends on them. Copied to helm/values once the two values files are
+  # written.
+  cat > "$_frag_dir/sandbox-runtime.yaml" << YAML
+# Auto-generated by init-values.sh for the dedicated sandbox cluster
+# (${SANDBOX_CLUSTER_NAME}). deploy.sh installs the langsmith-sandbox chart with it.
+# Both Secret values match the same keys in langsmith-config; neither is the
+# API key salt.
+config:
+  endpoint: "${_protocol}://${HOSTNAME}/api"
+  existingSecretName: "${SANDBOX_RUNTIME_SECRET_NAME}"
+  callbackSigningJwkSecretKey: "sandbox_callback_signing_jwk"
+serviceAuth:
+  secretKey: "sandbox_service_auth_secret"
+
+# sandbox-host runs on the host network, where GKE Workload Identity does not
+# apply, so it uses the sandbox node service account. provider gcp moves the
+# JuiceFS formatter onto the host network too, so one bucket grant (made by
+# Terraform on the JuiceFS-only bucket) covers both pods.
+workloadIdentity:
+  provider: gcp
+
+juicefs:
+  existingSecretName: "${SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME}"
+
+sandboxHost:
+  enabled: true
+  deployment:
+    nodeSelector:
+      sandbox.langsmith.com/host: "true"
+    # Keeps the cluster autoscaler from removing a node that runs sandbox-host
+    # (and its sandbox VMs) to consolidate the pool.
+    podAnnotations:
+      cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+YAML
+fi
+
+# ── Merge everything into langsmith-values-overrides.yaml ─────────────────────
+# The sources merge in the order deploy.sh layered them on 0.17, after the base
+# values, so a later one wins. The sizing profile comes before the feature
+# examples, so a feature's own resources win over the profile. The local file is
+# the last file. hostBackend.enabled applies after every file while Fleet is on,
+# because Fleet's OAuth endpoints live in host-backend.
+_values_plan_reset
+_values_plan_file generated "$_frag_dir/core.yaml" "core values from Terraform outputs: hostname, admin email, GCS, Gateway, Workload Identity, sandboxes, databases"
+if [[ "$_sizing_profile" != "default" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-sizing-${_sizing_profile}.yaml"
+fi
+if [[ "$_enable_deployments" == "true" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-agent-deploys.yaml"
+  if [[ -f "$_frag_dir/agent-deploys-tls.yaml" ]]; then
+    _values_plan_file generated "$_frag_dir/agent-deploys-tls.yaml" "config.deployment.tlsEnabled from tls_certificate_source"
+  fi
+fi
+if [[ "$_enable_agent_builder" == "true" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-agent-builder.yaml"
+fi
+if [[ "$_enable_insights" == "true" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-insights.yaml"
+  if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
+    _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the pointer to the langsmith-clickhouse Secret (clickhouse_source = ${_clickhouse_source})"
+  fi
+fi
+for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet" \
+  standalone-polly:"$_enable_standalone_polly" standalone-insights:"$_enable_standalone_insights"; do
+  if [[ "${_addon#*:}" == "true" ]]; then
+    _values_plan_file example "$EXAMPLES_DIR/langsmith-values-${_addon%%:*}.yaml"
+  fi
+done
+if [[ "$_enable_smithdb" == "true" ]]; then
+  _values_plan_file generated "$_frag_dir/smithdb-sizing.yaml" "SmithDB sizing from terraform output smithdb_helm_values"
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
+  _values_plan_file generated "$_frag_dir/smithdb-overrides.yaml" "SmithDB bucket, Workload Identity, metastore and gates from Terraform outputs"
+fi
+_values_plan_local "$VALUES_DIR"
+if [[ "$_enable_fleet" == "true" ]]; then
+  _values_plan_set --set "hostBackend.enabled=true"
+fi
+
+# Recorded in the header, so make deploy stops when one of them changes.
+_values_plan_tfvars project_id name_prefix environment region tls_certificate_source \
+  langsmith_domain postgres_source redis_source clickhouse_source sizing_profile \
+  langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
+  enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
+  enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \
+  smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url
+_values_plan_resolved langsmith_domain "$_domain"
+_values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh
+
+_values_write "$VALUES_DIR" "$EXAMPLES_DIR" || exit 1
+echo "Written: $VALUES_DIR/$_VALUES_BASE (the base values, from examples/)"
 echo "Written: $OUT_FILE"
+if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
+  echo "  with your changes from $_VALUES_LOCAL"
+fi
+if [[ -f "$_frag_dir/sandbox-runtime.yaml" ]]; then
+  SANDBOX_VALUES_FILE="$VALUES_DIR/langsmith-sandbox-values-overrides.yaml"
+  cp "$_frag_dir/sandbox-runtime.yaml" "$SANDBOX_VALUES_FILE"
+  echo "Written: $SANDBOX_VALUES_FILE (sandbox cluster: $SANDBOX_CLUSTER_NAME)"
+fi
+
 if [[ -z "$HOSTNAME" ]]; then
   echo ""
   echo "WARNING: hostname is empty. Run again after the Envoy Gateway has an external IP:"
@@ -1101,4 +942,4 @@ if [[ -z "$HOSTNAME" ]]; then
   echo "  Then set langsmith_domain in terraform.tfvars and re-run this script."
 fi
 echo ""
-echo "Next step: ./helm/scripts/deploy.sh"
+echo "Next step: make deploy"

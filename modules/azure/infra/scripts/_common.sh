@@ -12,10 +12,15 @@
 #   _parse_tfvar <key>              — Read a value from terraform.tfvars
 #   _parse_tfvar_quoted <key> <f>   — Read a quoted value, spaces intact, from <f>
 #   _tfvar_is_true <key>            — Return 0 if tfvar == true
+#   _set_tfvar <key> <value>        — Set one key in terraform.tfvars, editing only its line
+#   _confirm <prompt>               — Yes/no prompt that defaults to no
 #   _tf_out <name>                  — Read one terraform output, or return 1
+#   _external_sandbox_runtime     — Return 0 for sandbox_runtime_source = external
+#   _sandbox_kubeconfig <file>      — Write the sandbox cluster's credentials to <file>
 #   _validate_admin_password <pw>   — Enforce the LangSmith admin password rules
-#   _values_input_stamp             — tfvars values baked into values-overrides.yaml
-#   _read_values_stamp <f> <k>      — Read one stamped value back out
+#   _VALUES_INPUT_KEYS              — tfvars keys recorded in langsmith-values-overrides.yaml
+#   _langsmith_images_block         — images: block for langsmith-values-overrides.yaml from a mirror
+#   _langsmith_image_keys           — the chart images the module knows (0.17 and 0.18 lines)
 #   _name_suffix                    — Resource-name suffix derived from name_prefix
 #   _derive_kv_name                 — Key Vault name, mirroring local.keyvault_name
 #   _require_kv_name                — _derive_kv_name, or exit with the reason it could not
@@ -23,10 +28,14 @@
 #   Status helpers: pass, warn, fail, skip, info, header, action
 
 # ── Resolve INFRA_DIR ────────────────────────────────────────────────────────
-# Assumes this script lives in infra/scripts/. Consumers that live elsewhere
-# should override INFRA_DIR after sourcing.
+# INFRA_DIR is the Terraform root the deployment runs in: terraform.tfvars,
+# secrets.auto.tfvars, state, and outputs. It defaults to infra/ next to this
+# script. LANGSMITH_INFRA_DIR points it at a root outside this repo, such as a
+# wrapper module that sources modules/azure/infra; LANGSMITH_VALUES_DIR does the
+# same for the generated Helm values. Scripts and examples, the base values
+# included, always come from this repo.
 _COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_DIR="${INFRA_DIR:-$_COMMON_DIR/..}"
+INFRA_DIR="${INFRA_DIR:-${LANGSMITH_INFRA_DIR:-$(cd "$_COMMON_DIR/.." && pwd)}}"
 
 # ── terraform.tfvars parser ──────────────────────────────────────────────────
 _parse_tfvar() {
@@ -70,6 +79,31 @@ _tfvar_is_true() {
   [[ "$val" == "true" ]]
 }
 
+# Replace the first uncommented `key = ...` line in terraform.tfvars, or append
+# one, so every other setting stays exactly as written. `cat >`, not mv, keeps
+# the file permissions.
+_set_tfvar() {
+  local _key="$1" _value="$2" _file="$INFRA_DIR/terraform.tfvars" _tmp
+  _tmp="$(mktemp)"
+  if awk -v key="$_key" -v value="$_value" '
+    !done && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" { print key " = " value; done = 1; next }
+    { print }
+    END { exit done ? 0 : 3 }
+  ' "$_file" > "$_tmp"; then
+    cat "$_tmp" > "$_file"
+  else
+    [[ -s "$_file" && -n "$(tail -c 1 "$_file")" ]] && printf '\n' >> "$_file"
+    printf '%s = %s\n' "$_key" "$_value" >> "$_file"
+  fi
+  rm -f "$_tmp"
+}
+
+_confirm() {
+  local _answer
+  read -r -p "  $1 [y/N] " _answer
+  [[ "$_answer" =~ ^[Yy] ]]
+}
+
 # ── terraform output reader ──────────────────────────────────────────────────
 # `terraform output -raw <name>` exits 0 against a state with no outputs and
 # prints its warning to stdout, so an exit-code check alone captures the warning
@@ -80,6 +114,24 @@ _tf_out() {
   val=$(terraform -chdir="$INFRA_DIR" output -raw "$name" 2>/dev/null) || return 1
   [[ "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]*$ ]] || return 1
   printf '%s' "$val"
+}
+
+# ── external ClickHouse: which signal makes the Secret Terraform's ──────────
+# Prints the detail init-values.sh shows beside its verdict: the
+# clickhouse_secret_name output when set (what the last apply did), else the
+# clickhouse_host read from terraform.tfvars (what the next apply will do).
+# Exactly one of the two, never both, which is what a bare ${x:+a}${x:-b}
+# got wrong. Returns 1 when neither is set, so the caller prompts instead.
+#   _clickhouse_owner_detail <secret_name_output> <clickhouse_host_tfvar>
+_clickhouse_owner_detail() {
+  local secret="$1" host="$2"
+  if [[ -n "$secret" ]]; then
+    printf 'clickhouse_secret_name output = %s' "$secret"
+  elif [[ -n "$host" ]]; then
+    printf 'clickhouse_host = %s in terraform.tfvars' "$host"
+  else
+    return 1
+  fi
 }
 
 # ── Azure cloud ──────────────────────────────────────────────────────────────
@@ -115,6 +167,67 @@ _cert_manager_azure_environment() {
     usgovernment) echo "AzureUSGovernmentCloud" ;;
     *) echo "AzurePublicCloud" ;;
   esac
+}
+
+# ── Cluster credentials ──────────────────────────────────────────────────────
+# az aks get-credentials for the deployed cluster. With no private DNS zone
+# ("None"), only the public FQDN resolves (to the private IP), so the kubeconfig
+# has to name it: the aks_kubeconfig_public_fqdn output says when.
+_aks_get_credentials() {
+  local cluster="$1" rg="$2" flags=()
+  [[ "$(_tf_out aks_kubeconfig_public_fqdn || true)" == "true" ]] && flags=(--public-fqdn)
+  az aks get-credentials --name "$cluster" --resource-group "$rg" \
+    --overwrite-existing ${flags[@]+"${flags[@]}"}
+}
+
+# ── Sandboxes in a dedicated cluster ─────────────────────────────────────────
+# Returns 0 when enable_sandboxes = true and sandbox_runtime_source =
+# "external" in terraform.tfvars.
+_external_sandbox_runtime() {
+  _tfvar_is_true "enable_sandboxes" || return 1
+  [[ "$(_parse_tfvar sandbox_runtime_source || true)" == "external" ]]
+}
+
+# Credentials for the dedicated sandbox cluster, written to the file named by $1
+# rather than ~/.kube/config, so the current context stays on the LangSmith
+# cluster and no command meant for one cluster reaches the other. Callers point
+# KUBECONFIG at the file. Returns 1 when the outputs or the fetch fail.
+_sandbox_kubeconfig() {
+  local file="$1" cluster rg flags=()
+  cluster=$(_tf_out sandbox_cluster_name) || return 1
+  rg=$(_tf_out sandbox_cluster_resource_group_name) || return 1
+  [[ "$(_tf_out sandbox_kubeconfig_public_fqdn || true)" == "true" ]] && flags=(--public-fqdn)
+  az aks get-credentials --name "$cluster" --resource-group "$rg" \
+    --file "$file" --overwrite-existing ${flags[@]+"${flags[@]}"} >/dev/null || return 1
+  KUBECONFIG="$file" _aks_kubelogin_convert "$cluster" "$rg"
+}
+
+# ── Entra ID sign-in for kubectl and Helm ───────────────────────────────────
+# On a cluster with Entra ID integration, `az aks get-credentials` writes a
+# kubeconfig whose user signs in interactively. Convert it to reuse the caller's
+# az session, the same sign-in the Terraform providers use (aks_kube_auth), so
+# scripts run unattended from a workstation, a pipeline, or a managed identity.
+# Run it right after get-credentials, which rewrites the user entry each time.
+# --context limits the conversion to this cluster's user: without it kubelogin
+# rewrites every kubelogin or legacy Azure user in the kubeconfig, switching the
+# operator's other AKS contexts to azurecli sign-in. get-credentials (without
+# --admin or --context) names the context after the cluster.
+# Returns 1 when the cluster needs kubelogin and it is not installed.
+_aks_kubelogin_convert() {
+  local cluster="$1" rg="$2" mode aad
+  mode=$(_parse_tfvar aks_kube_auth) || mode="auto"
+  [[ "$mode" == "certificate" ]] && return 0
+  if [[ "$mode" == "auto" ]]; then
+    # Same test as aks_kube_auth = "auto" in Terraform: any Entra profile,
+    # AKS-managed or legacy, is what makes azurerm drop the client certificate.
+    aad=$(az aks show --name "$cluster" --resource-group "$rg" --query "aadProfile != \`null\`" -o json --only-show-errors 2>/dev/null) || aad=""
+    [[ "$aad" == "true" ]] || return 0
+  fi
+  if ! command -v kubelogin >/dev/null 2>&1; then
+    fail "Cluster '${cluster}' uses Entra ID and kubelogin is not on the PATH. Install it with 'az aks install-cli'"
+    return 1
+  fi
+  kubelogin convert-kubeconfig -l azurecli --context "$cluster"
 }
 
 # ── Admin password rules ─────────────────────────────────────────────────────
@@ -196,38 +309,339 @@ _validate_license_key() {
   fi
 }
 
-# ── values-overrides.yaml staleness stamp ────────────────────────────────────
-# terraform.tfvars keys whose value init-values.sh bakes into
-# values-overrides.yaml. That file is generated once and `make deploy` never
-# regenerates it, so editing terraform.tfvars afterwards leaves Terraform and
-# Helm deploying different configurations. init-values.sh writes these values
-# into the generated file's header; deploy.sh reads them back and compares.
-#
-# Keys deploy.sh re-reads from terraform.tfvars on every run — sizing_profile and
-# the enable_* flags, which select whole values files — are deliberately absent.
-# Those cannot go stale, so listing them would fail a deploy that is fine.
-_VALUES_INPUT_KEYS="ingress_controller tls_certificate_source postgres_source redis_source clickhouse_source langsmith_domain dns_label location"
+# ── The terraform.tfvars inputs of langsmith-values-overrides.yaml ───────────
+# The terraform.tfvars keys init-values.sh reads into the overrides file. It
+# records each value in the file's header, and deploy.sh stops when one has
+# changed since (_values_drift in helm/scripts/_values.sh), because make deploy
+# never regenerates the file. The enable_* flags and sizing_profile are inputs
+# too: they decide which values the file merges. clickhouse_cluster is recorded
+# as Terraform resolves it (_clickhouse_cluster_resolved), not from
+# terraform.tfvars, so it is not in this list.
+_VALUES_INPUT_KEYS="name_prefix environment location azure_environment ingress_controller tls_certificate_source postgres_source redis_source clickhouse_source langsmith_domain dns_label sizing_profile langsmith_release_name langsmith_helm_chart_version langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key enable_deployments enable_agent_builder enable_fleet enable_insights enable_polly enable_llm_gateway enable_gateway_pii_redaction enable_sso_oidc enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled enable_sandboxes sandbox_runtime_source sandbox_service_url_base_url sandbox_host_min_count sandbox_host_max_count sandbox_namespace sandbox_service_account_name sandbox_runtime_secret_name langsmith_image_registry langsmith_image_registry_keeps_source_host langsmith_image_pull_secret_name"
 
-# Emit the stamp block, one comment line per key. Stamps the raw tfvars value and
-# leaves it empty when the key is absent — never the default a caller substitutes,
-# so both sides of the comparison are reading the same thing.
-_values_input_stamp() {
-  local key val
-  for key in $_VALUES_INPUT_KEYS; do
-    val=$(_parse_tfvar "$key") || val=""
-    printf '#   %s = %s\n' "$key" "$val"
+# The chart line deploy.sh installs when neither CHART_VERSION in the
+# environment nor langsmith_helm_chart_version in terraform.tfvars names one:
+# deploy.sh's own pinned default, read from its text. It stays a literal
+# there because .github/scripts/chart-line.sh reads it the same way as the
+# release tag's MAJOR.MINOR, so deploy.sh is the one place the pin lives.
+_langsmith_chart_pin() {
+  local f="$_COMMON_DIR/../../helm/scripts/deploy.sh" pin
+  pin=$(grep -oE 'CHART_VERSION:-~[0-9]+\.[0-9]+\.[0-9]+' "$f" 2>/dev/null | head -1) || pin=""
+  printf '%s' "${pin#CHART_VERSION:-}"
+}
+
+# The chart version or constraint the next deploy resolves: CHART_VERSION from
+# the environment, else langsmith_helm_chart_version, else deploy.sh's pin.
+# deploy.sh and init-values.sh read the same answer, so what init-values
+# writes for a chart is what deploy installs.
+_resolve_chart_version() {
+  local v="${CHART_VERSION:-}"
+  if [[ -z "$v" ]]; then v=$(_parse_tfvar "langsmith_helm_chart_version") || v=""; fi
+  [[ -n "$v" ]] || v=$(_langsmith_chart_pin)
+  printf '%s' "$v"
+}
+
+# The <major>.<minor> line of a chart version or constraint: ~0.17.0 → 0.17.
+_chart_line_of() {
+  printf '%s' "$1" | grep -oE '[0-9]+\.[0-9]+' | head -1 || true
+}
+
+# The chart as deploy.sh installs it: the repository name it adds and the URL.
+_LANGSMITH_CHART_SOURCE="langchain/langsmith"
+_LANGSMITH_CHART_REPO_URL="https://langchain-ai.github.io/helm"
+
+# Returns 0 when the chart version or constraint reads
+# images.deploymentRedisImage and images.deploymentDbImage for the
+# per-deployment pods, 1 when it writes docker.io into
+# operator.templates.redis and .db, 2 when the chart could not be read (no
+# helm, or the repository out of reach). Reads the chart through the
+# repository deploy.sh installs from, so the answer is for the chart the next
+# deploy resolves; deploy.sh checks the file against that chart again.
+#   _chart_reads_deployment_image_keys <version or constraint>
+_chart_reads_deployment_image_keys() {
+  local v="$1" keys devel=""
+  case "$v" in *-*) devel="--devel" ;; esac
+  command -v helm >/dev/null 2>&1 || return 2
+  helm repo add langchain "$_LANGSMITH_CHART_REPO_URL" >/dev/null 2>&1 || true
+  helm repo update langchain >/dev/null 2>&1 || true
+  # shellcheck disable=SC2086
+  keys=$(helm show values "$_LANGSMITH_CHART_SOURCE" --version "$v" $devel 2>/dev/null | _chart_image_keys_from_stdin) || return 2
+  [[ -n "$keys" ]] || return 2
+  printf '%s\n' "$keys" | grep -qx deploymentRedisImage
+}
+
+# The fallback when the chart cannot be read, by line: the 0.17 line writes
+# docker.io into the templates (no 0.17 patch reads the keys yet), and 0.18
+# reads them from 0.18.0-rc.30 on, so an earlier 0.18 prerelease writes them
+# too. deploy.sh accepts only these two lines here. Returns 0 when the
+# templates need the mirror written in.
+#   _chart_templates_need_mirror_by_version <version or constraint>
+_chart_templates_need_mirror_by_version() {
+  local v="$1" rc
+  case "$(_chart_line_of "$v")" in
+    0.17) return 0 ;;
+    0.18)
+      rc=$(printf '%s' "$v" | sed -n 's/^[~^]*0\.18\.0-rc\.\([0-9][0-9]*\)$/\1/p')
+      [[ -n "$rc" && "$rc" -lt 30 ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# The first line _deployment_templates_block writes. The merge drops comments, so
+# deploy.sh reads "resolved deployment_templates" in the header of the overrides
+# file instead.
+_DEPLOYMENT_TEMPLATES_MARKER="# The per-deployment Redis and PostgreSQL from langsmith_image_registry"
+
+# ── LangSmith images from a mirror ────────────────────────────────────────────
+# The chart's images and their repositories for the chart lines deploy.sh
+# accepts here (0.17, and 0.18 with its two operator-deployment images),
+# key=repository. init-values.sh writes one images.<key>.repository
+# per entry when langsmith_image_registry_keeps_source_host = false (the
+# default), the layout of a mirror that serves each source registry's paths
+# directly (the chart's scripts/mirror_langsmith_images.sh pushes it, a proxy
+# repository in Nexus or Artifactory serves it), because images.registry alone
+# would compose <registry>/docker.io/... there. deploy.sh compares this list with the
+# chart it is about to install and stops on an image the list does not carry,
+# which would otherwise pull from its public registry. Keep the list equal to
+# the images: block of the chart's values.yaml at the pinned lines.
+_LANGSMITH_IMAGE_REPOSITORIES="aceBackendImage=docker.io/langchain/langsmith-ace-backend backendImage=docker.io/langchain/langsmith-backend engineInsightsAgentImage=docker.io/langchain/langsmith-insights-engine frontendImage=docker.io/langchain/langsmith-frontend operatorImage=docker.io/langchain/langgraph-operator postgresImage=docker.io/postgres redisImage=docker.io/redis clickhouseImage=docker.io/clickhouse/clickhouse-server agentBuilderImage=docker.io/langchain/agent-builder-deep-agent pollyAgentImage=docker.io/langchain/langsmith-polly smithdbImage=docker.io/langchain/smithdb presidioAnalyzerImage=mcr.microsoft.com/presidio-analyzer sandboxHostImage=docker.io/langchain/sandbox-host juicefsCSIImage=docker.io/juicedata/juicefs-csi-driver juicefsCSINodeDriverRegistrarImage=registry.k8s.io/sig-storage/csi-node-driver-registrar juicefsMountImage=docker.io/juicedata/mount deploymentRedisImage=docker.io/redis deploymentDbImage=docker.io/pgvector/pgvector"
+
+# Print the image keys of a chart's values.yaml read on stdin: the top-level
+# entries under images: whose name ends in Image, one per line. Reads to the
+# end of its input on purpose. deploy.sh pipes `helm show values` into this
+# under set -o pipefail, and an awk that exits at the first key after the
+# images: block leaves helm with most of a 100 KB file still to write; helm
+# then dies of SIGPIPE, the pipeline fails, and the caller reads "the chart's
+# images could not be read" for a chart it read fine.
+_chart_image_keys_from_stdin() {
+  awk '/^images:/{p=1; next} p && /^[^ ]/{p=0} p && /^  [A-Za-z0-9]+Image:/{sub(":", "", $1); print $1}'
+}
+
+# Print the image keys the module knows, one per line.
+_langsmith_image_keys() {
+  local e
+  for e in $_LANGSMITH_IMAGE_REPOSITORIES; do
+    printf '%s\n' "${e%%=*}"
   done
 }
 
-# Read one stamped value back out of a generated values file. Prints the value and
-# returns 0 when the stamp line is present, including when the value is empty.
-# Returns 1 when the file carries no stamp for that key, which is how a file
-# written by an older init-values.sh is told apart from a genuine empty value.
-_read_values_stamp() {
-  local file="$1" key="$2" line
-  line=$(grep -E "^#   ${key} =" "$file" 2>/dev/null | head -1) || return 1
-  [[ -n "$line" ]] || return 1
-  printf '%s' "$line" | sed "s/^#   ${key} =[[:space:]]*//"
+# Print the images: block for langsmith-values-overrides.yaml from the three tfvars:
+#   _langsmith_images_block <registry> <keeps_source_host true|false> <pull secret>
+# Nothing set: one comment line naming the knob. A registry that keeps the
+# source host: images.registry alone. One that drops it: images.registry empty
+# and every repository the list above knows, with the source host removed
+# (docker.io/langchain/x becomes <registry>/langchain/x; images from other
+# registries lose their host the same way, which is what a group repository
+# that proxies several registries serves). A pull Secret: images.imagePullSecrets.
+_langsmith_images_block() {
+  local registry="$1" keeps_host="$2" pull_secret="$3" e key repo
+  # Terraform rejects a trailing slash at plan time, but a tfvars edit after
+  # the last plan reaches this function first and would write <registry>//<path>.
+  registry="${registry%/}"
+  if [[ -z "$registry" && -z "$pull_secret" ]]; then
+    printf '# images: the chart defaults (docker.io). Set langsmith_image_registry for a mirror.\n'
+    return 0
+  fi
+  printf 'images:\n'
+  if [[ -n "$registry" ]]; then
+    if [[ "$keeps_host" == "false" ]]; then
+      printf '  # %s serves each source registry'"'"'s paths directly, so the prefix stays\n' "$registry"
+      printf '  # empty and every repository names the mirror path (langsmith_image_registry_keeps_source_host = false).\n'
+      printf '  registry: ""\n'
+      for e in $_LANGSMITH_IMAGE_REPOSITORIES; do
+        key="${e%%=*}"; repo="${e#*=}"; repo="${repo#*/}"
+        printf '  %s:\n    repository: "%s/%s"\n' "$key" "$registry" "$repo"
+      done
+    else
+      printf '  registry: "%s"\n' "$registry"
+    fi
+  fi
+  if [[ -n "$pull_secret" ]]; then
+    printf '  imagePullSecrets:\n    - name: "%s"\n' "$pull_secret"
+  fi
+}
+
+# operator.templates.redis and operator.templates.db for the 0.17 chart line,
+# the two images pointed at the mirror:
+#   _deployment_templates_block <registry> <keeps_source_host true|false>
+# On 0.17 the two templates are full manifests in the chart's values.yaml with
+# docker.io/redis:7 and pgvector/pgvector:pg15 written in, and images.registry
+# does not reach them, so a cluster that pulls only from the mirror gets
+# ImagePullBackOff on both pods of every deployment while make deploy reports
+# success. init-values.sh merges this block after the agent-deploys example
+# (which overrides operator.templates.deployment the same way) when
+# langsmith_image_registry is set and the chart line is 0.17. The 0.18 line
+# reads images.deploymentRedisImage and images.deploymentDbImage, which the
+# images: block covers, so nothing is written there. The repositories come
+# from _LANGSMITH_IMAGE_REPOSITORIES under the images: block's layout rule; the
+# tags are the 0.17 templates' own. Template text copied from chart
+# langsmith-0.17.6; re-copy it when the chart's operator.templates change.
+_deployment_templates_block() {
+  local registry="$1" keeps_host="$2" e redis_repo="" db_repo="" redis db
+  registry="${registry%/}"
+  for e in $_LANGSMITH_IMAGE_REPOSITORIES; do
+    case "${e%%=*}" in
+      deploymentRedisImage) redis_repo="${e#*=}" ;;
+      deploymentDbImage)    db_repo="${e#*=}" ;;
+    esac
+  done
+  if [[ "$keeps_host" == "false" ]]; then
+    redis_repo="${redis_repo#*/}"; db_repo="${db_repo#*/}"
+  fi
+  redis="${registry}/${redis_repo}:7"
+  db="${registry}/${db_repo}:pg15"
+  sed -e "s|@@REDIS_IMAGE@@|${redis}|" -e "s|@@DB_IMAGE@@|${db}|" <<'EOF'
+    # The per-deployment Redis and PostgreSQL from langsmith_image_registry: the 0.17
+    # chart writes docker.io into these two templates. Written by init-values.sh.
+    redis: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ${service_name}
+        namespace: ${namespace}
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: ${service_name}
+        template:
+          metadata:
+            labels:
+              app: ${service_name}
+          spec:
+            enableServiceLinks: false
+            containers:
+            - name: redis
+              image: @@REDIS_IMAGE@@
+              ports:
+              - containerPort: 6379
+                name: redis
+              livenessProbe:
+                exec:
+                  command:
+                  - redis-cli
+                  - ping
+                initialDelaySeconds: 30
+                periodSeconds: 10
+              readinessProbe:
+                tcpSocket:
+                  port: 6379
+                initialDelaySeconds: 10
+                periodSeconds: 5
+    db: |
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: ${service_name}
+      spec:
+        serviceName: ${service_name}
+        selector:
+          matchLabels:
+            app: ${service_name}
+        persistentVolumeClaimRetentionPolicy:
+          whenDeleted: Delete
+          whenScaled: Retain
+        template:
+          metadata:
+            labels:
+              app: ${service_name}
+          spec:
+            containers:
+            - name: postgres
+              image: @@DB_IMAGE@@
+              ports:
+              - containerPort: 5432
+              command: ["docker-entrypoint.sh"]
+              args:
+                - postgres
+                - -c
+                - max_connections=${max_connections}
+              env:
+              - name: PGDATA
+                value: /var/lib/postgresql/data/pgdata
+              volumeMounts:
+              - name: postgres-data
+                mountPath: /var/lib/postgresql/data
+            enableServiceLinks: false
+        volumeClaimTemplates:
+        - metadata:
+            name: postgres-data
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: "${storage_gi}Gi"
+EOF
+}
+
+# The clickhouse_cluster Terraform resolved: the clickhouse_cluster output when
+# the last apply set one, which reflects *.auto.tfvars and
+# TF_VAR_clickhouse_cluster as well as terraform.tfvars; else terraform.tfvars.
+# The fallback covers a run before the first apply, state from a module version
+# without the output, and a name added to terraform.tfvars since the last apply
+# (a null output must not drop it, or the first migration creates standalone
+# tables). Returns 1 when neither source names a cluster.
+_clickhouse_cluster_resolved() {
+  local raw
+  if raw=$(terraform -chdir="$INFRA_DIR" output -json clickhouse_cluster 2>/dev/null); then
+    raw="${raw//$'\n'/}"
+    if [[ "$raw" =~ ^\"([A-Za-z0-9_.-]+)\"$ ]]; then
+      printf '%s' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  fi
+  _parse_tfvar clickhouse_cluster
+}
+
+# The clickhouse: block init-values.sh writes. External: the pointer to the
+# langsmith-clickhouse Secret (the chart reads every connection field from it),
+# plus cluster: when Terraform resolved a clickhouse_cluster. clickhouse_cluster
+# is a value, not a Secret key: the chart passes it to the pods as
+# CLICKHOUSE_CLUSTER and the first migration creates tables ON CLUSTER. It comes
+# from the clickhouse_cluster output, so a name set in *.auto.tfvars or
+# TF_VAR_clickhouse_cluster reaches the chart (terraform.tfvars before the first
+# apply). Anything else: a comment, and the chart runs its own ClickHouse.
+_clickhouse_values_block() {
+  local cluster
+  if [[ "$1" == "external" ]]; then
+    printf '%s' 'clickhouse:
+  external:
+    enabled: true
+    existingSecretName: "langsmith-clickhouse"'
+    cluster=$(_clickhouse_cluster_resolved) || cluster=""
+    [[ -z "$cluster" ]] || printf '\n    cluster: "%s"' "$cluster"
+  else
+    printf '%s' '# clickhouse: in-cluster (managed by Helm chart)'
+  fi
+}
+
+# Returns 0 when a 0.17 values-overrides.yaml carries the host-kept mirror
+# layout (images.registry set) while terraform.tfvars sets
+# langsmith_image_registry and leaves langsmith_image_registry_keeps_source_host
+# unset: a file generated under that key's previous default (true; the 0.16
+# line's v0.16.124 to .126 wrote it). The default is now false, so the next make
+# init-values would switch the layout under a mirror that serves the host-kept
+# one. init-values.sh stops on it until the key is set.
+#   _values_layout_from_old_default <values-file>
+_values_layout_from_old_default() {
+  local file="$1" registry
+  registry=$(_parse_tfvar "langsmith_image_registry") || return 1
+  [[ -n "$registry" ]] || return 1
+  _parse_tfvar "langsmith_image_registry_keeps_source_host" >/dev/null 2>&1 && return 1
+  awk '/^images:/{p=1; next} /^[^ #]/{p=0} p && /^  registry: "[^"]+"/{f=1} END{exit !f}' "$file" 2>/dev/null
+}
+
+# The stop init-values.sh and deploy.sh make on that file, before the 0.17
+# layout stop asks to move it away. Returns 1 after printing when the file is
+# that one, 0 otherwise.
+#   _stop_if_values_layout_from_old_default <values-file>
+_stop_if_values_layout_from_old_default() {
+  _values_layout_from_old_default "$1" || return 0
+  fail "values-overrides.yaml carries the host-kept mirror layout (images.registry set), written when langsmith_image_registry_keeps_source_host defaulted to true; the default is now false and terraform.tfvars does not set it."
+  info "To keep the layout this cluster pulls from today (<registry>/docker.io/...): set langsmith_image_registry_keeps_source_host = true."
+  info "To move to the layout the chart's mirror script pushes (<registry>/langchain/...): set it to false and lay the mirror out that way."
+  action "Set the key in terraform.tfvars, run make init-values, then re-run make deploy"
+  return 1
 }
 
 # Resource-name suffix, mirroring local.name_suffix in main.tf.

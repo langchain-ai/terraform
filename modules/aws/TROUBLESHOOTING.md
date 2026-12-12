@@ -494,15 +494,15 @@ This is a one-time setup. Each session afterwards needs only `aws sso login --pr
 
 ---
 
-### Issue #18 — setup-env.sh completes but every SSM parameter is MISSING
+### Issue #18 — setup-env.sh stops because SSM cannot be read or written
 
-**Symptom:** `source infra/scripts/setup-env.sh` prints its usual summary and `TF_VAR_*` are exported, but `make secrets` reports all required SSM parameters as `MISSING`, and:
+**Symptom:** `source infra/scripts/setup-env.sh` reports an SSM read or write error. For example, missing AWS credentials also cause:
 ```
 aws sts get-caller-identity
 # Unable to locate credentials
 ```
 
-**Cause:** No AWS credentials were active in the shell when the script was sourced. `setup-env.sh` suppresses AWS CLI errors so it can fall back to local `.secret` files, and it exports each value into the shell whether or not the SSM write succeeded. The result is a shell that looks correctly configured while SSM is empty.
+**Cause:** AWS credentials may be missing or expired, SSM permissions may be insufficient, or AWS may be unreachable. Setup stops on SSM errors even if shell values exist.
 
 **Fix:**
 
@@ -511,13 +511,13 @@ export AWS_PROFILE=<your-profile>
 aws sso login                        # or aws configure, for key-based accounts
 aws sts get-caller-identity          # must succeed before continuing
 
-source ./infra/scripts/setup-env.sh  # backfills TF_VAR_* already in the shell into SSM
+source ./infra/scripts/setup-env.sh  # reuse SSM; import local or shell values only if SSM confirms missing
 make secrets                         # all SET
 ```
 
-The backfill path detects "set in the environment, missing in SSM" and writes without re-prompting, so the license key and admin password do not have to be entered again.
+When SSM confirms a parameter is missing, setup uses its shell value before prompting or generating, and saves it to SSM before continuing. Existing SSM values replace shell values. Local password files are never read or updated; existing files are left untouched. If SSM is missing a credential whose legacy backup path exists, setup stops before generating or saving a replacement. Import the existing credential into SSM with `infra/scripts/manage-ssm.sh`, then rerun setup. Verify credentials are in SSM before deleting old files.
 
-**Prevention:** Run `make preflight` before `make setup-env` — it fails fast when `aws sts get-caller-identity` returns nothing.
+**Prevention:** Confirm AWS authentication and SSM read/decryption permissions before sourcing setup. Creating missing parameters also requires SSM write permission.
 
 ---
 
@@ -525,26 +525,20 @@ The backfill path detects "set in the environment, missing in SSM" and writes wi
 
 **Symptom:** The script was interrupted partway through, commonly at the `LANGSMITH_LICENSE_KEY` prompt. It is unclear whether re-sourcing in the same shell is safe.
 
-**Cause:** Not a defect — the script is idempotent and reads existing values back from SSM. The ambiguity is that when `LANGSMITH_LICENSE_KEY` or `LANGSMITH_ADMIN_PASSWORD` are already exported, the script skips both the prompt and the SSM write for them.
+**Cause:** Setup may have resolved some secrets before the interruption. Rerunning reuses those SSM parameters; stored values replace shell values without prompting or rewriting SSM.
 
-**Fix:** SSO credentials are short-lived, so refresh first. If neither secret was entered before the abort, the same shell is fine:
+**Fix:** Refresh expired SSO credentials, then rerun in the same shell:
 
 ```bash
 aws sso login --profile <your-profile>
 source ./infra/scripts/setup-env.sh
 ```
 
-If either was entered and the script failed afterwards, clear them first (or open a new shell) so they are re-prompted and written to SSM:
-
-```bash
-unset LANGSMITH_LICENSE_KEY LANGSMITH_ADMIN_PASSWORD
-```
-
-Secrets already in SSM (postgres password, redis token, api key salt, jwt secret) are read back silently. Missing generated secrets (including postgres-password) are created; remaining gaps are prompted.
+SSM credentials are loaded into the shell, replacing any previous shell values. Only when SSM confirms a parameter is missing does setup use a shell value, then generate or prompt if none exists. Local password files are never read, created, or refreshed.
 
 ---
 
-### Issue #20 — manage-ssm.sh set fails: invalid choice 'none'
+### Issue #20 — manage-ssm.sh set or migrate-ssm.sh fails: invalid choice 'none'
 
 **Symptom:**
 ```
@@ -552,7 +546,9 @@ Secrets already in SSM (postgres password, redis token, api key salt, jwt secret
 aws: [ERROR]: An error occurred (ParamValidation): argument --output: Found invalid choice 'none'
 ```
 
-**Cause:** The script passes `--output none` to `aws ssm put-parameter`. The AWS CLI accepts `json`, `text`, `table`, `yaml`, and `yaml-stream` — `none` is not valid, so the call fails before anything is written to SSM.
+`migrate-ssm.sh` hides that error and prints `FAILED` for every parameter instead.
+
+**Cause:** The script passes `--output none` to `aws ssm put-parameter`. The AWS CLI accepts `json`, `text`, `table`, `yaml`, and `yaml-stream`; `none` is not valid, so the call fails before anything is written to SSM. `manage-ssm.sh` is fixed from v0.16.53 and `migrate-ssm.sh` from the release after v0.17.18.
 
 **Fix:** Write the parameter with the CLI directly, then verify:
 
@@ -567,8 +563,6 @@ aws ssm put-parameter \
 ./infra/scripts/manage-ssm.sh list
 ```
 
-In the script itself, `--output none` should be replaced with `--output text >/dev/null`.
-
 ---
 
 ### Issue #21 — make init fails: S3 backend bucket does not exist
@@ -580,7 +574,7 @@ Error: Failed to get existing workspaces: S3 bucket "<your-tf-state-bucket>" doe
 The referenced S3 bucket must have been previously created.
 ```
 
-**Cause:** `infra/backend.tf` was populated from `backend.tf.example` with a bucket that does not exist yet. Terraform cannot bootstrap its own state bucket — the bucket has to exist before `terraform init` runs. The shipped `backend.tf` uses local state, so this only appears once you opt into the S3 backend.
+**Cause:** `infra/backend.hcl` (or a backend block you added to `backend.tf`) names a bucket that does not exist yet. Terraform cannot bootstrap its own state bucket — the bucket has to exist before `terraform init` runs. The shipped default is local state, so this only appears once you opt into the S3 backend.
 
 **Fix — create the bucket first** (recommended whenever more than one person applies against the deployment):
 
@@ -605,7 +599,7 @@ aws s3api put-public-access-block \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 ```
 
-**Fix — fall back to local state:** remove or rename `infra/backend.tf`. Terraform then writes `terraform.tfstate` into `infra/`. Acceptable for single-operator testing only, since the state file is not shared, locked, or versioned.
+**Fix — fall back to local state:** delete `infra/backend.hcl` (or remove the backend block you added to `backend.tf`) and run `make init`. Terraform then writes `terraform.tfstate` into `infra/`. Acceptable for single-operator testing only, since the state file is not shared, locked, or versioned.
 
 ---
 
@@ -629,6 +623,54 @@ bastion_root_volume_size_gb = 30   # 40 leaves headroom for kubectl and helm cac
 ```
 
 If the bastion is not needed — for example when the EKS endpoint is public with an IP allowlist (Issue #13) — set `create_bastion = false` instead.
+
+---
+
+### Issue #23 — make init-values or make deploy stops on the values files
+
+**Symptom:** one of these messages from `make init-values` or `make deploy`:
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `... holds values files from the 0.17 layout` | A file from the 0.17 layout is in `helm/values`. A deploy no longer applies it. | Move your changes into `langsmith-values-local.yaml`, then move the files out. See [Move from the 0.17 values layout](README.md#move-from-the-017-values-layout). |
+| `... was edited after make init-values wrote it` | A generated file was edited by hand. `make init-values` prints the edit (the lines marked `+`) and writes nothing. | Move the change into `helm/values/langsmith-values-local.yaml`, delete the edited file, then run `make init-values`. |
+| `langsmith-values-overrides.yaml is out of date` | `terraform.tfvars`, a module file, the local file, or an applied Terraform setting changed after `make init-values`. | Run `make init-values`, then `make deploy`. |
+| `helm could not merge the values files` | A values source is not valid YAML, often `langsmith-values-local.yaml`. Nothing was written. | Fix the file that Helm names, then run `make init-values`. |
+| `kubectl could not check namespace ... for the Secret langsmith-clickhouse` | On its first run with an external ClickHouse, `make init-values` looks up the Secret, and kubectl could not answer: no context, expired credentials, or no permission. Nothing was written. | Point kubectl at the cluster (`make kubeconfig`), then run `make init-values`. |
+| `the values read the external ClickHouse connection from the Secret ...` | `make deploy` found no ClickHouse Secret in the namespace. `make init-values` creates it on its first run only, so it does not create a deleted Secret again, or one for a new namespace. | Delete `helm/values/langsmith-values-overrides.yaml` and run `make init-values` in a terminal to enter the details. Or create the Secret with the keys that the message lists. |
+
+The header of `helm/values/langsmith-values-overrides.yaml` lists the sources of the file in merge order, and the inputs that `make deploy` compares.
+
+---
+
+### Issue #24 — make deploy or make apply-eso stops: ESO webhook not ready
+
+**Symptom:** `apply-eso.sh` stops after it waits for the webhook:
+```
+ERROR: the External Secrets webhook was not ready after 300s, so its resources cannot be created: no ready endpoint
+```
+A module version without the wait stops at once:
+```
+failed calling webhook "validate.clustersecretstore.external-secrets.io": ... no endpoints available for service "external-secrets-webhook"
+```
+
+**Cause:** The API server sends every `ClusterSecretStore` and `ExternalSecret` write to the ESO webhook, and rejects the write while no webhook pod is ready. The webhook runs two replicas behind a PodDisruptionBudget, so the error means that neither replica is ready. Common reasons: the pods cannot be scheduled, they crash, or they wait for a new node.
+
+**Fix:**
+
+```bash
+# apply-eso.sh prints these two on a timeout
+kubectl get pods,endpointslices -n external-secrets -o wide
+kubectl get events -n external-secrets --sort-by=.metadata.creationTimestamp
+
+# Logs of a webhook pod
+kubectl logs -n external-secrets deploy/external-secrets-webhook --tail=50
+
+# When a webhook pod is Ready, re-apply the ESO resources
+./helm/scripts/apply-eso.sh
+```
+
+When the webhook needs more time, for example while the cluster autoscaler adds a node, set `ESO_WEBHOOK_WAIT_SECONDS` (default 300) and re-run.
 
 ---
 
@@ -687,6 +729,7 @@ kubectl get clusterissuer
 kubectl get externalsecret -n langsmith
 kubectl describe externalsecret langsmith-config -n langsmith
 kubectl get clustersecretstore langsmith-ssm
+kubectl get pods,endpointslices -n external-secrets -o wide
 kubectl get secret langsmith-config -n langsmith -o jsonpath='{.data}' | jq 'keys'
 ./infra/scripts/manage-ssm.sh validate
 ./infra/scripts/manage-ssm.sh diff

@@ -42,7 +42,7 @@ resource "google_container_cluster" "primary" {
   private_cluster_config {
     enable_private_nodes    = true
     enable_private_endpoint = false
-    master_ipv4_cidr_block  = "172.17.0.0/28"
+    master_ipv4_cidr_block  = var.master_ipv4_cidr_block
   }
 
   # Master authorized networks. Empty list (default) omits the block so the
@@ -160,6 +160,7 @@ resource "google_container_node_pool" "primary_nodes" {
   # Node configuration
   node_config {
     machine_type    = var.machine_type
+    spot            = var.spot ? true : null
     disk_size_gb    = var.disk_size_gb
     disk_type       = "pd-ssd"
     image_type      = "COS_CONTAINERD"

@@ -2,19 +2,40 @@
 # Credentials are passed in from the root module via variables (not from a local
 # kubeconfig) so this module works in CI/CD pipelines without file system access.
 
+# On an Entra ID cluster (kube_auth = "entra") the client certificate is empty and
+# the providers sign in through kubelogin with the caller's az session instead.
+
 provider "kubernetes" {
   host                   = var.host
-  client_certificate     = base64decode(var.client_certificate)
-  client_key             = base64decode(var.client_key)
+  client_certificate     = var.kube_auth == "entra" ? null : base64decode(var.client_certificate)
+  client_key             = var.kube_auth == "entra" ? null : base64decode(var.client_key)
   cluster_ca_certificate = base64decode(var.cluster_ca_certificate)
+
+  dynamic "exec" {
+    for_each = var.kube_auth == "entra" ? [1] : []
+    content {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "kubelogin"
+      args        = ["get-token", "--login", "azurecli", "--server-id", "6dae42f8-4368-4678-94ff-3960e28e3630"]
+    }
+  }
 }
 
 provider "helm" {
   kubernetes {
     host                   = var.host
-    client_certificate     = base64decode(var.client_certificate)
-    client_key             = base64decode(var.client_key)
+    client_certificate     = var.kube_auth == "entra" ? null : base64decode(var.client_certificate)
+    client_key             = var.kube_auth == "entra" ? null : base64decode(var.client_key)
     cluster_ca_certificate = base64decode(var.cluster_ca_certificate)
+
+    dynamic "exec" {
+      for_each = var.kube_auth == "entra" ? [1] : []
+      content {
+        api_version = "client.authentication.k8s.io/v1beta1"
+        command     = "kubelogin"
+        args        = ["get-token", "--login", "azurecli", "--server-id", "6dae42f8-4368-4678-94ff-3960e28e3630"]
+      }
+    }
   }
 }
 
@@ -33,10 +54,25 @@ resource "kubernetes_namespace_v1" "langsmith" {
   }
 }
 
-# ── Service Account (Workload Identity) ───────────────────────────────────────
-# langsmith-ksa is used by LangSmith pods and LGP operator deployments.
-# The azure.workload.identity/client-id annotation binds it to the managed
-# identity that has Storage Blob Data Contributor on the blob account.
+# ── Service Accounts (Workload Identity, pull Secret) ─────────────────────────
+# langsmith-ksa is the account the operator's agent pods run as. It carries
+# the blob identity's client-ID annotation, but that grants nothing: there is
+# no federated credential for it (k8s-cluster's
+# service_accounts_for_workload_identity) and the agent template sets no
+# azure.workload.identity/use label. Keep it that way: federating it would give
+# every agent's code Storage Blob Data Contributor on the blob account.
+#
+# With langsmith_image_pull_secret_name set, every account here carries the
+# Secret as imagePullSecrets. The chart's own pods pull with
+# images.imagePullSecrets from the values file; the pods the operator creates
+# for each deployment do not, and run as langsmith-ksa (the agent pod) or as
+# the namespace's default account (its Redis and PostgreSQL). The provider
+# reads imagePullSecrets back, so a Secret attached by hand is removed at the
+# next apply; declared here, it stays.
+
+locals {
+  langsmith_image_pull_secrets = var.langsmith_image_pull_secret_name == "" ? [] : [var.langsmith_image_pull_secret_name]
+}
 
 resource "kubernetes_service_account_v1" "langsmith" {
   metadata {
@@ -44,6 +80,13 @@ resource "kubernetes_service_account_v1" "langsmith" {
     namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
     annotations = {
       "azure.workload.identity/client-id" = var.blob_managed_identity_client_id
+    }
+  }
+
+  dynamic "image_pull_secret" {
+    for_each = local.langsmith_image_pull_secrets
+    content {
+      name = image_pull_secret.value
     }
   }
 }
@@ -58,6 +101,13 @@ resource "kubernetes_service_account_v1" "backend" {
       "azure.workload.identity/client-id" = var.blob_managed_identity_client_id
     }
   }
+
+  dynamic "image_pull_secret" {
+    for_each = local.langsmith_image_pull_secrets
+    content {
+      name = image_pull_secret.value
+    }
+  }
 }
 
 resource "kubernetes_service_account_v1" "smithdb" {
@@ -70,6 +120,41 @@ resource "kubernetes_service_account_v1" "smithdb" {
       "azure.workload.identity/client-id" = var.smithdb_managed_identity_client_id
     }
   }
+
+  dynamic "image_pull_secret" {
+    for_each = local.langsmith_image_pull_secrets
+    content {
+      name = image_pull_secret.value
+    }
+  }
+}
+
+# Kubernetes creates the default service account in the namespace. With a pull
+# Secret set, the module adopts it (the provider's resource for exactly that)
+# and attaches the Secret, because the operator's Redis and PostgreSQL pods run
+# as it. Clearing the setting destroys the resource, which deletes the account;
+# Kubernetes recreates it, without the Secret, within seconds.
+resource "kubernetes_default_service_account_v1" "langsmith" {
+  count = var.langsmith_image_pull_secret_name == "" ? 0 : 1
+
+  metadata {
+    name      = "default"
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+  }
+
+  image_pull_secret {
+    name = var.langsmith_image_pull_secret_name
+  }
+}
+
+locals {
+  # The accounts that carry the pull Secret, for the output and the tests.
+  langsmith_image_pull_secret_service_accounts = var.langsmith_image_pull_secret_name == "" ? [] : compact([
+    "langsmith-ksa",
+    var.backend_service_account_name,
+    var.enable_smithdb ? var.smithdb_service_account_name : "",
+    "default",
+  ])
 }
 
 # SmithDB's disk-backed caches use per-pod generic ephemeral PVCs. Premium SSD
@@ -88,43 +173,30 @@ resource "kubernetes_storage_class_v1" "smithdb_cache" {
   volume_binding_mode    = "WaitForFirstConsumer"
   allow_volume_expansion = true
 
-  parameters = {
-    skuName           = "PremiumV2_LRS"
-    cachingMode       = "None"
-    DiskIOPSReadWrite = tostring(var.smithdb_cache_disk_iops)
-    DiskMBpsReadWrite = tostring(var.smithdb_cache_disk_throughput)
-  }
-}
-
-# ── Resource Quota ────────────────────────────────────────────────────────────
-# Caps total CPU/memory/pod count for the namespace. Prevents a runaway LangSmith
-# deployment (e.g. KEDA over-scaling) from starving kube-system or other tenants.
-# Defaults: 40 CPU req / 80 CPU lim, 80 GiB req / 160 GiB lim, 200 pods.
-
-resource "kubernetes_resource_quota_v1" "langsmith" {
-  metadata {
-    name      = "langsmith-quota"
-    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
-  }
-
-  spec {
-    hard = {
-      "requests.cpu"    = "40"
-      "requests.memory" = "80Gi"
-      "limits.cpu"      = "80"
-      "limits.memory"   = "160Gi"
-      pods              = "200"
-    }
-  }
+  # The disk CSI driver creates these disks in the node resource group, outside
+  # Terraform, and tags them only from the tags parameter (key1=val1,key2=val2),
+  # not from the cluster. Kubernetes refuses parameter updates, so a tag change
+  # replaces the StorageClass; disks already provisioned keep their old tags.
+  parameters = merge(
+    {
+      skuName           = "PremiumV2_LRS"
+      cachingMode       = "None"
+      DiskIOPSReadWrite = tostring(var.smithdb_cache_disk_iops)
+      DiskMBpsReadWrite = tostring(var.smithdb_cache_disk_throughput)
+    },
+    length(var.tags) > 0 ? { tags = join(",", [for k, v in var.tags : "${k}=${v}"]) } : {},
+    # The set the root resolves (per-store, else the cluster's); empty omits it.
+    var.smithdb_cache_disk_encryption_set_id != "" ? { diskEncryptionSetID = var.smithdb_cache_disk_encryption_set_id } : {},
+  )
 }
 
 # ── Limit Range ───────────────────────────────────────────────────────────────
-# Required companion to the ResourceQuota above: because the quota's `hard` includes
-# requests/limits, Kubernetes forces EVERY pod to declare them. Some chart components
-# (e.g. the bundled Postgres/Redis StatefulSets for the standalone insights/polly/fleet
-# agent features) ship without resource stanzas, so without defaults they're rejected
-# with "failed quota: must specify limits.cpu/... for: <container>" and never schedule.
-# This LimitRange supplies defaults so those pods inherit sane values and satisfy the quota.
+# Gives a container that declares no requests 250m CPU and 256Mi, so the
+# scheduler has a figure to place it on. Some chart components, such as the
+# bundled Postgres and Redis StatefulSets for the insights, polly, and fleet
+# agent features, ship without resource stanzas. No default limits: a limit
+# would cap a pod that sets none, and sandbox-host runs Firecracker VMs inside
+# its own pod cgroup.
 resource "kubernetes_limit_range_v1" "langsmith" {
   metadata {
     name      = "langsmith-defaults"
@@ -134,12 +206,11 @@ resource "kubernetes_limit_range_v1" "langsmith" {
   spec {
     limit {
       type = "Container"
-      default = {
-        cpu    = "1"
-        memory = "1Gi"
-      }
+      # 250m covers an unsized container's startup CPU, so the scheduler stops
+      # packing more of them onto a node than it can feed. A LimitRange applies
+      # at admission: running pods keep their old request until they restart.
       default_request = {
-        cpu    = "100m"
+        cpu    = "250m"
         memory = "256Mi"
       }
     }
@@ -171,7 +242,6 @@ resource "kubernetes_network_policy_v1" "langsmith_default_deny" {
 # namespace, so there is no namespace to name here.
 locals {
   ingress_namespace = lookup({
-    "nginx"         = "ingress-nginx"
     "envoy-gateway" = "envoy-gateway-system"
     "istio"         = "istio-system"
     "istio-addon"   = "aks-istio-ingress"
@@ -236,10 +306,94 @@ resource "kubernetes_network_policy_v1" "langsmith_allow_internal" {
   }
 }
 
+# KEDA's operator (the release below, namespace keda) evaluates the ScaledObject
+# of each LangSmith deployment, which polls that deployment's PostgreSQL on 5432.
+# The LangSmith operator runs those databases in this namespace, so the
+# default-deny policy above drops the poll: the ScaledObject reports
+# KEDAScalerFailed and the deployment never scales past one replica. The
+# databases carry only app: <service name>, so the rule selects by port. KEDA
+# still needs the credentials from the deployment's Secret; this grants reach.
+resource "kubernetes_network_policy_v1" "langsmith_allow_keda_postgres" {
+  count = var.install_keda ? 1 : 0
+
+  metadata {
+    name      = "allow-keda-to-postgres"
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+  }
+
+  spec {
+    pod_selector {}
+
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            "kubernetes.io/metadata.name" = helm_release.keda[0].namespace
+          }
+        }
+      }
+      ports {
+        protocol = "TCP"
+        port     = "5432"
+      }
+    }
+
+    policy_types = ["Ingress"]
+  }
+}
+
+# sandbox-host runs on the host network, so its calls to platform-backend come
+# from a node IP, which no namespace rule above matches. Azure NPM matches node
+# IPs by ipBlock, so this admits the node subnet to platform-backend's API port
+# alone. Under node-subnet IPAM, pods draw from the same range and reach that port
+# too; under overlay, only nodes do. Cilium on AKS never matches a node IP by
+# ipBlock, so there helm/scripts/deploy.sh applies a CiliumNetworkPolicy instead.
+resource "kubernetes_network_policy_v1" "platform_backend_from_nodes" {
+  count = var.enable_sandboxes && var.network_policy_engine != "cilium" ? 1 : 0
+
+  metadata {
+    name      = "allow-nodes-to-platform-backend"
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        "app.kubernetes.io/component" = var.platform_backend_component
+      }
+    }
+
+    ingress {
+      dynamic "from" {
+        for_each = var.node_subnet_cidrs
+        content {
+          ip_block {
+            cidr = from.value
+          }
+        }
+      }
+      ports {
+        port     = "1986"
+        protocol = "TCP"
+      }
+    }
+
+    policy_types = ["Ingress"]
+  }
+
+  lifecycle {
+    precondition {
+      # An ingress rule with ports and no peers admits every source.
+      condition     = length(var.node_subnet_cidrs) > 0
+      error_message = "The NetworkPolicy admitting sandbox-host to platform-backend needs the AKS node subnet's address prefixes, and none were found."
+    }
+  }
+}
+
 # ── Kubernetes Secrets (infrastructure dependencies) ──────────────────────────
 # These are created here because they depend on Terraform outputs (connection URLs).
 # Application-level secrets (api_key_salt, jwt_secret, admin_password) are
-# written by helm/scripts/generate-secrets.sh from Azure Key Vault.
+# written by infra/scripts/create-k8s-secrets.sh from Azure Key Vault.
 
 # PostgreSQL connection URL injected into the namespace so the Helm chart can
 # reference it via existingSecretName. Created here (not by Helm) because the
@@ -325,6 +479,40 @@ resource "kubernetes_secret_v1" "smithdb_metastore" {
   type = "Opaque"
 }
 
+# External ClickHouse connection, in the Secret the chart reads through
+# clickhouse.external.existingSecretName, with the chart's key names
+# (values.yaml at 0.16.39: hostSecretKey clickhouse_host, portSecretKey
+# clickhouse_port for HTTP, nativePortSecretKey clickhouse_native_port, and so
+# on). Written here only when clickhouse_host is set; otherwise init-values.sh
+# prompts for the connection and creates the same Secret, as before. The
+# cluster name is not a Secret key: init-values.sh writes it into the values.
+resource "kubernetes_secret_v1" "clickhouse" {
+  count = var.use_external_clickhouse && var.clickhouse_host != "" ? 1 : 0
+
+  metadata {
+    name      = "langsmith-clickhouse"
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+    # preflight.sh reads this label to tell a Secret Terraform wrote from one
+    # init-values.sh created before clickhouse_host was set; the provider cannot
+    # adopt the latter, and preflight prints the import that does.
+    labels = {
+      "app.kubernetes.io/managed-by" = "terraform"
+    }
+  }
+
+  data = {
+    clickhouse_host        = var.clickhouse_host
+    clickhouse_port        = tostring(var.clickhouse_http_port)
+    clickhouse_native_port = tostring(var.clickhouse_native_port)
+    clickhouse_user        = var.clickhouse_user
+    clickhouse_password    = var.clickhouse_password
+    clickhouse_db          = var.clickhouse_database
+    clickhouse_tls         = var.clickhouse_tls ? "true" : "false"
+  }
+
+  type = "Opaque"
+}
+
 # LangSmith license key secret — required for the application to start.
 # The Helm chart references this via config.licenseKeySecretName.
 resource "kubernetes_secret_v1" "license" {
@@ -340,6 +528,298 @@ resource "kubernetes_secret_v1" "license" {
   }
 
   type = "Opaque"
+}
+
+# JuiceFS config for sandbox-host and the chart's juicefs-format Job, passed to
+# the chart as sandboxes.juicefs.existingSecretName. The format Job's name hashes
+# this Secret's name, not its data, so a changed value reaches an existing volume
+# only under a new Secret name. Write-only, so the metaurl's Redis key stays out
+# of this resource's state, and a new value is written only when the revision
+# changes or the Redis is replaced: a new Redis has a new host and key, and
+# replacing the Secret writes them without a revision bump.
+resource "terraform_data" "sandbox_juicefs_redis" {
+  count = var.enable_sandboxes ? 1 : 0
+  input = var.sandbox_juicefs_redis_id
+}
+
+resource "kubernetes_secret_v1" "sandbox_juicefs" {
+  count = var.enable_sandboxes ? 1 : 0
+
+  metadata {
+    name      = var.sandbox_juicefs_secret_name
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+  }
+
+  data_wo          = var.sandbox_juicefs_config
+  data_wo_revision = var.sandbox_juicefs_config_revision
+
+  type = "Opaque"
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.sandbox_juicefs_redis]
+  }
+}
+
+# ── In-cluster JuiceFS metadata Redis ─────────────────────────────────────────
+# With sandbox_juicefs_redis_source = in-cluster, for clouds without Azure
+# Managed Redis. Dedicated rather than the chart's Redis, which snapshots only
+# and is shared with the queues: losing this one loses every sandbox
+# filesystem. One replica, an append-only file synced every second, noeviction
+# so a full Redis refuses writes instead of dropping metadata, and maxmemory
+# below the container limit so Redis refuses before the kernel kills it. The
+# disk is retained when the claim is deleted.
+locals {
+  sandbox_juicefs_redis_name   = "sandbox-juicefs-redis"
+  sandbox_juicefs_redis_labels = { "app.kubernetes.io/name" = "sandbox-juicefs-redis", "app.kubernetes.io/part-of" = "langsmith-sandboxes" }
+}
+
+resource "kubernetes_storage_class_v1" "sandbox_juicefs_redis" {
+  count = var.enable_sandboxes && var.sandbox_juicefs_redis_in_cluster ? 1 : 0
+
+  metadata {
+    name = var.sandbox_juicefs_redis_storage_class_name
+  }
+
+  storage_provisioner    = "disk.csi.azure.com"
+  reclaim_policy         = "Retain"
+  volume_binding_mode    = "WaitForFirstConsumer"
+  allow_volume_expansion = true
+  # The set the root resolves (per-store, else the cluster's); empty omits it.
+  # Kubernetes refuses parameter updates, so a change replaces the class and
+  # applies to new volumes only.
+  parameters = merge(
+    { skuName = "Premium_LRS" },
+    var.sandbox_juicefs_redis_disk_encryption_set_id != "" ? { diskEncryptionSetID = var.sandbox_juicefs_redis_disk_encryption_set_id } : {},
+  )
+}
+
+resource "kubernetes_secret_v1" "sandbox_juicefs_redis" {
+  count = var.enable_sandboxes && var.sandbox_juicefs_redis_in_cluster ? 1 : 0
+
+  metadata {
+    name      = local.sandbox_juicefs_redis_name
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+    labels    = local.sandbox_juicefs_redis_labels
+  }
+
+  data = {
+    password = var.sandbox_juicefs_redis_password
+  }
+
+  type = "Opaque"
+
+  lifecycle {
+    precondition {
+      condition     = var.sandbox_juicefs_redis_password != null
+      error_message = "The in-cluster JuiceFS Redis needs a password, and none was passed."
+    }
+  }
+}
+
+resource "kubernetes_service_v1" "sandbox_juicefs_redis" {
+  count = var.enable_sandboxes && var.sandbox_juicefs_redis_in_cluster ? 1 : 0
+
+  metadata {
+    name      = local.sandbox_juicefs_redis_name
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+    labels    = local.sandbox_juicefs_redis_labels
+  }
+
+  spec {
+    selector = local.sandbox_juicefs_redis_labels
+    port {
+      name        = "redis"
+      port        = 6379
+      target_port = "redis"
+      protocol    = "TCP"
+    }
+  }
+}
+
+# A standalone claim rather than a volume_claim_template: a template is
+# immutable, so a size change would recreate the StatefulSet and still leave
+# the bound claim at its old size. This claim grows in place through the
+# expansion-enabled class. Bound when the pod first schedules.
+resource "kubernetes_persistent_volume_claim_v1" "sandbox_juicefs_redis" {
+  count = var.enable_sandboxes && var.sandbox_juicefs_redis_in_cluster ? 1 : 0
+
+  metadata {
+    name      = "${local.sandbox_juicefs_redis_name}-data"
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+    labels    = local.sandbox_juicefs_redis_labels
+  }
+
+  wait_until_bound = false
+
+  spec {
+    access_modes       = ["ReadWriteOnce"]
+    storage_class_name = kubernetes_storage_class_v1.sandbox_juicefs_redis[0].metadata[0].name
+    resources {
+      requests = {
+        storage = "${var.sandbox_juicefs_redis_storage_gb}Gi"
+      }
+    }
+  }
+}
+
+resource "kubernetes_stateful_set_v1" "sandbox_juicefs_redis" {
+  count = var.enable_sandboxes && var.sandbox_juicefs_redis_in_cluster ? 1 : 0
+
+  metadata {
+    name      = local.sandbox_juicefs_redis_name
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+    labels    = local.sandbox_juicefs_redis_labels
+  }
+
+  # The image pull and volume provisioning happen after the apply, beside the
+  # chart's own pods; deploy.sh's rollout wait covers the namespace.
+  wait_for_rollout = false
+
+  spec {
+    replicas     = 1
+    service_name = kubernetes_service_v1.sandbox_juicefs_redis[0].metadata[0].name
+
+    selector {
+      match_labels = local.sandbox_juicefs_redis_labels
+    }
+
+    template {
+      metadata {
+        labels = local.sandbox_juicefs_redis_labels
+        # Redis reads --requirepass only at start, so a new password restarts
+        # the pod. A digest, never the password itself.
+        annotations = {
+          "checksum/password" = nonsensitive(sha256(var.sandbox_juicefs_redis_password))
+        }
+      }
+
+      spec {
+        automount_service_account_token = false
+
+        # The redis image's user. fs_group gives it the volume.
+        security_context {
+          run_as_user     = 999
+          run_as_group    = 999
+          run_as_non_root = true
+          fs_group        = 999
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        container {
+          name  = "redis"
+          image = var.sandbox_juicefs_redis_image
+          args = [
+            "redis-server",
+            "--appendonly", "yes",
+            "--appendfsync", "everysec",
+            "--maxmemory-policy", "noeviction",
+            "--maxmemory", "${floor(var.sandbox_juicefs_redis_memory_mb * 0.8)}mb",
+            "--requirepass", "$(REDIS_PASSWORD)",
+            "--dir", "/data",
+          ]
+
+          env {
+            name = "REDIS_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.sandbox_juicefs_redis[0].metadata[0].name
+                key  = "password"
+              }
+            }
+          }
+
+          port {
+            name           = "redis"
+            container_port = 6379
+            protocol       = "TCP"
+          }
+
+          readiness_probe {
+            tcp_socket {
+              port = "redis"
+            }
+            period_seconds = 10
+          }
+
+          resources {
+            requests = {
+              cpu    = "100m"
+              memory = "${var.sandbox_juicefs_redis_memory_mb}Mi"
+            }
+            limits = {
+              memory = "${var.sandbox_juicefs_redis_memory_mb}Mi"
+            }
+          }
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities {
+              drop = ["ALL"]
+            }
+          }
+
+          volume_mount {
+            name       = "data"
+            mount_path = "/data"
+          }
+        }
+
+        volume {
+          name = "data"
+          persistent_volume_claim {
+            claim_name = kubernetes_persistent_volume_claim_v1.sandbox_juicefs_redis[0].metadata[0].name
+          }
+        }
+      }
+    }
+  }
+}
+
+# sandbox-host runs on the host network, so it reaches the Redis from a node
+# IP, as it reaches platform-backend (above). The format Job runs in the
+# namespace and is admitted by allow-from-ingress. Cilium on AKS never matches
+# a node IP by ipBlock, so there helm/scripts/deploy.sh applies the twin.
+resource "kubernetes_network_policy_v1" "sandbox_juicefs_redis_from_nodes" {
+  count = var.enable_sandboxes && var.sandbox_juicefs_redis_in_cluster && var.network_policy_engine != "cilium" ? 1 : 0
+
+  metadata {
+    name      = "allow-nodes-to-sandbox-redis"
+    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = local.sandbox_juicefs_redis_labels
+    }
+
+    ingress {
+      dynamic "from" {
+        for_each = var.node_subnet_cidrs
+        content {
+          ip_block {
+            cidr = from.value
+          }
+        }
+      }
+      ports {
+        port     = "6379"
+        protocol = "TCP"
+      }
+    }
+
+    policy_types = ["Ingress"]
+  }
+
+  lifecycle {
+    precondition {
+      # An ingress rule with ports and no peers admits every source.
+      condition     = length(var.node_subnet_cidrs) > 0
+      error_message = "The NetworkPolicy admitting sandbox-host to the JuiceFS Redis needs the AKS node subnet's address prefixes, and none were found."
+    }
+  }
 }
 
 # ── cert-manager ──────────────────────────────────────────────────────────────
@@ -430,6 +910,30 @@ resource "helm_release" "cert_manager" {
 # ── KEDA ──────────────────────────────────────────────────────────────────────
 # Kubernetes Event-Driven Autoscaling. Scales LangSmith queue workers
 # based on Redis queue depth.
+#
+# With keda_image_registry, the chart's global.image.registry puts the mirror
+# in front of each image's repository, whose default carries the ghcr.io host
+# (ghcr.io/kedacore/<name>), so the pull is <registry>/ghcr.io/kedacore/<name>.
+# keda_image_registry_keeps_source_host = false drops that segment by setting
+# the three repositories to kedacore/<name>. The tag is the chart's appVersion,
+# which KEDA keeps equal to the chart version. local.keda_images composes the
+# same paths for the keda_images output, so a plan shows what the nodes pull.
+locals {
+  keda_mirror       = var.install_keda && var.keda_image_registry != ""
+  keda_image_prefix = local.keda_mirror ? (var.keda_image_registry_keeps_source_host ? "${var.keda_image_registry}/ghcr.io/kedacore/" : "${var.keda_image_registry}/kedacore/") : "ghcr.io/kedacore/"
+  keda_images = var.install_keda ? {
+    for name in ["keda", "keda-metrics-apiserver", "keda-admission-webhooks"] : name => "${local.keda_image_prefix}${name}:${var.keda_version}"
+  } : {}
+  keda_mirror_sets = merge(
+    local.keda_mirror ? { "global.image.registry" = var.keda_image_registry } : {},
+    local.keda_mirror && !var.keda_image_registry_keeps_source_host ? {
+      "image.keda.repository"             = "kedacore/keda"
+      "image.metricsApiServer.repository" = "kedacore/keda-metrics-apiserver"
+      "image.webhooks.repository"         = "kedacore/keda-admission-webhooks"
+    } : {},
+    var.install_keda && var.keda_image_pull_secret_name != "" ? { "imagePullSecrets[0].name" = var.keda_image_pull_secret_name } : {},
+  )
+}
 
 resource "helm_release" "keda" {
   count = var.install_keda ? 1 : 0
@@ -437,11 +941,14 @@ resource "helm_release" "keda" {
   name             = "keda"
   namespace        = "keda"
   create_namespace = true
-  repository       = "https://kedacore.github.io/charts"
-  chart            = "keda"
-  version          = var.keda_version
-  wait             = true
-  wait_for_jobs    = true
+  repository       = var.keda_chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = var.keda_chart_repository_username != "" ? var.keda_chart_repository_username : null
+  repository_password = var.keda_chart_repository_password != "" ? var.keda_chart_repository_password : null
+  chart               = "keda"
+  version             = var.keda_version
+  wait                = true
+  wait_for_jobs       = true
 
   set {
     name  = "resources.operator.requests.cpu"
@@ -474,5 +981,14 @@ resource "helm_release" "keda" {
   set {
     name  = "resources.metricServer.limits.memory"
     value = "512Mi"
+  }
+
+  # The mirror, the repository layout and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.keda_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+    }
   }
 }
