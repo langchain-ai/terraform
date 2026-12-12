@@ -16,7 +16,7 @@
 .PHONY: help quickstart test-quickstart status status-quick setup-env init plan apply destroy teardown-byo-sg purge-secrets tf \
         preflight preflight-post preflight-ssm kubeconfig ssm secrets secrets-list tls \
         init-values deploy apply-eso sso uninstall clean deploy-all \
-        test-e2e test-values test-permutations test-parallel \
+        test-e2e test-values test-permutations test-parallel test-custom-ca \
         quickdeploy quickdeploy-auto
 
 INFRA_DIR := infra
@@ -59,6 +59,9 @@ quickstart: ## Interactive setup wizard — generates terraform.tfvars
 test-quickstart: ## Test QuickStart Route 53 choices and update-mode defaults (no AWS calls)
 	$(INFRA_DIR)/scripts/test-quickstart-dns.sh
 
+test-custom-ca: ## Unit-test the custom CA values block and the deploy.sh Secret check (no AWS calls)
+	$(INFRA_DIR)/scripts/test-custom-ca.sh
+
 # ── Pass 1: Infrastructure ────────────────────────────────────────────────────
 
 setup-env: ## Set up secrets in SSM (prints the source command you need to run)
@@ -76,17 +79,20 @@ setup-env: ## Set up secrets in SSM (prints the source command you need to run)
 	fi
 	@echo ""
 
-init: ## terraform init (infra)
-	terraform -chdir=$(INFRA_DIR) init $(ARGS)
+init: ## terraform init (infra); keeps state in S3 when infra/backend.hcl exists
+	$(INFRA_DIR)/scripts/tf-init.sh $(ARGS)
 
 plan: ## terraform plan (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) plan $(ARGS)
 
 apply: ## terraform apply (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	bash $(INFRA_DIR)/scripts/upgrade-guard.sh
 	terraform -chdir=$(INFRA_DIR) apply $(ARGS)
 
 destroy: ## terraform destroy (infra) — run make uninstall first
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) destroy $(ARGS)
 	@echo ""
 	@echo "  ✔ Infrastructure destroyed."
