@@ -1,0 +1,71 @@
+# A box: one Lite on one machine, an install of its own name (make use NAME=<name>). make up writes its
+# installs/<name>/terraform.tfvars (gitignored) from its questions; add any of these to it, or copy this file
+# there and edit it. variables.tf has every box setting; install/variables.tf every field of lite, whose
+# name is the install's. The license key and a tunnel token never go here: make up asks for them and keeps
+# them in installs/<name>/.secrets.env (make secrets changes them).
+
+# Any Linux machine reached over ssh: a server, a VM in any cloud, a VM on a laptop (OPERATE.md, A box).
+# The user needs sudo only to install and remove k3s. ssh_user and ssh_port default to your ssh config's.
+cloud    = "baremetal"
+ssh_host = "lite.example.internal"
+# ssh_user = "ubuntu"
+# The machine's host key, so even the first ssh, which carries the license key, checks it. Unset, the first
+# ssh trusts the key it is shown. From the machine: cat /etc/ssh/ssh_host_ed25519_key.pub
+# ssh_host_key = "ssh-ed25519 AAAA..."
+# The machine as it is, when it is not the size's. make preflight and the install refuse less.
+# machine = { cpu = 8, memory_gi = 32, disk_gi = 256 }
+
+# Or an EC2 instance (reached as ubuntu), an Azure VM (reached as azureuser) or a Compute Engine instance
+# (reached as ubuntu), each made by its own Terraform in box/<cloud>, which make up applies first.
+# cloud          = "aws"                # or "azure", or "gcp"
+# region         = "us-east-1"          # unset: us-east-1 on AWS, eastus on Azure, us-central1 on Google Cloud
+# project        = "my-project-123"     # Google Cloud only, and required there
+# admin_cidrs    = ["203.0.113.7/32"]   # your address
+# subnet_id      = "subnet-..."         # unset: use a network of the box's own; set: OPERATE.md, Permissions, says what the policy needs
+# instance_type  = "r7i.4xlarge"        # a machine of another shape: set it with machine
+# data_disk_gi         = 200 # the data disk; unset, the plan's volumes plus a fifth
+# backup_snapshot_days = 7   # daily snapshots of the data disk kept; 0 for none
+# azure_backup_soft_delete = "On" # Azure only, if required by policy; defaults to Off
+# azure_zone = "2"               # Azure only: the VM and its Premium SSD v2 disk; defaults to 1
+# gcp_zone   = "us-central1-b"   # Google Cloud only: the instance and its data disk; defaults to the region's first
+
+# Or a data disk of its own on a machine you ssh to: its mount point and its size.
+# data_path = "/srv/langsmith"
+# machine   = { cpu = 8, memory_gi = 32, disk_gi = 40, data_disk_gi = 600 }
+
+# With lite.access = dns: the email Let's Encrypt registers the certificate to, and who may reach it.
+# acme_email   = "ops@example.com"
+# access_cidrs = ["0.0.0.0/0"] # HTTPS on AWS, Azure or Google Cloud with ip or dns; dns makes port 80 public
+# dns_zone     = "Z0123456789ABCDEFGHIJ" # aws, azure or gcp: the zone holding the domain, so the box keeps its own record; azure: <resource group>/<zone>
+# tags = { owner = "you", environment = "test", product = "langsmith" } # aws, azure or gcp (labels, lowercase): tags an account's policies require
+
+# The Lite on the box.
+lite = {
+  size = "s" # xs 25 runs/s (2 vCPU, 16 GiB), s 50 (4, 32), m 125 (8, 64), l 250 (16, 128), xl 500 (32, 256): SIZING.md
+
+  # How LangSmith is reached: localhost (default), ip, dns or tunnel (OPERATE.md, Reaching it).
+  access = "localhost"
+  # domain = "langsmith.example.com"
+
+  # How long traces are kept: the largest lever on the disk, and yours to choose. Unset, every plan says
+  # it is using these defaults (SIZING.md).
+  short_ttl_days = 7
+  long_ttl_days  = 30 # 14 or more
+  # extended_retention_pct = 5 # the share of traces kept for the long TTL
+  # query_hot_days         = 7 # days of SmithDB data the query cache holds
+
+  # The load it is sized for, up to the size's rating; unset, the rating (SIZING.md, What each size carries).
+  # runs_per_second     = 5
+  # readers             = 2
+  # payload_kib_per_run = 40 # your runs' average inputs and outputs; the stores keep about 1.2 times it
+  # max_payload_mb      = 25
+
+  # Beyond tracing, each off by default.
+  # code_evaluators = true # custom code evaluators (ace-backend)
+
+  admin_email = "admin@example.com"
+}
+
+# A throwaway machine beside the box that make soak and the experiments send from, for a large size's rating
+# past what a laptop's upload carries (aws, azure, gcp; OPERATE.md, Sending from a sender). Off after the run.
+# sender = true

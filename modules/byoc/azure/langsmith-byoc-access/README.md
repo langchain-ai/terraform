@@ -66,6 +66,9 @@ module "langsmith_byoc_access" {
   langsmith_app_client_id = "5b0a74cb-9f37-4797-b557-c15d7be80d3b"
   external_id             = var.external_id # from Settings > Data Planes
 
+  # Run `az ad sp create --id <client-id>` first, or set this to true.
+  create_service_principal = false
+
   data_planes = {
     prod = { location = "eastus" }
   }
@@ -101,7 +104,12 @@ Each entry in `data_planes` is one data plane. The key is the data plane name.
 6. Enter a VNet CIDR. Use a private range from `/16` to `/18`, for example `10.80.0.0/16`.
 7. Click **Create data plane**.
 
+<details>
+<summary>
+
 ### Bring your own identities (optional)
+
+</summary>
 
 > **CAUTION:** Set `byo_iam` before you create the data plane. Do not change it later.
 
@@ -150,7 +158,14 @@ With `byo_iam`, LangSmith does not need these permissions:
 
 LangSmith still creates the federated identity credentials. The AKS OIDC issuer exists only after LangSmith creates the cluster.
 
+</details>
+
+<details>
+<summary>
+
 ### Reduce access after deployment
+
+</summary>
 
 When the data plane is active, set `reduced_access = true`. Then run `terraform apply`:
 
@@ -192,7 +207,14 @@ Set `reduced_access = false` again, and run `terraform apply`, before:
 
 You can set it to `true` again afterwards. [`roles.tf`](roles.tf) has the full lists.
 
+</details>
+
+<details>
+<summary>
+
 ### Let Engine use Azure AI Foundry (optional)
+
+</summary>
 
 When the data plane is active, add the Foundry resource ID. Then run `terraform apply`:
 
@@ -209,7 +231,14 @@ To get the ID, run `az cognitiveservices account show -g <resource-group> -n <fo
 
 The workload identity gets `Cognitive Services User` on that resource, so Engine can call models without an API key. Remove the ID before you delete the data plane.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on deployment observability (optional)
+
+</summary>
 
 Deployment observability shows metrics and runtime and build logs for each LangGraph deployment. The data stays in the data plane resource group. Set `deployment_observability = true` and run `terraform apply` before LangSmith turns it on:
 
@@ -238,7 +267,14 @@ With `byo_iam`, you create the collector identity and its role assignments (see 
 
 When observability is turned off, LangSmith deletes the rules, the endpoint, the collector, and the identity and role assignments that it created. It keeps both workspaces with their data. Before you set `deployment_observability` back to `false`, have LangSmith turn observability off or delete the data plane. The role needs its delete actions for that.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on dedicated deployments (optional)
+
+</summary>
 
 Each dedicated LangGraph deployment gets its own private PostgreSQL flexible server in the data plane resource group. LangSmith creates the network and the identity that manages the servers.
 
@@ -254,11 +290,25 @@ The module then creates `langsmith-host-backend-identity` and its roles on the r
 
 Before you set `dedicated_deployments` back to `false`, delete the dedicated deployments and have LangSmith turn the feature off. Otherwise their servers stay and you pay for them.
 
+</details>
+
+<details>
+<summary>
+
 ### Deployment builds (optional)
+
+</summary>
 
 With `byo_iam`, `deployment_builds = true` lets LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. The module creates `langsmith-deployment-builds-identity` and `langsmith-host-backend-identity`, the registry and source storage roles, and their assignments, all on the data plane resource group. Apply it after the data plane is active and before LangSmith turns builds on, with `reduced_access = false` until builds are rolled out. Before you set it back to `false`, have LangSmith turn builds off.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on flow logs (optional)
+
+</summary>
 
 When the data plane is active, add your storage account. Then run `terraform apply`:
 
@@ -280,7 +330,14 @@ Terraform creates a VNet flow log for the data plane VNet. Azure writes the logs
 
 Remove `flow_logs` before you delete the data plane.
 
+</details>
+
+<details>
+<summary>
+
 ### Use your own encryption keys (optional)
+
+</summary>
 
 Encrypt Blob storage, PostgreSQL, and the AKS disks with keys from your Key Vaults. Set `cmk` before you create the data plane:
 
@@ -301,6 +358,8 @@ data_planes = {
 - Terraform creates `langsmith-cmk-identity` for blob and postgres, and the disk encryption set `langsmith-cmk` for disks. Each gets `Key Vault Crypto Service Encryption User` on its keys only.
 - Put the output `data_planes.prod.customer_managed_keys` in the create request.
 - Azure uses the newest key version, so rotation needs no change. Do not change `cmk` while the data plane exists.
+
+</details>
 
 ### Remove a data plane
 

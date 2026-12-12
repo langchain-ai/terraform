@@ -30,6 +30,18 @@ preferredDuringSchedulingIgnoredDuringExecution:
       namespaceSelector: {}
 {{- end -}}
 
+{{/* nodeSelector and tolerations for a pod spec, omitted when both are empty. Takes the root context. */}}
+{{- define "datastores.placement" -}}
+{{- with .Values.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
 {{/* NetworkPolicy peers that may reach a store: its own namespace, LangSmith's, and the CIDRs given. dict: root, ns, cidrs. */}}
 {{- define "datastores.clients" -}}
 {{- range (prepend .root.Values.allowedNamespaces .ns | uniq) }}
