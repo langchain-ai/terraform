@@ -1,15 +1,20 @@
-# One set for each data plane with byo_iam = true. LangSmith creates only the
-# federated identity credentials, because they need the AKS OIDC issuer.
+# One set per data plane with byo_iam = true. LangSmith creates only the
+# federated identity credentials, because the AKS OIDC issuer exists only
+# after the cluster.
 
 locals {
   byo_iam_data_planes = { for key, dp in var.data_planes : key => dp if dp.byo_iam }
 
   # LangSmith expects the name langsmith-<short>-identity.
-  byo_iam_identity_shorts = ["aks", "kubelet", "cert-manager", "external-secrets", "workload", "postgres-setup", "smithdb", "sandbox", "deployment-metrics-collector", "deployment-builds"]
+  byo_iam_identity_shorts = ["aks", "cert-manager", "external-secrets", "workload", "postgres-setup", "smithdb", "sandbox", "deployment-metrics-collector"]
+
+  # host-backend manages dedicated deployment databases and CLI build push
+  # tokens as its own identity.
+  host_backend_data_planes = { for key, dp in local.byo_iam_data_planes : key => dp if dp.dedicated_deployments || dp.deployment_builds }
 
   byo_iam_identities = merge([
     for key, dp in local.byo_iam_data_planes : {
-      for short in local.byo_iam_identity_shorts : "${key}/${short}" => {
+      for short in concat(local.byo_iam_identity_shorts, contains(keys(local.host_backend_data_planes), key) ? ["host-backend"] : [], dp.deployment_builds ? ["deployment-builds"] : []) : "${key}/${short}" => {
         data_plane = key
         short      = short
         tags       = dp.tags
@@ -27,7 +32,7 @@ resource "azurerm_user_assigned_identity" "data_plane" {
   tags                = merge(var.tags, each.value.tags)
 }
 
-# A condition on each assignment limits this role to some containers.
+# The blob_objects conditions limit this role to the containers of each identity.
 resource "azurerm_role_definition" "blob_objects" {
   for_each = local.byo_iam_data_planes
 
@@ -56,16 +61,6 @@ resource "azurerm_role_assignment" "aks_network" {
   principal_type       = "ServicePrincipal"
 }
 
-# AKS gives the kubelet identity to the nodes. The scope is only that identity.
-resource "azurerm_role_assignment" "aks_kubelet_operator" {
-  for_each = local.byo_iam_data_planes
-
-  scope                = azurerm_user_assigned_identity.data_plane["${each.key}/kubelet"].id
-  role_definition_name = "Managed Identity Operator"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/aks"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
 # cert-manager writes the DNS records for certificate challenges.
 resource "azurerm_role_assignment" "cert_manager_dns" {
   for_each = local.byo_iam_data_planes
@@ -86,8 +81,8 @@ resource "azurerm_role_assignment" "external_secrets_key_vault" {
   principal_type       = "ServicePrincipal"
 }
 
-# Blob access for each identity. The storage accounts do not exist yet, so the
-# scope is the resource group. A condition sets the containers.
+# Blob access per identity and container. The storage accounts do not exist
+# yet, so the scope is the resource group and a condition sets the containers.
 locals {
   byo_iam_blob_access = {
     workload = { read = ["langsmith"], write = ["langsmith"] }
@@ -141,9 +136,10 @@ resource "azurerm_role_assignment" "workload_monitoring" {
   principal_type       = "ServicePrincipal"
 }
 
-# Deployment observability. host-backend reads logs and metrics as the workload
-# identity. The collector writes metrics as its own identity. The workspaces
-# do not exist yet, so the scope is the resource group.
+# Deployment observability. host-backend reads the deployment logs and metrics
+# as the workload identity, and the metrics collector writes metrics as its own
+# identity. The workspaces and the data collection rule do not exist yet, so the
+# scope is the resource group. LangSmith uses them only when observability is on.
 resource "azurerm_role_assignment" "workload_observability" {
   for_each = merge([
     for key, dp in local.byo_iam_data_planes : {
@@ -166,24 +162,50 @@ resource "azurerm_role_assignment" "metrics_collector_publisher" {
   principal_type       = "ServicePrincipal"
 }
 
-# Deployment builds. Build Jobs push images as the deployment builds identity.
-# The nodes pull them as the kubelet identity. The registry does not exist yet,
-# so the scope is the resource group.
-resource "azurerm_role_assignment" "deployment_builds_push" {
-  for_each = local.byo_iam_data_planes
+resource "azurerm_role_definition" "dedicated_deployments" {
+  for_each = { for key, dp in local.byo_iam_data_planes : key => dp if dp.dedicated_deployments }
 
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "AcrPush"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/deployment-builds"].principal_id
-  principal_type       = "ServicePrincipal"
+  name              = "langsmith-byoc-${each.key}-deployment-postgres-${random_string.key_vault_suffix[each.key].result}"
+  scope             = azurerm_resource_group.data_plane[each.key].id
+  description       = "Create, configure, resize, delete, and chart the PostgreSQL servers of LangSmith dedicated deployments."
+  assignable_scopes = [azurerm_resource_group.data_plane[each.key].id]
+
+  permissions {
+    actions = [
+      "Microsoft.DBforPostgreSQL/flexibleServers/read",
+      "Microsoft.DBforPostgreSQL/flexibleServers/write",
+      "Microsoft.DBforPostgreSQL/flexibleServers/delete",
+      "Microsoft.DBforPostgreSQL/flexibleServers/restart/action",
+      "Microsoft.DBforPostgreSQL/flexibleServers/configurations/read",
+      "Microsoft.DBforPostgreSQL/flexibleServers/configurations/write",
+      "Microsoft.Insights/metrics/read",
+      "Microsoft.Network/virtualNetworks/subnets/read",
+      "Microsoft.Network/virtualNetworks/subnets/join/action",
+      "Microsoft.Network/privateDnsZones/read",
+      "Microsoft.Network/privateDnsZones/join/action",
+    ]
+  }
 }
 
-resource "azurerm_role_assignment" "kubelet_pull" {
-  for_each = local.byo_iam_data_planes
+resource "azurerm_role_assignment" "host_backend_dedicated_deployments" {
+  for_each = azurerm_role_definition.dedicated_deployments
 
-  scope                = azurerm_resource_group.data_plane[each.key].id
-  role_definition_name = "AcrPull"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/kubelet"].principal_id
+  scope              = azurerm_resource_group.data_plane[each.key].id
+  role_definition_id = each.value.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.data_plane["${each.key}/host-backend"].principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "host_backend_observability" {
+  for_each = merge([
+    for key in keys(local.host_backend_data_planes) : {
+      for role in ["Log Analytics Reader", "Monitoring Data Reader"] : "${key}/${role}" => { data_plane = key, role = role }
+    }
+  ]...)
+
+  scope                = azurerm_resource_group.data_plane[each.value.data_plane].id
+  role_definition_name = each.value.role
+  principal_id         = azurerm_user_assigned_identity.data_plane["${each.value.data_plane}/host-backend"].principal_id
   principal_type       = "ServicePrincipal"
 }
 
@@ -194,7 +216,7 @@ resource "azurerm_role_assignment" "langsmith_aks_rbac_cluster_admin" {
 
   scope                = azurerm_resource_group.data_plane[each.key].id
   role_definition_name = "Azure Kubernetes Service RBAC Cluster Admin"
-  principal_id         = azuread_service_principal.langsmith.object_id
+  principal_id         = local.langsmith_service_principal_object_id
   principal_type       = "ServicePrincipal"
   description          = var.external_id
 }

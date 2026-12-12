@@ -13,7 +13,7 @@
 set -euo pipefail
 
 # The providers with a check and plan-tests leg. A new provider goes here.
-PROVIDERS=(aws azure byoc gcp)
+PROVIDERS=(aws azure baremetal byoc gcp lite)
 
 all=0
 selected=" "
@@ -24,6 +24,13 @@ else
     case "$path" in
       scripts/* | .github/workflows/checks.yaml | .github/scripts/changed-providers.sh)
         all=1 ;;
+      # Lite installs the bare-metal module's datastores chart, so a change there checks Lite too.
+      modules/baremetal/charts/*)
+        selected+="baremetal lite " ;;
+      # Lite's verify, soak and report run the load test, and its figures are drawn with the sizing package:
+      # a change to either checks Lite too (their own tests are sizing.yml's).
+      utils/langsmith-load-test/* | utils/langsmith-sizing/*)
+        selected+="lite " ;;
       modules/*/*)
         p=${path#modules/}
         selected+="${p%%/*} " ;;
