@@ -205,10 +205,11 @@ resource "aws_iam_role_policy" "observability" {
 
 locals {
   cmk_services = {
-    ebs         = { label = "EBS", via = ["ec2"] }
-    eks         = { label = "EKS", via = ["eks"] }
-    rds         = { label = "RDS", via = ["rds", "secretsmanager"] }
-    elasticache = { label = "ElastiCache", via = ["elasticache"] }
+    ebs            = { label = "EBS", via = ["ec2"], grant_via_service = true }
+    eks            = { label = "EKS", via = ["eks"], grant_via_service = true }
+    rds            = { label = "RDS", via = ["rds", "secretsmanager"], grant_via_service = true }
+    elasticache    = { label = "ElastiCache", via = ["elasticache"], grant_via_service = false }
+    secretsmanager = { label = "SecretsManager", via = ["secretsmanager"], grant_via_service = true }
   }
   cmk_keys = { for service, arn in var.cmk_service_key_arns : service => arn if contains(keys(local.cmk_services), service) }
 
@@ -230,12 +231,13 @@ locals {
       {
         Sid      = "CMKGrants${local.cmk_services[service].label}"
         Effect   = "Allow"
-        Action   = ["kms:CreateGrant", "kms:ListGrants", "kms:RetireGrant"]
+        Action   = ["kms:CreateGrant", "kms:ListGrants"]
         Resource = [local.cmk_keys[service]]
-        Condition = {
-          StringLike = { "kms:ViaService" = [for via in local.cmk_services[service].via : "${via}.*.amazonaws.com"] }
-          Bool       = { "kms:GrantIsForAWSResource" = "true" }
-        }
+        # ElastiCache's CreateGrant call does not match a kms:ViaService condition.
+        Condition = merge(
+          local.cmk_services[service].grant_via_service ? { StringLike = { "kms:ViaService" = [for via in local.cmk_services[service].via : "${via}.*.amazonaws.com"] } } : {},
+          { Bool = { "kms:GrantIsForAWSResource" = "true" } },
+        )
       },
     ]]),
   )

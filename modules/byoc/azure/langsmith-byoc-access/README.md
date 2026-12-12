@@ -80,6 +80,9 @@ module "langsmith_byoc_access" {
   langsmith_app_client_id = "5b0a74cb-9f37-4797-b557-c15d7be80d3b"
   external_id             = var.external_id # from Settings > Data Planes
 
+  # Run `az ad sp create --id <client-id>` first, or set this to true.
+  create_service_principal = false
+
   data_planes = {
     prod = { location = "eastus" }
   }
@@ -121,7 +124,12 @@ Each entry in `data_planes` is one data plane. The key is the data plane name.
 6. Enter a VNet CIDR. Use a private range from `/16` to `/18`, for example `10.80.0.0/16`.
 7. Click **Create data plane**.
 
+<details>
+<summary>
+
 ### Bring your own identities (optional)
+
+</summary>
 
 > **CAUTION:** Set `byo_iam` before you create the data plane. Do not change it later.
 
@@ -149,7 +157,12 @@ The module creates these identities. LangSmith expects these names:
 | `langsmith-workload-identity` | Monitoring Data Reader | resource group |
 | `langsmith-deployment-metrics-collector-identity` | Monitoring Metrics Publisher | resource group |
 | LangSmith application | Azure Kubernetes Service RBAC Cluster Admin | resource group |
-| `langsmith-host-backend-identity`, only with `dedicated_deployments` | dedicated deployments role, Log Analytics Reader, Monitoring Data Reader | resource group |
+| `langsmith-host-backend-identity`, only with `dedicated_deployments` or `deployment_builds` | Log Analytics Reader, Monitoring Data Reader | resource group |
+| `langsmith-host-backend-identity`, only with `dedicated_deployments` | dedicated deployments role | resource group |
+| `langsmith-deployment-builds-identity`, only with `deployment_builds` | AcrPush | resource group |
+| AKS kubelet identity, only with `deployment_builds` | AcrPull | resource group |
+| `langsmith-host-backend-identity`, only with `deployment_builds` | CLI build registry role, AcrDelete | resource group |
+| `langsmith-host-backend-identity`, only with `deployment_builds` | CLI build source role, container `source` | resource group, with a condition |
 
 The blob role is `langsmith-byoc-<key>-blob-<suffix>`. Its conditions keep each identity to its own containers.
 
@@ -165,7 +178,14 @@ With `byo_iam`, LangSmith does not need these permissions:
 
 LangSmith still creates the federated identity credentials. The AKS OIDC issuer exists only after LangSmith creates the cluster.
 
+</details>
+
+<details>
+<summary>
+
 ### Reduce access after deployment
+
+</summary>
 
 When the data plane is active, set `reduced_access = true`. Then run `terraform apply`:
 
@@ -202,12 +222,19 @@ data_planes = {
 Set `reduced_access = false` again, and run `terraform apply`, before:
 
 - you delete or recreate the data plane.
-- LangSmith turns CLI builds, deployment observability, or dedicated deployments on or off.
+- LangSmith turns deployment builds, CLI builds, deployment observability, or dedicated deployments on or off.
 - an upgrade that adds an identity, a role assignment, a federated identity credential, a PostgreSQL administrator, or a Redis access policy. LangChain tells you when.
 
 You can set it to `true` again afterwards. [`roles.tf`](roles.tf) has the full lists.
 
+</details>
+
+<details>
+<summary>
+
 ### Let Engine use Azure AI Foundry (optional)
+
+</summary>
 
 When the data plane is active, add the Foundry resource ID. Then run `terraform apply`:
 
@@ -224,7 +251,14 @@ To get the ID, run `az cognitiveservices account show -g <resource-group> -n <fo
 
 The workload identity gets `Cognitive Services User` on that resource, so Engine can call models without an API key. Remove the ID before you delete the data plane.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on deployment observability (optional)
+
+</summary>
 
 Deployment observability shows metrics and runtime and build logs for each LangGraph deployment. The data stays in the data plane resource group. Set `deployment_observability = true` and run `terraform apply` before LangSmith turns it on:
 
@@ -253,7 +287,14 @@ With `byo_iam`, you create the collector identity and its role assignments (see 
 
 When observability is turned off, LangSmith deletes the rules, the endpoint, the collector, and the identity and role assignments that it created. It keeps both workspaces with their data. Before you set `deployment_observability` back to `false`, have LangSmith turn observability off or delete the data plane. The role needs its delete actions for that.
 
+</details>
+
+<details>
+<summary>
+
 ### Turn on dedicated deployments (optional)
+
+</summary>
 
 Each dedicated LangGraph deployment gets its own private PostgreSQL flexible server in the data plane resource group. LangSmith creates the network and the identity that manages the servers.
 
@@ -269,7 +310,25 @@ The module then creates `langsmith-host-backend-identity` and its roles on the r
 
 Before you set `dedicated_deployments` back to `false`, delete the dedicated deployments and have LangSmith turn the feature off. Otherwise their servers stay and you pay for them.
 
+</details>
+
+<details>
+<summary>
+
+### Deployment builds (optional)
+
+</summary>
+
+With `byo_iam`, `deployment_builds = true` lets LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. The module creates `langsmith-deployment-builds-identity` and `langsmith-host-backend-identity`, the registry and source storage roles, and their assignments, all on the data plane resource group. Apply it after the data plane is active and before LangSmith turns builds on, with `reduced_access = false` until builds are rolled out. Before you set it back to `false`, have LangSmith turn builds off.
+
+</details>
+
+<details>
+<summary>
+
 ### Turn on flow logs (optional)
+
+</summary>
 
 When the data plane is active, add your storage account. Then run `terraform apply`:
 
@@ -290,6 +349,8 @@ Terraform creates a VNet flow log for the data plane VNet. Azure writes the logs
 - Terraform finds the Network Watcher of the region. To use a different watcher, set `network_watcher_name` and `network_watcher_resource_group_name`.
 
 Remove `flow_logs` before you delete the data plane.
+
+</details>
 
 ### Remove a data plane
 
@@ -324,6 +385,7 @@ Fields of each `data_planes` entry:
 | `engine_foundry_resource_id` | `string` | no | `null` | Azure AI Foundry resource ID that Engine can call. See [Let Engine use Azure AI Foundry](#let-engine-use-azure-ai-foundry-optional). |
 | `deployment_observability` | `bool` | no | `false` | Let LangSmith turn on deployment observability for this data plane. Adds actions to its custom role. See [Turn on deployment observability](#turn-on-deployment-observability-optional). |
 | `dedicated_deployments` | `bool` | no | `false` | With `byo_iam`, create `langsmith-host-backend-identity` and grant it the roles that dedicated deployments need. See [Turn on dedicated deployments](#turn-on-dedicated-deployments-optional). |
+| `deployment_builds` | `bool` | no | `false` | With `byo_iam`, create the identities and roles that deployment builds and `langgraph deploy` need. Set it after the data plane is active. See [Deployment builds](#deployment-builds-optional). |
 | `flow_logs` | `object` | no | `null` | VNet flow logs: `storage_account_id`, `retention_days` (30), and an optional `network_watcher_name` and `network_watcher_resource_group_name`. See [Turn on flow logs](#turn-on-flow-logs-optional). |
 
 A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and hyphens. Start with a letter, end with a letter or a digit, and do not use two hyphens in sequence.

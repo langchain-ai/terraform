@@ -279,6 +279,43 @@ make quickdeploy-auto     # same, non-interactive (auto-approves all prompts)
 
 Both targets gate on secrets being loaded (`TF_VAR_*` present) and `terraform.tfvars` existing before proceeding.
 
+### Queue autoscaling checks
+
+Every install scales `queue`, `ingest-queue`, and, with SmithDB, the compaction worker with KEDA. After `make deploy`:
+
+```bash
+kubectl get scaledobjects -n langsmith   # READY True for each of them
+kubectl get hpa -n langsmith             # KEDA owns these HPAs; TARGETS must show values, not <unknown>
+make test-e2e                            # Test 7 fails when one of them is not Ready
+```
+
+To check a scale-up under a queued load, send a burst of traces and watch `ingest-queue` grow above its minimum. KEDA adds about one replica for each 10 pending items in a queue.
+
+```python
+# burst.py: needs LANGSMITH_TRACING=true, LANGSMITH_ENDPOINT=<LangSmith URL>/api/v1,
+# and LANGSMITH_API_KEY in the environment.
+from concurrent.futures import ThreadPoolExecutor
+
+from langsmith import traceable
+from langsmith.run_trees import get_cached_client
+
+
+@traceable(name="keda-burst")
+def step(i: int) -> int:
+    return i
+
+
+with ThreadPoolExecutor(max_workers=32) as pool:
+    list(pool.map(step, range(20_000)))
+get_cached_client().flush()
+```
+
+```bash
+kubectl get hpa langsmith-ingest-queue -n langsmith -w
+```
+
+Scale-down waits 30 minutes after the backlog clears (the chart's 1800 s stabilization window).
+
 ---
 
 ## Known Issues & Fixes — Pass 2 (Helm)
@@ -306,22 +343,23 @@ Both targets gate on secrets being loaded (`TF_VAR_*` present) and `terraform.tf
 | `gp2` StorageClass still default | `kubectl get sc` shows `gp2 (default)` | Patch it: `kubectl patch sc gp2 -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"false"}}}'` |
 | IRSA trust policy error | `AssumeRoleWithWebIdentity` denied | Verify `langsmith_namespace` in tfvars matches the K8s namespace; IRSA trust is scoped to `system:serviceaccount:<namespace>:*` |
 | ALB webhook not ready | `failed calling webhook "mservice.elbv2.k8s.aws": no endpoints available for service "aws-load-balancer-webhook-service"` during ESO/KEDA Helm install | The ALB controller mutating webhook intercepts Service creation but its pods aren't ready yet. **Fixed**: a `time_sleep` (30s) between the EKS module and k8s-bootstrap gives the webhook time to become available. If you still hit this on a slow cluster, re-run `terraform apply`. |
+| ESO webhook not ready | `failed calling webhook "validate.clustersecretstore.external-secrets.io": ... no endpoints available for service "external-secrets-webhook"` during `make deploy` | **Fixed**: `apply-eso.sh` waits up to 300s (`ESO_WEBHOOK_WAIT_SECONDS`) for a ready webhook endpoint, and the webhook runs two replicas behind a PodDisruptionBudget. On a timeout, the script prints the pods, EndpointSlices, and recent events of the `external-secrets` namespace. See Issue #24 in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). |
 | KMS alias already exists | `AlreadyExistsException: An alias with the name alias/eks/<name>-eks already exists` | Orphaned from a prior incomplete destroy. Import it: `terraform import 'module.eks.module.eks.module.kms.aws_kms_alias.this["cluster"]' 'alias/eks/<name>-eks'` then re-apply |
 | Node group `minSize > desiredSize` | `InvalidParameterException: minSize can't be greater than desiredSize` | **Fixed**: `desired_size` now defaults to `min_size` when omitted from `eks_managed_node_groups`. If using an older version, add `desired_size` to your tfvars node group config. |
 | `setup-env.sh` hangs in non-interactive shell | Script blocks on `read` when stdin is not a terminal (CI, piped, redirected) | **Fixed**: script now detects non-interactive shell via `[[ -t 0 ]]` and fails fast with instructions to pre-export env vars or populate SSM directly |
 
 ### SmithDB checks
 
-Test `enable_smithdb = false`, managed RDS/S3, and BYO PostgreSQL plans.
+Test `enable_smithdb = false` and managed RDS/S3 plans.
 For an applied environment, verify:
 
 ```bash
 terraform -chdir=infra output smithdb_s3_vpc_endpoint_id
 kubectl get pods -n langsmith -l app.kubernetes.io/instance=langsmith -o wide
-kubectl get nodes -L smithdb-local/instance-store,smithdb-local/compute
+kubectl get nodes -L langsmith-nodepool/smithdb
 ```
 
-Render the v16 chart with all integration gates disabled first. Confirm the
+Render the pinned Helm chart with all integration gates disabled first. Confirm the
 metastore migration succeeds and SmithDB can write to S3 through the endpoint
 before testing ingestion, historical migration, or query cutover.
 

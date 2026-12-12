@@ -222,7 +222,7 @@ variable "cert_manager_version" {
 
 variable "ingress_controller" {
   type        = string
-  description = "Ingress controller in use. Determines which namespace the NetworkPolicy allows ingress from (envoy-gateway → envoy-gateway-system, nginx → ingress-nginx, istio → istio-system, istio-addon → aks-istio-ingress), and whether cert-manager runs with Gateway API support (envoy-gateway only). 'agic' has no in-cluster namespace and is allowed by agic_subnet_cidrs instead."
+  description = "Ingress controller in use. Determines which namespace the NetworkPolicy allows ingress from (envoy-gateway → envoy-gateway-system, istio → istio-system, istio-addon → aks-istio-ingress), and whether cert-manager runs with Gateway API support (envoy-gateway only). 'agic' has no in-cluster namespace and is allowed by agic_subnet_cidrs instead."
   default     = "envoy-gateway"
 }
 
@@ -393,6 +393,56 @@ variable "keda_chart_repository_password" {
   description = "Password or token for keda_chart_repository_username."
   default     = ""
   sensitive   = true
+}
+
+# ── External ClickHouse ───────────────────────────────────────────────────────
+variable "use_external_clickhouse" {
+  type        = bool
+  description = "Whether LangSmith uses a ClickHouse outside the chart (clickhouse_source = external)."
+  default     = false
+}
+
+variable "clickhouse_host" {
+  type        = string
+  description = "Host of the external ClickHouse. Empty leaves the langsmith-clickhouse Secret to init-values.sh."
+  default     = ""
+}
+
+variable "clickhouse_http_port" {
+  type        = number
+  description = "HTTP port of the external ClickHouse."
+  default     = 8443
+}
+
+variable "clickhouse_native_port" {
+  type        = number
+  description = "Native port of the external ClickHouse."
+  default     = 9440
+}
+
+variable "clickhouse_user" {
+  type        = string
+  description = "User for the external ClickHouse."
+  default     = "default"
+}
+
+variable "clickhouse_password" {
+  type        = string
+  description = "Password for the external ClickHouse."
+  default     = ""
+  sensitive   = true
+}
+
+variable "clickhouse_database" {
+  type        = string
+  description = "Database on the external ClickHouse."
+  default     = "default"
+}
+
+variable "clickhouse_tls" {
+  type        = bool
+  description = "Whether the connection to the external ClickHouse uses TLS."
+  default     = true
 }
 
 variable "smithdb_cache_disk_encryption_set_id" {
