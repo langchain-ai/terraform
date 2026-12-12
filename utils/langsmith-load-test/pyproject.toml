@@ -1,20 +1,28 @@
 [project]
 name = "langsmith-load-test"
 version = "0.1.0"
-description = "Synthetic trace ingestion load testing for LangSmith."
+description = "Verify a LangSmith sizing plan: send the load it was sized for, read it back, and measure lag and loss."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "langchain==1.4.2",
-    "langchain-core==1.6.4",
-    "langgraph==1.2.14",
     "langsmith==0.14.0",
+    "langsmith-sizing",
     "python-dotenv==1.2.3",
+    "rich==15.0.0",
     "structlog==26.1.0",
 ]
 
 [project.scripts]
 load-test = "loadtest.cli:main"
+load-test-plot = "loadtest.plot:main"
+load-test-verify = "loadtest.judge:verify_main"
+load-test-judge = "loadtest.judge:judge_main"
+load-test-step = "loadtest.judge:step_main"
+load-test-report = "loadtest.report:main"
+load-test-traffic = "loadtest.traffic:main"
+
+[tool.uv.sources]
+langsmith-sizing = { path = "../langsmith-sizing", editable = true }
 
 [build-system]
 requires = ["hatchling==1.32.4"]
@@ -26,3 +34,26 @@ packages = ["src/loadtest"]
 [tool.uv]
 # Older uv versions trust the compromised eMudhra CA chain during package downloads.
 required-version = ">=0.13.4"
+
+[dependency-groups]
+# The same pins as langsmith-sizing's dev group; CI runs the gates with `--group dev`.
+dev = [
+    "ruff==0.17.3",
+    "mypy==2.4.1",
+    "types-PyYAML==6.0.12.20261030",
+]
+
+# The lint rules, declared here so they are the same wherever the checkout sits: undeclared, Ruff takes
+# the nearest pyproject.toml above it, and from inside a repository that vendors this one it took one that
+# excluded these files, so a local run passed over nothing while CI, with Ruff's own defaults, failed.
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"] # ruff format wraps code; long f-strings and messages stay on one line
+
+[tool.ruff.lint.isort]
+known-first-party = ["loadtest"]
+

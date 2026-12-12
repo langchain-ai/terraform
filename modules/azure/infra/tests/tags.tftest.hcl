@@ -66,6 +66,20 @@ run "tags_reach_the_resource_group_cluster_and_every_node_pool" {
   }
 }
 
+run "product_sets_the_product_tag" {
+  command = plan
+
+  variables {
+    product = "langsmith"
+    tags    = {}
+  }
+
+  assert {
+    condition     = azurerm_resource_group.resource_group[0].tags["product"] == "langsmith"
+    error_message = "Setting product should add the product tag"
+  }
+}
+
 run "a_tags_key_overrides_the_built_in_tag" {
   command = plan
 
@@ -76,6 +90,11 @@ run "a_tags_key_overrides_the_built_in_tag" {
   assert {
     condition     = azurerm_resource_group.resource_group[0].tags["environment"] == "production" && azurerm_resource_group.resource_group[0].tags["managed_by"] == "platform"
     error_message = "A key in tags should override environment and managed_by of the same name"
+  }
+
+  assert {
+    condition     = !contains(keys(azurerm_resource_group.resource_group[0].tags), "product")
+    error_message = "An unset product should not add a tag"
   }
 
   assert {
@@ -90,7 +109,8 @@ run "a_tags_key_overrides_the_built_in_tag_in_any_case" {
   command = plan
 
   variables {
-    tags = { Environment = "prod", OWNER = "finance@example.com" }
+    product = "langsmith"
+    tags    = { Environment = "prod", OWNER = "finance@example.com", Product = "custom" }
   }
 
   assert {
@@ -101,6 +121,11 @@ run "a_tags_key_overrides_the_built_in_tag_in_any_case" {
   assert {
     condition     = azurerm_resource_group.resource_group[0].tags["OWNER"] == "finance@example.com" && !contains(keys(azurerm_resource_group.resource_group[0].tags), "owner")
     error_message = "OWNER in tags should replace the owner variable's tag"
+  }
+
+  assert {
+    condition     = azurerm_resource_group.resource_group[0].tags["Product"] == "custom" && !contains(keys(azurerm_resource_group.resource_group[0].tags), "product")
+    error_message = "Product in tags should replace the built-in product tag"
   }
 }
 
