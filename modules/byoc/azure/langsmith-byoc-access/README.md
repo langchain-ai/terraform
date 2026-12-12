@@ -30,6 +30,19 @@ Gives the LangSmith control plane access to deploy BYOC data planes in **your Az
 ## Usage
 
 ```hcl
+terraform {
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = ">= 4.42.0, < 5.0.0"
+    }
+    azuread = {
+      source  = "hashicorp/azuread"
+      version = "~> 3.0"
+    }
+  }
+}
+
 provider "azurerm" {
   subscription_id = "<subscription-id>"
   features {}
