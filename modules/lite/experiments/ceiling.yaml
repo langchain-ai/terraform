@@ -1,0 +1,17 @@
+# An experiment: make ceiling in box/ (a box on bare metal). What it answers and its last run:
+# OPERATE.md, Proving it works. Steps are multiples of each size's rated rate, in minutes; the hold runs
+# past one run expiry, so Redis reaches the level it keeps.
+about: where each size stops above its rating, and how long it holds its peak (2 to 4 hours a size)
+label: ceiling, application traffic
+traffic: application
+sizes: [xs, s, m, l, xl]
+until: first-fail
+hold: 150
+steps:
+  - {rate: 1, minutes: 10}
+  - {rate: 1.25, minutes: 10}
+  - {rate: 1.5, minutes: 10}
+  - {rate: 2, minutes: 10}
+  - {rate: 2.5, minutes: 10}
+  - {rate: 3, minutes: 10}
+  - {rate: 4, minutes: 10}

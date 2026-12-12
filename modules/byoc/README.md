@@ -12,6 +12,7 @@ These modules provision customer-owned resources used with LangSmith Bring Your 
 | GCP module | Purpose |
 | --- | --- |
 | [`gcp/langsmith-byoc-service-account`](gcp/langsmith-byoc-service-account/README.md) | **Beta.** Customer-side service account that the LangSmith control plane impersonates to provision BYOC data planes. Optional customer-managed service accounts (BYOIAM). |
+| [`gcp/self-hosted-byoc-migration`](gcp/self-hosted-byoc-migration/README.md) | **Beta.** Self-hosted side of a self-hosted to BYOC migration: a Private Service Connect endpoint and DNS for the data plane SmithDB metastore, the BYOIAM writer grants, and an optional blob bucket grant for run attachments. |
 
 | Azure module | Purpose |
 | --- | --- |
