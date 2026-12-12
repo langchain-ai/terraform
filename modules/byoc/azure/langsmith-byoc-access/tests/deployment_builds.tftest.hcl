@@ -60,6 +60,11 @@ run "byo_iam_without_builds" {
   }
 
   assert {
+    condition     = length(azurerm_role_assignment.langsmith_user_access_administrator) == 0 && azurerm_role_assignment.langsmith_aks_rbac_cluster_admin["prod"].scope == azurerm_resource_group.data_plane["prod"].id
+    error_message = "With byo_iam, LangSmith gets cluster administrator access on the data plane resource group without User Access Administrator."
+  }
+
+  assert {
     condition     = length([for key in keys(azurerm_user_assigned_identity.data_plane) : key if contains(["prod/deployment-builds", "prod/host-backend"], key)]) == 0
     error_message = "Without deployment_builds or dedicated_deployments, the module creates no build or host-backend identity."
   }

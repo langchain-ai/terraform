@@ -134,7 +134,7 @@ data_planes = {
 
 In the create form, select **Use existing managed identities**.
 
-The module creates these identities. LangSmith expects these names:
+The module creates these identities. LangSmith expects these names. Most roles use the resource group because the cluster, network, storage accounts, and DNS zone do not exist yet.
 
 | Identity | Role | Scope |
 |---|---|---|
@@ -168,6 +168,8 @@ With `byo_iam`, LangSmith does not need these permissions:
 | `User Access Administrator` | You create the role assignments. |
 | `Microsoft.ManagedIdentity/userAssignedIdentities/write` | You create the identities. |
 | `Microsoft.ManagedIdentity/userAssignedIdentities/delete` | You delete the identities. |
+
+LangSmith uses `langsmith-postgres-setup-identity` as the PostgreSQL administrator. This identity needs no Azure role assignment.
 
 LangSmith still creates the federated identity credentials. The AKS OIDC issuer exists only after LangSmith creates the cluster.
 
