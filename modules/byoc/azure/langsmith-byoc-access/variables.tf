@@ -54,6 +54,9 @@ variable "data_planes" {
     # active. Without byo_iam, LangSmith creates them itself and this setting
     # changes nothing.
     deployment_builds = optional(bool, false)
+    # Let LangSmith add an Azure Firewall for outbound traffic. Adds
+    # local.langsmith_byoc_firewall_actions to the LangSmith role.
+    egress_firewall = optional(bool, false)
     # Use your VNet. Do not change after creation. See network.tf. Without
     # byo_iam, LangSmith gets Role Based Access Control Administrator on the
     # AKS subnet: only Network Contributor, only for service principals other
@@ -90,13 +93,14 @@ variable "data_planes" {
     error_message = "Each data_planes key must be 1 to 63 characters of lowercase letters, digits, and hyphens, start with a letter, end with a letter or digit, and contain no consecutive hyphens."
   }
 
-  # flow_logs and dedicated_deployments need a VNet that LangSmith creates.
+  # flow_logs, dedicated_deployments and egress_firewall need a VNet that
+  # LangSmith creates.
   validation {
     condition = alltrue([
-      for data_plane in values(var.data_planes) : data_plane.flow_logs == null && !data_plane.dedicated_deployments
+      for data_plane in values(var.data_planes) : data_plane.flow_logs == null && !data_plane.dedicated_deployments && !data_plane.egress_firewall
       if data_plane.byo_vnet != null
     ])
-    error_message = "byo_vnet does not work with flow_logs or dedicated_deployments."
+    error_message = "byo_vnet does not work with flow_logs, dedicated_deployments or egress_firewall."
   }
 
   validation {

@@ -181,3 +181,26 @@ run "byo_vnet_with_flow_logs" {
 
   expect_failures = [var.data_planes]
 }
+
+run "egress_firewall" {
+  command = plan
+
+  variables {
+    data_planes = { prod = { location = "eastus", egress_firewall = true, reduced_access = true } }
+  }
+
+  assert {
+    condition     = contains(azurerm_role_definition.langsmith_byoc["prod"].permissions[0].actions, "Microsoft.Network/azureFirewalls/delete")
+    error_message = "egress_firewall adds the firewall actions, also with reduced_access."
+  }
+}
+
+run "byo_vnet_with_egress_firewall" {
+  command = plan
+
+  variables {
+    data_planes = { prod = { location = "eastus", byo_vnet = { vnet_id = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet", subnets = { aks = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/aks", private_endpoints = "/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/vnet/subnets/pe" } }, egress_firewall = true } }
+  }
+
+  expect_failures = [var.data_planes]
+}
