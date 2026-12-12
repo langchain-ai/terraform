@@ -51,18 +51,21 @@ locals {
   # balancer with private networks"). The root decides from known inputs, so
   # the grant's count is known at plan even when the node subnet is carved.
   ingress_lb_other_subnet = var.ingress_load_balancer_needs_subnet_grant
-  nginx_service_annotations = merge(
-    {
-      # Keep HTTP probes (default) but point them at /nginx-health which always 200s.
-      # This survives every CCM reconcile: protocol stays Http, path stays /nginx-health.
-      "service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path" = "/nginx-health"
-    },
-    var.dns_label != "" ? {
-      # Public IP DNS label → <label>.<region>.cloudapp.azure.com (free, no extra resource)
-      "service.beta.kubernetes.io/azure-dns-label-name" = var.dns_label
-    } : {},
-    local.ingress_internal_annotations,
-  )
+
+  # The node subnet needs the same two actions. A system-assigned identity this
+  # module creates holds nothing there: AKS gives it Contributor on the node
+  # resource group alone. The az CLI adds the subnet grant when it creates a
+  # cluster in the caller's VNet; an ARM or Terraform create leaves it to the
+  # caller, after the cluster exists (Microsoft, "Managed identities in AKS",
+  # updated 2026-10-20; "AKS service permissions reference", updated
+  # 2026-04-19). Without it the frontend's subnets/read is refused and the
+  # Service stays <pending>. A user-assigned identity holds Network Contributor
+  # on the node subnet already, from control_plane_network_contributor or the
+  # network owner, and an attached cluster's identity was granted by whoever
+  # created it.
+  ingress_lb_node_subnet  = local.ingress_internal && !local.ingress_lb_other_subnet && var.create_cluster && var.control_plane_identity == "system"
+  ingress_lb_subnet_grant = local.ingress_lb_other_subnet || local.ingress_lb_node_subnet
+  ingress_lb_grant_scope  = local.ingress_lb_other_subnet ? var.ingress_load_balancer_subnet_id : var.subnet_id
 
   # With an internal load balancer, the add-on's internal gateway serves
   # LangSmith and the public one is off, so nothing answers from outside.
@@ -250,7 +253,7 @@ data "azurerm_kubernetes_cluster" "existing" {
       # on, but unlike the mesh it is usable on an attached cluster when the customer
       # has already enabled the add-on, which the postcondition below checks for.
       condition     = var.ingress_controller != "istio-addon"
-      error_message = "ingress_controller = 'istio-addon' requires create_cluster = true — Azure Service Mesh is configured through service_mesh_profile on a Terraform-owned cluster resource, and this module cannot enable it on a cluster it only reads. Use 'istio' for the self-managed Helm install, or 'nginx', 'agic', or 'envoy-gateway'."
+      error_message = "ingress_controller = 'istio-addon' requires create_cluster = true — Azure Service Mesh is configured through service_mesh_profile on a Terraform-owned cluster resource, and this module cannot enable it on a cluster it only reads. Use 'istio' for the self-managed Helm install, or 'agic' or 'envoy-gateway'."
     }
 
     precondition {
@@ -487,11 +490,29 @@ resource "azurerm_role_assignment" "control_plane_dns_zone_contributor" {
 # is the user-assigned identity when the cluster runs as one, else the
 # system-assigned identity the cluster reports once it exists.
 resource "azurerm_role_assignment" "disk_encryption_set_reader" {
-  count                = var.create_cluster && var.disk_encryption_set_reader_grant ? 1 : 0
+  count                = var.create_cluster && var.disk_encryption_set_reader_grant && var.disk_encryption_set_id != "" ? 1 : 0
   scope                = var.disk_encryption_set_id
   role_definition_name = "Reader"
   principal_id         = local.control_plane_user ? local.control_plane_principal_id : azurerm_kubernetes_cluster.main[0].identity[0].principal_id
   principal_type       = "ServicePrincipal"
+}
+
+# The same grant on each further set a StorageClass names (one key per store).
+# Unlike the cluster's own set, these are not fixed at creation, so an attached
+# cluster takes them too: the grant goes to the identity it reports.
+resource "azurerm_role_assignment" "additional_disk_encryption_set_reader" {
+  for_each             = var.additional_disk_encryption_set_reader_grant ? var.additional_disk_encryption_set_ids : {}
+  scope                = each.value
+  role_definition_name = "Reader"
+  principal_id         = local.cluster_identity_principal_id
+  principal_type       = "ServicePrincipal"
+
+  lifecycle {
+    precondition {
+      condition     = local.cluster_identity_principal_id != null
+      error_message = "The cluster identity's principal ID could not be read, so Reader on the further disk encryption sets cannot be granted. On an attached cluster, check that the cluster reports a managed identity, or leave aks_additional_disk_encryption_set_reader_grant false and have each set's owner grant Reader."
+    }
+  }
 }
 
 # AKS documents up to 60 minutes for a grant to its identity to take effect,
@@ -952,49 +973,6 @@ resource "azurerm_federated_identity_credential" "k8s_app" {
   subject  = "system:serviceaccount:${var.langsmith_namespace}:${each.value}"
 }
 
-# NGINX Ingress Controller — the single entry point for all HTTP(S) traffic.
-# Creates an Azure Standard Load Balancer with a public IP.
-# Routes traffic to LangSmith services by host/path via Ingress rules.
-# cert-manager integrates with NGINX to automate TLS certificate provisioning.
-resource "helm_release" "nginx_ingress" {
-  count      = var.ingress_controller == "nginx" ? 1 : 0
-  name       = "ingress-nginx"
-  namespace  = "ingress-nginx"
-  repository = "https://kubernetes.github.io/ingress-nginx"
-  chart      = "ingress-nginx"
-
-  create_namespace = true
-
-  values = [
-    yamlencode({
-      controller = {
-        replicaCount = 2
-
-        # Dedicated health-check endpoint that always returns 200.
-        # Azure LB HTTP probes hit /nginx-health on the NodePort — this returns 200
-        # so backends are never marked unhealthy. More reliable than TCP probes because
-        # the AKS cloud controller manager respects the request-path annotation on every
-        # reconcile cycle (e.g. after autoscaler node add/remove), whereas the protocol
-        # annotation is only applied at service creation time.
-        config = {
-          server-snippet = <<-EOT
-            location /nginx-health {
-              access_log off;
-              return 200 "healthy\n";
-              add_header Content-Type text/plain;
-            }
-          EOT
-        }
-
-        service = {
-          type        = "LoadBalancer"
-          annotations = local.nginx_service_annotations
-        }
-      }
-    })
-  ]
-}
-
 # ── Istio (self-managed Helm) ──────────────────────────────────────────────────
 # Used when ingress_controller = "istio". Installs istio-base (CRDs), istiod
 # (control plane), and istio-ingressgateway (external LB) into istio-system.
@@ -1041,7 +1019,7 @@ resource "helm_release" "istiod" {
 }
 
 # Istio ingress gateway: the external-facing Load Balancer for all LangSmith traffic.
-# Replaces NGINX when Istio is in use. Gateway + VirtualService resources
+# Gateway + VirtualService resources
 # (in use-cases/istio/) route traffic to LangSmith services.
 resource "helm_release" "istio_gateway" {
   count      = var.ingress_controller == "istio" && (var.istio_external_gateway_enabled || local.ingress_internal) ? 1 : 0
@@ -1056,7 +1034,8 @@ resource "helm_release" "istio_gateway" {
     service = { annotations = local.ingress_internal_annotations }
   })] : []
 
-  depends_on = [helm_release.istiod]
+  # Helm waits for the address the subnet grant makes possible.
+  depends_on = [helm_release.istiod, azurerm_role_assignment.ingress_lb_subnet]
 }
 
 # ── AGIC (Application Gateway Ingress Controller) ─────────────────────────────
@@ -1317,16 +1296,18 @@ resource "helm_release" "envoy_gateway" {
 }
 
 # ── Internal ingress load balancer: the subnet grant ─────────────────────────
-# Only when the load balancer takes its IP from a subnet other than the node
-# subnet. The cluster identity creates the frontend there, which takes
-# subnets/join/action and subnets/read (Microsoft, "Create an internal load
-# balancer in AKS", updated 2026-07-31); Network Contributor carries both.
-# Gated so a network owner who keeps role assignments to itself can make it
-# instead: the ingress_load_balancer_subnet_grant output names what to grant.
+# The cluster identity creates the frontend in the load balancer's subnet, which
+# takes subnets/join/action and subnets/read (Microsoft, "Create an internal
+# load balancer in AKS", updated 2026-07-31); Network Contributor carries both.
+# Made on a subnet other than the node subnet, and on the node subnet for a
+# cluster this module creates with a system-assigned identity, which exists
+# only once the cluster does. Gated so a network owner who keeps role
+# assignments to itself can make it instead: the
+# ingress_load_balancer_subnet_grant output names what to grant.
 resource "azurerm_role_assignment" "ingress_lb_subnet" {
-  count = local.ingress_lb_other_subnet && var.ingress_load_balancer_manage_subnet_assignment ? 1 : 0
+  count = local.ingress_lb_subnet_grant && var.ingress_load_balancer_manage_subnet_assignment ? 1 : 0
 
-  scope                = var.ingress_load_balancer_subnet_id
+  scope                = local.ingress_lb_grant_scope
   role_definition_name = "Network Contributor"
   principal_id         = local.cluster_identity_principal_id
   principal_type       = "ServicePrincipal"

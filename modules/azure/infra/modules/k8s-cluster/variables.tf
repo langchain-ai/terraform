@@ -107,6 +107,12 @@ variable "disk_encryption_set_reader_grant" {
   default     = false
 }
 
+variable "additional_disk_encryption_set_ids" {
+  type        = map(string)
+  description = "Disk encryption sets beyond disk_encryption_set_id that StorageClasses name, keyed by lower-case ID. With disk_encryption_set_reader_grant, the cluster identity gets Reader on each. The root builds the map; empty (default) grants nothing more."
+  default     = {}
+}
+
 variable "service_cidr" {
   type        = string
   description = "Service CIDR of the cluster"
@@ -143,12 +149,12 @@ variable "additional_node_pools" {
 
 variable "ingress_controller" {
   type        = string
-  description = "Ingress controller to install. 'envoy-gateway' = Envoy Gateway via Helm (Gateway API), the default. 'nginx' = NGINX ingress via Helm, for legacy Ingress compatibility. 'istio' = Istio via Helm (self-managed). 'istio-addon' = Azure managed Istio (AKS service mesh add-on); use for mTLS or multi-dataplane. 'agic' = Application Gateway Ingress Controller (requires agic_subnet_id). 'none' = skip."
+  description = "Ingress controller to install. 'envoy-gateway' = Envoy Gateway via Helm (Gateway API), the default. 'istio' = Istio via Helm (self-managed). 'istio-addon' = Azure managed Istio (AKS service mesh add-on); use for mTLS or multi-dataplane. 'agic' = Application Gateway Ingress Controller (requires agic_subnet_id). 'none' = skip."
   default     = "envoy-gateway"
 
   validation {
-    condition     = contains(["nginx", "istio", "istio-addon", "agic", "envoy-gateway", "none"], var.ingress_controller)
-    error_message = "ingress_controller must be 'nginx', 'istio', 'istio-addon', 'agic', 'envoy-gateway', or 'none'."
+    condition     = contains(["istio", "istio-addon", "agic", "envoy-gateway", "none"], var.ingress_controller)
+    error_message = "ingress_controller must be 'istio', 'istio-addon', 'agic', 'envoy-gateway', or 'none'."
   }
 }
 
@@ -293,7 +299,7 @@ variable "support_plan" {
 
 variable "dns_label" {
   type        = string
-  description = "Azure Public IP DNS label for the ingress LoadBalancer service. Results in <label>.<region>.cloudapp.azure.com. Works with envoy-gateway, nginx, istio, istio-addon; for envoy-gateway, deploy.sh sets it through the EnvoyProxy. Leave empty to skip."
+  description = "Azure Public IP DNS label for the ingress LoadBalancer service. Results in <label>.<region>.cloudapp.azure.com. Works with envoy-gateway, istio, istio-addon; for envoy-gateway, deploy.sh sets it through the EnvoyProxy. Leave empty to skip."
   default     = ""
 }
 
@@ -323,7 +329,7 @@ variable "ingress_load_balancer_needs_subnet_grant" {
 
 variable "ingress_load_balancer_manage_subnet_assignment" {
   type        = bool
-  description = "Whether Terraform grants the cluster identity Network Contributor on ingress_load_balancer_subnet_id when it is not the node subnet."
+  description = "Whether Terraform grants the cluster identity Network Contributor on the internal load balancer's subnet: ingress_load_balancer_subnet_id when it is not the node subnet, or the node subnet for a created cluster with a system-assigned identity."
   default     = true
 }
 
@@ -488,4 +494,10 @@ variable "subnet_route_table_id" {
   type        = string
   description = "Resource ID of the route table on subnet_id, empty when it has none. Read only with control_plane_identity = \"user\" and control_plane_identity_manage_grants = false, as a scope the identity must hold a role on."
   default     = ""
+}
+
+variable "additional_disk_encryption_set_reader_grant" {
+  type        = bool
+  description = "Whether to assign Reader on each set in additional_disk_encryption_set_ids to the cluster identity."
+  default     = false
 }
