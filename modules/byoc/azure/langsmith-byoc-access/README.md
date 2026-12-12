@@ -342,11 +342,11 @@ Remove `flow_logs` before you delete the data plane.
 Set `custom_hostname` (for example `langsmith.example.com`) when you create the data plane. LangSmith then creates no DNS records and no certificate for the data plane. You cannot change the hostname later.
 
 1. Make one PEM file: the certificate, the intermediate certificates, and the private key in unencrypted PKCS#8 form (`-----BEGIN PRIVATE KEY-----`). The certificate must cover the hostname, and `*.<hostname>` if you use scale-to-zero deployments.
-2. Write the file as the secret `langsmith-tls` in the data plane Key Vault. The vault is private, so use Azure Resource Manager:
+2. Write the file as the secret `langsmith-tls` in the data plane Key Vault. Use the full `key_vault_id` output, including its initial `/subscriptions/` path. The Azure CLI selects the Resource Manager endpoint for the active cloud.
 
    ```bash
    az rest --method put \
-     --url "https://management.azure.com/<key_vault_id>/secrets/langsmith-tls?api-version=2023-07-01" \
+     --url "<key_vault_id>/secrets/langsmith-tls?api-version=2023-07-01" \
      --body "$(jq -n --rawfile v tls.pem '{properties: {value: $v, contentType: "application/x-pem-file"}}')"
    ```
 
