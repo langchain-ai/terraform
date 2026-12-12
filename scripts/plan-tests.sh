@@ -29,10 +29,12 @@ unset CDPATH
 REPO_ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
 
 # byoc is a standalone IAM root with no infra/ tree; ocp deploys onto a cluster
-# it does not create and has no root module to plan. Skipped by name, not by an
-# empty result: an empty result is also what a renamed directory looks like, and
-# that must fail.
-SKIP_PROVIDERS="byoc ocp"
+# it does not create and has no root module to plan; lite has several roots
+# (install, box and its machines, cluster and its clusters), which its own
+# make check tests, run by CI's lite leg. Skipped by name, not by an empty
+# result: an empty result is also what a renamed directory looks like, and that
+# must fail.
+SKIP_PROVIDERS="byoc ocp lite"
 
 # Providers are large (azurerm alone is over a gigabyte) and the repo commits no
 # lock file, so without a cache every local run re-downloads them.
@@ -72,7 +74,7 @@ fi
 
 case " $SKIP_PROVIDERS " in
   *" $provider "*)
-    echo "plan-tests: $provider has no root module to plan, skipping."
+    echo "plan-tests: $provider is skipped by name (SKIP_PROVIDERS says why)."
     exit 0
     ;;
 esac

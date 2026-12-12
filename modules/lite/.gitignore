@@ -1,0 +1,42 @@
+# Terraform state: it holds every generated credential. Back it up; never commit it.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+
+# Each box's and cluster's own settings, the versions make plan resolves, and what make up hands a provider's
+# machine and gets back from it: all written by the commands or by the person, never the module's. The
+# repo ignores every tfvars; the examples and the render cases are the module's own, so they are kept.
+*/terraform.tfvars
+!*/terraform.tfvars.example
+!*/tests/render-*.tfvars
+*/*.auto.tfvars
+*/*.auto.tfvars.json
+*/*/*.auto.tfvars.json
+
+# A box's installs, each its own settings, secrets and the files make up writes for it (box/installs/<name>/),
+# and the workspace that selects one: a person's, never the module's.
+*/installs/
+
+# The license key and tunnel token, mode 600, where every module keeps its secrets.
+*/.secrets.env
+*/.secrets.env.*
+
+# The packaged datastores chart, the plan file (it holds the license key), and each run's logs: all made
+# again by the commands that wrote them.
+build/
+
+# Experiments' runs and the team's record of what they showed (results/RUNS.md, FINDINGS.md, DECISIONS.md,
+# CONTEXT.md): evidence kept on the machine that ran them, not published with the module. The public docs
+# cite runs by their folder's name.
+results/
+
+# Ideas kept for later and the comparison with another product: not part of the public module.
+PROPOSALS.md
+
+crash.log
+crash.*.log
+.DS_Store
+
+# Python bytecode from make check.
+__pycache__/

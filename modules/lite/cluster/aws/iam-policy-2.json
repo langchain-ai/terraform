@@ -1,0 +1,265 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "AwsSecurityGroupCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateSecurityGroup",
+            "Resource": "arn:aws:ec2:*:*:security-group/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupRules",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AuthorizeSecurityGroupIngress",
+                "ec2:AuthorizeSecurityGroupEgress",
+                "ec2:RevokeSecurityGroupIngress",
+                "ec2:RevokeSecurityGroupEgress",
+                "ec2:ModifySecurityGroupRules",
+                "ec2:UpdateSecurityGroupRuleDescriptionsIngress",
+                "ec2:UpdateSecurityGroupRuleDescriptionsEgress"
+            ],
+            "Resource": "arn:aws:ec2:*:*:security-group/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupRuleCreate",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AuthorizeSecurityGroupIngress",
+                "ec2:AuthorizeSecurityGroupEgress"
+            ],
+            "Resource": "arn:aws:ec2:*:*:security-group-rule/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsVpcSecurityGroupRule",
+            "Effect": "Allow",
+            "Action": "ec2:ModifySecurityGroupRules",
+            "Resource": "arn:aws:ec2:*:*:security-group-rule/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsLaunchTemplate",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:CreateLaunchTemplateVersion",
+                "ec2:ModifyLaunchTemplate",
+                "ec2:DeleteLaunchTemplate"
+            ],
+            "Resource": "arn:aws:ec2:*:*:launch-template/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsLaunchTemplateCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateLaunchTemplate",
+            "Resource": "arn:aws:ec2:*:*:launch-template/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksNodeGroupValidateLaunch",
+            "Effect": "Allow",
+            "Action": "ec2:RunInstances",
+            "Resource": [
+                "arn:aws:ec2:*:*:launch-template/*",
+                "arn:aws:ec2:*:*:subnet/*",
+                "arn:aws:ec2:*:*:security-group/*"
+            ],
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksNodeGroupValidateLaunchWith",
+            "Effect": "Allow",
+            "Action": "ec2:RunInstances",
+            "Resource": [
+                "arn:aws:ec2:*:*:instance/*",
+                "arn:aws:ec2:*:*:volume/*",
+                "arn:aws:ec2:*:*:network-interface/*",
+                "arn:aws:ec2:*:*:image/*",
+                "arn:aws:ec2:*:*:key-pair/*"
+            ],
+            "Condition": {
+                "Bool": {
+                    "ec2:IsLaunchTemplateResource": "true"
+                }
+            }
+        },
+        {
+            "Sid": "TagOnCreate",
+            "Effect": "Allow",
+            "Action": "ec2:CreateTags",
+            "Resource": "*",
+            "Condition": {
+                "StringEquals": {
+                    "ec2:CreateAction": [
+                        "CreateVpc",
+                        "CreateSubnet",
+                        "CreateRouteTable",
+                        "CreateInternetGateway",
+                        "CreateNatGateway",
+                        "AllocateAddress",
+                        "CreateSecurityGroup",
+                        "AuthorizeSecurityGroupIngress",
+                        "AuthorizeSecurityGroupEgress",
+                        "CreateLaunchTemplate",
+                        "CreateFlowLogs"
+                    ],
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "TagLite",
+            "Effect": "Allow",
+            "Action": [
+                "ec2:CreateTags",
+                "ec2:DeleteTags"
+            ],
+            "Resource": "*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                },
+                "ForAllValues:StringNotEqualsIgnoreCase": {
+                    "aws:TagKeys": "langsmith-lite"
+                },
+                "Null": {
+                    "aws:TagKeys": "false"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksCluster",
+            "Effect": "Allow",
+            "Action": [
+                "eks:DeleteCluster",
+                "eks:UpdateClusterConfig",
+                "eks:UpdateClusterVersion",
+                "eks:TagResource",
+                "eks:UntagResource"
+            ],
+            "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksClusterCreate",
+            "Effect": "Allow",
+            "Action": "eks:CreateCluster",
+            "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+            "Condition": {
+                "StringEquals": {
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksNodeGroup",
+            "Effect": "Allow",
+            "Action": [
+                "eks:DeleteNodegroup",
+                "eks:UpdateNodegroupConfig",
+                "eks:UpdateNodegroupVersion",
+                "eks:TagResource",
+                "eks:UntagResource"
+            ],
+            "Resource": "arn:aws:eks:*:*:nodegroup/${aws:PrincipalTag/langsmith-lite}/*/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksNodeGroupIn",
+            "Effect": "Allow",
+            "Action": "eks:CreateNodegroup",
+            "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksAddon",
+            "Effect": "Allow",
+            "Action": [
+                "eks:DeleteAddon",
+                "eks:UpdateAddon",
+                "eks:TagResource",
+                "eks:UntagResource"
+            ],
+            "Resource": "arn:aws:eks:*:*:addon/${aws:PrincipalTag/langsmith-lite}/*/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksAddonIn",
+            "Effect": "Allow",
+            "Action": "eks:CreateAddon",
+            "Resource": "arn:aws:eks:*:*:cluster/${aws:PrincipalTag/langsmith-lite}",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}",
+                    "aws:RequestTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        },
+        {
+            "Sid": "AwsEksAccessEntry",
+            "Effect": "Allow",
+            "Action": [
+                "eks:DeleteAccessEntry",
+                "eks:UpdateAccessEntry",
+                "eks:AssociateAccessPolicy",
+                "eks:DisassociateAccessPolicy",
+                "eks:TagResource",
+                "eks:UntagResource"
+            ],
+            "Resource": "arn:aws:eks:*:*:access-entry/${aws:PrincipalTag/langsmith-lite}/*",
+            "Condition": {
+                "StringEquals": {
+                    "aws:ResourceTag/langsmith-lite": "${aws:PrincipalTag/langsmith-lite}"
+                }
+            }
+        }
+    ]
+}
