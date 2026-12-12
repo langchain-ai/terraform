@@ -29,6 +29,7 @@ mock_provider "azurerm" {
   }
   mock_resource "azurerm_user_assigned_identity" {
     defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-identity/providers/Microsoft.ManagedIdentity/userAssignedIdentities/langsmith-byoc"
       principal_id = "66666666-6666-6666-6666-666666666666"
     }
   }
@@ -39,19 +40,11 @@ mock_provider "azurerm" {
   }
 }
 
-mock_provider "azuread" {
-  mock_resource "azuread_service_principal" {
-    defaults = {
-      object_id = "88888888-8888-8888-8888-888888888888"
-    }
-  }
-}
-
 mock_provider "random" {}
 
 variables {
-  langsmith_app_client_id = "5b0a74cb-9f37-4797-b557-c15d7be80d3b"
-  external_id             = "external-id"
+  location    = "eastus"
+  external_id = "external-id"
 }
 
 run "byo_iam_without_builds" {
