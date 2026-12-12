@@ -10,7 +10,6 @@ plugin "google" {
   source  = "github.com/terraform-linters/tflint-ruleset-google"
 }
 
-# Same pin as modules/azure/.tflint.hcl, for the roots under byoc/azure.
 plugin "azurerm" {
   enabled = true
   version = "0.28.0"

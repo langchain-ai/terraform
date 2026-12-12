@@ -3,6 +3,12 @@ variable "langsmith_app_client_id" {
   type        = string
 }
 
+variable "create_service_principal" {
+  description = "true: create or update the LangSmith service principal (needs Entra ID permission). false: only read it, after an Entra admin ran `az ad sp create`. Do not change from true to false later, or Terraform deletes it."
+  type        = bool
+  default     = true
+}
+
 variable "external_id" {
   description = "External ID from Settings > Data Planes in the LangSmith UI. The module writes it as the description of each LangSmith role assignment. LangSmith reads it to verify that you own the subscription."
   type        = string
@@ -14,26 +20,48 @@ variable "external_id" {
 }
 
 variable "data_planes" {
-  description = "Map of data planes. The key is the data plane name. Each data plane gets a dedicated resource group (langsmith-byoc-<key>) with only a Key Vault in it. Do not add other resources to that resource group: LangSmith deletes the whole resource group when you delete the data plane."
+  description = "Map of data planes. The key is the data plane name. Each data plane gets a dedicated resource group (langsmith-byoc-<key>) with only a Key Vault in it. Do not add other resources to that resource group: LangSmith can change and delete resources in it."
   type = map(object({
     location = string
     tags     = optional(map(string), {})
-    # Set to true after the data plane is active. LangSmith then gets the
-    # langsmith-byoc-reduced role, which cannot delete the data plane. Set it
-    # back to false before you delete or re-create the data plane.
+    # Set to true after the data plane is active. The LangSmith role then
+    # loses the actions that delete the data plane, and the User Access
+    # Administrator assignment goes away. Set it back to false before an
+    # upgrade that adds a role assignment, and before you delete or re-create
+    # the data plane.
     reduced_access = optional(bool, false)
-    # An existing VNet in this subscription, in any resource group. See
-    # network.tf. outbound_type is NAT_GATEWAY or USER_DEFINED_ROUTING: the
-    # NAT gateway or the route table must already be on the AKS subnet. With
-    # USER_DEFINED_ROUTING, the 0.0.0.0/0 route must use a VirtualAppliance or
-    # VirtualNetworkGateway next hop.
-    existing_network = optional(object({
-      vnet_id                = string
-      aks_subnet_id          = string
-      postgres_subnet_id     = string
-      redis_subnet_id        = string
-      private_link_subnet_id = string
-      outbound_type          = optional(string, "NAT_GATEWAY")
+    # Create the identities and role assignments yourself. LangSmith gets no
+    # User Access Administrator. Do not change after creation.
+    byo_iam = optional(bool, false)
+    # Azure AI Foundry resource ID. The workload identity of the data plane
+    # gets Cognitive Services User on it, so Engine can call it without an API
+    # key. Set it after the data plane is active.
+    engine_foundry_resource_id = optional(string)
+    # Let LangSmith turn on deployment observability: Monitoring charts and
+    # searchable log history for LangGraph deployments, kept in a Log
+    # Analytics workspace and an Azure Monitor workspace in the resource group.
+    # Adds the actions in local.langsmith_byoc_observability_actions.
+    deployment_observability = optional(bool, false)
+    # Let LangSmith turn on dedicated deployments, each with its own PostgreSQL
+    # flexible server in the resource group. With byo_iam, the module creates
+    # the host-backend identity and its roles in identities.tf. Without it,
+    # LangSmith creates them itself and this setting changes nothing.
+    dedicated_deployments = optional(bool, false)
+    # Let LangSmith build GitHub deployments and langgraph deploy images in the
+    # cluster, pushing to a container registry in the resource group. With
+    # byo_iam, the module creates the build and host-backend identities and
+    # their roles in deployment_builds.tf; set it after the data plane is
+    # active. Without byo_iam, LangSmith creates them itself and this setting
+    # changes nothing.
+    deployment_builds = optional(bool, false)
+    # VNet flow logs in your storage account. Set it after the data plane is
+    # active. Remove it before you delete the data plane. See flow_logs.tf.
+    flow_logs = optional(object({
+      storage_account_id = string
+      retention_days     = optional(number, 30)
+      # Leave empty to use the Network Watcher of the region.
+      network_watcher_name                = optional(string)
+      network_watcher_resource_group_name = optional(string, "NetworkWatcherRG")
     }))
   }))
   default = {}
@@ -48,30 +76,6 @@ variable "data_planes" {
     ])
     error_message = "Each data_planes key must be 1 to 63 characters of lowercase letters, digits, and hyphens, start with a letter, end with a letter or digit, and contain no consecutive hyphens."
   }
-
-  validation {
-    condition = alltrue([
-      for data_plane in values(var.data_planes) : data_plane.existing_network == null || (
-        can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+$", data_plane.existing_network.vnet_id)) &&
-        alltrue([
-          for subnet in [
-            data_plane.existing_network.aks_subnet_id,
-            data_plane.existing_network.postgres_subnet_id,
-            data_plane.existing_network.redis_subnet_id,
-            data_plane.existing_network.private_link_subnet_id,
-          ] : startswith(lower(subnet), "${lower(data_plane.existing_network.vnet_id)}/subnets/")
-        ]) &&
-        contains(["NAT_GATEWAY", "USER_DEFINED_ROUTING"], data_plane.existing_network.outbound_type)
-      )
-    ])
-    error_message = "existing_network.vnet_id must be a VNet resource ID, each subnet ID must be a subnet of that VNet, and outbound_type must be NAT_GATEWAY or USER_DEFINED_ROUTING."
-  }
-}
-
-variable "key_vault_purge_protection_enabled" {
-  description = "Enable purge protection on each data plane Key Vault. A deleted vault then keeps its name reserved for the soft delete retention period (90 days)."
-  type        = bool
-  default     = true
 }
 
 variable "tags" {

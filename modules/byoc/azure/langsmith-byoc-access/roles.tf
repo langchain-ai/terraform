@@ -1,23 +1,23 @@
-# Actions of the two LangSmith custom roles. Both roles apply only within one
-# data plane resource group. Role assignments, the custom blob role of the
-# data plane, and delete locks are Microsoft.Authorization actions; they come
-# from the User Access Administrator assignment in main.tf.
+# Actions of the LangSmith custom role. reduced_access picks one of the two
+# lists. The role applies only within one data plane resource group. Role
+# assignments and the custom blob role of the data plane are
+# Microsoft.Authorization actions; they come from the User Access
+# Administrator assignment in data_planes.tf, which exists only with full
+# access.
 #
 # Azure checks the join, assign, and approval actions on the linked resource
 # when LangSmith creates a resource that uses it. The activity log does not
 # show these checks, but a create fails without them.
 locals {
-  # langsmith-byoc: create, update, and delete a data plane.
-  langsmith_byoc_actions = concat(local.langsmith_byoc_reduced_actions, [
-    # The control plane deletes the resource group when you delete the data
-    # plane. Remove this action when teardown keeps the resource group.
-    "Microsoft.Resources/subscriptions/resourceGroups/delete",
-
+  # Full access (reduced_access = false): create, update, and delete a data
+  # plane. Teardown keeps the resource group, so the role cannot delete it.
+  langsmith_byoc_actions = concat(local.langsmith_byoc_update_actions, [
     "Microsoft.ContainerService/managedClusters/delete",
 
     "Microsoft.Network/virtualNetworks/delete",
     "Microsoft.Network/virtualNetworks/subnets/delete",
     "Microsoft.Network/networkSecurityGroups/delete",
+    "Microsoft.Network/applicationSecurityGroups/delete",
     "Microsoft.Network/natGateways/delete",
     "Microsoft.Network/publicIPAddresses/delete",
     "Microsoft.Network/privateEndpoints/delete",
@@ -40,15 +40,28 @@ locals {
     "Microsoft.Storage/storageAccounts/managementPolicies/delete",
 
     "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
-
-    # The control plane writes the data plane secrets once, at create.
-    "Microsoft.KeyVault/vaults/secrets/write",
   ])
 
-  # langsmith-byoc-reduced: keep a running data plane up to date. It cannot
-  # delete a data plane, its data stores, or its network, and it cannot write
-  # Key Vault secrets.
+  # Reduced access: full access without the actions that grant access, read
+  # storage keys, or change identities. LangSmith uses them only at creation,
+  # teardown, and some upgrades.
   langsmith_byoc_reduced_actions = [
+    for action in local.langsmith_byoc_actions : action
+    if !contains(local.langsmith_byoc_reduced_removed_actions, action)
+  ]
+
+  langsmith_byoc_reduced_removed_actions = [
+    "Microsoft.ManagedIdentity/userAssignedIdentities/write",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/delete",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
+    "Microsoft.DBforPostgreSQL/flexibleServers/administrators/write",
+    "Microsoft.Cache/*/accessPolicyAssignments/write",
+    "Microsoft.Storage/storageAccounts/listKeys/action",
+  ]
+
+  # Create and update actions. Keep the order: a reorder changes every role.
+  langsmith_byoc_update_actions = [
     "*/read",
 
     # AKS
@@ -70,6 +83,12 @@ locals {
     "Microsoft.Network/virtualNetworks/subnets/join/action",
     "Microsoft.Network/networkSecurityGroups/write",
     "Microsoft.Network/networkSecurityGroups/join/action",
+    # The private endpoint subnet uses one application security group per
+    # endpoint kind (PostgreSQL, Redis, HTTPS). The network security group
+    # rules name the groups, and each private endpoint joins one.
+    "Microsoft.Network/applicationSecurityGroups/write",
+    "Microsoft.Network/applicationSecurityGroups/joinIpConfiguration/action",
+    "Microsoft.Network/applicationSecurityGroups/joinNetworkSecurityRule/action",
     "Microsoft.Network/natGateways/write",
     "Microsoft.Network/natGateways/join/action",
     "Microsoft.Network/publicIPAddresses/write",
@@ -120,15 +139,53 @@ locals {
     "Microsoft.Storage/storageAccounts/privateEndpointConnections/write",
     "Microsoft.Storage/storageAccounts/privateEndpointConnections/delete",
 
+    # The registry that in-cluster deployment builds push to. LangSmith keeps
+    # it when builds are turned off, so the role cannot delete it.
+    "Microsoft.ContainerRegistry/registries/write",
+
     # Managed identities
     "Microsoft.ManagedIdentity/userAssignedIdentities/write",
     "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
     "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write",
     "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/delete",
 
-    # Key Vault private endpoint
+    # Key Vault. The control plane writes the data plane secrets through ARM.
+    # The role has no Key Vault data actions, so it cannot read them.
+    "Microsoft.KeyVault/vaults/secrets/write",
     "Microsoft.KeyVault/vaults/PrivateEndpointConnectionsApproval/action",
     "Microsoft.KeyVault/vaults/privateEndpointConnections/write",
     "Microsoft.KeyVault/vaults/privateEndpointConnections/delete",
+  ]
+
+  # Added with deployment_observability. Container Insights collects the
+  # LangGraph deployment and build logs into a Log Analytics workspace, and an
+  # in-cluster collector writes deployment metrics through a data collection
+  # rule into an Azure Monitor workspace. LangSmith keeps both workspaces, with
+  # their data, when observability is turned off or the data plane is deleted,
+  # so the role cannot delete them.
+  langsmith_byoc_observability_reduced_actions = [
+    "Microsoft.OperationalInsights/workspaces/write",
+    "Microsoft.Monitor/accounts/write",
+    "Microsoft.Insights/dataCollectionEndpoints/write",
+    "Microsoft.Insights/dataCollectionRules/write",
+    # Azure checks these on the workspace when a data collection rule sends logs
+    # there, and when AKS turns on Container Insights with it.
+    "Microsoft.OperationalInsights/workspaces/sharedKeys/action",
+    "Microsoft.OperationsManagement/solutions/write",
+    # Associates the log collection rule with the AKS cluster.
+    "Microsoft.Insights/dataCollectionRuleAssociations/write",
+  ]
+  # Turning observability off, or deleting the data plane, deletes the rules,
+  # the endpoint and the association.
+  langsmith_byoc_observability_actions = concat(local.langsmith_byoc_observability_reduced_actions, [
+    "Microsoft.Insights/dataCollectionEndpoints/delete",
+    "Microsoft.Insights/dataCollectionRules/delete",
+    "Microsoft.Insights/dataCollectionRuleAssociations/delete",
+  ])
+
+  # With byo_iam, the customer creates and deletes the identities.
+  langsmith_byoiam_removed_actions = [
+    "Microsoft.ManagedIdentity/userAssignedIdentities/write",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
   ]
 }

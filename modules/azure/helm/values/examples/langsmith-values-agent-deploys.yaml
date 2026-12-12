@@ -1,8 +1,7 @@
 # Deployments (LangGraph Platform) — enables the Deployments UI, listener, and operator.
 #
-# init-values.sh copies this to ../langsmith-values-agent-deploys.yaml when you choose
-# a product tier that includes Deployments (tier 2+).
-# Manual: cp examples/langsmith-values-agent-deploys.yaml ../langsmith-values-agent-deploys.yaml
+# init-values.sh merges this file into ../langsmith-values-overrides.yaml when
+# enable_deployments = true. Put your changes in ../langsmith-values-local.yaml.
 
 config:
   deployment:
@@ -61,9 +60,20 @@ operator:
       limits:
         cpu: "500m"
         memory: "512Mi"
+    # The operator writes this as timeouts.request on every HTTPRoute it creates
+    # for an agent deployment (/lgp/<deployment>/...); 0s turns the timeout off,
+    # as on langsmith-fleet-streams. Without it those routes keep Envoy
+    # Gateway's 15 s default and cut runs/stream mid-response. Read only
+    # when the operator creates HTTPRoutes (envoy-gateway); other ingress
+    # controllers ignore it. Helm replaces lists, so this list replaces any
+    # operator.deployment.extraEnv set in langsmith-values-overrides.yaml.
+    extraEnv:
+      - name: HTTPROUTE_REQUEST_TIMEOUT
+        value: "0s"
   # Deployment template for operator-spawned agent pods.
-  # Agent pods run as langsmith-ksa (created by deploy.sh with WI annotation).
-  # Workload Identity is used for blob storage access — no static credentials needed.
+  # Agent pods run as langsmith-ksa, which carries the image pull Secret. They
+  # have no Azure identity: no azure.workload.identity/use label here, and no
+  # federated credential for langsmith-ksa. The agent server needs none.
   templates:
     deployment: |
       apiVersion: apps/v1

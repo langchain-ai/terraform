@@ -1,33 +1,33 @@
 # LangSmith BYOC - Azure Access
 
-Gives the LangSmith control plane access to **your Azure subscription**, so that it can deploy BYOC data planes. Each data plane gets one dedicated resource group. The LangSmith access stops at that resource group. The module never gives LangSmith access to the whole subscription.
-
-This module creates these resources:
+Gives the LangSmith control plane access to deploy BYOC data planes in **your Azure subscription**. Each data plane gets one resource group, and LangSmith access stops at that resource group.
 
 | Resource | Count | Purpose |
 |----------|-------|---------|
-| Service principal of the LangSmith multi-tenant Entra app | One per tenant | The consent step. The app gets no Microsoft Graph permissions. |
+| Service principal of the LangSmith multi-tenant Entra app | One per tenant | The consent step. No Microsoft Graph permissions. With `create_service_principal = false`, the module only reads it. |
 | Resource group `langsmith-byoc-<key>` | One per data plane | LangSmith deploys the data plane into this resource group. |
-| Key Vault `ls-<key>-<suffix>` | One per data plane | Holds the 2 secrets that LangSmith writes. No public network access. |
-| Custom roles `langsmith-byoc-<key>-<suffix>` and `langsmith-byoc-reduced-<key>-<suffix>` | Two per data plane | The actions that LangSmith needs in that resource group. Each role can only be assigned in that resource group. |
-| Role assignments: one LangSmith custom role and `User Access Administrator` | Two per data plane | Give the LangSmith service principal access to that resource group only. |
-| Custom role `langsmith-byoc-network-<key>-<suffix>` and its assignment on the VNet | One per data plane with `existing_network` | Lets LangSmith read and join the subnets of your VNet. It cannot change the network. |
-| Managed identity `langsmith-byoc-<key>-aks` and `Network Contributor` on the AKS subnet | One per data plane with `existing_network` | The AKS cluster identity. |
+| Key Vault `ls-<key>-<suffix>` | One per data plane | Holds the secret that LangSmith writes. |
+| Custom role `langsmith-byoc-<key>-<suffix>` | One per data plane | The actions that LangSmith needs in that resource group. Assignable only there. |
+| Role assignments: the custom role, and `User Access Administrator` with full access only | One or two per data plane | On that resource group only. |
+| VNet flow log `langsmith-byoc-<key>` (optional) | One per data plane with `flow_logs` | Records the network traffic of the data plane in your storage account. |
 
-> **WARNING:** LangSmith deletes the whole resource group when you delete the data plane. The resource group must contain only the Key Vault (and, with `existing_network`, the AKS identity) from this module when you create the data plane in LangSmith. Do not put other resources in it.
+> **WARNING:** LangSmith can change and delete all resources in the resource group. Do not put other resources in it. The resource group must contain exactly one Key Vault, the one from this module.
 
 ## Prerequisites
 
-1. An Azure subscription for the LangSmith data planes.
-2. Azure credentials with the `Owner` role on that subscription. The module creates custom roles and role assignments, and the provider registers resource providers for the subscription.
-3. An Entra ID role that can create and update a service principal for a multi-tenant app, for example `Cloud Application Administrator`. Terraform also updates an existing LangSmith service principal, so this role is necessary even when the service principal already exists.
-4. Terraform `>= 1.11.0`, the AzureRM provider `>= 4.42.0, < 5.0.0`, and the AzureAD provider `~> 3.0`.
-5. The client ID of the LangSmith multi-tenant app: `5b0a74cb-9f37-4797-b557-c15d7be80d3b`. Use it as `langsmith_app_client_id`.
-6. The external ID from **Settings > Data Planes** in the LangSmith UI. Copy this value and use it as `external_id`. Do not make your own value. LangSmith compares it with the description of each role assignment to verify that you own the subscription.
+1. An Azure subscription.
+2. `Owner`, or `Contributor` and `User Access Administrator`, on the subscription. Use subscription scope, because the module creates the resource groups. `Role Based Access Control Administrator` is not sufficient, because it cannot create custom roles. If your `User Access Administrator` grant blocks privileged roles, set `byo_iam = true` and create the identities yourself. See [Bring your own identities](#bring-your-own-identities-optional).
+3. An Entra ID role that can create service principals, for example `Cloud Application Administrator`, once per tenant. If the person in step 2 does not have it, an Entra admin runs this first:
+
+   ```bash
+   az ad sp create --id 5b0a74cb-9f37-4797-b557-c15d7be80d3b
+   ```
+
+   Then set `create_service_principal = false` before the first `terraform apply`. The module only reads the service principal and needs no Entra ID permission.
+4. Terraform `>= 1.11.0`, AzureRM `>= 4.42.0, < 5.0.0`, and AzureAD `~> 3.0`.
+5. The external ID from **Settings > Data Planes** in LangSmith. LangSmith compares it with the description of each role assignment to verify that you own the subscription.
 
 ## Usage
-
-### As a root module
 
 ```hcl
 terraform {
@@ -47,42 +47,43 @@ provider "azurerm" {
   subscription_id = "<subscription-id>"
   features {}
 
-  # The LangSmith data plane needs these resource providers. The provider
-  # registers each one that is not registered yet, and skips the others.
+  # LangSmith cannot register resource providers. Its roles stop at the
+  # resource group.
   resource_providers_to_register = [
     "Microsoft.Cache",
     "Microsoft.Compute",
+    "Microsoft.ContainerRegistry",
     "Microsoft.ContainerService",
     "Microsoft.DBforPostgreSQL",
     "Microsoft.KeyVault",
     "Microsoft.ManagedIdentity",
     "Microsoft.Network",
     "Microsoft.Storage",
+    # Only for deployment_observability.
+    "Microsoft.Insights",
+    "Microsoft.Monitor",
+    "Microsoft.OperationalInsights",
+    "Microsoft.OperationsManagement",
   ]
 }
 
 provider "azuread" {}
 
 variable "external_id" {
-  description = "External ID from Settings > Data Planes in the LangSmith UI."
-  type        = string
+  type = string
 }
 
 module "langsmith_byoc_access" {
   source = "github.com/langchain-ai/terraform//modules/byoc/azure/langsmith-byoc-access?ref=main"
 
   langsmith_app_client_id = "5b0a74cb-9f37-4797-b557-c15d7be80d3b"
-  external_id             = var.external_id
+  external_id             = var.external_id # from Settings > Data Planes
+
+  # Run `az ad sp create --id <client-id>` first, or set this to true.
+  create_service_principal = false
 
   data_planes = {
-    prod = {
-      location = "eastus"
-    }
-  }
-
-  tags = {
-    Environment = "prod"
-    ManagedBy   = "terraform"
+    prod = { location = "eastus" }
   }
 }
 
@@ -91,173 +92,315 @@ output "langsmith_byoc_access" {
 }
 ```
 
-Before you apply, set the input in the `terraform.tfvars` file of your root module. Replace the placeholder with the value from **Settings > Data Planes**:
+Keep the Terraform state in remote storage.
 
-```hcl
-external_id = "<external-id-copied-from-langsmith>"
-```
+## Manage data planes
 
-We recommend that you keep the Terraform state in remote storage, not only on a local workstation.
+Each entry in `data_planes` is one data plane. The key is the data plane name.
 
-### Resource providers
+### Add a data plane
 
-The `resource_providers_to_register` list in the `azurerm` provider block registers the resource providers that the data plane needs. LangSmith cannot register them, because its roles stop at the resource group. The provider registers only the resource providers that are not registered yet. On a subscription where all of them are registered, this step changes nothing.
+1. Add an entry to `data_planes`.
+2. Run `terraform apply`.
+3. Get the IDs for the form:
 
-Keep the list also when you set `resource_provider_registrations`. The list adds to that set.
+   ```bash
+   terraform output -json langsmith_byoc_access | jq --arg dp prod '{
+     tenant_id: .azure_entra_tenant_id,
+     resource_group_id: .data_planes[$dp].resource_group_id,
+     region: .data_planes[$dp].region
+   }'
+   ```
 
-The module does not use the `azurerm_resource_provider_registration` resource. That resource fails on a resource provider that is already registered. It also unregisters the resource provider on destroy.
+4. In LangSmith, go to **Settings > Data Planes**. Click **+ Data Plane**.
+5. Enter the name (the `data_planes` key), the region, the tenant ID, and the resource group ID.
+6. Enter a VNet CIDR. Use a private range from `/16` to `/18`, for example `10.80.0.0/16`.
+7. Click **Create data plane**.
 
-### Create the data plane in LangSmith
+<details>
+<summary>
 
-After `terraform apply`, read the outputs:
+### Bring your own identities (optional)
 
-```bash
-terraform output -json langsmith_byoc_access
-```
+</summary>
 
-Send this body to the LangSmith API to create the data plane. The example uses the data plane key `prod` as `name`. `vpc_cidr` is the VNet that LangSmith creates: a private range from `/16` to `/18`.
-
-```json
-{
-  "name": "prod",
-  "region": "<data_planes.prod.region>",
-  "azure_entra_tenant_id": "<azure_entra_tenant_id>",
-  "resource_group_id": "<data_planes.prod.resource_group_id>",
-  "vpc_cidr": "10.80.0.0/16"
-}
-```
-
-This `jq` command makes the body from the outputs:
-
-```bash
-terraform output -json langsmith_byoc_access | jq --arg dp prod '{
-  name: $dp,
-  region: .data_planes[$dp].region,
-  azure_entra_tenant_id: .azure_entra_tenant_id,
-  resource_group_id: .data_planes[$dp].resource_group_id,
-  vpc_cidr: "10.80.0.0/16"
-}'
-```
-
-### Use an existing VNet
-
-By default, LangSmith creates the VNet of the data plane. To use your own VNet, set `existing_network`. The VNet must be in the same subscription and region as the data plane. It can be in any resource group.
+> **CAUTION:** Set `byo_iam` before you create the data plane. Do not change it later.
 
 ```hcl
 data_planes = {
-  prod = {
-    location = "eastus"
-    existing_network = {
-      vnet_id                = "/subscriptions/<subscription-id>/resourceGroups/network-rg/providers/Microsoft.Network/virtualNetworks/corp"
-      aks_subnet_id          = "<vnet_id>/subnets/langsmith-aks"
-      postgres_subnet_id     = "<vnet_id>/subnets/langsmith-postgres"
-      redis_subnet_id        = "<vnet_id>/subnets/langsmith-redis"
-      private_link_subnet_id = "<vnet_id>/subnets/langsmith-private-link"
-      outbound_type          = "USER_DEFINED_ROUTING" # or NAT_GATEWAY
-    }
-  }
+  prod = { location = "eastus", byo_iam = true }
 }
 ```
 
-Prepare the network before you create the data plane:
+In the create form, select **Use existing managed identities**.
 
-| Subnet | Minimum size | Requirements |
-|--------|--------------|--------------|
-| AKS | `/22` | The `Microsoft.Storage` service endpoint. A NAT gateway (`NAT_GATEWAY`), or a route table with a `0.0.0.0/0` route to a `VirtualAppliance` or `VirtualNetworkGateway` next hop (`USER_DEFINED_ROUTING`). AKS does not accept the `Internet` next hop. No delegation. |
-| PostgreSQL | `/28` | No delegation. LangSmith adds private endpoints for the two PostgreSQL servers. |
-| Redis | `/28` | No delegation. LangSmith adds a private endpoint for Redis. |
-| Private link | `/29` | No delegation. LangSmith adds a private endpoint to the LangSmith control plane. |
+The module creates these identities. LangSmith expects these names:
 
-All four subnets must be in one address prefix of the VNet. Your NSGs must let the AKS subnet reach PostgreSQL (TCP 5432), Redis (TCP 10000 and 8500-8599), and the private link subnet (TCP 443).
+| Identity | Role | Scope |
+|---|---|---|
+| `langsmith-aks-identity` | Network Contributor | resource group |
+| `langsmith-cert-manager-identity` | DNS Zone Contributor | resource group |
+| `langsmith-external-secrets-identity` | Key Vault Secrets User | Key Vault |
+| `langsmith-workload-identity` | Monitoring Reader | resource group |
+| `langsmith-workload-identity` | blob role, container `langsmith` | resource group, with a condition |
+| `langsmith-postgres-setup-identity` | none | - |
+| `langsmith-smithdb-identity` | blob role: read `langsmith`, read and write `smithdb` | resource group, with a condition |
+| `langsmith-sandbox-identity` | blob role, container `sandboxes` | resource group, with a condition |
+| `langsmith-workload-identity` | Log Analytics Reader | resource group |
+| `langsmith-workload-identity` | Monitoring Data Reader | resource group |
+| `langsmith-deployment-metrics-collector-identity` | Monitoring Metrics Publisher | resource group |
+| LangSmith application | Azure Kubernetes Service RBAC Cluster Admin | resource group |
+| `langsmith-host-backend-identity`, only with `dedicated_deployments` or `deployment_builds` | Log Analytics Reader, Monitoring Data Reader | resource group |
+| `langsmith-host-backend-identity`, only with `dedicated_deployments` | dedicated deployments role | resource group |
+| `langsmith-deployment-builds-identity`, only with `deployment_builds` | AcrPush | resource group |
+| AKS kubelet identity, only with `deployment_builds` | AcrPull | resource group |
+| `langsmith-host-backend-identity`, only with `deployment_builds` | CLI build registry role, AcrDelete | resource group |
+| `langsmith-host-backend-identity`, only with `deployment_builds` | CLI build source role, container `source` | resource group, with a condition |
 
-With a public load balancer (`public_load_balancer` in the create request), an NSG on the AKS subnet must allow inbound TCP 80 and 443 from the Internet.
+The blob role is `langsmith-byoc-<key>-blob-<suffix>`. Its conditions keep each identity to its own containers.
 
-With `USER_DEFINED_ROUTING`, the replies of a public load balancer also use your default route, so the connections fail. Use an internal load balancer, or add routes with the `Internet` next hop for the client ranges.
+The `Log Analytics Reader`, `Monitoring Data Reader`, and `Monitoring Metrics Publisher` rows are for [deployment observability](#turn-on-deployment-observability-optional). Their scope is the resource group, because the workspaces and the rule do not exist yet. `Log Analytics Reader` includes `*/read` on the resource group.
 
-The module gives LangSmith a custom role on the VNet with only these actions: read the VNet and the subnets, join the subnets, join the VNet, and read role assignments. It also creates the AKS identity and gives it `Network Contributor` on the AKS subnet. LangSmith checks the network, the role, and the identity before it creates the data plane.
+With `byo_iam`, LangSmith does not need these permissions:
 
-The `byovnet` output of the data plane is the `byovnet` object of the create request. Do not send `vpc_cidr` with it.
+| Permission | Why |
+|---|---|
+| `User Access Administrator` | You create the role assignments. |
+| `Microsoft.ManagedIdentity/userAssignedIdentities/write` | You create the identities. |
+| `Microsoft.ManagedIdentity/userAssignedIdentities/delete` | You delete the identities. |
+
+LangSmith still creates the federated identity credentials. The AKS OIDC issuer exists only after LangSmith creates the cluster.
+
+</details>
+
+<details>
+<summary>
 
 ### Reduce access after deployment
 
-When the data plane is active in LangSmith, set `reduced_access = true` for it and run `terraform apply`:
+</summary>
+
+When the data plane is active, set `reduced_access = true`. Then run `terraform apply`:
+
+```hcl
+data_planes = {
+  prod = { location = "eastus", reduced_access = true }
+}
+```
+
+The apply takes about 10 minutes. LangSmith can still upgrade, scale, and repair the data plane.
+
+With `reduced_access`, LangSmith does not have these permissions:
+
+| Area | Permissions |
+|---|---|
+| Role assignments | `User Access Administrator` |
+| PostgreSQL | `flexibleServers/administrators/write` |
+| Redis | `*/accessPolicyAssignments/write` |
+| Storage | `storageAccounts/listKeys/action` |
+| Managed identities | `userAssignedIdentities/write`, `userAssignedIdentities/delete`, `federatedIdentityCredentials/write`, `federatedIdentityCredentials/delete` |
+
+#### Combine with `byo_iam`
+
+You can set `reduced_access = true` on a data plane with `byo_iam = true`:
+
+```hcl
+data_planes = {
+  prod = { location = "eastus", byo_iam = true, reduced_access = true }
+}
+```
+
+`byo_iam` removes `User Access Administrator` and the identity actions. `reduced_access` also removes the federated identity credential, PostgreSQL administrator, Redis access policy, and storage key actions.
+
+Set `reduced_access = false` again, and run `terraform apply`, before:
+
+- you delete or recreate the data plane.
+- LangSmith turns deployment builds, CLI builds, deployment observability, or dedicated deployments on or off.
+- an upgrade that adds an identity, a role assignment, a federated identity credential, a PostgreSQL administrator, or a Redis access policy. LangChain tells you when.
+
+You can set it to `true` again afterwards. [`roles.tf`](roles.tf) has the full lists.
+
+</details>
+
+<details>
+<summary>
+
+### Let Engine use Azure AI Foundry (optional)
+
+</summary>
+
+When the data plane is active, add the Foundry resource ID. Then run `terraform apply`:
 
 ```hcl
 data_planes = {
   prod = {
-    location       = "eastus"
-    reduced_access = true
+    location                   = "eastus"
+    engine_foundry_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ai-prod/providers/Microsoft.CognitiveServices/accounts/contoso-foundry"
   }
 }
 ```
 
-LangSmith then gets `langsmith-byoc-reduced` instead of `langsmith-byoc`. Terraform creates the new role assignment before it removes the old one, so LangSmith keeps access. The reduced role keeps the data plane up to date: upgrades, scaling, and repairs. It cannot delete the data plane, its databases, its storage accounts, or its network, and it cannot write Key Vault secrets.
+To get the ID, run `az cognitiveservices account show -g <resource-group> -n <foundry-resource> --query id -o tsv`.
 
-LangSmith cannot delete or re-create a data plane with the reduced role. Set `reduced_access = false` and run `terraform apply` first.
+The workload identity gets `Cognitive Services User` on that resource, so Engine can call models without an API key. Remove the ID before you delete the data plane.
 
-### Delete a data plane
+</details>
 
-> **CAUTION:** Do not remove the key from `data_planes` before you delete the data plane in LangSmith. Terraform then tries to delete a resource group that contains the data plane. With the default `features {}`, the AzureRM provider stops the delete.
+<details>
+<summary>
 
-1. If the data plane has `reduced_access = true`, set it to `false` and run `terraform apply`. Wait 5 minutes for Azure to apply the role change.
-2. Delete the data plane in LangSmith. LangSmith deletes the resource group and all its contents.
-3. Remove the key from `data_planes`.
-4. Run `terraform apply` to remove the rest of that data plane from the Terraform state.
+### Turn on deployment observability (optional)
+
+</summary>
+
+Deployment observability shows metrics and runtime and build logs for each LangGraph deployment. The data stays in the data plane resource group. Set `deployment_observability = true` and run `terraform apply` before LangSmith turns it on:
+
+```hcl
+data_planes = {
+  prod = { location = "eastus", deployment_observability = true }
+}
+```
+
+Register the four observability resource providers first (see [Usage](#usage)). LangSmith then creates, in the data plane resource group:
+
+- **Logs:** a Log Analytics workspace, and Container Insights with a data collection rule that keeps only the LangGraph deployment and build container logs, without environment variables. Retention is 30 days by default, up to 730. Log Analytics bills ingestion and retention past 31 days.
+- **Metrics:** an Azure Monitor workspace, a data collection endpoint and rule, and a collector in the cluster with an identity that can publish only through that rule. Azure Monitor bills per sample. Azure also creates the managed resource group `MA_<workspace>_<region>_managed`.
+- **Reads:** the workload identity gets `Log Analytics Reader` and `Monitoring Data Reader` on the two workspaces only.
+
+The setting adds these actions to the LangSmith custom role of that data plane:
+
+| Access | Added actions |
+|---|---|
+| Full and reduced | `Microsoft.OperationalInsights/workspaces/write`, `Microsoft.OperationalInsights/workspaces/sharedKeys/action`, `Microsoft.OperationsManagement/solutions/write`, `Microsoft.Monitor/accounts/write`, `Microsoft.Insights/dataCollectionEndpoints/write`, `Microsoft.Insights/dataCollectionRules/write`, `Microsoft.Insights/dataCollectionRuleAssociations/write` |
+| Full only | `Microsoft.Insights/dataCollectionEndpoints/delete`, `Microsoft.Insights/dataCollectionRules/delete`, `Microsoft.Insights/dataCollectionRuleAssociations/delete` |
+
+Azure checks `workspaces/sharedKeys/action` when a rule sends logs to the workspace and when AKS turns on Container Insights. The shared keys can write to the workspace but not query it.
+
+With `byo_iam`, you create the collector identity and its role assignments (see [Bring your own identities](#bring-your-own-identities-optional)).
+
+When observability is turned off, LangSmith deletes the rules, the endpoint, the collector, and the identity and role assignments that it created. It keeps both workspaces with their data. Before you set `deployment_observability` back to `false`, have LangSmith turn observability off or delete the data plane. The role needs its delete actions for that.
+
+</details>
+
+<details>
+<summary>
+
+### Turn on dedicated deployments (optional)
+
+</summary>
+
+Each dedicated LangGraph deployment gets its own private PostgreSQL flexible server in the data plane resource group. LangSmith creates the network and the identity that manages the servers.
+
+With `byo_iam`, set `dedicated_deployments = true` and run `terraform apply` before LangSmith turns them on:
+
+```hcl
+data_planes = {
+  prod = { location = "eastus", byo_iam = true, dedicated_deployments = true }
+}
+```
+
+The module then creates `langsmith-host-backend-identity` and its roles on the resource group. The PostgreSQL role also reaches the LangSmith application database, so only host-backend and the listener can use this identity.
+
+Before you set `dedicated_deployments` back to `false`, delete the dedicated deployments and have LangSmith turn the feature off. Otherwise their servers stay and you pay for them.
+
+</details>
+
+<details>
+<summary>
+
+### Deployment builds (optional)
+
+</summary>
+
+With `byo_iam`, `deployment_builds = true` lets LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. The module creates `langsmith-deployment-builds-identity` and `langsmith-host-backend-identity`, the registry and source storage roles, and their assignments, all on the data plane resource group. Apply it after the data plane is active and before LangSmith turns builds on, with `reduced_access = false` until builds are rolled out. Before you set it back to `false`, have LangSmith turn builds off.
+
+</details>
+
+<details>
+<summary>
+
+### Turn on flow logs (optional)
+
+</summary>
+
+When the data plane is active, add your storage account. Then run `terraform apply`:
+
+```hcl
+data_planes = {
+  prod = {
+    location  = "eastus"
+    flow_logs = { storage_account_id = "<storage-account-id>" }
+  }
+}
+```
+
+Terraform creates a VNet flow log for the data plane VNet. Azure writes the logs to your storage account. LangSmith gets no access to the flow log or the storage account.
+
+- The storage account must be in the region of the data plane.
+- If the storage account has a firewall, let trusted Microsoft services through.
+- `retention_days` is 30 by default.
+- Terraform finds the Network Watcher of the region. To use a different watcher, set `network_watcher_name` and `network_watcher_resource_group_name`.
+
+Remove `flow_logs` before you delete the data plane.
+
+</details>
+
+### Remove a data plane
+
+> **CAUTION:** Delete the data plane in LangSmith before you remove its entry. LangSmith needs its role assignments to delete the resources.
+
+1. If `reduced_access = true`, set it to `false`. If `flow_logs` is set, remove it. Run `terraform apply`. Wait 5 minutes.
+2. Delete the data plane in LangSmith.
+3. LangSmith keeps the resource group, the Key Vault, the trace and SmithDB storage accounts, and, if used, the container registry, the CLI build source storage account, and the observability workspaces. A new data plane with the same name uses them again.
+4. When you do not need the data, delete the storage accounts, the registry and the workspaces. Deleting the Azure Monitor workspace also deletes its managed resource group.
+5. Remove the entry from `data_planes`. Run `terraform apply`.
+
+> **NOTE:** The AzureRM provider does not delete a resource group that contains resources that Terraform does not manage. Do step 4 before step 5.
 
 ## Inputs
 
 | Variable | Type | Required | Default | Description |
 |----------|------|----------|---------|-------------|
-| `langsmith_app_client_id` | `string` | yes | - | Client ID of the LangSmith multi-tenant Entra app: `5b0a74cb-9f37-4797-b557-c15d7be80d3b`. |
-| `external_id` | `string` | yes | - | External ID from **Settings > Data Planes** in LangSmith. Must not be empty. The module writes it as the description of each LangSmith role assignment. |
-| `data_planes` | `map(object({ location = string, tags = optional(map(string), {}), reduced_access = optional(bool, false) }))` | no | `{}` | Map of data planes. The key is the data plane name. Each data plane gets the resource group `langsmith-byoc-<key>` with only a Key Vault in it. LangSmith deletes the whole resource group when you delete the data plane. Set `reduced_access = true` after the data plane is active (see [Reduce access after deployment](#reduce-access-after-deployment)). |
-| `data_planes[*].existing_network` | `object({ vnet_id, aks_subnet_id, postgres_subnet_id, redis_subnet_id, private_link_subnet_id = string, outbound_type = optional(string, "NAT_GATEWAY") })` | no | `null` | An existing VNet for the data plane (see [Use an existing VNet](#use-an-existing-vnet)). |
-| `key_vault_purge_protection_enabled` | `bool` | no | `true` | Enables purge protection on each data plane Key Vault. |
+| `langsmith_app_client_id` | `string` | yes | - | Client ID of the LangSmith multi-tenant Entra app. |
+| `external_id` | `string` | yes | - | External ID from **Settings > Data Planes**. Must not be empty. |
+| `create_service_principal` | `bool` | no | `true` | `true`: create or update the service principal (needs Entra ID permission). `false`: only read it. Do not change from `true` to `false` later, or Terraform deletes it. |
+| `data_planes` | `map(object)` | no | `{}` | One entry per data plane. The key is the data plane name. See the fields below. |
 | `tags` | `map(string)` | no | `{}` | Tags for all resource groups and Key Vaults. The `tags` of a data plane override these tags. |
 
-A `data_planes` key must have 1 to 63 characters. Use only lowercase letters, digits, and hyphens. Start the key with a letter. End the key with a letter or a digit. Do not use two hyphens in sequence. These rules keep the resource group name and the Key Vault name valid.
+Fields of each `data_planes` entry:
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `location` | `string` | yes | - | Azure region of the data plane. |
+| `tags` | `map(string)` | no | `{}` | Tags for this data plane. They override the module `tags`. |
+| `reduced_access` | `bool` | no | `false` | Reduced LangSmith access after the data plane is active. See [Reduce access after deployment](#reduce-access-after-deployment). |
+| `byo_iam` | `bool` | no | `false` | Create the data plane identities and their role assignments yourself. See [Bring your own identities](#bring-your-own-identities-optional). |
+| `engine_foundry_resource_id` | `string` | no | `null` | Azure AI Foundry resource ID that Engine can call. See [Let Engine use Azure AI Foundry](#let-engine-use-azure-ai-foundry-optional). |
+| `deployment_observability` | `bool` | no | `false` | Let LangSmith turn on deployment observability for this data plane. Adds actions to its custom role. See [Turn on deployment observability](#turn-on-deployment-observability-optional). |
+| `dedicated_deployments` | `bool` | no | `false` | With `byo_iam`, create `langsmith-host-backend-identity` and grant it the roles that dedicated deployments need. See [Turn on dedicated deployments](#turn-on-dedicated-deployments-optional). |
+| `deployment_builds` | `bool` | no | `false` | With `byo_iam`, create the identities and roles that deployment builds and `langgraph deploy` need. Set it after the data plane is active. See [Deployment builds](#deployment-builds-optional). |
+| `flow_logs` | `object` | no | `null` | VNet flow logs: `storage_account_id`, `retention_days` (30), and an optional `network_watcher_name` and `network_watcher_resource_group_name`. See [Turn on flow logs](#turn-on-flow-logs-optional). |
+
+A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and hyphens. Start with a letter, end with a letter or a digit, and do not use two hyphens in sequence.
 
 ## Outputs
 
 | Output | Description |
 |--------|-------------|
 | `azure_entra_tenant_id` | Entra tenant ID of the subscription. |
-| `data_planes` | Map of data plane key to `resource_group_id`, `region`, `key_vault_name`, and `byovnet` (the create request object, or `null` without `existing_network`). |
+| `data_planes` | Map of data plane key to `resource_group_id`, `region`, and `key_vault_name`. |
 
 ## Security model
 
-### Service principal
-
-The module creates the service principal of the LangSmith multi-tenant app in your tenant. This is the consent step. The app gets no Microsoft Graph permissions and no role on the subscription. Its only access is the role assignments on the data plane resource groups.
-
-### Role assignments
-
-The LangSmith service principal gets two roles on each data plane resource group, and on nothing else:
-
-- One LangSmith custom role. `langsmith-byoc` creates, updates, and deletes the data plane. `langsmith-byoc-reduced` only keeps it up to date. [`roles.tf`](roles.tf) lists the actions of both roles. They name each action, except `*/read` and the Managed Redis access policy actions, which Azure does not list.
-- `User Access Administrator`. The data plane creates role assignments for its workload identities, one custom role definition with the resource group as its scope, and delete locks for PostgreSQL and Redis.
-
-LangSmith needs no role on the AKS node resource group (`<cluster>-nodes`). The control plane reaches the private AKS API through a private endpoint on the cluster.
-
-The description of each role assignment is the `external_id`. LangSmith reads this description to verify that the owner of the subscription is the LangSmith organization with that external ID.
-
-### Key Vault
-
-The LangSmith control plane writes 2 secrets into the Key Vault through Azure Resource Manager. The data plane reads them through a private endpoint that LangSmith creates. Thus the vault needs no public access:
-
-- Azure RBAC authorization is on. The vault has no access policies.
-- Public network access is off. The network ACL denies all traffic and has no trusted service bypass.
-- Soft delete keeps a deleted vault for 90 days.
-- Purge protection is on by default (`key_vault_purge_protection_enabled`). With purge protection, nobody can purge a deleted vault. The vault name stays reserved for the 90 day retention period. A random suffix in the name lets a new data plane get a new vault name.
-
-Terraform writes nothing into the vault. Do not add other secrets to it.
+- **Service principal:** no Microsoft Graph permissions and no role on the subscription.
+- **Role assignments:** on each data plane resource group only, with the `external_id` as description. The custom role ([`roles.tf`](roles.tf)), and with full access `User Access Administrator`. LangSmith uses it to assign roles to its workload identities, one blob role, and, with CLI builds, two custom roles and `AcrDelete`.
+- **Key Vault:** Azure RBAC, no public network access, a deny-all network ACL, soft delete for 90 days, and purge protection. Terraform writes nothing into the vault.
 
 ## Operational notes
 
-- Run `terraform apply` with credentials in the **target** tenant and subscription. The `tenant_id` output and the subscription in each `resource_group_id` come from these credentials.
-- `use_existing = true` adopts the LangSmith service principal if it is already in your tenant, for example after an earlier admin consent. `terraform destroy` deletes that service principal in all cases.
-- When you remove this module, Terraform deletes the service principal and all role assignments. LangSmith then loses access to all data planes. Speak with LangChain before you destroy.
-- The tenant has only one LangSmith service principal. If you use this module in more than one root module of the same tenant (for example one per subscription), a destroy of one root module deletes the service principal for all of them.
+- Run `terraform apply` with credentials in the **target** tenant and subscription.
+- A destroy deletes all role assignments, and the service principal if `create_service_principal` is `true`. LangSmith then loses access to all data planes. Speak with LangChain before you destroy.
+- A tenant has one LangSmith service principal. With more than one root module in a tenant, set `create_service_principal = true` in one only.
 
 ## License
 

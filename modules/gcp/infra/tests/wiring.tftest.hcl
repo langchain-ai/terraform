@@ -310,8 +310,7 @@ run "sandbox_host_max_below_min_is_rejected" {
 
 # ── SmithDB ──────────────────────────────────────────────────────────────────
 
-# Resolved values: the tier table and pool defaults in locals.tf, plus a
-# 100m/128Mi Auth Proxy sidecar per pod in the quota figures.
+# Resolved values: the tier table and pool defaults in locals.tf.
 run "smithdb_plans_its_own_node_pool" {
   command = plan
 
@@ -334,8 +333,8 @@ run "smithdb_plans_its_own_node_pool" {
       instance_store_local_ssd_count = 2
       instance_store_disk_size_gb    = 100
       compute_machine_type           = "n2-standard-8"
-    } && output.smithdb_quota_extra == { cpu = 27, memory_gi = 53, pods = 12 }
-    error_message = "sizing_profile = default did not resolve to SmithDB small local-ssd (n2-standard-16, 2 Local SSD, quota 27 CPU / 53 GiB)"
+    }
+    error_message = "sizing_profile = default did not resolve to SmithDB small local-ssd (n2-standard-16, 2 Local SSD)"
   }
   assert {
     condition = yamldecode(output.smithdb_helm_values).smithdb.query.deployment.resources == {
@@ -353,8 +352,6 @@ run "smithdb_plans_its_own_node_pool" {
   assert {
     condition = (
       yamldecode(output.smithdb_helm_values).smithdb.compaction.deployment.nodeSelector == { "smithdb-local/compute" = "true" } &&
-      yamldecode(output.smithdb_helm_values).smithdb.migration.job.nodeSelector == { "smithdb-local/instance-store" = "true" } &&
-      yamldecode(output.smithdb_helm_values).smithdb.migration.taskdb.postgres.statefulSet.nodeSelector == { "smithdb-local/compute" = "true" } &&
       !contains(keys(yamldecode(output.smithdb_helm_values).smithdb), "cache") &&
       module.k8s_bootstrap.smithdb_cache_storage_class_name == null
     )
@@ -372,10 +369,6 @@ run "smithdb_plans_its_own_node_pool" {
   assert {
     condition     = output.smithdb_metastore_tier == "db-custom-4-16384"
     error_message = "SmithDB small did not give the created metastore the tier db-custom-4-16384"
-  }
-  assert {
-    condition     = !strcontains(output.smithdb_helm_values, "startTime")
-    error_message = "An empty smithdb_migration_start_time still wrote smithdb.migration.startTime"
   }
 }
 
@@ -400,14 +393,12 @@ run "smithdb_minimal_runs_on_the_general_pool" {
     sizing_profile = "minimum"
   }
 
-  # Limits decide the extra: half of 12.5 CPU and 21.5 GiB, rounded up.
   assert {
     condition = (
       output.smithdb_sizing == "minimal" && output.smithdb_cache_storage == "network-disk" &&
-      length(module.smithdb_nodes) == 0 && module.k8s_bootstrap.smithdb_cache_storage_class_name == null &&
-      output.smithdb_quota_extra == { cpu = 7, memory_gi = 11, pods = 12 }
+      length(module.smithdb_nodes) == 0 && module.k8s_bootstrap.smithdb_cache_storage_class_name == null
     )
-    error_message = "sizing_profile = minimum did not resolve to SmithDB minimal: no node pools, no created StorageClass, quota 7 CPU / 11 GiB"
+    error_message = "sizing_profile = minimum did not resolve to SmithDB minimal: no node pools, no created StorageClass"
   }
   assert {
     condition = (
@@ -425,95 +416,9 @@ run "smithdb_minimal_runs_on_the_general_pool" {
     )
     error_message = "SmithDB minimal values are not the small tier on standard-rwo, with no pins, 1/2Gi requests, 2/4Gi limits, and one HPA replica"
   }
-  # A partial Job resources block keeps the chart 100Gi default.
-  assert {
-    condition = yamldecode(output.smithdb_helm_values).smithdb.migration.job.resources == {
-      requests = { cpu = "1", memory = "4Gi", "ephemeral-storage" = "10Gi" }
-      limits   = { cpu = "2", memory = "8Gi", "ephemeral-storage" = "20Gi" }
-    }
-    error_message = "SmithDB minimal migration Job resources are not the complete reduced block"
-  }
   assert {
     condition     = output.smithdb_metastore_tier == "db-custom-2-8192"
     error_message = "SmithDB minimal did not keep the created metastore on the tier db-custom-2-8192"
-  }
-}
-
-# The taskdb keeps the chart default resources (2 / 4Gi requests, 4 / 8Gi
-# limits). Limits decide the CPU extra: half of 19 CPU, rounded up. Memory is
-# 19 GiB from the requests (18.1 GiB, rounded up) and from half of the limits.
-run "smithdb_minimal_backfill_keeps_the_chart_taskdb" {
-  command = plan
-
-  variables {
-    enable_smithdb            = true
-    sizing_profile            = "minimum"
-    smithdb_ingestion_enabled = true
-    smithdb_migration_enabled = true
-  }
-
-  assert {
-    condition = (
-      output.smithdb_quota_extra == { cpu = 10, memory_gi = 19, pods = 20 } &&
-      !contains(keys(yamldecode(output.smithdb_helm_values).smithdb.migration), "taskdb")
-    )
-    error_message = "SmithDB minimal with the backfill sets taskdb resources, or the quota is not 10 CPU / 19 GiB / 20 pods"
-  }
-}
-
-# Each further migration pod adds its 8 / 32Gi plus the Auth Proxy sidecar, and
-# one pod. Requests decide both: CPU 53.15 rounds to 54, memory 153.4 GiB to 154.
-run "smithdb_backfill_quota_follows_the_migration_parallelism" {
-  command = plan
-
-  variables {
-    enable_smithdb                = true
-    sizing_profile                = "dev"
-    smithdb_ingestion_enabled     = true
-    smithdb_migration_enabled     = true
-    smithdb_migration_parallelism = 3
-  }
-
-  assert {
-    condition     = output.smithdb_sizing == "small" && output.smithdb_quota_extra == { cpu = 54, memory_gi = 154, pods = 22 }
-    error_message = "SmithDB small with 3 migration pods did not give quota 54 CPU / 154 GiB / 22 pods"
-  }
-}
-
-# The largest pod count on the largest size stays inside the k8s-bootstrap
-# limits (1024 CPU, 2048 GiB, 400 pods), so the plan does not fail there.
-run "smithdb_large_backfill_at_the_parallelism_cap_fits_the_quota_limits" {
-  command = plan
-
-  variables {
-    enable_smithdb                = true
-    sizing_profile                = "production-large"
-    smithdb_ingestion_enabled     = true
-    smithdb_migration_enabled     = true
-    smithdb_migration_parallelism = 30
-  }
-
-  assert {
-    condition     = output.smithdb_quota_extra.cpu <= 1024 && output.smithdb_quota_extra.memory_gi <= 2048 && output.smithdb_quota_extra.pods <= 400
-    error_message = "SmithDB large with 30 migration pods goes over a k8s-bootstrap quota limit"
-  }
-}
-
-# Without the backfill, the migration pod count does not change the quota.
-run "smithdb_migration_parallelism_needs_the_backfill" {
-  command = plan
-
-  variables {
-    enable_smithdb                = true
-    sizing_profile                = "dev"
-    smithdb_ingestion_enabled     = true
-    smithdb_migration_enabled     = false
-    smithdb_migration_parallelism = 3
-  }
-
-  assert {
-    condition     = output.smithdb_quota_extra == { cpu = 27, memory_gi = 53, pods = 12 }
-    error_message = "smithdb_migration_parallelism changed the quota while smithdb_migration_enabled = false"
   }
 }
 
@@ -533,12 +438,10 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
   command = plan
 
   variables {
-    enable_smithdb               = true
-    sizing_profile               = "dev"
-    smithdb_cache_storage        = "network-disk"
-    smithdb_ingestion_enabled    = true
-    smithdb_migration_enabled    = true
-    smithdb_migration_start_time = "2026-01-01T08:30:00.5+02:00"
+    enable_smithdb            = true
+    sizing_profile            = "dev"
+    smithdb_cache_storage     = "network-disk"
+    smithdb_ingestion_enabled = true
   }
 
   assert {
@@ -547,14 +450,13 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
       instance_store_local_ssd_count = 0
       instance_store_disk_size_gb    = 300
       compute_machine_type           = "n2-standard-8"
-    } && output.smithdb_quota_extra == { cpu = 37, memory_gi = 90, pods = 20 }
-    error_message = "sizing_profile = dev with network-disk did not resolve to small on c3-standard-22, 0 Local SSD, 300 GB, quota 37 CPU / 90 GiB with the backfill"
+    }
+    error_message = "sizing_profile = dev with network-disk did not resolve to small on c3-standard-22, 0 Local SSD, 300 GB"
   }
   assert {
     condition = (
       module.k8s_bootstrap.smithdb_cache_storage_class_name == "smithdb-cache-a1b2c3d4" &&
       yamldecode(output.smithdb_helm_values).smithdb.cache == { storageClassName = "smithdb-cache-a1b2c3d4" } &&
-      yamldecode(output.smithdb_helm_values).smithdb.migration.startTime == "2026-01-01T08:30:00.5+02:00" &&
       alltrue([
         for c in ["query", "ingestion", "compactionWorker"] :
         keys(yamldecode(output.smithdb_helm_values).smithdb[c].deployment) == ["nodeSelector", "replicas", "tolerations"] &&
@@ -562,7 +464,7 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
         yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
       ])
     )
-    error_message = "SmithDB network-disk did not select the created StorageClass and the start time, or a cache pod carries more than the pool pins, 1 replica, and an HPA minimum of 1"
+    error_message = "SmithDB network-disk did not select the created StorageClass, or a cache pod carries more than the pool pins, 1 replica, and an HPA minimum of 1"
   }
 }
 
@@ -588,21 +490,6 @@ run "smithdb_network_disk_with_local_ssd_is_rejected" {
     smithdb_sizing                         = "small"
     smithdb_cache_storage                  = "network-disk"
     smithdb_instance_store_local_ssd_count = 2
-  }
-
-  expect_failures = [terraform_data.validate_inputs]
-}
-
-# The 300 GB default passes in smithdb_network_disk_uses_the_created_storage_class.
-run "smithdb_network_disk_backfill_on_a_small_boot_disk_is_rejected" {
-  command = plan
-
-  variables {
-    enable_smithdb                   = true
-    smithdb_cache_storage            = "network-disk"
-    smithdb_instance_store_disk_size = 100
-    smithdb_ingestion_enabled        = true
-    smithdb_migration_enabled        = true
   }
 
   expect_failures = [terraform_data.validate_inputs]
@@ -635,8 +522,8 @@ run "smithdb_sizing_follows_sizing_profile_production" {
       instance_store_local_ssd_count = 4
       instance_store_disk_size_gb    = 100
       compute_machine_type           = "n2-standard-8"
-    } && output.smithdb_quota_extra == { cpu = 93, memory_gi = 169, pods = 12 }
-    error_message = "sizing_profile = production did not resolve to SmithDB medium on n2-standard-32 with 4 Local SSD, quota 93 CPU / 169 GiB / 12 pods"
+    }
+    error_message = "sizing_profile = production did not resolve to SmithDB medium on n2-standard-32 with 4 Local SSD"
   }
   assert {
     condition = alltrue([
@@ -667,8 +554,8 @@ run "smithdb_medium_network_disk_uses_the_c3_pool" {
       instance_store_local_ssd_count = 0
       instance_store_disk_size_gb    = 300
       compute_machine_type           = "n2-standard-8"
-    } && output.smithdb_quota_extra == { cpu = 93, memory_gi = 169, pods = 12 }
-    error_message = "sizing_profile = production with network-disk did not resolve to medium on c3-standard-44, 0 Local SSD, 300 GB, quota 93 CPU / 169 GiB / 12 pods"
+    }
+    error_message = "sizing_profile = production with network-disk did not resolve to medium on c3-standard-44, 0 Local SSD, 300 GB"
   }
   assert {
     condition = (
@@ -685,7 +572,7 @@ run "smithdb_medium_network_disk_uses_the_c3_pool" {
   }
 }
 
-# The largest figure: 10 cache pods and 2 compute pods, with the backfill.
+# The largest figure: 10 cache pods and 2 compute pods.
 # k8s-bootstrap bounds the extra at 1024 CPU and 2048 GiB.
 run "smithdb_sizing_follows_sizing_profile_production_large" {
   command = plan
@@ -694,7 +581,6 @@ run "smithdb_sizing_follows_sizing_profile_production_large" {
     enable_smithdb            = true
     sizing_profile            = "production-large"
     smithdb_ingestion_enabled = true
-    smithdb_migration_enabled = true
   }
 
   assert {
@@ -703,8 +589,8 @@ run "smithdb_sizing_follows_sizing_profile_production_large" {
       instance_store_local_ssd_count = 8
       instance_store_disk_size_gb    = 100
       compute_machine_type           = "n2-standard-16"
-    } && output.smithdb_quota_extra == { cpu = 414, memory_gi = 906, pods = 34 }
-    error_message = "sizing_profile = production-large did not resolve to SmithDB large on n2-standard-64 with 8 Local SSD and n2-standard-16 compute, quota 414 CPU / 906 GiB / 34 pods with the backfill"
+    }
+    error_message = "sizing_profile = production-large did not resolve to SmithDB large on n2-standard-64 with 8 Local SSD and n2-standard-16 compute"
   }
   assert {
     condition = (
@@ -725,8 +611,7 @@ run "smithdb_sizing_follows_sizing_profile_production_large" {
   }
 }
 
-# A type that bundles Local SSD takes a count of 0 in local-ssd mode. The
-# quota is for large in dual write, and the pool variables do not change it.
+# A type that bundles Local SSD takes a count of 0 in local-ssd mode.
 run "smithdb_explicit_pool_variables_win_over_the_size" {
   command = plan
 
@@ -745,8 +630,8 @@ run "smithdb_explicit_pool_variables_win_over_the_size" {
       instance_store_local_ssd_count = 0
       instance_store_disk_size_gb    = 150
       compute_machine_type           = "n2-standard-32"
-    } && output.smithdb_quota_extra == { cpu = 404, memory_gi = 870, pods = 26 }
-    error_message = "sizing_profile = production-large did not give large with quota 404 CPU / 870 GiB / 26 pods, or explicit pool variables did not win"
+    }
+    error_message = "sizing_profile = production-large did not give large, or explicit pool variables did not win"
   }
 }
 
@@ -759,7 +644,6 @@ run "smithdb_explicit_sizing_wins_over_sizing_profile" {
     sizing_profile            = "production-large"
     smithdb_sizing            = "medium"
     smithdb_ingestion_enabled = true
-    smithdb_migration_enabled = true
   }
 
   assert {
@@ -768,11 +652,11 @@ run "smithdb_explicit_sizing_wins_over_sizing_profile" {
       instance_store_local_ssd_count = 4
       instance_store_disk_size_gb    = 100
       compute_machine_type           = "n2-standard-8"
-      } && output.smithdb_quota_extra == { cpu = 103, memory_gi = 206, pods = 20 } && alltrue([
+      } && alltrue([
         for c in ["query", "ingestion", "compactionWorker"] :
         yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
     ])
-    error_message = "smithdb_sizing = medium did not win over sizing_profile = production-large: n2-standard-32, 4 Local SSD, n2-standard-8 compute, quota 103 CPU / 206 GiB / 20 pods with the backfill, HPA minimum 1"
+    error_message = "smithdb_sizing = medium did not win over sizing_profile = production-large: n2-standard-32, 4 Local SSD, n2-standard-8 compute, HPA minimum 1"
   }
   # The metastore tier follows the resolved smithdb_sizing, not sizing_profile.
   assert {
@@ -797,10 +681,40 @@ run "smithdb_explicit_metastore_tier_wins_over_the_size" {
   }
 }
 
+# ── Namespace quotas ─────────────────────────────────────────────────────────
+# The namespace has no langsmith-quota: the node pool ceilings cap spend. The
+# only quota is the PriorityClass-scoped grant the chart 0.16 JuiceFS CSI pods
+# need, and only with sandboxes on.
+
+run "namespace_has_no_langsmith_quota" {
+  command = plan
+
+  variables {
+    enable_sandboxes = false
+  }
+
+  assert {
+    condition     = module.k8s_bootstrap.resource_quota_names == []
+    error_message = "enable_sandboxes = false planned ResourceQuotas ${jsonencode(module.k8s_bootstrap.resource_quota_names)}"
+  }
+}
+
+run "sandboxes_keep_only_the_critical_pods_quota" {
+  command = plan
+
+  variables {
+    enable_sandboxes = true
+  }
+
+  assert {
+    condition     = module.k8s_bootstrap.resource_quota_names == ["langsmith-critical-pods"]
+    error_message = "enable_sandboxes = true planned ResourceQuotas ${jsonencode(module.k8s_bootstrap.resource_quota_names)}"
+  }
+}
+
 # ── SmithDB metastore TLS ────────────────────────────────────────────────────
 # The created-metastore default (Auth Proxy) is in smithdb_plans_its_own_node_pool.
 
-# No Auth Proxy, so the quota has no sidecar term.
 run "smithdb_external_metastore_defaults_to_direct_tls" {
   command = plan
 
@@ -814,10 +728,9 @@ run "smithdb_external_metastore_defaults_to_direct_tls" {
 
   assert {
     condition = (
-      output.smithdb_metastore_use_auth_proxy == false && output.smithdb_metastore_use_ssl == true &&
-      output.smithdb_quota_extra.cpu == 5 && output.smithdb_quota_extra.memory_gi == 10
+      output.smithdb_metastore_use_auth_proxy == false && output.smithdb_metastore_use_ssl == true
     )
-    error_message = "An external SmithDB metastore did not default to direct TLS with no proxy, or the minimal quota is not 5 CPU / 10 GiB without sidecars"
+    error_message = "An external SmithDB metastore did not default to direct TLS with no proxy"
   }
 }
 

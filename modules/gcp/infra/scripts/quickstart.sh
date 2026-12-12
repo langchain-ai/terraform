@@ -584,13 +584,12 @@ enable_insights      = ${ENABLE_INSIGHTS}
 
 #------------------------------------------------------------------------------
 # SmithDB
-# The three gates below are a staged rollout, and a new install starts with
-# ingestion (dual write). For the backfill, run make smithdb-migration-job-start;
-# for cutover, set smithdb_query_enabled = true. ClickHouse stays enabled throughout.
+# The gates below are a staged rollout, and a new install starts with
+# ingestion (dual write). For cutover, set smithdb_query_enabled = true.
+# ClickHouse stays enabled throughout.
 #------------------------------------------------------------------------------
 enable_smithdb            = ${ENABLE_SMITHDB}
 smithdb_ingestion_enabled = ${ENABLE_SMITHDB}
-smithdb_migration_enabled = false
 smithdb_query_enabled     = false${SMITHDB_SIZING_LINES}
 
 # Teardown controls for the metastore and object store. Production keeps both
@@ -633,7 +632,8 @@ echo ""
 printf "  1. Review the generated file:\n"
 printf "     ${CYAN}cat infra/terraform.tfvars${RESET}\n"
 echo ""
-printf "  2. Set up secrets (auto-generates passwords, stores in Secret Manager):\n"
+printf "  2. Enable Secret Manager, then set up passwords and keys:\n"
+printf "     ${CYAN}gcloud services enable secretmanager.googleapis.com --project %s${RESET}\n" "$PROJECT_ID"
 printf "     ${CYAN}source infra/scripts/setup-env.sh${RESET}\n"
 echo ""
 printf "  3. Deploy infrastructure:\n"
@@ -642,9 +642,4 @@ printf "     ${CYAN}make apply${RESET}\n"
 echo ""
 printf "  4. Deploy LangSmith:\n"
 printf "     ${CYAN}make init-values && make deploy${RESET}\n"
-if [[ "$ENABLE_SMITHDB" == "true" ]]; then
-  echo ""
-  printf "  ${DIM}SmithDB historical migration (backfill), after the deploy:${RESET}\n"
-  printf "     ${CYAN}make smithdb-migration-job-start${RESET}\n"
-fi
 echo ""

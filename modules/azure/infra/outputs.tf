@@ -162,22 +162,8 @@ output "smithdb_metastore_sku_name" {
 }
 
 output "smithdb_helm_values" {
-  description = "SmithDB chart tier, replicas, and minimal-size resources as YAML. init-values.sh writes it to helm/values/langsmith-values-smithdb-sizing.yaml. Null when SmithDB is disabled."
+  description = "SmithDB chart tier, replicas, and minimal-size resources as YAML. init-values.sh merges it into helm/values/langsmith-values-overrides.yaml. Null when SmithDB is disabled."
   value       = local.smithdb_helm_values
-}
-
-output "smithdb_migration_parallelism" {
-  description = "Migration pods that the namespace quota covers while the migration is enabled. deploy.sh compares it with the migration values file."
-  value       = var.smithdb_migration_parallelism
-}
-
-output "smithdb_quota_extra" {
-  description = "Headroom SmithDB adds to the LangSmith namespace ResourceQuota: cpu and memory_gi go once to requests and twice to limits."
-  value = {
-    cpu       = local.smithdb_quota_extra_cpu
-    memory_gi = local.smithdb_quota_extra_memory_gi
-    pods      = local.smithdb_quota_extra_pods
-  }
 }
 
 output "kubeconfig" {
@@ -310,7 +296,7 @@ output "ingress_internal_annotations" {
 }
 
 output "ingress_load_balancer_subnet_grant" {
-  description = "With an internal load balancer in a subnet other than the node subnet: the role, actions, scope and principal the cluster identity needs there, and whether Terraform makes the grant (made_by = \"terraform\") or the network owner must (\"owner\"). Null when no grant is needed."
+  description = "With an internal load balancer in a subnet other than the node subnet, or on the node subnet of a created cluster with a system-assigned identity: the role, actions, scope and principal the cluster identity needs there, and whether Terraform makes the grant (made_by = \"terraform\") or the network owner must (\"owner\"). Null when no grant is needed."
   value       = module.aks.ingress_load_balancer_subnet_grant
 }
 
@@ -400,12 +386,12 @@ output "sandbox_juicefs_secret_name" {
 # sandboxhost pool's bounds. The chart requires minReplicas >= 1.
 output "sandbox_host_min_replicas" {
   description = "sandboxes.sandboxHost.autoscaling.minReplicas: the sandboxhost pool's min_count, raised to the chart minimum of 1."
-  value       = var.enable_sandboxes ? max(1, local.effective_node_pools["sandboxhost"].min_count) : null
+  value       = var.enable_sandboxes ? max(1, local.sandbox_host_min_count) : null
 }
 
 output "sandbox_host_max_replicas" {
   description = "sandboxes.sandboxHost.autoscaling.maxReplicas: the sandboxhost pool's max_count."
-  value       = var.enable_sandboxes ? local.effective_node_pools["sandboxhost"].max_count : null
+  value       = var.enable_sandboxes ? local.sandbox_host_max_count : null
 }
 
 output "sandbox_juicefs_container_name" {
@@ -415,5 +401,74 @@ output "sandbox_juicefs_container_name" {
 
 output "sandbox_juicefs_redis_name" {
   description = "Azure Managed Redis cluster holding JuiceFS metadata."
-  value       = var.enable_sandboxes ? local.sandbox_juicefs_redis_name : null
+  value       = local.sandbox_juicefs_redis_amr ? local.sandbox_juicefs_redis_name : null
+}
+
+output "sandbox_juicefs_redis_source" {
+  description = "Where the JuiceFS metadata Redis runs (amr, in-cluster or external), or null when sandboxes are off. helm/scripts/deploy.sh reads it to apply the Cilium policy for the in-cluster Redis."
+  value       = var.enable_sandboxes ? var.sandbox_juicefs_redis_source : null
+}
+
+output "sandbox_juicefs_redis_config_digest" {
+  description = "sha256 of the JuiceFS metadata URL for sandbox_juicefs_redis_source = in-cluster or external, null otherwise. deploy.sh sets it as a sandbox-host pod annotation so a new password or URL restarts sandbox-host."
+  value       = local.sandbox_juicefs_redis_config_digest
+}
+
+# ── Sandboxes in a dedicated cluster ─────────────────────────────────────────
+# Read by init-values.sh, create-k8s-secrets.sh, deploy.sh and uninstall.sh.
+# Null unless sandbox_runtime_source = "external".
+
+output "sandbox_runtime_source" {
+  description = "Sandbox runtime location: in-cluster or external. Null when enable_sandboxes = false."
+  value       = var.enable_sandboxes ? var.sandbox_runtime_source : null
+}
+
+output "sandbox_cluster_name" {
+  description = "Name of the dedicated sandbox AKS cluster."
+  value       = local.external_sandbox_runtime ? module.sandbox_aks[0].cluster_name : null
+}
+
+output "sandbox_cluster_resource_group_name" {
+  description = "Resource group of the dedicated sandbox AKS cluster."
+  value       = local.external_sandbox_runtime ? local.rg_name : null
+}
+
+output "sandbox_kubeconfig_public_fqdn" {
+  description = "true when az aks get-credentials needs --public-fqdn for the sandbox cluster (aks_private_dns_zone_id = \"None\")."
+  value       = local.external_sandbox_runtime ? module.sandbox_aks[0].api_server_public_fqdn : null
+}
+
+output "sandbox_subnet_id" {
+  description = "Resource ID of the subnet holding the sandbox cluster's nodes."
+  value       = local.external_sandbox_runtime ? local.sandbox_subnet_id : null
+}
+
+output "sandbox_namespace" {
+  description = "Namespace of the langsmith-sandbox release in the sandbox cluster."
+  value       = local.external_sandbox_runtime ? kubernetes_namespace_v1.sandbox[0].metadata[0].name : null
+}
+
+output "sandbox_service_account_name" {
+  description = "ServiceAccount sandbox-host runs as in the sandbox cluster, which the federated credential trusts. init-values.sh writes it as sandboxHost.serviceAccount.name."
+  value       = local.external_sandbox_runtime ? var.sandbox_service_account_name : null
+}
+
+output "sandbox_runtime_secret_name" {
+  description = "Secret in sandbox_namespace with the sandbox service-auth secret and the callback signing JWK, written by create-k8s-secrets.sh."
+  value       = local.external_sandbox_runtime ? var.sandbox_runtime_secret_name : null
+}
+
+output "postgres_high_availability_mode" {
+  description = "The PostgreSQL high availability mode the module configures (ZoneRedundant or SameZone), null when HA is off or postgres_source is not external."
+  value       = var.postgres_source == "external" ? module.postgres[0].high_availability_mode : null
+}
+
+output "clickhouse_cluster" {
+  description = "The ClickHouse cluster LangSmith's migrations create tables ON CLUSTER in, as Terraform resolved clickhouse_cluster from every tfvars file and TF_VAR_clickhouse_cluster; init-values.sh writes it as clickhouse.external.cluster. Null when empty or when ClickHouse is in-cluster."
+  value       = var.clickhouse_source == "external" && var.clickhouse_cluster != "" ? var.clickhouse_cluster : null
+}
+
+output "clickhouse_secret_name" {
+  description = "Name of the external ClickHouse connection Secret Terraform writes (langsmith-clickhouse), null when ClickHouse is in-cluster or when init-values.sh creates the Secret."
+  value       = module.k8s_bootstrap.clickhouse_secret_name
 }

@@ -1,0 +1,12 @@
+# An experiment: make rated in box/ (a box on bare metal). What it answers and its last run:
+# OPERATE.md, Proving it works. Steps are multiples of each size's rated rate, in minutes. The stall step
+# misses its lag target by design: it measures whether Redis holds an hour of a stalled ingest under 80%
+# and how long the backlog takes to clear.
+about: whether each size holds its rating past one run expiry, a 1.5x burst, and an hour's stalled ingest (about 5 hours a size)
+label: rated, application traffic
+traffic: application
+sizes: [xs, s, m, l, xl]
+steps:
+  - {rate: 1, minutes: 150}
+  - {rate: 1.5, minutes: 30}
+  - {rate: 1, minutes: 90, stall_minutes: 60}

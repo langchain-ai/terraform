@@ -90,6 +90,12 @@ variable "machine_type" {
   default     = "e2-standard-4"
 }
 
+variable "spot" {
+  description = "Create the primary node pool from Spot VMs. False omits the setting so an existing on-demand pool is left alone."
+  type        = bool
+  default     = false
+}
+
 variable "disk_size_gb" {
   description = "Disk size in GB for nodes"
   type        = number
@@ -170,6 +176,17 @@ variable "network_policy_provider" {
   validation {
     condition     = contains(["CALICO", "DATA_PLANE_V2"], var.network_policy_provider)
     error_message = "Network policy provider must be CALICO or DATA_PLANE_V2."
+  }
+}
+
+variable "master_ipv4_cidr_block" {
+  description = "/28 range for the private cluster's control plane. Every private cluster in a VPC needs its own range, and changing it replaces the cluster."
+  type        = string
+  default     = "172.17.0.0/28"
+
+  validation {
+    condition     = can(cidrhost(var.master_ipv4_cidr_block, 0)) && endswith(var.master_ipv4_cidr_block, "/28")
+    error_message = "master_ipv4_cidr_block must be a /28 CIDR, for example 172.17.0.0/28."
   }
 }
 

@@ -47,7 +47,7 @@ run "enums_reject_an_unlisted_value" {
     postgres_source                           = "cloudsql"
     postgres_ssl_mode                         = "REQUIRED"
     redis_source                              = "memorystore"
-    ingress_type                              = "nginx"
+    ingress_type                              = "unsupported"
     clickhouse_source                         = "clickhouse-cloud"
     tls_certificate_source                    = "acm"
     sizing_profile                            = "small"
@@ -225,61 +225,6 @@ run "postgres_password_rejects_a_short_value" {
   expect_failures = [var.postgres_password]
 }
 
-run "smithdb_migration_start_time_rejects_an_impossible_date" {
-  command = plan
-
-  variables {
-    smithdb_migration_start_time = "2026-13-01T00:00:00Z"
-  }
-
-  expect_failures = [var.smithdb_migration_start_time]
-}
-
-run "smithdb_migration_parallelism_rejects_zero" {
-  command = plan
-
-  variables {
-    smithdb_migration_parallelism = 0
-  }
-
-  expect_failures = [var.smithdb_migration_parallelism]
-}
-
-run "smithdb_migration_parallelism_rejects_more_than_30" {
-  command = plan
-
-  variables {
-    smithdb_migration_parallelism = 31
-  }
-
-  expect_failures = [var.smithdb_migration_parallelism]
-}
-
-run "smithdb_migration_parallelism_rejects_a_fraction" {
-  command = plan
-
-  variables {
-    smithdb_migration_parallelism = 1.5
-  }
-
-  expect_failures = [var.smithdb_migration_parallelism]
-}
-
-# smithdb_migration_start_time has nullable = false, so null takes the default "".
-run "smithdb_null_start_time_keeps_the_chart_window" {
-  command = plan
-
-  variables {
-    enable_smithdb               = true
-    smithdb_migration_start_time = null
-  }
-
-  assert {
-    condition     = !strcontains(output.smithdb_helm_values, "startTime")
-    error_message = "A null smithdb_migration_start_time still wrote smithdb.migration.startTime"
-  }
-}
-
 # With SmithDB off, the metastore TLS variables have no effect, so an old
 # smithdb_metastore_use_ssl = true line must still plan.
 run "smithdb_disabled_ignores_the_metastore_tls_variables" {
@@ -293,8 +238,8 @@ run "smithdb_disabled_ignores_the_metastore_tls_variables" {
   assert {
     condition = (
       output.smithdb_metastore_use_auth_proxy == null && output.smithdb_metastore_use_ssl == null &&
-      output.smithdb_metastore_tier == null && output.smithdb_helm_values == null && output.smithdb_quota_extra.cpu == 0
+      output.smithdb_metastore_tier == null && output.smithdb_helm_values == null
     )
-    error_message = "With SmithDB disabled, the metastore TLS outputs, the metastore tier, the Helm values, or the quota headroom are not empty"
+    error_message = "With SmithDB disabled, the metastore TLS outputs, the metastore tier, or the Helm values are not empty"
   }
 }

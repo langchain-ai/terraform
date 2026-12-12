@@ -66,6 +66,29 @@ run "optional_modules_absent_when_flags_are_false" {
   }
 }
 
+# ── Core components ──────────────────────────────────────────────────────────
+# The chart's queue ScaledObjects need KEDA on every install, so no feature
+# flag may gate it.
+
+run "keda_is_planned_with_every_feature_flag_off" {
+  command = plan
+
+  variables {
+    enable_deployments = false
+    enable_engine      = false
+    enable_fleet       = false
+    enable_insights    = false
+    enable_polly       = false
+    enable_sandboxes   = false
+    enable_smithdb     = false
+  }
+
+  assert {
+    condition     = module.k8s_bootstrap.keda_release_name == "keda"
+    error_message = "KEDA was not planned with every feature flag off; the chart's queue ScaledObjects need it on every install"
+  }
+}
+
 # ── Optional modules, one flag at a time ─────────────────────────────────────
 # Every run flips exactly one flag, so a run that also plans a sibling module
 # means two gates read the same variable.
@@ -237,6 +260,20 @@ run "sandbox_host_node_group_keeps_metadata_options_and_overrides" {
   }
 }
 
+# capacity_type is optional and null by default. The validation must not call
+# contains(..., null): HCL evaluates both sides of "||" eagerly, so a
+# short-circuit guard like "group.capacity_type == null || contains(...)"
+# still errors on a null capacity_type. Every default apply hits this, since
+# the eks_managed_node_groups default omits capacity_type entirely.
+run "default_node_group_with_null_capacity_type_plans" {
+  command = plan
+
+  assert {
+    condition     = module.eks.eks_managed_node_group_inputs["default"].desired_size == 3
+    error_message = "the default node group, whose capacity_type is left null, failed to plan"
+  }
+}
+
 run "sandbox_host_node_group_null_overrides_fall_back" {
   command = plan
 
@@ -262,9 +299,140 @@ run "sandbox_host_node_group_null_overrides_fall_back" {
     condition     = module.eks.eks_managed_node_group_inputs["sandbox_host"].metadata_options.http_put_response_hop_limit == 1
     error_message = "the sandbox-host node group lost its IMDS hop limit of 1 on the way to the EKS module"
   }
+  assert {
+    condition     = module.eks.eks_managed_node_group_inputs["sandbox_host"].instance_types[0] == "m5d.metal"
+    error_message = "the sandbox-host node group no longer defaults to m5d.metal"
+  }
+  assert {
+    condition     = can(module.eks.eks_managed_node_group_inputs["sandbox_host"].cpu_options.nested_virtualization) == false
+    error_message = "the default bare-metal sandbox host enabled nested virtualization"
+  }
 }
 
-run "enable_smithdb_adds_only_smithdb" {
+# A stack that only overrides sandbox_host_instance_types to a bare-metal type
+# (the pre-m7i.2xlarge default, and the terraform.tfvars.example pattern) must
+# keep its pre-existing behavior: no nested virtualization (AWS rejects it on
+# bare metal) and local NVMe bootstrap still on, both derived without the
+# caller setting either variable.
+run "sandbox_host_bare_metal_instance_type_keeps_local_nvme_and_skips_nested_virt" {
+  command = plan
+
+  variables {
+    enable_sandboxes                 = true
+    sandbox_juicefs_redis_auth_token = "fixture-not-a-real-token-0123456789"
+    sandbox_host_instance_types      = ["m5d.metal"]
+  }
+
+  assert {
+    condition     = can(module.eks.eks_managed_node_group_inputs["sandbox_host"].cpu_options.nested_virtualization) == false
+    error_message = "a bare-metal sandbox_host_instance_types still enabled nested virtualization"
+  }
+  assert {
+    condition     = length(module.eks.eks_managed_node_group_inputs["sandbox_host"].cloudinit_pre_nodeadm) > 0
+    error_message = "a bare-metal sandbox_host_instance_types no longer bootstraps local NVMe for swap/JuiceFS cache"
+  }
+}
+
+# Opting into a virtual type derives nested virtualization and skips local NVMe
+# bootstrap. The module default stays bare metal.
+run "sandbox_host_virtual_instance_type_enables_nested_virt_and_skips_local_nvme" {
+  command = plan
+
+  variables {
+    enable_sandboxes                 = true
+    sandbox_juicefs_redis_auth_token = "fixture-not-a-real-token-0123456789"
+    sandbox_host_instance_types      = ["m7i.2xlarge"]
+  }
+
+  assert {
+    condition     = module.eks.eks_managed_node_group_inputs["sandbox_host"].cpu_options.nested_virtualization == "enabled"
+    error_message = "a virtual sandbox_host_instance_types did not enable nested virtualization"
+  }
+  assert {
+    condition     = length(module.eks.eks_managed_node_group_inputs["sandbox_host"].cloudinit_pre_nodeadm) == 0
+    error_message = "a virtual sandbox_host_instance_types unexpectedly bootstrapped local NVMe"
+  }
+}
+
+# A virtual d type can still opt into local NVMe bootstrap. The derived default
+# skips it, and an explicit true must not be rejected.
+run "sandbox_host_virtual_instance_store_can_enable_local_nvme" {
+  command = plan
+
+  variables {
+    enable_sandboxes                          = true
+    sandbox_juicefs_redis_auth_token          = "fixture-not-a-real-token-0123456789"
+    sandbox_host_instance_types               = ["m8id.2xlarge"]
+    sandbox_host_local_nvme_bootstrap_enabled = true
+  }
+
+  assert {
+    condition     = module.eks.eks_managed_node_group_inputs["sandbox_host"].cpu_options.nested_virtualization == "enabled"
+    error_message = "a virtual instance-store type lost nested virtualization"
+  }
+  assert {
+    condition     = length(module.eks.eks_managed_node_group_inputs["sandbox_host"].cloudinit_pre_nodeadm) > 0
+    error_message = "an explicit local NVMe bootstrap on a virtual type was ignored"
+  }
+}
+
+run "sandbox_host_nested_virt_true_rejects_bare_metal" {
+  command = plan
+
+  variables {
+    enable_sandboxes                   = true
+    sandbox_juicefs_redis_auth_token   = "fixture-not-a-real-token-0123456789"
+    sandbox_host_instance_types        = ["m5d.metal"]
+    sandbox_host_nested_virtualization = true
+  }
+
+  expect_failures = [
+    var.sandbox_host_nested_virtualization,
+  ]
+}
+
+# SmithDB is part of every install from 0.18.
+# A default install plans it on its own node group with its EBS cache class, writing and serving reads, with no historical migration.
+run "default_install_smithdb_state" {
+  command = plan
+
+  assert {
+    condition     = length(module.smithdb) == 1 && output.enable_smithdb
+    error_message = "a default install did not plan SmithDB"
+  }
+  assert {
+    condition     = length(module.bastion) == 0
+    error_message = "a default install with SmithDB also planned the bastion"
+  }
+  assert {
+    condition     = length(kubernetes_storage_class_v1.smithdb_cache) == 1 && module.eks.eks_managed_node_group_inputs["smithdb"].min_size == 2
+    error_message = "SmithDB must have managed capacity and its own EBS cache class"
+  }
+  assert {
+    condition     = output.smithdb_ingestion_enabled && output.smithdb_query_enabled
+    error_message = "a default install must have SmithDB ingestion and query on and migration off"
+  }
+}
+
+# An install without SmithDB opts out with one variable.
+run "enable_smithdb_false_opts_out" {
+  command = plan
+
+  variables {
+    enable_smithdb = false
+  }
+
+  assert {
+    condition     = length(module.smithdb) == 0 && !contains(keys(module.eks.eks_managed_node_group_inputs), "smithdb") && length(kubernetes_storage_class_v1.smithdb_cache) == 0
+    error_message = "enable_smithdb = false still planned SmithDB, its node group or its cache class"
+  }
+  assert {
+    condition     = !output.smithdb_ingestion_enabled && !output.smithdb_query_enabled
+    error_message = "enable_smithdb = false must report every SmithDB gate off"
+  }
+}
+
+run "smithdb_node_group_defaults_fit_the_small_tier" {
   command = plan
 
   variables {
@@ -272,12 +440,111 @@ run "enable_smithdb_adds_only_smithdb" {
   }
 
   assert {
-    condition     = length(module.smithdb) == 1
-    error_message = "enable_smithdb = true did not plan SmithDB"
+    condition = (
+      module.eks.eks_managed_node_group_inputs["smithdb"].instance_types[0] == "m6a.4xlarge" &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].min_size == 2 &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].max_size == 5
+    )
+    error_message = "the SmithDB node group should default to m6a.4xlarge, minimum 2, maximum 5"
+  }
+}
+
+run "smithdb_node_type_and_counts_are_plain_inputs" {
+  command = plan
+
+  variables {
+    enable_smithdb             = true
+    smithdb_node_instance_type = "m6a.16xlarge"
+    smithdb_node_min_count     = 3
+    smithdb_node_max_count     = 12
+  }
+
+  assert {
+    condition = (
+      module.eks.eks_managed_node_group_inputs["smithdb"].instance_types[0] == "m6a.16xlarge" &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].min_size == 3 &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].max_size == 12
+    )
+    error_message = "the SmithDB node type and counts should reach the node group as set"
+  }
+}
+
+# The cache mode changes only the SmithDB node group and the cache values. The
+# network-disk default adds no node user data and reads no instance type.
+run "smithdb_cache_defaults_to_network_disk" {
+  command = plan
+
+  variables {
+    enable_smithdb = true
+  }
+
+  assert {
+    condition = (
+      output.smithdb_cache_storage == "network-disk" &&
+      length(data.aws_ec2_instance_type.smithdb) == 0 &&
+      length(try(module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm, [])) == 0 &&
+      length(kubernetes_storage_class_v1.smithdb_cache) == 1
+    )
+    error_message = "the network-disk default must add no SmithDB node user data, read no instance type, and keep the gp3 StorageClass"
+  }
+}
+
+run "smithdb_local_ssd_joins_the_instance_store_as_raid0" {
+  command = plan
+
+  variables {
+    enable_smithdb             = true
+    smithdb_cache_storage      = "local-ssd"
+    smithdb_node_instance_type = "m6id.4xlarge"
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.smithdb
+    values = { instance_storage_supported = true, total_instance_storage = 950 }
+  }
+
+  assert {
+    condition = (
+      output.smithdb_cache_storage == "local-ssd" &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].instance_types[0] == "m6id.4xlarge" &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm[0].content_type == "application/node.eks.aws" &&
+      strcontains(module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm[0].content, "strategy: RAID0")
+    )
+    error_message = "local-ssd must give the SmithDB node group a nodeadm NodeConfig that joins the instance store as RAID0"
   }
   assert {
-    condition     = length(module.bastion) == 0
-    error_message = "enable_smithdb = true also planned the bastion"
+    condition     = length(kubernetes_storage_class_v1.smithdb_cache) == 1 && length(try(module.eks.eks_managed_node_group_inputs["default"].cloudinit_pre_nodeadm, [])) == 0
+    error_message = "local-ssd must change only the SmithDB node group: the StorageClass stays and the LangSmith group gets no user data"
+  }
+}
+
+run "smithdb_local_ssd_rejects_a_type_without_instance_store" {
+  command = plan
+
+  variables {
+    enable_smithdb        = true
+    smithdb_cache_storage = "local-ssd"
+  }
+
+  override_data {
+    target = data.aws_ec2_instance_type.smithdb
+    values = { instance_storage_supported = false }
+  }
+
+  expect_failures = [data.aws_ec2_instance_type.smithdb]
+}
+
+run "smithdb_local_ssd_without_smithdb_reads_nothing" {
+  command = plan
+
+  variables {
+    enable_smithdb        = false
+    smithdb_cache_storage = "local-ssd"
+  }
+
+  assert {
+    condition     = length(data.aws_ec2_instance_type.smithdb) == 0 && output.smithdb_cache_storage == null
+    error_message = "with SmithDB off, local-ssd must not read an instance type or report a cache mode"
   }
 }
 
@@ -325,6 +592,37 @@ run "a_certificate_arn_plans_no_dns" {
   }
 }
 
+# ── LLM Gateway ──────────────────────────────────────────────────────────────
+# With Envoy Gateway, /gateway joins the langsmith-fleet-streams HTTPRoute only
+# when the gateway is on, so model calls are not cut at Envoy's 15 s default.
+
+run "llm_gateway_adds_its_path_to_the_streams_route" {
+  command = plan
+
+  variables {
+    langsmith_domain   = "plan-tests.example.com"
+    enable_llm_gateway = true
+  }
+
+  assert {
+    condition     = contains([for m in yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.rules[0].matches : m.path.value], "/gateway")
+    error_message = "enable_llm_gateway did not add /gateway to the langsmith-fleet-streams HTTPRoute"
+  }
+}
+
+run "streams_route_has_no_gateway_path_by_default" {
+  command = plan
+
+  variables {
+    langsmith_domain = "plan-tests.example.com"
+  }
+
+  assert {
+    condition     = !contains([for m in yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.rules[0].matches : m.path.value], "/gateway")
+    error_message = "the langsmith-fleet-streams HTTPRoute carries /gateway with enable_llm_gateway off"
+  }
+}
+
 # ── Bring your own VPC ───────────────────────────────────────────────────────
 
 run "create_vpc_false_plans_no_vpc" {
@@ -345,10 +643,8 @@ run "create_vpc_false_plans_no_vpc" {
 }
 
 # ── EKS network mode ─────────────────────────────────────────────────────────
-# custom-networking moves pods to their own subnets. Everything downstream (the
-# vpc-cni add-on, Karpenter's reserved ENI, the pod CIDRs in the security group
-# rules) keys off pod_subnet_ids_by_az and pod_cidr_blocks, so the runs assert
-# those two and the subnets behind them.
+# custom-networking moves pods to their own subnets.
+# Everything downstream (the vpc-cni add-on and the pod CIDRs in the security group rules) keys off pod_subnet_ids_by_az and pod_cidr_blocks, so the runs assert those two and the subnets behind them.
 
 run "node_subnet_mode_plans_no_pod_subnets" {
   command = plan
@@ -454,7 +750,8 @@ run "byo_custom_networking_uses_the_supplied_pod_subnets" {
 }
 
 # ── Data plane source switches ───────────────────────────────────────────────
-# in-cluster means the chart runs it, so Terraform must plan nothing.
+# PostgreSQL and Redis are always external from 0.18 (validation.tftest.hcl
+# rejects in-cluster), so each one is always planned.
 
 run "external_postgres_is_planned" {
   command = plan
@@ -466,19 +763,6 @@ run "external_postgres_is_planned" {
   assert {
     condition     = length(module.postgres) == 1
     error_message = "postgres_source = external did not plan RDS"
-  }
-}
-
-run "in_cluster_postgres_plans_nothing" {
-  command = plan
-
-  variables {
-    postgres_source = "in-cluster"
-  }
-
-  assert {
-    condition     = length(module.postgres) == 0
-    error_message = "postgres_source = in-cluster still planned RDS"
   }
 }
 
@@ -495,60 +779,76 @@ run "external_redis_is_planned" {
   }
 }
 
-run "in_cluster_redis_plans_nothing" {
-  command = plan
+# ── Add-on storage ───────────────────────────────────────────────────────────
+# Fleet, Chat and Insights each get a database on the shared RDS and a DB index
+# on the shared ElastiCache, through these Secrets. Engine alone is covered in
+# engine.tftest.hcl.
 
-  variables {
-    redis_source = "in-cluster"
-  }
-
-  assert {
-    condition     = length(module.redis) == 0
-    error_message = "redis_source = in-cluster still planned ElastiCache"
-  }
-}
-
-# ── Add-on storage switches ──────────────────────────────────────────────────
-# fleet_storage decides who owns the Fleet database and Redis index: Terraform
-# on the shared RDS and ElastiCache, or the chart's own in-cluster StatefulSets.
-# Chart v0.16 added the in-cluster path, so both directions need a run.
-
-run "external_fleet_storage_plans_the_shared_credentials" {
+run "each_addon_plans_its_shared_credentials" {
   command = plan
 
   variables {
     enable_fleet    = true
-    fleet_storage   = "external"
-    postgres_source = "external"
-    redis_source    = "external"
+    enable_polly    = true
+    enable_insights = true
   }
 
   assert {
-    condition     = length(kubernetes_secret.fleet_postgres) == 1
-    error_message = "fleet_storage = external did not plan the Fleet Postgres secret"
+    condition     = length(kubernetes_secret.fleet_postgres) == 1 && length(kubernetes_secret.fleet_redis) == 1
+    error_message = "enable_fleet did not plan the Fleet Postgres and Redis Secrets"
   }
   assert {
-    condition     = length(kubernetes_secret.fleet_redis) == 1
-    error_message = "fleet_storage = external did not plan the Fleet Redis secret"
+    condition     = length(kubernetes_secret.standalone_polly_postgres) == 1 && length(kubernetes_secret.standalone_polly_redis) == 1
+    error_message = "enable_polly did not plan the Chat Postgres and Redis Secrets"
+  }
+  assert {
+    condition     = length(kubernetes_secret.standalone_insights_postgres) == 1 && length(kubernetes_secret.standalone_insights_redis) == 1
+    error_message = "enable_insights did not plan the Insights Postgres and Redis Secrets"
+  }
+  assert {
+    condition     = toset(keys(terraform_data.standalone_db)) == toset(["fleet", "polly", "insights"])
+    error_message = "the three add-ons did not each plan their database on the shared RDS"
   }
 }
 
-run "in_cluster_fleet_storage_plans_no_shared_credentials" {
+run "addons_off_plan_no_shared_credentials" {
   command = plan
 
   variables {
-    enable_fleet    = true
-    fleet_storage   = "in-cluster"
-    postgres_source = "external"
-    redis_source    = "external"
+    enable_fleet    = false
+    enable_polly    = false
+    enable_insights = false
+    enable_engine   = false
   }
 
   assert {
-    condition     = length(kubernetes_secret.fleet_postgres) == 0
-    error_message = "fleet_storage = in-cluster still planned the Fleet Postgres secret"
+    condition     = length(terraform_data.standalone_db) == 0 && length(kubernetes_secret.standalone_polly_redis) == 0 && length(kubernetes_secret.standalone_insights_redis) == 0 && length(kubernetes_secret.fleet_redis) == 0
+    error_message = "an add-on that is off still planned a database or Secret"
   }
+}
+
+run "no_lifecycle_rules_when_ttl_disabled" {
+  command = plan
+
+  variables {
+    s3_ttl_enabled = false
+  }
+
   assert {
-    condition     = length(kubernetes_secret.fleet_redis) == 0
-    error_message = "fleet_storage = in-cluster still planned the Fleet Redis secret"
+    condition     = length(module.storage.lifecycle_rule_ids) == 0
+    error_message = "s3_ttl_enabled = false still created a lifecycle configuration"
+  }
+}
+
+run "all_lifecycle_rules_present_when_ttl_enabled" {
+  command = plan
+
+  variables {
+    s3_ttl_enabled = true
+  }
+
+  assert {
+    condition     = toset(module.storage.lifecycle_rule_ids) == toset(["base", "extended", "redaction-raw"])
+    error_message = "s3_ttl_enabled = true did not produce the base, extended and redaction-raw rules"
   }
 }
