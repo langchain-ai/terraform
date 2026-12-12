@@ -243,9 +243,10 @@ locals {
   cmk_bucket_context = { for key, permission in local.s3_permissions : key => flatten([
     for bucket in permission.buckets : ["arn:${local.partition}:s3:::${bucket}", "arn:${local.partition}:s3:::${bucket}/*"]
   ]) }
-  cmk_s3_keys  = compact([lookup(var.cmk_service_key_arns, "s3", "")])
-  cmk_rds_keys = compact([lookup(var.cmk_service_key_arns, "rds", "")])
-  cmk_eks_keys = compact([lookup(var.cmk_service_key_arns, "eks", "")])
+  cmk_s3_keys             = compact([lookup(var.cmk_service_key_arns, "s3", "")])
+  cmk_rds_keys            = compact([lookup(var.cmk_service_key_arns, "rds", "")])
+  cmk_eks_keys            = compact([lookup(var.cmk_service_key_arns, "eks", "")])
+  cmk_secretsmanager_keys = compact([lookup(var.cmk_service_key_arns, "secretsmanager", "")])
   cmk_rds_secret_statement = {
     Sid       = "DecryptRDSMasterSecrets"
     Effect    = "Allow"
@@ -283,10 +284,16 @@ locals {
     }] : statement if length(local.cmk_s3_keys) > 0])
     postgres-setup-iam-role = [for statement in [local.cmk_rds_secret_statement] : statement if length(local.cmk_rds_keys) > 0]
     smithdb-setup-iam-role  = [for statement in [local.cmk_rds_secret_statement] : statement if length(local.cmk_rds_keys) > 0]
-    external-secrets-iam-role = [for statement in [merge(local.cmk_rds_secret_statement, {
+    external-secrets-iam-role = concat([for statement in [merge(local.cmk_rds_secret_statement, {
       Sid       = "DecryptSecrets"
       Condition = { StringEquals = local.cmk_via.secretsmanager, StringLike = { "kms:EncryptionContext:SecretARN" = concat(local.application_secret_arns, local.rds_secret_arns) } }
-    })] : statement if length(local.cmk_rds_keys) > 0]
+      })] : statement if length(local.cmk_rds_keys) > 0], [for statement in [{
+      Sid       = "DecryptApplicationSecrets"
+      Effect    = "Allow"
+      Action    = ["kms:Decrypt"]
+      Resource  = local.cmk_secretsmanager_keys
+      Condition = { StringEquals = local.cmk_via.secretsmanager, StringLike = { "kms:EncryptionContext:SecretARN" = local.application_secret_arns } }
+    }] : statement if length(local.cmk_secretsmanager_keys) > 0])
     eks-cluster-role = [for statement in [{
       Sid      = "ClusterSecretsKMS"
       Effect   = "Allow"
@@ -358,6 +365,29 @@ locals {
         Resource = [for region in sort(tolist(var.regions)) :
           "arn:${local.partition}:ecr:${region}:${local.artifact_account_id}:repository/byoc-smithbox-*"
         ]
+      },
+      {
+        Sid      = "AssumeBulkExportRoles"
+        Effect   = "Allow"
+        Action   = ["sts:AssumeRole"]
+        Resource = ["arn:${local.partition}:iam::*:role/*"]
+        Condition = {
+          StringEquals = { "iam:ResourceTag/LangSmithBulkExport" = "true" }
+          Null         = { "sts:ExternalId" = "false" }
+        }
+      },
+      {
+        Sid      = "TagBulkExportRoleSessions"
+        Effect   = "Allow"
+        Action   = ["sts:TagSession"]
+        Resource = ["arn:${local.partition}:iam::*:role/*"]
+        Condition = {
+          StringEquals = { "iam:ResourceTag/LangSmithBulkExport" = "true" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = [
+            "eks-cluster-arn", "eks-cluster-name", "kubernetes-namespace",
+            "kubernetes-service-account", "kubernetes-pod-name", "kubernetes-pod-uid"
+          ] }
+        }
       },
       {
         Sid      = "AssumeSandboxECRRoles"
