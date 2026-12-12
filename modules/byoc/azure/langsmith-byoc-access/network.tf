@@ -1,5 +1,6 @@
 # byo_vnet: the data plane uses your VNet. You own the VNet, subnets, NSGs
 # and egress. LangSmith joins the subnets and cannot change the network.
+# The AKS identity grant on the subnet is in grants.tf.
 
 locals {
   byo_vnets = {
@@ -41,14 +42,4 @@ resource "azurerm_role_assignment" "langsmith_byoc_network" {
   principal_id       = local.langsmith_service_principal_object_id
   principal_type     = "ServicePrincipal"
   description        = var.external_id
-}
-
-# AKS puts its nodes and its internal load balancer in the AKS subnet.
-resource "azurerm_role_assignment" "aks_subnet" {
-  for_each = local.byo_vnets
-
-  scope                = each.value.subnets.aks
-  role_definition_name = "Network Contributor"
-  principal_id         = azurerm_user_assigned_identity.data_plane["${each.key}/aks"].principal_id
-  principal_type       = "ServicePrincipal"
 }
