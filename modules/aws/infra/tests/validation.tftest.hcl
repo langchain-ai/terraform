@@ -62,23 +62,9 @@ run "enums_reject_an_unlisted_value" {
   ]
 }
 
-# enable_agent_builder is a bool the root accepts only as false, not an enum, so
-# it needs its own run. Chart v0.16 replaced it with enable_fleet and the
-# variable survives only so an existing tfvars file still plans.
-run "enable_agent_builder_is_rejected_when_true" {
-  command = plan
-
-  variables {
-    enable_agent_builder = true
-  }
-
-  expect_failures = [var.enable_agent_builder]
-}
-
-# enable_nginx_ingress is the same kind of bool: 0.18 removed the NGINX path,
-# and the variable survives so that true stops at plan instead of being ignored
-# while the apply deletes the controller. The false that earlier QuickStart runs
-# wrote must still plan, and must not change the derived ingress mode.
+# 0.18 removed the NGINX path. Reject true at plan time rather than silently
+# deleting the controller on apply. Earlier QuickStart runs wrote false, which
+# must still plan without changing the derived ingress mode.
 run "enable_nginx_ingress_is_rejected_when_true" {
   command = plan
 

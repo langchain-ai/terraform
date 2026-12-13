@@ -916,7 +916,6 @@ config:
   #
   # Include the protocol. The chart's hostnameWithProtocol helper defaults a bare
   # hostname to https://, which makes the browser-facing Fleet URLs
-  # (VITE_AGENT_BUILDER_MCP_SERVER_URL, *_DEPLOYMENT_URL_PUBLIC, *_TRIGGERS_API_URL)
   # https — unreachable on an HTTP/TLS-none ALB (Fleet MCP -32001 + CORS failures).
   # Routing is unaffected: the chart strips the scheme via hostnameWithoutProtocol
   # for ingress/HTTPRoute/VirtualService host matching.
