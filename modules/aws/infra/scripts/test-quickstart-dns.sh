@@ -6,11 +6,10 @@
 
 # test-quickstart-dns.sh — Regression tests for QuickStart Route 53 choices.
 #
-# Runs the full AWS wizard against temp directories with scripted answers. It
-# covers new-zone and existing-zone output, invalid existing zone IDs, update
-# mode preserving both existing-zone answers, the existing-ACM path that does
-# not activate the DNS module, and the update-mode stop on a file that runs NGINX
-# ingress. No AWS, Terraform, credentials, or state.
+# Runs the full AWS wizard against temp directories with scripted answers.
+# It covers new-zone and existing-zone output, invalid existing zone IDs, update mode preserving both existing-zone answers, the existing-ACM path that does not activate the DNS module, and the update-mode stop on a file that runs NGINX ingress.
+# It also covers update mode keeping Engine and the LLM Gateway settings, and the wizard never writing a combination that plan or preflight refuses.
+# No AWS, Terraform, credentials, or state.
 #
 # Usage:
 #   ./infra/scripts/test-quickstart-dns.sh
@@ -52,6 +51,15 @@ lacks_key() {
   fi
 }
 
+has_value() {
+  local name="$1" file="$2" key="$3" expected="$4"
+  if awk -v key="$key" -v want="$expected" '$1 == key { found = ($3 == want) } END { exit !found }' "$file"; then
+    ok "$name"
+  else
+    bad "$name ($key is not $expected)"
+  fi
+}
+
 log_has() {
   local name="$1" file="$2" expected="$3"
   if grep -Fq "$expected" "$file"; then
@@ -72,6 +80,12 @@ log_lacks() {
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+
+# Answers from the Sandboxes question onward.
+# The default accepts Sandboxes as it stands and leaves the LLM Gateway off, which skips the PII question.
+# A test that reaches the PII or Engine question sets its own answers.
+DEFAULT_ADDON_TAIL=$'\n\n'
+ADDON_TAIL="$DEFAULT_ADDON_TAIL"
 
 # Write answers for a fresh dev deployment using ALB + ACM. When acm_arn is
 # blank, the DNS module activates and dns_choice is consumed (1=new, 2=reuse).
@@ -126,7 +140,7 @@ write_fresh_answers() {
     printf '\n'                    # Fleet: no
     printf '\n'                    # LangSmith Chat: no
     printf '\n'                    # Insights: no
-    printf '\n'                    # Sandboxes: no
+    printf '%s' "$ADDON_TAIL"       # Sandboxes onward
     printf '\n'                    # Write configuration: yes
   } > "$file"
 }
@@ -165,7 +179,7 @@ write_update_defaults() {
     printf '\n' # Fleet
     printf '\n' # LangSmith Chat
     printf '\n' # Insights
-    printf '\n' # Sandboxes
+    printf '%s' "$ADDON_TAIL" # Sandboxes onward
     printf '\n' # Write configuration
   } > "$file"
 }
@@ -197,8 +211,10 @@ log_has "invalid zone ID is rejected" "$TMP/reuse.log" \
 log_has "summary shows reused zone" "$TMP/reuse.log" \
   "existing (Z1ABCDEF123456)"
 
-echo "2. Update mode preserves DNS, SSO, and disabled SmithDB settings"
+echo "2. Update mode preserves DNS, SSO, product tag, and disabled SmithDB settings"
 # Preserve explicit settings changed outside QuickStart.
+# product is never asked, so only the file carries it.
+printf 'product = "langsmith"\n' >> "$REUSE_INFRA/terraform.tfvars"
 sed -e 's/^enable_sso_oidc[[:space:]]*=.*/enable_sso_oidc = true/' \
   -e 's/^enable_smithdb[[:space:]]*=.*/enable_smithdb = false/' \
   -e 's/^smithdb_ingestion_enabled[[:space:]]*=.*/smithdb_ingestion_enabled = false/' \
@@ -213,6 +229,7 @@ has_line "existing zone ID survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "dns_existing_zone_id   = \"Z1ABCDEF123456\""
 has_line "SSO setting survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "enable_sso_oidc         = true"
+has_value "product tag survives rerun" "$REUSE_INFRA/terraform.tfvars" product '"langsmith"'
 has_line "admin email survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "langsmith_admin_email = \"admin@example.com\""
 has_line "disabled SmithDB survives rerun" "$REUSE_INFRA/terraform.tfvars" \
@@ -400,6 +417,52 @@ fi
 sed 's/^enable_nginx_ingress = true$/enable_nginx_ingress = false/' "$TMP/nginx.before" > "$NGINX_INFRA/terraform.tfvars"
 run_wizard "a false written by an earlier QuickStart does not stop the update" "$NGINX_INFRA" \
   "$TMP/update.answers" "$TMP/nginx-false.log"
+
+echo "11. Update mode keeps Engine and the LLM Gateway, and never writes a combination plan refuses"
+GW_INFRA="$TMP/gateway"
+# Sandboxes no, gateway yes, PII yes.
+ADDON_TAIL=$'\ny\ny\n'
+write_fresh_answers "$TMP/gw.answers" "" "langsmith.example.com" 2 "" Z1ABCDEF123456 false
+ADDON_TAIL="$DEFAULT_ADDON_TAIL"
+run_wizard "a new setup can turn on the gateway and PII redaction" "$GW_INFRA" "$TMP/gw.answers" "$TMP/gw.log"
+
+# Engine is not asked, so only the file carries it.
+sed -e 's/^enable_sandboxes[[:space:]]*=.*/enable_sandboxes = true/' \
+  -e 's/^enable_engine[[:space:]]*=.*/enable_engine = true/' \
+  "$GW_INFRA/terraform.tfvars" > "$TMP/gw.tfvars"
+mv "$TMP/gw.tfvars" "$GW_INFRA/terraform.tfvars"
+# Accept the current Sandboxes, gateway and PII answers.
+ADDON_TAIL=$'\n\n\n'
+write_update_defaults "$TMP/gw-keep.answers" true
+run_wizard "update mode accepts the gateway, PII and Engine settings" "$GW_INFRA" "$TMP/gw-keep.answers" "$TMP/gw-keep.log"
+has_value "update mode keeps enable_engine" "$GW_INFRA/terraform.tfvars" enable_engine true
+has_value "update mode keeps enable_llm_gateway" "$GW_INFRA/terraform.tfvars" enable_llm_gateway true
+has_value "update mode keeps enable_gateway_pii_redaction" "$GW_INFRA/terraform.tfvars" enable_gateway_pii_redaction true
+log_has "update mode warns that PII redaction can roll the nodes" "$TMP/gw-keep.log" "replaces them one at a time"
+
+# Plan refuses PII redaction without the gateway.
+ADDON_TAIL=$'\nn\n'
+write_update_defaults "$TMP/gw-off.answers" true
+run_wizard "update mode can turn the gateway off" "$GW_INFRA" "$TMP/gw-off.answers" "$TMP/gw-off.log"
+has_value "turning the gateway off turns PII redaction off" "$GW_INFRA/terraform.tfvars" enable_gateway_pii_redaction false
+has_value "turning the gateway off keeps Engine" "$GW_INFRA/terraform.tfvars" enable_engine true
+
+# Preflight refuses Engine without Sandboxes, and the default answer stops the wizard.
+cp "$GW_INFRA/terraform.tfvars" "$TMP/gw.before"
+ADDON_TAIL=$'n\n\n\n'
+write_update_defaults "$TMP/engine-stop.answers" true
+INFRA_DIR="$GW_INFRA" bash "$SRC" < "$TMP/engine-stop.answers" > "$TMP/engine-stop.log" 2>&1
+log_has "declining to turn Engine off stops the update" "$TMP/engine-stop.log" "Aborted without changing terraform.tfvars."
+if cmp -s "$TMP/gw.before" "$GW_INFRA/terraform.tfvars"; then
+  ok "the stop leaves terraform.tfvars unchanged"
+else
+  bad "the stop leaves terraform.tfvars unchanged"
+fi
+ADDON_TAIL=$'n\ny\n\n'
+write_update_defaults "$TMP/engine-off.answers" true
+ADDON_TAIL="$DEFAULT_ADDON_TAIL"
+run_wizard "update mode can turn Sandboxes off after turning Engine off" "$GW_INFRA" "$TMP/engine-off.answers" "$TMP/engine-off.log"
+has_value "Engine is off with Sandboxes off" "$GW_INFRA/terraform.tfvars" enable_engine false
 
 echo ""
 echo "passed=$PASS failed=$FAIL"

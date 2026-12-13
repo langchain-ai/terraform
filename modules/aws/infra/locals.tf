@@ -193,11 +193,34 @@ locals {
         ebs = {
           volume_size           = 200
           volume_type           = "gp3"
+          encrypted             = true
           delete_on_termination = true
         }
       }
     }
   }, local.sandbox_host_cpu_options, var.sandbox_host_node_group_overrides)
+
+  # The Presidio analyzer image for gateway PII redaction does not fit beside the LangSmith images on the 20 GiB AL2023 default disk, and the kubelet evicts it.
+  # With redaction on, a group that sets no disk of its own gets an encrypted 100 GiB disk.
+  # Other installs plan no change.
+  # A ternary between the two shapes would convert the customer's disk sizes to strings, so the disk is merged in from a filtered map.
+  eks_managed_node_groups = {
+    for k, v in var.eks_managed_node_groups : k => merge(v, {
+      for attr, disk in {
+        block_device_mappings = {
+          xvda = {
+            device_name = "/dev/xvda"
+            ebs = {
+              volume_size           = 100
+              volume_type           = "gp3"
+              encrypted             = true
+              delete_on_termination = true
+            }
+          }
+        }
+      } : attr => disk if var.enable_gateway_pii_redaction && length(v.block_device_mappings) == 0
+    })
+  }
 
   # Passed outside the typed eks_managed_node_groups input, which would drop
   # metadata_options and any override attribute the object type doesn't declare.

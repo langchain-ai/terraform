@@ -610,6 +610,65 @@ run "llm_gateway_adds_its_path_to_the_streams_route" {
   }
 }
 
+# PII redaction gives node groups a larger disk for the Presidio analyzer.
+# A disk the customer sets on a node group wins.
+
+# Without the disk the kubelet evicts Presidio, and an unencrypted disk would hold PII on accounts without default EBS encryption.
+# tonumber and tobool also accept the strings the merge can turn these values into.
+run "gateway_pii_redaction_gives_the_default_group_an_encrypted_100_gib_disk" {
+  command = plan
+
+  variables {
+    enable_llm_gateway           = true
+    enable_gateway_pii_redaction = true
+  }
+
+  assert {
+    condition     = tonumber(module.eks.eks_managed_node_group_inputs["default"].block_device_mappings.xvda.ebs.volume_size) == 100
+    error_message = "enable_gateway_pii_redaction did not give the default node group a 100 GiB disk"
+  }
+  assert {
+    condition     = tobool(module.eks.eks_managed_node_group_inputs["default"].block_device_mappings.xvda.ebs.encrypted)
+    error_message = "the disk enable_gateway_pii_redaction adds is not encrypted"
+  }
+}
+
+# A disk change replaces the nodes, so installs without redaction must plan no disk.
+run "no_pii_redaction_adds_no_disk" {
+  command = plan
+
+  assert {
+    condition     = length(module.eks.eks_managed_node_group_inputs["default"].block_device_mappings) == 0
+    error_message = "the default node group got a disk without enable_gateway_pii_redaction, which would replace every install's nodes"
+  }
+}
+
+run "gateway_pii_redaction_keeps_a_disk_the_group_sets" {
+  command = plan
+
+  variables {
+    enable_llm_gateway           = true
+    enable_gateway_pii_redaction = true
+    eks_managed_node_groups = {
+      default = {
+        name           = "node-group-default"
+        instance_types = ["m6a.2xlarge"]
+        block_device_mappings = {
+          xvda = {
+            device_name = "/dev/xvda"
+            ebs         = { volume_size = 300, volume_type = "gp3" }
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = module.eks.eks_managed_node_group_inputs["default"].block_device_mappings.xvda.ebs.volume_size == 300
+    error_message = "enable_gateway_pii_redaction replaced the disk the node group sets"
+  }
+}
+
 run "streams_route_has_no_gateway_path_by_default" {
   command = plan
 
