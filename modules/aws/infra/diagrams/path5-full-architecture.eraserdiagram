@@ -26,11 +26,9 @@ LangChain Beacon [icon: globe, color: orange] {
   beacon.langchain.com [icon: globe, color: orange]
 }
 
-// LangChain Managed ClickHouse — OPTIONAL production ClickHouse
-// Accessed via AWS PrivateLink (preferred) or NAT egress
-// Required for production; in-cluster ClickHouse is dev/POC only
-LangChain Managed ClickHouse [icon: database, color: yellow] {
-  ClickHouse Cloud Endpoint [icon: database, color: yellow]
+// External ClickHouse endpoint, reachable via PrivateLink or NAT in this diagram
+external ClickHouse [icon: database, color: yellow] {
+  ClickHouse Endpoint [icon: database, color: yellow]
 }
 
 // Let's Encrypt ACME — OPTIONAL, only needed for DNS-01 cert path
@@ -131,7 +129,7 @@ AWS Account [icon: aws, color: blue] {
       S3 Gateway Endpoint [icon: aws-simple-storage-service, color: green]
 
       // PrivateLink Interface Endpoint — optional
-      // Required only when using LangChain Managed ClickHouse via PrivateLink
+      // Required only when using external ClickHouse via PrivateLink
       // Avoids routing ClickHouse traffic through NAT Gateway
       PrivateLink Endpoint [icon: server, color: yellow]
 
@@ -258,7 +256,6 @@ AWS Account [icon: aws, color: blue] {
 
           // ── In-cluster data stores (dev/POC ONLY) ─────
           // NOT for production — single pod, no HA, no backups
-          // Replace with Managed ClickHouse for prod
           In-Cluster Data Stores [color: red] {
             langsmith-clickhouse [icon: database, color: red]
           }
@@ -339,7 +336,7 @@ S3 Gateway Endpoint > S3 Traces Bucket: private AWS fabric (no NAT)
 // ── ClickHouse — production path via PrivateLink ─────────────
 langsmith-backend --> PrivateLink Endpoint: ClickHouse :9000 (via PrivateLink)
 langsmith-ingest-queue --> PrivateLink Endpoint: ClickHouse :9000
-PrivateLink Endpoint > ClickHouse Cloud Endpoint: PrivateLink tunnel
+PrivateLink Endpoint > ClickHouse Endpoint: PrivateLink tunnel
 
 // ── ClickHouse — dev/POC in-cluster path ─────────────────────
 langsmith-backend > langsmith-clickhouse: :9000 TCP (in-cluster)
@@ -375,7 +372,7 @@ ESO Role --> SSM Parameter Store: ssm:GetParameter
 
 // ── Egress via NAT ────────────────────────────────────────────
 NAT Gateway --> beacon.langchain.com: :443 HTTPS (REQUIRED — license validation)
-NAT Gateway --> ClickHouse Cloud Endpoint: :9000 TCP (if not PrivateLink)
+NAT Gateway --> ClickHouse Endpoint: :9000 TCP (if not PrivateLink)
 NAT Gateway --> acme-v02.api.letsencrypt.org: :443 HTTPS (cert-manager only)
 
 // ── Network Firewall (opt-in) ─────────────────────────────────

@@ -196,7 +196,7 @@ case_tfvars() {
     fleet) echo 'enable_fleet = true' ;;
     polly) echo 'enable_polly = true' ;;
     insights) echo 'enable_insights = true' ;;
-    clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
+    clickhouse-external) printf '%s\n' 'enable_insights = false' 'clickhouse_source = "external"' ;;
     engine) printf '%s\n' 'enable_sandboxes = true' 'enable_engine = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
