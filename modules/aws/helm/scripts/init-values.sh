@@ -86,8 +86,8 @@ _enable_istio_gateway=$(_read_applied_flag "enable_istio_gateway" false)
 
 # The defaults match variables.tf, for a run before the first apply.
 _enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
-_smithdb_ingestion_enabled=$(_read_applied_flag "smithdb_ingestion_enabled" true)
-_smithdb_query_enabled=$(_read_applied_flag "smithdb_query_enabled" true)
+_smithdb_ingestion_enabled=$(_parse_tfvar "smithdb_ingestion_enabled") || _smithdb_ingestion_enabled=true
+_smithdb_query_enabled=$(_parse_tfvar "smithdb_query_enabled") || _smithdb_query_enabled=true
 _smithdb_metastore_use_ssl=$(_parse_tfvar "smithdb_metastore_use_ssl") || _smithdb_metastore_use_ssl="true"
 
 # The gates default to true and count only with SmithDB on (as in outputs.tf).

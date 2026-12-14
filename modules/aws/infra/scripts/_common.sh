@@ -100,15 +100,9 @@ _confirm() {
   [[ "$_answer" =~ ^[Yy] ]]
 }
 
-# Resolve a boolean flag as applied, for post-apply scripts: the gateway
-# controllers (enable_envoy_gateway / enable_istio_gateway)
-# and the SmithDB gates.
-#
-# Neither is readable from terraform.tfvars text alone. enable_envoy_gateway is
-# derived in Terraform (unset means "on unless Istio was chosen"), and a
-# SmithDB gate left out of tfvars takes a variable default of true. Read the
-# Terraform output instead; fall back to tfvars, then to <default>, only when no
-# state exists yet (pre-apply callers such as preflight).
+# Resolve a boolean flag as applied, for post-apply scripts: the gateway controllers (enable_envoy_gateway / enable_istio_gateway) and enable_smithdb.
+# enable_envoy_gateway is derived in Terraform (unset means "on unless Istio was chosen").
+# Read the Terraform output; fall back to tfvars, then to <default>, only when no state exists yet (pre-apply callers such as preflight).
 _read_applied_flag() {
   local key="$1" default="$2" val
   val=$(terraform -chdir="$INFRA_DIR" output -raw "$key" 2>/dev/null) || val=""
