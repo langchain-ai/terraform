@@ -1,0 +1,24 @@
+modules/aws/README.md
+  s_7abb3a5340a3e8::t_238f5306eebff2 1071-1073
+  s_7abb3a5340a3e8::t_d7a66128bccb12 1086-1088
+  s_7abb3a5340a3e8::t_01b209eb9a6ac4 1082-1085,1089-1139
+  s_7abb3a5340a3e8::t_9cc8463ed84fb3 1140
+modules/aws/PERMISSIONS.md
+  s_7abb3a5340a3e8::t_c21925cdfadca1 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b37ec772b7bc2fdf8735e3870f8ca9d498b6f8a5",
+  "prompts": {},
+  "sessions": {
+    "s_7abb3a5340a3e8": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a5dc40c8-6158-41de-88f4-ff0ef8f123a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Denis Karabanov <denis@langchain.dev>"
+    }
+  }
+}
