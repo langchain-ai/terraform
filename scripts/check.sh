@@ -229,6 +229,10 @@ for rel in "${roots[@]}"; do
 
   echo "== check $rel"
 
+  if [ "$rel" = modules/aws/infra ]; then
+    bash "$dir/scripts/test-quickstart.sh" || fail $?
+  fi
+
   # Init every run, not only when .terraform is missing: one left from before a
   # child module was added fails validate with "Module not installed". With the
   # plugin cache warm, a re-init only relinks providers. -backend=false keeps
