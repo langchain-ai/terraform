@@ -171,7 +171,7 @@ The module then creates these service accounts in the project. LangSmith finds t
 | `langsmith-sandbox-host` | Sandbox GKE nodes | `roles/container.defaultNodeServiceAccount`, `roles/artifactregistry.reader`, `roles/redis.dbConnectionUser` |
 | `langsmith-deployment-builds` | In-cluster deployment build Jobs. Only with [deployment builds](#deployment-builds). | None. LangSmith grants `roles/artifactregistry.writer` on each data plane's build repository. |
 | `langsmith-cell-operator` | The operator of the scale-to-zero cell. Only with [scale to zero](#scale-to-zero). | `roles/cloudsql.client`, `roles/cloudsql.instanceUser` |
-| `langsmith-image-mirror` | The Job that copies LangSmith images into your repository. Only with an [GAR image mirror repository](#gar-image-mirror-repository). | None. The module grants `roles/artifactregistry.writer` on that repository. |
+| `langsmith-image-mirror` | The Job that copies LangSmith images into your repository. Only with a [GAR image mirror repository](#gar-image-mirror-repository). | None. The module grants `roles/artifactregistry.writer` on that repository. |
 
 Name any secrets of your own in the project so their IDs don't start with `ls-`. Otherwise External Secrets can read them.
 
