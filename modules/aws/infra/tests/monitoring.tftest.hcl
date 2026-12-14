@@ -2,8 +2,8 @@
 # wiring in both directions and the alarm set with and without SmithDB. The runs
 # that swap in the child module reach its resources, so they check the thresholds
 # of LangSmith's recommended alerts, the dimensions, and the topic actions. The
-# bad topic ARN is in validation.tftest.hcl. mock_provider means no cloud
-# credentials, no state, and no API calls.
+# bad topic ARNs, malformed and in another region, are in validation.tftest.hcl.
+# mock_provider means no cloud credentials, no state, and no API calls.
 #
 # Each run carries its own variables: the child module declares none of the root's.
 
@@ -41,12 +41,14 @@ run "alarms_cover_redis_and_both_postgres_instances" {
   command = plan
 
   variables {
-    name_prefix                = "plantest"
-    postgres_password          = "fixture-not-a-real-secret-Aa1"
-    redis_auth_token           = "fixture-not-a-real-token-0123456789"
-    acm_certificate_arn        = "arn:aws:acm:us-east-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
-    create_monitoring          = true
-    monitoring_alarm_topic_arn = "arn:aws:sns:us-east-2:123456789012:langsmith-alarms"
+    name_prefix         = "plantest"
+    postgres_password   = "fixture-not-a-real-secret-Aa1"
+    redis_auth_token    = "fixture-not-a-real-token-0123456789"
+    acm_certificate_arn = "arn:aws:acm:us-east-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+    create_monitoring   = true
+    # Another account than the mocked caller's, in the alarms' region: a topic
+    # policy can allow CloudWatch from this account, so the root must accept it.
+    monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:210987654321:langsmith-alarms"
   }
 
   assert {
@@ -93,7 +95,7 @@ run "alarms_follow_the_recommended_thresholds" {
 
   variables {
     name            = "plantest-dev"
-    alarm_topic_arn = "arn:aws:sns:us-east-2:123456789012:langsmith-alarms"
+    alarm_topic_arn = "arn:aws:sns:us-west-2:123456789012:langsmith-alarms"
     redis_clusters  = { redis = "plantest-dev-redis-001" }
     postgres_instances = {
       postgres  = { identifier = "plantest-dev-pg", allocated_storage_gb = 10 }
@@ -162,8 +164,8 @@ run "alarms_follow_the_recommended_thresholds" {
 
   assert {
     condition = alltrue([for alarm in aws_cloudwatch_metric_alarm.this :
-      alarm.alarm_actions == toset(["arn:aws:sns:us-east-2:123456789012:langsmith-alarms"])
-      && alarm.ok_actions == toset(["arn:aws:sns:us-east-2:123456789012:langsmith-alarms"])
+      alarm.alarm_actions == toset(["arn:aws:sns:us-west-2:123456789012:langsmith-alarms"])
+      && alarm.ok_actions == toset(["arn:aws:sns:us-west-2:123456789012:langsmith-alarms"])
     ])
     error_message = "An alarm does not notify the topic when it fires and when it clears"
   }

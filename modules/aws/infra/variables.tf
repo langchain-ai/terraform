@@ -607,12 +607,18 @@ variable "create_monitoring" {
 
 variable "monitoring_alarm_topic_arn" {
   type        = string
-  description = "Existing SNS topic that receives the alarm and OK notifications of create_monitoring. Empty creates the alarms without actions. With server-side encryption, the topic's KMS key policy must allow cloudwatch.amazonaws.com; the AWS managed key alias/aws/sns does not."
+  description = "Existing SNS topic that receives the alarm and OK notifications of create_monitoring. Empty creates the alarms without actions. The topic must be in region, because CloudWatch alarms publish only to topics in their own region; it can be in another account. With server-side encryption, the topic's KMS key policy must allow cloudwatch.amazonaws.com; the AWS managed key alias/aws/sns does not."
   default     = ""
 
   validation {
     condition     = var.monitoring_alarm_topic_arn == "" || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]{1,256}$", var.monitoring_alarm_topic_arn))
     error_message = "monitoring_alarm_topic_arn must be empty or an SNS topic ARN, such as arn:aws:sns:us-west-2:123456789012:langsmith-alarms."
+  }
+
+  # The account is not compared: a topic in another account works when its access policy allows CloudWatch.
+  validation {
+    condition     = var.monitoring_alarm_topic_arn == "" || try(split(":", var.monitoring_alarm_topic_arn)[3] == var.region, false)
+    error_message = "monitoring_alarm_topic_arn must be a topic in ${var.region}, the region of the alarms: CloudWatch alarms publish only to SNS topics in their own region."
   }
 }
 

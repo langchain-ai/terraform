@@ -140,7 +140,6 @@ run "names_and_ids_reject_a_malformed_value" {
     cert_manager_hosted_zone_id  = "hostedzone/Z00000000000000000001"
     dns_existing_zone_id         = "hostedzone/Z00000000000000000001"
     langsmith_helm_chart_version = "0.15.0"
-    monitoring_alarm_topic_arn   = "arn:aws:sqs:us-west-2:123456789012:langsmith-alarms"
   }
 
   expect_failures = [
@@ -152,8 +151,34 @@ run "names_and_ids_reject_a_malformed_value" {
     var.cert_manager_hosted_zone_id,
     var.dns_existing_zone_id,
     var.langsmith_helm_chart_version,
-    var.monitoring_alarm_topic_arn,
   ]
+}
+
+# monitoring_alarm_topic_arn has two validations, and its region one reads
+# var.region, which Terraform skips while region itself is invalid. So each gets a
+# run of its own, with a valid region. An SQS ARN fails only the ARN check.
+run "monitoring_alarm_topic_arn_rejects_a_malformed_value" {
+  command = plan
+
+  variables {
+    region                     = "us-west-2"
+    monitoring_alarm_topic_arn = "arn:aws:sqs:us-west-2:123456789012:langsmith-alarms"
+  }
+
+  expect_failures = [var.monitoring_alarm_topic_arn]
+}
+
+# A well-formed topic in another region passes the ARN check and fails the region
+# one: AWS refuses the alarm at apply (PutMetricAlarm: "Invalid region").
+run "monitoring_alarm_topic_arn_rejects_another_region" {
+  command = plan
+
+  variables {
+    region                     = "us-west-2"
+    monitoring_alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:langsmith-alarms"
+  }
+
+  expect_failures = [var.monitoring_alarm_topic_arn]
 }
 
 # The chart version regex moves with every chart line cut, so it is also checked
