@@ -196,11 +196,14 @@ resource "kubernetes_deployment_v1" "this" {
             limits   = var.resources.limits
           }
 
+          # A timeout over Kubernetes' 1 s default on every probe: on an arm64 node the readiness probe timed
+          # out 2,874 times in 22.5 h, about one probe in six, at that default.
           startup_probe {
             http_get {
               path = "/health"
               port = "health"
             }
+            timeout_seconds       = 3
             initial_delay_seconds = 5
             period_seconds        = 5
             failure_threshold     = 12
@@ -210,6 +213,7 @@ resource "kubernetes_deployment_v1" "this" {
               path = "/health"
               port = "health"
             }
+            timeout_seconds       = 3
             initial_delay_seconds = 10
             period_seconds        = 10
           }
@@ -218,6 +222,7 @@ resource "kubernetes_deployment_v1" "this" {
               path = "/ready"
               port = "health"
             }
+            timeout_seconds       = 3
             initial_delay_seconds = 5
             period_seconds        = 5
           }
