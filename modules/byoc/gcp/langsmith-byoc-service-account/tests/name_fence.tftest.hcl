@@ -184,7 +184,7 @@ run "byo_iam" {
 
   assert {
     condition     = !contains(keys(google_service_account.byo_iam), "langsmith-image-mirror") && length(google_artifact_registry_repository_iam_member.byo_iam_image_mirror) == 0
-    error_message = "No mirror service account without image_mirror_repository."
+    error_message = "No mirror service account without gar_image_mirror_repository."
   }
 }
 
@@ -384,11 +384,11 @@ run "scale_to_zero_byo_iam" {
   }
 }
 
-run "image_mirror_repository" {
+run "gar_image_mirror_repository" {
   command = plan
 
   variables {
-    image_mirror_repository = { location = "us-central1", repository_id = "langsmith-mirror" }
+    gar_image_mirror_repository = { location = "us-central1", repository_id = "langsmith-mirror" }
   }
 
   assert {
@@ -402,12 +402,12 @@ run "image_mirror_repository" {
   }
 }
 
-run "image_mirror_repository_byo_iam" {
+run "gar_image_mirror_repository_byo_iam" {
   command = plan
 
   variables {
-    byo_iam                 = true
-    image_mirror_repository = { location = "us-central1", repository_id = "langsmith-mirror" }
+    byo_iam                     = true
+    gar_image_mirror_repository = { location = "us-central1", repository_id = "langsmith-mirror" }
   }
 
   assert {
@@ -436,12 +436,12 @@ run "image_mirror_repository_byo_iam" {
   }
 }
 
-run "image_mirror_repository_rejects_bad_id" {
+run "gar_image_mirror_repository_rejects_bad_id" {
   command = plan
 
   variables {
-    image_mirror_repository = { location = "us-central1", repository_id = "Bad_Repo" }
+    gar_image_mirror_repository = { location = "us-central1", repository_id = "Bad_Repo" }
   }
 
-  expect_failures = [var.image_mirror_repository]
+  expect_failures = [var.gar_image_mirror_repository]
 }

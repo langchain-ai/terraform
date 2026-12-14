@@ -731,9 +731,7 @@ locals {
     }
   } : {}
 
-  # The image mirror Job copies each LangSmith release into the customer's
-  # repository. Its writer grant is on that repository only, below.
-  byo_iam_image_mirror_service_account = var.byo_iam && var.image_mirror_repository != null ? {
+  byo_iam_image_mirror_service_account = var.byo_iam && var.gar_image_mirror_repository != null ? {
     "langsmith-image-mirror" = {
       display_name = "LangSmith image mirror"
       description  = "Copies LangSmith images into the customer's Artifact Registry repository"
@@ -915,11 +913,11 @@ resource "google_service_account_iam_member" "byo_iam_service_account_user" {
 }
 
 resource "google_artifact_registry_repository_iam_member" "byo_iam_image_mirror" {
-  count = var.byo_iam && var.image_mirror_repository != null ? 1 : 0
+  count = var.byo_iam && var.gar_image_mirror_repository != null ? 1 : 0
 
   project    = var.project_id
-  location   = var.image_mirror_repository.location
-  repository = var.image_mirror_repository.repository_id
+  location   = var.gar_image_mirror_repository.location
+  repository = var.gar_image_mirror_repository.repository_id
   role       = "roles/artifactregistry.writer"
   member     = "serviceAccount:${google_service_account.byo_iam["langsmith-image-mirror"].email}"
 }

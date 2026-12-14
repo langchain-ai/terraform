@@ -92,8 +92,8 @@ variable "scale_to_zero" {
   default     = false
 }
 
-variable "image_mirror_repository" {
-  description = "The Artifact Registry Docker repository in project_id that LangSmith copies its images into, so the data plane pulls them from it. With byo_iam, creates the langsmith-image-mirror service account with roles/artifactregistry.writer on this repository. See the README."
+variable "gar_image_mirror_repository" {
+  description = "A Google Artifact Registry (GAR) Docker repository in project_id that LangSmith copies its images into, so the data plane pulls them from it. GAR only: other registries are not set up through this module. With byo_iam, creates the langsmith-image-mirror service account with roles/artifactregistry.writer on this repository. See the README."
   type = object({
     location      = string
     repository_id = string
@@ -101,12 +101,12 @@ variable "image_mirror_repository" {
   default = null
 
   validation {
-    condition     = var.image_mirror_repository == null || can(regex("^[a-z][a-z0-9-]*[a-z0-9]$", var.image_mirror_repository.location))
+    condition     = var.gar_image_mirror_repository == null || can(regex("^[a-z][a-z0-9-]*[a-z0-9]$", var.gar_image_mirror_repository.location))
     error_message = "location must be an Artifact Registry location, such as us-central1 or us."
   }
 
   validation {
-    condition     = var.image_mirror_repository == null || can(regex("^[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.image_mirror_repository.repository_id))
+    condition     = var.gar_image_mirror_repository == null || can(regex("^[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.gar_image_mirror_repository.repository_id))
     error_message = "repository_id must be 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen."
   }
 }
