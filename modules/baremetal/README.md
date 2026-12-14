@@ -113,6 +113,13 @@ This module is opinionated. It assumes:
   object store first, apply, then restore into the new stores.
 - **Containers can open enough files:** containerd `LimitNOFILE=1048576` on every node (the default soft limit of 1,024
   silently breaks the SmithDB disk cache).
+- **Memory set aside for what else a node runs.** Kubernetes schedules against what kubelet reports, which counts
+  nothing outside it. On a node that also runs other work, set kubelet's `system-reserved` and a memory eviction
+  threshold (`eviction-hard=memory.available<…`). Without them a node out of memory has the kernel choose, and it kills
+  pod processes first: they score 853 to 1,000 for it, a login session 0.
+- **At most three nameservers for kubelet.** It passes on the first three of the node's resolv.conf and warns
+  `DNSConfigForming` on every pod there. Give it a file with your LAN's resolvers only (k3s `--resolv-conf`, kubeadm
+  `resolvConf` in the KubeletConfiguration), or keep Tailscale from adding its own (`tailscale set --accept-dns=false`).
 - **SmithDB is the trace store.** By default it is the only one; `clickhouse_source = "in-cluster"` adds the chart's
   ClickHouse for dual ingest and a backfill ([SMITHDB.md](SMITHDB.md)).
 

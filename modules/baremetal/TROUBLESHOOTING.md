@@ -50,6 +50,7 @@ Symptom -> cause -> fix. Commands assume `kubectl --context <your context>`.
 | Redis keeps growing past the expiry window | expiry can't keep up with key churn at Redis defaults | `hz 50`, `active-expire-effort 5` (the module sets them in `redis.conf`) |
 | Redis memory floor creeps up; keys with TTL −1 under `smith:runs:pending:*` | run hashes recreated without a TTL when a task runs after its run expired | avoid backlogs past the expiry; remove pending hashes with TTL −1 and no `post`/`patch` field during a quiet period |
 | Ingest slows under load, pods throttled | CPU limits of 1 on platform-backend, ingest-queue or Redis | limits of 2 or more; the drain pipeline is latency-sensitive |
+| Backend, queues and listener restart at once, logging that the Redis or Postgres name does not resolve | the node holding the datastores is down: their Services are headless, so a name exists only while its pod runs. Not a DNS fault | bring the node back and the pods recover; to survive losing it, `datastore_runtime = "operator"` with `datastore_replicas = 3` ([README, Assumptions](README.md#assumptions)) |
 
 ## SmithDB
 
@@ -74,3 +75,10 @@ Symptom -> cause -> fix. Commands assume `kubectl --context <your context>`.
 | PV stays `Released` after deleting a PVC | `local-path-retain` keeps data | reuse it (clear `spec.claimRef`) or delete the PV **and** its directory on the node |
 | Deleted a Retain PV, disk still full | deleting the PV object never touches the data | remove the `pvc-…` directory under the provisioner path on that node |
 | `ImagePullBackOff` on MinIO images | MinIO community images are no longer published | this module uses RustFS |
+
+## Nodes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Several pods on one node `OOMKilled` within seconds, each well below its memory limit | the node ran out of memory, not the pods: the kernel kills pod processes before anything outside Kubernetes | `journalctl -k \| grep -i "out of memory"` on the node names what held the memory; set memory aside for it ([README, Assumptions](README.md#assumptions)) |
+| Every pod on a node warns `DNSConfigForming: Nameserver limits were exceeded` | the node's resolv.conf lists more than three nameservers (Tailscale adds two) | harmless; to clear it, give kubelet a resolv.conf with three or fewer ([README, Assumptions](README.md#assumptions)) |
