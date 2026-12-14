@@ -14,7 +14,12 @@ locals {
 
   byo_iam_identities = merge([
     for key, dp in local.byo_iam_data_planes : {
-      for short in concat(local.byo_iam_identity_shorts, contains(keys(local.host_backend_data_planes), key) ? ["host-backend"] : [], dp.deployment_builds ? ["deployment-builds"] : []) : "${key}/${short}" => {
+      for short in concat(
+        local.byo_iam_identity_shorts,
+        contains(keys(local.host_backend_data_planes), key) ? ["host-backend"] : [],
+        dp.deployment_builds ? ["deployment-builds"] : [],
+        dp.image_mirror_registry_name != null ? ["image-mirror"] : [],
+        ) : "${key}/${short}" => {
         data_plane = key
         short      = short
         tags       = dp.tags
@@ -219,4 +224,28 @@ resource "azurerm_role_assignment" "langsmith_aks_rbac_cluster_admin" {
   principal_id         = local.langsmith_service_principal_object_id
   principal_type       = "ServicePrincipal"
   description          = var.external_id
+}
+
+data "azurerm_resources" "kubelet_cluster" {
+  for_each = merge(local.deployment_builds_data_planes, local.image_mirror_data_planes)
+
+  resource_group_name = "langsmith-byoc-${each.key}"
+  type                = "Microsoft.ContainerService/managedClusters"
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.resources) == 1
+      error_message = "Deployment builds and image mirroring need the AKS cluster of data plane ${each.key}. Enable them after the data plane is active."
+    }
+  }
+}
+
+# LangSmith names the node resource group <cluster>-nodes and leaves the
+# kubelet identity to AKS, which names it <cluster>-agentpool. Reading the
+# identity, not the cluster, keeps cluster credentials out of the state.
+data "azurerm_user_assigned_identity" "kubelet" {
+  for_each = data.azurerm_resources.kubelet_cluster
+
+  name                = "${each.value.resources[0].name}-agentpool"
+  resource_group_name = "${each.value.resources[0].name}-nodes"
 }

@@ -7,6 +7,13 @@ mock_provider "azurerm" {
       tenant_id = "00000000-0000-0000-0000-000000000000"
     }
   }
+  mock_data "azurerm_container_registry" {
+    defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod/providers/Microsoft.ContainerRegistry/registries/prodmirror"
+      location     = "eastus"
+      login_server = "ProdMirror-abc123.azurecr.io"
+    }
+  }
   mock_data "azurerm_resources" {
     defaults = {
       resources = [{ name = "dp-smith-aks" }]
@@ -60,12 +67,17 @@ run "byo_iam_without_builds" {
   }
 
   assert {
+    condition     = output.data_planes.prod.image_mirror_registry == null && length(data.azurerm_container_registry.image_mirror) == 0 && !contains(keys(azurerm_user_assigned_identity.data_plane), "prod/image-mirror")
+    error_message = "No registry lookup or mirror identity by default."
+  }
+
+  assert {
     condition     = length([for key in keys(azurerm_user_assigned_identity.data_plane) : key if contains(["prod/deployment-builds", "prod/host-backend"], key)]) == 0
     error_message = "Without deployment_builds or dedicated_deployments, the module creates no build or host-backend identity."
   }
 
   assert {
-    condition     = length(azurerm_role_assignment.deployment_builds_push) + length(azurerm_role_assignment.deployment_builds_kubelet_pull) + length(data.azurerm_resources.deployment_builds_cluster) + length(azurerm_role_definition.cli_builds_registry) + length(azurerm_role_definition.cli_builds_sources) + length(azurerm_role_assignment.cli_builds_image_delete) + length(azurerm_role_assignment.host_backend_observability) == 0
+    condition     = length(azurerm_role_assignment.deployment_builds_push) + length(azurerm_role_assignment.deployment_builds_kubelet_pull) + length(data.azurerm_resources.kubelet_cluster) + length(azurerm_role_definition.cli_builds_registry) + length(azurerm_role_definition.cli_builds_sources) + length(azurerm_role_assignment.cli_builds_image_delete) + length(azurerm_role_assignment.host_backend_observability) == 0
     error_message = "Without deployment_builds, the module reads no cluster and creates no build roles or grants."
   }
 }
@@ -89,7 +101,7 @@ run "byo_iam_with_builds" {
   }
 
   assert {
-    condition = [data.azurerm_resources.deployment_builds_cluster["prod"].resource_group_name, data.azurerm_user_assigned_identity.deployment_builds_kubelet["prod"].name, data.azurerm_user_assigned_identity.deployment_builds_kubelet["prod"].resource_group_name] == [
+    condition = [data.azurerm_resources.kubelet_cluster["prod"].resource_group_name, data.azurerm_user_assigned_identity.kubelet["prod"].name, data.azurerm_user_assigned_identity.kubelet["prod"].resource_group_name] == [
       "langsmith-byoc-prod", "dp-smith-aks-agentpool", "dp-smith-aks-nodes",
     ]
     error_message = "The module finds the cluster in the data plane resource group and reads its kubelet identity from the node resource group."
@@ -181,11 +193,71 @@ run "builds_before_the_cluster" {
   }
 
   override_data {
-    target = data.azurerm_resources.deployment_builds_cluster["prod"]
+    target = data.azurerm_resources.kubelet_cluster["prod"]
     values = {
       resources = []
     }
   }
 
-  expect_failures = [data.azurerm_resources.deployment_builds_cluster["prod"]]
+  expect_failures = [data.azurerm_resources.kubelet_cluster["prod"]]
+}
+
+run "mirror_with_byo_iam" {
+  variables {
+    data_planes = { prod = { location = "eastus", byo_iam = true, image_mirror_registry_name = "prodmirror" } }
+  }
+
+  assert {
+    condition = azurerm_user_assigned_identity.data_plane["prod/image-mirror"].name == "langsmith-image-mirror-identity" && alltrue([
+      for grant in [azurerm_role_assignment.image_mirror_push["prod"], azurerm_role_assignment.image_mirror_pull["prod"]] : grant.scope == data.azurerm_container_registry.image_mirror["prod"].id
+      ]) && [for grant in [azurerm_role_assignment.image_mirror_push["prod"], azurerm_role_assignment.image_mirror_pull["prod"]] : [grant.role_definition_name, grant.principal_id]] == [
+      ["AcrPush", "66666666-6666-6666-6666-666666666666"],
+      ["AcrPull", "55555555-5555-5555-5555-555555555555"],
+    ]
+    error_message = "Only the mirror identity pushes and the AKS kubelet pulls on the dedicated registry."
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.deployment_builds_kubelet_pull) == 0 && length(azurerm_role_assignment.langsmith_user_access_administrator) == 0 && contains(one(azurerm_role_definition.langsmith_byoc["prod"].permissions).actions, "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write")
+    error_message = "LangSmith can federate the identity without build grants or User Access Administrator."
+  }
+}
+
+run "mirror_without_byo_iam" {
+  variables {
+    data_planes = { prod = { location = "eastus", image_mirror_registry_name = "ProdMirror" } }
+  }
+
+  assert {
+    condition     = data.azurerm_container_registry.image_mirror["prod"].resource_group_name == "langsmith-byoc-prod" && output.data_planes.prod.image_mirror_registry == { name = "prodmirror", login_server = "prodmirror-abc123.azurecr.io" }
+    error_message = "Return the actual login server from the data plane registry."
+  }
+
+  assert {
+    condition     = length(azurerm_user_assigned_identity.data_plane) + length(azurerm_role_assignment.image_mirror_push) + length(azurerm_role_assignment.image_mirror_pull) + length(data.azurerm_resources.kubelet_cluster) == 0 && length(azurerm_role_assignment.langsmith_user_access_administrator) == 1
+    error_message = "LangSmith creates the mirror identity and grants without a Terraform AKS lookup."
+  }
+}
+
+run "mirror_wrong_region" {
+  variables {
+    data_planes = { prod = { location = "westus", image_mirror_registry_name = "prodmirror" } }
+  }
+  expect_failures = [data.azurerm_container_registry.image_mirror["prod"]]
+}
+
+run "mirror_invalid_name" {
+  command = plan
+  variables {
+    data_planes = { prod = { location = "eastus", image_mirror_registry_name = "prodmirror.azurecr.io" } }
+  }
+  expect_failures = [var.data_planes]
+}
+
+run "mirror_with_byo_iam_builds" {
+  command = plan
+  variables {
+    data_planes = { prod = { location = "eastus", byo_iam = true, deployment_builds = true, image_mirror_registry_name = "prodmirror" } }
+  }
+  expect_failures = [var.data_planes]
 }

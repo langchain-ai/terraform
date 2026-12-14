@@ -20,7 +20,7 @@ variable "external_id" {
 }
 
 variable "data_planes" {
-  description = "Map of data planes. The key is the data plane name. Each data plane gets a dedicated resource group (langsmith-byoc-<key>) with only a Key Vault in it. Do not add other resources to that resource group: LangSmith can change and delete resources in it."
+  description = "Map of data planes. The key is the data plane name. Each data plane gets a dedicated resource group (langsmith-byoc-<key>) with a Key Vault and, optionally, your dedicated mirror registry. Do not add unrelated resources to that resource group: LangSmith can change and delete resources in it."
   type = map(object({
     location = string
     tags     = optional(map(string), {})
@@ -53,7 +53,8 @@ variable "data_planes" {
     # their roles in deployment_builds.tf; set it after the data plane is
     # active. Without byo_iam, LangSmith creates them itself and this setting
     # changes nothing.
-    deployment_builds = optional(bool, false)
+    deployment_builds          = optional(bool, false)
+    image_mirror_registry_name = optional(string)
     # VNet flow logs in your storage account. Set it after the data plane is
     # active. Remove it before you delete the data plane. See flow_logs.tf.
     flow_logs = optional(object({
@@ -65,6 +66,20 @@ variable "data_planes" {
     }))
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for dp in values(var.data_planes) : dp.image_mirror_registry_name == null || can(regex("^[a-zA-Z0-9]{5,50}$", dp.image_mirror_registry_name))
+    ])
+    error_message = "image_mirror_registry_name must be the Azure Container Registry name (5 to 50 letters and digits), not a URL or resource ID."
+  }
+
+  validation {
+    condition = alltrue([
+      for dp in values(var.data_planes) : !(dp.byo_iam && dp.deployment_builds && dp.image_mirror_registry_name != null)
+    ])
+    error_message = "With byo_iam, deployment_builds grants write access to every registry in the resource group. Do not combine it with image_mirror_registry_name."
+  }
 
   # The key is part of the resource group name (at most 90 characters) and of
   # the Key Vault name, which allows no consecutive hyphens and must start with

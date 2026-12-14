@@ -11,7 +11,7 @@ Gives the LangSmith control plane access to deploy BYOC data planes in **your Az
 | Role assignments: the custom role, and `User Access Administrator` with full access only | One or two per data plane | On that resource group only. |
 | VNet flow log `langsmith-byoc-<key>` (optional) | One per data plane with `flow_logs` | Records the network traffic of the data plane in your storage account. |
 
-> **WARNING:** LangSmith can change and delete all resources in the resource group. Do not put other resources in it. The resource group must contain exactly one Key Vault, the one from this module.
+> **WARNING:** LangSmith can change and delete all resources in the resource group. Do not put unrelated resources in it. The resource group must contain exactly one Key Vault, the one from this module.
 
 ## Prerequisites
 
@@ -140,6 +140,8 @@ The module creates these identities. LangSmith expects these names:
 | `langsmith-host-backend-identity`, only with `dedicated_deployments` or `deployment_builds` | Log Analytics Reader, Monitoring Data Reader | resource group |
 | `langsmith-host-backend-identity`, only with `dedicated_deployments` | dedicated deployments role | resource group |
 | `langsmith-deployment-builds-identity`, only with `deployment_builds` | AcrPush | resource group |
+| `langsmith-image-mirror-identity`, only with `image_mirror_registry_name` | AcrPush | mirror registry |
+| AKS kubelet identity, only with `image_mirror_registry_name` | AcrPull | mirror registry |
 | AKS kubelet identity, only with `deployment_builds` | AcrPull | resource group |
 | `langsmith-host-backend-identity`, only with `deployment_builds` | CLI build registry role, AcrDelete | resource group |
 | `langsmith-host-backend-identity`, only with `deployment_builds` | CLI build source role, container `source` | resource group, with a condition |
@@ -295,6 +297,32 @@ Before you set `dedicated_deployments` back to `false`, delete the dedicated dep
 <details>
 <summary>
 
+### Mirror LangSmith images (optional)
+
+</summary>
+
+1. Apply this module without `image_mirror_registry_name` to create the resource group. With `byo_iam`, wait until the data plane is active: AKS creates its kubelet identity with the cluster.
+2. Create a dedicated Azure Container Registry in that resource group, subscription and region. Choose **RBAC Registry Permissions** (not **RBAC Registry + ABAC Repository Permissions**). AzureRM does not expose that setting on the data source, and `AcrPush` and `AcrPull` do not work in ABAC mode. Leave the admin user disabled: otherwise AzureRM reads the admin password into Terraform state. Ensure the cluster can reach the registry.
+3. Set the registry name, not its URL, and apply with `reduced_access = false`:
+
+```hcl
+data_planes = {
+  prod = {
+    location                   = "eastus"
+    image_mirror_registry_name = "prodmirror"
+  }
+}
+```
+
+Keep your existing `byo_iam` setting. With `byo_iam`, the module creates `langsmith-image-mirror-identity` and grants it `AcrPush` and the AKS kubelet `AcrPull` on this registry only. Do not enable `deployment_builds` with this combination: its resource group grants would let build workloads change mirrored images. Without `byo_iam`, LangSmith creates the identity and grants. LangSmith creates the federated identity credential in both cases.
+
+Give LangSmith `data_planes.prod.image_mirror_registry` (`name` and `login_server`) to configure mirroring. Wait for rollout before restoring reduced access. Before removing the input, turn off mirroring in LangSmith with full access. The module does not create or delete the registry. Delete it yourself before removing the resource group.
+
+</details>
+
+<details>
+<summary>
+
 ### Deployment builds (optional)
 
 </summary>
@@ -365,6 +393,7 @@ Fields of each `data_planes` entry:
 | `engine_foundry_resource_id` | `string` | no | `null` | Azure AI Foundry resource ID that Engine can call. See [Let Engine use Azure AI Foundry](#let-engine-use-azure-ai-foundry-optional). |
 | `deployment_observability` | `bool` | no | `false` | Let LangSmith turn on deployment observability for this data plane. Adds actions to its custom role. See [Turn on deployment observability](#turn-on-deployment-observability-optional). |
 | `dedicated_deployments` | `bool` | no | `false` | With `byo_iam`, create `langsmith-host-backend-identity` and grant it the roles that dedicated deployments need. See [Turn on dedicated deployments](#turn-on-dedicated-deployments-optional). |
+| `image_mirror_registry_name` | `string` | no | `null` | Existing dedicated Azure Container Registry. See [Mirror LangSmith images](#mirror-langsmith-images-optional). |
 | `deployment_builds` | `bool` | no | `false` | With `byo_iam`, create the identities and roles that deployment builds and `langgraph deploy` need. Set it after the data plane is active. See [Deployment builds](#deployment-builds-optional). |
 | `flow_logs` | `object` | no | `null` | VNet flow logs: `storage_account_id`, `retention_days` (30), and an optional `network_watcher_name` and `network_watcher_resource_group_name`. See [Turn on flow logs](#turn-on-flow-logs-optional). |
 
@@ -375,7 +404,7 @@ A `data_planes` key must have 1 to 63 characters: lowercase letters, digits, and
 | Output | Description |
 |--------|-------------|
 | `azure_entra_tenant_id` | Entra tenant ID of the subscription. |
-| `data_planes` | Map of data plane key to `resource_group_id`, `region`, and `key_vault_name`. |
+| `data_planes` | Map of data plane key to `resource_group_id`, `region`, `key_vault_name`, and `image_mirror_registry` (lowercase `name` and `login_server`, or `null`). |
 
 ## Security model
 

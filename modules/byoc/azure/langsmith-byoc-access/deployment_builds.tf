@@ -9,32 +9,6 @@ locals {
   deployment_builds_data_planes = { for key, dp in local.byo_iam_data_planes : key => dp if dp.deployment_builds }
 }
 
-# AKS creates the kubelet identity with the cluster, so the data plane must be
-# active before deployment_builds is set.
-data "azurerm_resources" "deployment_builds_cluster" {
-  for_each = local.deployment_builds_data_planes
-
-  resource_group_name = "langsmith-byoc-${each.key}"
-  type                = "Microsoft.ContainerService/managedClusters"
-
-  lifecycle {
-    postcondition {
-      condition     = length(self.resources) == 1
-      error_message = "deployment_builds needs the AKS cluster of data plane ${each.key}. Set it after the data plane is active."
-    }
-  }
-}
-
-# LangSmith names the node resource group <cluster>-nodes and leaves the
-# kubelet identity to AKS, which names it <cluster>-agentpool. Reading the
-# identity, not the cluster, keeps cluster credentials out of the state.
-data "azurerm_user_assigned_identity" "deployment_builds_kubelet" {
-  for_each = data.azurerm_resources.deployment_builds_cluster
-
-  name                = "${each.value.resources[0].name}-agentpool"
-  resource_group_name = "${each.value.resources[0].name}-nodes"
-}
-
 # LangSmith creates the registry and the source storage account when builds
 # turn on, so the grants are on the resource group. The deployment builds
 # registry is the only registry in it.
@@ -48,11 +22,11 @@ resource "azurerm_role_assignment" "deployment_builds_push" {
 }
 
 resource "azurerm_role_assignment" "deployment_builds_kubelet_pull" {
-  for_each = data.azurerm_user_assigned_identity.deployment_builds_kubelet
+  for_each = local.deployment_builds_data_planes
 
   scope                = azurerm_resource_group.data_plane[each.key].id
   role_definition_name = "AcrPull"
-  principal_id         = each.value.principal_id
+  principal_id         = data.azurerm_user_assigned_identity.kubelet[each.key].principal_id
   principal_type       = "ServicePrincipal"
 }
 
