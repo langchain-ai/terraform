@@ -1068,8 +1068,9 @@ monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:123456789012:langsmith-alarm
 Then run `make apply`. `terraform -chdir=infra output monitoring_alarm_names` lists the alarms.
 
 - **Notifications.** The alarms notify the SNS topic in `monitoring_alarm_topic_arn` when they fire and when they
-  clear. Terraform does not create the topic, so use the one that your paging tool already reads. Without a topic, the
-  alarms show their state in the CloudWatch console only. [PERMISSIONS.md](PERMISSIONS.md) lists what the topic must allow.
+  clear. Terraform does not create the topic, so use the one that your paging tool already reads. The topic must be in
+  the same region as the install, and it can be in another account. Without a topic, the alarms show their state in the
+  CloudWatch console only. [PERMISSIONS.md](PERMISSIONS.md) lists what the topic must allow.
 - **Metastore.** The `metastore` alarms exist only with `enable_smithdb = true`.
 - **Storage autoscaling.** The free storage thresholds come from `postgres_storage_gb` and
   `smithdb_metastore_allocated_storage`. RDS storage autoscaling can grow the LangSmith instance up to
@@ -1077,6 +1078,65 @@ Then run `make apply`. `terraform -chdir=infra output monitoring_alarm_names` li
 - **Not covered.** Connections as a share of `max_connections` (alert 7) need your database monitoring, because RDS
   does not publish `max_connections` as a metric. The alerts on LangSmith and SmithDB metrics need the scrape
   annotations above and your own monitoring platform.
+
+### Verify the alarms
+
+The plan tests check the alarm settings. They cannot check that AWS publishes the metrics with the alarms'
+dimensions, or that the topic accepts the notifications. After `make apply`, check both. The commands need
+`cloudwatch:DescribeAlarms`, `cloudwatch:ListMetrics`, `cloudwatch:SetAlarmState`, and
+`cloudwatch:DescribeAlarmHistory`, and `sns:ListSubscriptionsByTopic`, `sns:GetTopicAttributes`, and
+`kms:GetKeyPolicy` on the topic and its key, in the topic's account if it is another one.
+
+1. Check that the alarms exist: nine with SmithDB, six without.
+
+   ```bash
+   alarms=$(terraform -chdir=infra output -json monitoring_alarm_names | jq -r '.[]')
+   aws cloudwatch describe-alarms --region <region> --alarm-names $alarms \
+     --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+   ```
+
+2. Check that each alarm receives data. 30 minutes after the apply, the longest window, no alarm may still read
+   `INSUFFICIENT_DATA`: such an alarm gets no data and never notifies. Compare its dimension, in the
+   `describe-alarms` output, with the metrics that AWS publishes:
+
+   ```bash
+   aws cloudwatch list-metrics --region <region> --namespace AWS/ElastiCache --metric-name Evictions
+   aws cloudwatch list-metrics --region <region> --namespace AWS/RDS --metric-name FreeStorageSpace
+   ```
+
+   The alarms keep the CloudWatch default for missing data, so a gap during maintenance moves an alarm to
+   `INSUFFICIENT_DATA` without a notification, not to `ALARM`.
+
+3. Check that notifications arrive. Every subscription of the topic must be confirmed: a `SubscriptionArn` of
+   `PendingConfirmation` is not. Then set one alarm to `ALARM`. This sends a real alarm notification, so unlike
+   `aws sns publish` it also tests that CloudWatch may publish to the topic:
+
+   ```bash
+   aws sns list-subscriptions-by-topic --region <region> --topic-arn <topic-arn> \
+     --query 'Subscriptions[].[Protocol,Endpoint,SubscriptionArn]' --output table
+   aws cloudwatch set-alarm-state --region <region> --alarm-name <base_name>-redis-evictions \
+     --state-value ALARM --state-reason "Notification test"
+   aws cloudwatch describe-alarm-history --region <region> --alarm-name <base_name>-redis-evictions \
+     --history-item-type Action --query 'AlarmHistoryItems[].HistorySummary'
+   ```
+
+   The alarm returns to its real state within seconds; if that state is `OK`, the OK notification follows. Confirm
+   that the messages reach the intended destination. The history reads `Successfully executed action` or
+   `Failed to execute action`, with the reason.
+
+4. If the topic uses a customer managed key, check the key policy. `KmsMasterKeyId` is empty (`None`) for a topic
+   without encryption. For an alias, find the key with `aws kms describe-key --key-id <alias>`.
+
+   ```bash
+   aws sns get-topic-attributes --region <region> --topic-arn <topic-arn> \
+     --query 'Attributes.KmsMasterKeyId' --output text
+   aws kms get-key-policy --region <region> --key-id <key-id> --policy-name default --output text
+   ```
+
+   The policy needs a statement that allows the `cloudwatch.amazonaws.com` service principal `kms:Decrypt` and
+   `kms:GenerateDataKey*`. Without it, or with the AWS managed key `alias/aws/sns`, the history in step 3 reads
+   `CloudWatch Alarms does not have authorization to access the SNS topic encryption key`. AWS describes the fixes in
+   [Why didn't I receive an Amazon SNS notification for my CloudWatch alarm trigger?](https://repost.aws/knowledge-center/cloudwatch-receive-sns-for-alarm-trigger)
 
 ### Control plane log retention
 

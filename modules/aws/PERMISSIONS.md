@@ -35,7 +35,7 @@ A custom policy needs these services. The **Required when** column is the config
 
 The existing S3 key already has to allow the deploying identity; Terraform does not edit its key policy.
 
-The alarms publish to `monitoring_alarm_topic_arn`, a topic that Terraform does not create or edit. Its access policy must let CloudWatch publish to it. With server-side encryption, its KMS key policy must also allow `cloudwatch.amazonaws.com` to use the key; the AWS managed key `alias/aws/sns` does not, so use a customer managed key.
+The alarms publish to `monitoring_alarm_topic_arn`, a topic that Terraform does not create or edit. The topic must be in `region`, because CloudWatch alarms publish only to SNS topics in their own region, and `terraform plan` rejects a topic in another region. The topic can be in another account. Its access policy must allow `sns:Publish` for the `cloudwatch.amazonaws.com` service principal. With server-side encryption, its KMS key policy must also allow `cloudwatch.amazonaws.com` to use `kms:Decrypt` and `kms:GenerateDataKey*`. The AWS managed key `alias/aws/sns` does not allow this, so use a customer managed key. [Verify the alarms](README.md#verify-the-alarms) shows how to test delivery.
 
 ### IAM actions
 
