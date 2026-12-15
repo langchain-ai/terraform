@@ -207,12 +207,16 @@ locals {
       fleet       = { "fleet-api-server" = { cpu_m = 250, mem_mi = 512 }, "fleet-queue" = { cpu_m = 250, mem_mi = 512 }, "fleet-tool-server" = { cpu_m = 250, mem_mi = 512 }, "fleet-trigger-server" = { cpu_m = 250, mem_mi = 512 }, "host-backend" = { cpu_m = 100, mem_mi = 256 } }
       insights    = { "insights-api-server" = { cpu_m = 500, mem_mi = 1024 }, "insights-queue" = { cpu_m = 250, mem_mi = 512 } }
       polly       = { "polly-api-server" = { cpu_m = 500, mem_mi = 1024 }, "polly-queue" = { cpu_m = 250, mem_mi = 512 } }
+      # ponytail: a quarter of the chart's CPU and half its memory, as the other slim rows, never measured; measure one under load to replace it.
+      llm_gateway = { "agent-gateway" = { cpu_m = 250, mem_mi = 512 } }
     }
     full = {
       deployments = { "host-backend" = { cpu_m = 200, mem_mi = 1000 }, listener = { cpu_m = 1000, mem_mi = 2048 }, operator = { cpu_m = 1000, mem_mi = 2048 } }
       fleet       = { "fleet-api-server" = { cpu_m = 500, mem_mi = 1024 }, "fleet-queue" = { cpu_m = 500, mem_mi = 1024 }, "fleet-tool-server" = { cpu_m = 1000, mem_mi = 1024 }, "fleet-trigger-server" = { cpu_m = 1000, mem_mi = 2048 }, "host-backend" = { cpu_m = 200, mem_mi = 1000 } }
       insights    = { "insights-api-server" = { cpu_m = 2000, mem_mi = 4096 }, "insights-queue" = { cpu_m = 1000, mem_mi = 2048 } }
       polly       = { "polly-api-server" = { cpu_m = 2000, mem_mi = 4096 }, "polly-queue" = { cpu_m = 1000, mem_mi = 2048 } }
+      # The chart's agentGateway requests (0.18.24); its limits, 2 CPU and 2Gi, are what feature_resources derives.
+      llm_gateway = { "agent-gateway" = { cpu_m = 1000, mem_mi = 1024 } }
     }
   }
   feature_pod_sizes = local.feature_pod_size_tiers[local.feature_class]
@@ -222,11 +226,12 @@ locals {
       fleet       = var.enable_fleet
       insights    = var.enable_standalone_insights || var.enable_engine
       polly       = var.enable_standalone_polly
+      llm_gateway = var.enable_llm_gateway
     } : f if on
   ]
   feature_pods = merge({}, [for f in local.enabled_features : local.feature_pod_sizes[f]]...)
   # The production sizing files give host-backend and listener HPA floors of 2 and 4; one replica undercounted them.
-  feature_chart_keys = { "host-backend" = "hostBackend" }
+  feature_chart_keys = { "host-backend" = "hostBackend", "agent-gateway" = "agentGateway" }
   feature_replicas = {
     for n, _ in local.feature_pods : n => (
       try(local.app_values[lookup(local.feature_chart_keys, n, n)].autoscaling.hpa.enabled, false)

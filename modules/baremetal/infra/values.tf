@@ -27,6 +27,7 @@ module "values" {
   enable_deployments                = var.enable_deployments
   enable_engine                     = var.enable_engine
   enable_fleet                      = var.enable_fleet
+  enable_llm_gateway                = var.enable_llm_gateway
   enable_sandboxes                  = var.enable_sandboxes
   enable_smithdb                    = var.enable_smithdb
   enable_sso_oidc                   = var.enable_sso_oidc

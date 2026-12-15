@@ -103,6 +103,11 @@ variable "enable_fleet" {
   default = false
 }
 
+variable "enable_llm_gateway" {
+  type    = bool
+  default = false
+}
+
 variable "enable_sandboxes" {
   type    = bool
   default = false

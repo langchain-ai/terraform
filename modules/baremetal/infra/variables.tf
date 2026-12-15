@@ -292,6 +292,12 @@ variable "enable_fleet" {
   description = "Fleet (replaces the legacy Agent Builder). Uses database langsmith_fleet on postgres-langsmith and Redis DB 1. Does not require enable_deployments."
 }
 
+variable "enable_llm_gateway" {
+  type        = bool
+  default     = false
+  description = "LLM Gateway (chart agentGateway, beta): one LangSmith API key calls models across the providers an organization configures, every call is traced, and spend and rate policies apply centrally. Clients use <langsmith url>/gateway/v1 (OpenAI formats) or /gateway (Anthropic Messages). Uses LangSmith's own Postgres and Redis. deploy.sh adds /gateway to the no-timeout langsmith-fleet-streams route, so a long model call is not cut at the route timeout."
+}
+
 variable "enable_standalone_insights" {
   type        = bool
   default     = false

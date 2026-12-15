@@ -178,3 +178,38 @@ run "clickhouse_storage_must_be_whole_gib" {
 
   expect_failures = [var.clickhouse_storage_gi]
 }
+
+run "the_llm_gateway_is_deployed_sized_and_counted" {
+  command = plan
+
+  module {
+    source = "./modules/values"
+  }
+
+  variables {
+    enable_llm_gateway = true
+  }
+
+  assert {
+    condition     = output.langsmith_values.agentGateway.enabled && output.langsmith_values.agentGateway.deployment.resources.requests.cpu == "1000m" && output.langsmith_values.agentGateway.deployment.resources.limits.memory == "2048Mi"
+    error_message = "The gateway is enabled with the chart's requests (1 CPU, 1Gi) and limits (2 CPU, 2Gi), from the table the budget counts."
+  }
+
+  assert {
+    condition     = output.features.llm_gateway && length([for p in output.pods : p if p.name == "feature/agent-gateway" && p.cpu_n == 1]) == 1
+    error_message = "deploy.sh reads features.llm_gateway to open the no-timeout /gateway route, and the budget counts the gateway's pod."
+  }
+}
+
+run "the_llm_gateway_is_off_by_default" {
+  command = plan
+
+  module {
+    source = "./modules/values"
+  }
+
+  assert {
+    condition     = !output.features.llm_gateway && !can(output.langsmith_values.agentGateway) && length([for p in output.pods : p if p.name == "feature/agent-gateway"]) == 0
+    error_message = "Without enable_llm_gateway nothing of the gateway is deployed or counted."
+  }
+}

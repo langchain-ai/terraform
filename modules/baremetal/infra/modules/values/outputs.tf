@@ -30,6 +30,7 @@ output "features" {
     sso_oidc     = var.enable_sso_oidc
     sandboxes    = var.enable_sandboxes
     engine       = var.enable_engine
+    llm_gateway  = var.enable_llm_gateway
     # deploy.sh makes the engine-model-gateway Secret from ENGINE_GATEWAY_API_KEY.
     engine_gateway = local.engine_gateway
     standalone = {

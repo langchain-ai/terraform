@@ -14,7 +14,7 @@ locals {
   blob_bucket = "langsmith-blobs"
 
   #----------------------------------------------------------------------------
-  # Optional feature components (Deployments, Fleet, Polly, Insights), sized
+  # Optional feature components (Deployments, Fleet, Polly, Insights, the LLM Gateway), sized
   # from the table the budget counts (feature_pods = feature_pod_sizes for the
   # enabled features), so the cluster gets what the budget reserved. The
   # feature example files set no resources for these components.
@@ -50,6 +50,7 @@ locals {
       apiServer = { deployment = merge({ resources = local._fr["insights-api-server"] }, local.engine_gateway_deployment) }
       queue     = { deployment = merge({ resources = local._fr["insights-queue"] }, local.engine_gateway_deployment) }
     } } : {},
+    can(local._has["agent-gateway"]) ? { agentGateway = { enabled = true, deployment = { resources = local._fr["agent-gateway"] } } } : {},
     can(local._has["polly-api-server"]) ? { polly = {
       apiServer = { deployment = { resources = local._fr["polly-api-server"] } }
       queue     = { deployment = { resources = local._fr["polly-queue"] } }

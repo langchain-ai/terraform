@@ -84,6 +84,7 @@ how far each is proven: on a live cluster, or by the plan tests only.
 | Application | LangSmith chart on the 0.18 line (line-pinned) | Helm (`deploy.sh`) | 0.17: live; 0.18: not yet run |
 | Agent deployments (optional) | KEDA, plus the chart's host-backend, listener and operator (`enable_deployments`) | Terraform + Helm | live |
 | Fleet, Insights, Polly, SSO (optional) | the cloud modules' flags (`enable_fleet`, `enable_standalone_insights`, `enable_standalone_polly`, `enable_sso_oidc`) | Terraform + Helm | Fleet, Insights, Polly: plan tests; SSO: not yet tested |
+| LLM Gateway (optional) | the chart's `agentGateway` (`enable_llm_gateway`), and `/gateway` on the no-timeout streams route ([below](#llm-gateway-optional)) | Terraform + Helm | plan tests |
 | Sandboxes and Engine (optional) | Sandboxes on KVM nodes, JuiceFS on its own Redis and bucket; Engine on them ([below](#sandboxes-and-engine-optional)) | Terraform + Helm | Sandboxes: live once (2026-11-01, k3s, 95 traces/s design rate), before the later taint changes; Engine: plan tests |
 | Guardrails | Budget gate: requested CPU, memory and disk checked against your nodes before anything is applied; the `pods` output lists what it counted | Terraform | budget gate: live; `pods` output: plan tests |
 
@@ -247,7 +248,8 @@ All settings are in `infra/terraform.tfvars`; [terraform.tfvars.example](infra/t
 | `enable_sandboxes`, `sandbox_hosts`, `sandbox_source_cidrs`, `sandbox_juicefs_cache_gi` | `sandbox_hosts` and `sandbox_source_cidrs` with `enable_sandboxes` | Sandboxes on KVM nodes ([below](#sandboxes-and-engine-optional)) |
 | `enable_engine`, `engine_sandbox_tenant_id`, `engine_intelligence_base_url` | no | Engine, on Sandboxes ([below](#sandboxes-and-engine-optional)) |
 | `blob_storage_ttl_days` | no (`{short = 14, long = 400}`) | days before the blob bucket deletes `ttl_s/` and `ttl_l/` payloads, as the cloud modules expire them |
-| `envoy_gateway_route_timeout` | no (`60s`) | with this module's Envoy Gateway, the request timeout on the chart's route and the LAN route; Envoy's own default of 15 s cuts off slow trace reads. Fleet and Deployments streams have none: with either on, `deploy.sh` applies the `langsmith-fleet-streams` route, and the operator writes `0s` on its agent routes (`HTTPROUTE_REQUEST_TIMEOUT` in the agent-deploys example values) |
+| `envoy_gateway_route_timeout` | no (`60s`) | with this module's Envoy Gateway, the request timeout on the chart's route and the LAN route; Envoy's own default of 15 s cuts off slow trace reads. Fleet, Deployments and LLM Gateway streams have none: with any of them on, `deploy.sh` applies the `langsmith-fleet-streams` route, and the operator writes `0s` on its agent routes (`HTTPROUTE_REQUEST_TIMEOUT` in the agent-deploys example values) |
+| `enable_llm_gateway` | no | the LLM Gateway ([below](#llm-gateway-optional)) |
 | `enable_deployments` (installs KEDA), `enable_fleet`, `enable_standalone_insights`, `enable_standalone_polly`, `enable_sso_oidc`, `enable_usage_telemetry` | no | features, same flags as the cloud modules; with SSO, `make setup-env` asks the OIDC client ID, secret and issuer, and `deploy.sh` turns basic auth off |
 | `enable_cloudflare_tunnel` + `TF_VAR_cloudflare_tunnel_token` | no | public HTTPS through a Cloudflare Tunnel |
 | `node_reserved`, `max_request_ratio` | no | budget gate headroom |
@@ -334,6 +336,28 @@ With `enable_deployments = true` (and the Deployments entitlement in your licens
   (200m/512Mi), a queue worker (1 CPU/2 GiB), Redis (1 CPU/2 GiB) and a Postgres StatefulSet (1 CPU/3.75 GiB, named
   `lg-<id>`) with a 20 GiB volume on the default StorageClass. `expected_agent_deployments` reserves that much each in
   the budget gate.
+
+## LLM Gateway (optional)
+
+`enable_llm_gateway = true` deploys the chart's `agentGateway`, the
+[LLM Gateway](https://docs.langchain.com/langsmith/llm-gateway-self-hosted) (beta, chart 0.17.1 or later). One
+LangSmith API key calls models across the providers an organization configures, every call is traced, and spend and
+rate policies apply centrally. It uses LangSmith's own Postgres and Redis and adds one Deployment:
+
+| Client format | Base URL |
+|---|---|
+| OpenAI Chat Completions, Responses | `<LangSmith URL>/gateway/v1` |
+| Anthropic Messages | `<LangSmith URL>/gateway` |
+
+Run `make apply` (the budget gate counts the gateway at the chart's requests, 1 CPU and 1 GiB; 250m and 512 MiB on
+`minimum` and `lab`), then `make deploy`. Then an organization admin turns the gateway on for workspaces, adds provider
+secrets and grants access, as in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
+
+- **Timeouts.** A model call lasts as long as the model takes, and the chart's frontend allows 900 s on `/gateway`.
+  `deploy.sh` adds `/gateway` to the `langsmith-fleet-streams` route on the Gateway LangSmith uses, which has no
+  request timeout; without it, calls longer than `envoy_gateway_route_timeout` fail.
+- **Egress.** The gateway calls the providers' APIs from the cluster, so the app nodes need a route to them, or to the
+  proxy in front of them.
 
 ## Sandboxes and Engine (optional)
 

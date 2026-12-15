@@ -312,7 +312,9 @@ pass "helm release applied"
 
 # ── Long-running streams: no request timeout ─────────────────────────────────
 # Fleet run streams and the Deployments proxy (/api-host/v2) stream for longer
-# than any request timeout, and were reset mid-response. A second HTTPRoute
+# than any request timeout, and were reset mid-response; an LLM Gateway model
+# call (/gateway) runs as long as the model does, up to the 900 s the chart's
+# frontend allows it. A second HTTPRoute
 # with only those path prefixes and timeouts.request: 0s takes them (the longer
 # prefix wins over the chart's "/"), as the AWS and Azure modules' route of the
 # same name (#299, #424). The module's request-timeout policy targets the
@@ -320,8 +322,8 @@ pass "helm release applied"
 # one or the operator's agent routes. Hostname and base path come from the
 # release's values, as the chart's route takes them; with no DNS name (the
 # Gateway IP, this module's default) the route has no hostnames, like the
-# chart's. Applied with Fleet or Deployments on, removed when both are off.
-if _feature_on fleet || _feature_on deployments; then
+# chart's. Applied with Fleet, Deployments or the LLM Gateway on, removed when all are off.
+if _feature_on fleet || _feature_on deployments || _feature_on llm_gateway; then
   read -r _streams_host _streams_base _streams_gw _streams_gw_ns < <(_helm get values "$RELEASE_NAME" -n "$NAMESPACE" --all -o json 2>/dev/null \
     | python3 -I -c '
 import json, re, sys
@@ -360,6 +362,9 @@ $2
     - path:
         type: PathPrefix
         value: ${_streams_base}/api-host/v2
+    - path:
+        type: PathPrefix
+        value: ${_streams_base}/gateway
     backendRefs:
     - name: ${RELEASE_NAME}-frontend
       port: 80
@@ -387,9 +392,9 @@ EOF
     _kubectl delete httproute langsmith-fleet-streams-lan -n "$NAMESPACE" --ignore-not-found >/dev/null 2>&1 || true
   fi
   if $_streams_ok; then
-    pass "HTTPRoute langsmith-fleet-streams: no request timeout on ${_streams_base}/api/v1/fleet and ${_streams_base}/api-host/v2"
+    pass "HTTPRoute langsmith-fleet-streams: no request timeout on ${_streams_base}/api/v1/fleet, ${_streams_base}/api-host/v2 and ${_streams_base}/gateway"
   else
-    warn "could not apply HTTPRoute langsmith-fleet-streams; Fleet and Deployments streams keep the chart route's request timeout until it applies: re-run make deploy"
+    warn "could not apply HTTPRoute langsmith-fleet-streams; Fleet, Deployments and LLM Gateway streams keep the chart route's request timeout until it applies: re-run make deploy"
   fi
 else
   _kubectl delete httproute langsmith-fleet-streams langsmith-fleet-streams-lan -n "$NAMESPACE" --ignore-not-found >/dev/null 2>&1 || true
