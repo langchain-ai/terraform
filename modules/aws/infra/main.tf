@@ -310,6 +310,7 @@ module "eks" {
 
   cluster_name                    = local.cluster_name
   cluster_version                 = var.eks_cluster_version
+  cluster_support_type            = var.eks_cluster_support_type
   vpc_id                          = local.vpc_id
   subnet_ids                      = concat(local.private_subnets, local.public_subnets)
   tags                            = local.common_tags

@@ -126,6 +126,7 @@ module "eks" {
 
   name               = var.cluster_name
   kubernetes_version = var.cluster_version
+  upgrade_policy     = var.cluster_support_type == null ? null : { support_type = var.cluster_support_type }
 
   vpc_id                                   = var.vpc_id
   subnet_ids                               = var.subnet_ids
