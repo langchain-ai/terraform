@@ -731,6 +731,15 @@ locals {
     }
   } : {}
 
+  byo_iam_image_mirror_service_account = var.byo_iam && var.gar_image_mirror_repository != null ? {
+    "langsmith-image-mirror" = {
+      display_name = "LangSmith image mirror"
+      description  = "Copies LangSmith images into the customer's Artifact Registry repository"
+      roles        = []
+      act_as       = false
+    }
+  } : {}
+
   byo_iam_scale_to_zero_service_account = var.byo_iam && var.scale_to_zero ? {
     "langsmith-cell-operator" = {
       display_name = "LangSmith cell operator"
@@ -744,6 +753,7 @@ locals {
     local.byo_iam_base_service_accounts,
     local.byo_iam_deployment_builds_service_account,
     local.byo_iam_scale_to_zero_service_account,
+    local.byo_iam_image_mirror_service_account,
   )
 
   # Keyed "<account ID>/<role>".
@@ -900,4 +910,14 @@ resource "google_service_account_iam_member" "byo_iam_service_account_user" {
   service_account_id = google_service_account.byo_iam[each.key].name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.provisioner.email}"
+}
+
+resource "google_artifact_registry_repository_iam_member" "byo_iam_image_mirror" {
+  count = var.byo_iam && var.gar_image_mirror_repository != null ? 1 : 0
+
+  project    = var.project_id
+  location   = var.gar_image_mirror_repository.location
+  repository = var.gar_image_mirror_repository.repository_id
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.byo_iam["langsmith-image-mirror"].email}"
 }
