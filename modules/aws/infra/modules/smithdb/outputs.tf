@@ -8,6 +8,11 @@ output "metastore_port" {
   value       = local.metastore_port
 }
 
+output "metastore_identifier" {
+  description = "RDS instance identifier of the SmithDB metastore, the DBInstanceIdentifier dimension of its CloudWatch metrics."
+  value       = aws_db_instance.metastore.identifier
+}
+
 output "metastore_database" {
   description = "Database name on the SmithDB metastore."
   value       = local.metastore_database
