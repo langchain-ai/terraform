@@ -273,6 +273,15 @@ class OnTheNextChart(unittest.TestCase):
         self.assertEqual(before["payload_trimmed"], chart.line_at_least(CHART, "0.18"))
         self.assertLess(trimmed["bytes"], dual["bytes"])
 
+    def test_a_trimmed_stall_holds_the_measured_share_of_what_a_run_sends(self) -> None:
+        # 17 + 17 KiB, both fields under the offload threshold: payload.redis_kb_per_run extrapolates 25.4 KB a
+        # waiting run, where a 2-hour stall measured 6.0 KB at about 40 KiB sent (redis.stall_share_of_sent).
+        p = size(chart_version=self.V, traces_per_second=15, single_run_kib=(17.0, 17.0))
+        r, peak = p["stores"]["redis"], p["rates"]["runs_per_second_peak"]
+        record = 2.5 * 21600
+        stall = (34 * 1.024 * 0.15) * 3600
+        self.assertAlmostEqual(r["bytes"], peak * 1000 * (record + stall) * 1.3, delta=1)
+
     def test_unified_is_one_pod_sized_by_the_tier(self) -> None:
         s = size(chart_version=self.V, smithdb_topology="unified", users=2, traces_per_month=10_000)["smithdb"]
         self.assertEqual((s["topology"], s["tier"], s["splits"], s["ingestion_cores"]), ("unified", "small", False, None))

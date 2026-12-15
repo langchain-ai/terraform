@@ -332,6 +332,14 @@ params:
     source: {kind: decision, ref: "Reed Bender, 2026-11-27, from LangSmith Lite's experiments on the bare-metal test box (oldest queued task at most 59 s) and the 6 h chart expiry"}
     by: Reed Bender
     since: 2026-11-27
+  redis.stall_share_of_sent:
+    value: 0.15
+    unit: of the KB a run sends
+    chart_has_no_key: "what a waiting run costs Redis; a fact about the application, not a setting"
+    why: "Once payloads are trimmed, a run waiting through a stall holds this share of the bytes it sent: a field offloaded to blob storage leaves a pointer and the inline rest is brotli-compressed (smith-go ingestion.go, multipart.go). It replaces payload.redis_kb_per_run in the stall term, whose inline bodies are extrapolated uncompressed from the 8 KiB run: 25.4 KB for a 34 KiB run, four times what was measured."
+    source: {kind: load-test, ref: "LangSmith Lite on the bare-metal test box, 2026-12-01 (run 20261201T052410Z): ingest-queue stopped 2 hours at 51.6 runs/s of application traffic (about 40 KiB a run, the load test's), 455,945 runs waiting in 2.79 GB, 6.0 KB a run"}
+    by: Reed Bender
+    since: 2026-12-15
   redis.queue_partitions:
     value: {runs_per_partition: 12000, min_on_cluster: 2}
     unit: runs/s per partition
