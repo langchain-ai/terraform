@@ -53,8 +53,7 @@ fleet:
           cpu: "2"
           memory: 4Gi
 
-# fleetToolServer / fleetTriggerServer are separate top-level Deployments. Chart
-# v0.15 renamed them from agentBuilderToolServer / agentBuilderTriggerServer.
+# fleetToolServer / fleetTriggerServer are separate top-level Deployments.
 # Both default to enabled: true. IRSA serviceAccount.annotations are injected by
 # init-values.sh into langsmith-values-overrides.yaml.
 fleetToolServer:
