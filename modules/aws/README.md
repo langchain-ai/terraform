@@ -826,7 +826,7 @@ diff /tmp/old.yaml /tmp/new.yaml
 
 ## Envoy Gateway (Gateway API)
 
-Envoy Gateway is the default ingress mode, both in Terraform and in `make quickstart` for new deployments. When rerun, quickstart keeps your existing ingress selection. Set `enable_envoy_gateway = false` to fall back to a standard ALB-backed Kubernetes Ingress.
+Envoy Gateway is the default ingress mode, both in Terraform and in `make quickstart` for new deployments. When rerun, quickstart keeps your existing ingress selection. Set `enable_envoy_gateway = false` (with Istio off) to route the Terraform ALB straight to langsmith-frontend. That mode supports ACM or HTTP-only TLS, and agent deployments need Envoy or Istio.
 
 `enable_envoy_gateway` is unset by default and derived rather than hardcoded to `true`:
 
@@ -918,7 +918,7 @@ The manifest grants the `langsmith-host-backend` ServiceAccount (in the `langsmi
 - `make init-values` and `make deploy` stop while the last apply still ran NGINX, so the Helm steps cannot write or apply routing for a mode Terraform has not built.
 - `make quickstart` in update mode stops on a `terraform.tfvars` that sets `enable_nginx_ingress = true`, instead of preselecting ALB.
 
-To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Envoy Gateway and Istio keep the Terraform ALB and its hostname. ALB mode moves traffic to an ALB that the AWS Load Balancer Controller owns, so point DNS at its hostname. Upgrade after the deploy finishes.
+To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB only, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Every mode keeps the Terraform ALB and its hostname, so DNS does not change. Upgrade after the deploy finishes.
 
 ---
 
@@ -943,7 +943,7 @@ enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_
 To deploy it:
 
 1. With Envoy Gateway as the routing mode (the default), run `make apply`. It adds the `/gateway` path to the streams
-   route; without it, model calls longer than 15 s fail. Skip this step with Istio, NGINX, or classic ALB Ingress.
+   route; without it, model calls longer than 15 s fail. Skip this step with Istio, NGINX, or ALB only.
 2. Run `make init-values`.
 3. Run `make deploy`.
 
@@ -957,10 +957,9 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
     model calls longer than 15 s fail, so set `langsmith_domain` and run `make apply`.
   - Istio: no request timeout.
-  - Classic ALB Ingress: `init-values.sh` sets the idle timeout of the ALB that the AWS Load Balancer Controller creates
-    to 900 s. The setting applies to every path on that ALB.
+  - ALB only: the frontend's 900 s on `/gateway` applies directly.
 
-  In every mode except classic ALB Ingress, the Terraform-managed ALB idles at 3600 s.
+  In every mode, the Terraform-managed ALB idles at 3600 s.
 - **PII redaction.** `enable_gateway_pii_redaction = true` adds the Presidio analyzer (chart `presidioAnalyzer`, in the same
   overrides file) and turns redaction on for new organizations. It requires
   `enable_llm_gateway = true`; plan and `init-values.sh` both refuse it alone. Presidio pulls

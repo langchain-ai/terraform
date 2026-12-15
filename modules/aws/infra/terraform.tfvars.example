@@ -695,8 +695,9 @@ langsmith_namespace = "langsmith"
 #   ALB only
 #     enable_envoy_gateway = false
 #     enable_istio_gateway = false
-#     → Chart creates a standard Kubernetes Ingress; the AWS LB Controller
-#       provisions an Application Load Balancer.
+#     → The Terraform ALB forwards straight to langsmith-frontend pods.
+#       make deploy registers them through a TargetGroupBinding after Helm creates the Service.
+#       TLS must be ACM or none, and agent deployments need Envoy or Istio.
 #
 #   Envoy Gateway (default)
 #     enable_envoy_gateway = true

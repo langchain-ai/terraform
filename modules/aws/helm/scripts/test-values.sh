@@ -178,7 +178,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
+CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-only observability-prometheus observability-datadog instance-admins all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -208,7 +208,7 @@ case_tfvars() {
     custom-ca) echo 'langsmith_custom_ca_secret_name = "langsmith-ca"   # the key defaults to ca.crt' ;;
     local-ssd|local-ssd-unified) echo 'smithdb_cache_storage = "local-ssd"' ;;
     istio) printf '%s\n' 'enable_envoy_gateway = false' 'enable_istio_gateway = true' ;;
-    alb-ingress) echo 'enable_envoy_gateway = false' ;;
+    alb-only) echo 'enable_envoy_gateway = false' ;;
     observability-prometheus) echo 'observability_collector = "prometheus"' ;;
     observability-datadog) echo 'observability_collector = "datadog"' ;;
     all) printf '%s\n' 'enable_deployments = true' 'enable_fleet = true' 'enable_polly = true' \
@@ -222,7 +222,7 @@ case_outputs() {
   case "$1" in
     local-ssd|local-ssd-unified) echo 'smithdb_cache_storage=local-ssd' ;;
     istio) printf '%s\n' 'enable_envoy_gateway=false' 'enable_istio_gateway=true' ;;
-    alb-ingress) echo 'enable_envoy_gateway=false' ;;
+    alb-only) echo 'enable_envoy_gateway=false' ;;
   esac
 }
 
@@ -618,12 +618,12 @@ check_case() {
       grep -q '^kind: VirtualService' "$out" || echo "Istio: no VirtualService rendered"
       ! grep -q '^kind: HTTPRoute' "$out" || echo "Istio: an HTTPRoute is still rendered"
       ;;
-    alb-ingress)
-      msg=$(manifest "$out" Ingress langsmith-ingress)
-      [[ -n "$msg" ]] || echo "ALB: no Ingress rendered"
-      grep -q 'alb.ingress.kubernetes.io/scheme: "\?internet-facing"\?' <<< "$msg" || echo "ALB: no scheme annotation"
-      grep -q 'alb.ingress.kubernetes.io/group.name: "\?values-test-test"\?' <<< "$msg" || echo "ALB: no group.name annotation"
-      grep -q 'alb.ingress.kubernetes.io/certificate-arn: "\?arn:aws:acm:' <<< "$msg" || echo "ALB: no certificate-arn annotation"
+    alb-only)
+      # The Terraform ALB reaches langsmith-frontend through a TargetGroupBinding
+      # that deploy.sh adds, so the chart renders no Ingress, HTTPRoute or VirtualService.
+      ! grep -q '^kind: Ingress' "$out" || echo "ALB only: an Ingress is rendered"
+      ! grep -q '^kind: HTTPRoute' "$out" || echo "ALB only: an HTTPRoute is rendered"
+      ! grep -q '^kind: VirtualService' "$out" || echo "ALB only: a VirtualService is rendered"
       ;;
     observability-prometheus)
       for workload in $OBSERVED; do

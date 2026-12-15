@@ -81,7 +81,7 @@ trap 'rm -rf "$TMP"' EXIT
 write_fresh_answers() {
   local file="$1" acm_arn="$2" domain="$3" dns_choice="${4:-}"
   local invalid_zone_id="${5:-}" zone_id="${6:-}" invalid_bounds="${7:-false}"
-  local smithdb_answer="${8:-}"
+  local smithdb_answer="${8:-}" deployments_answer="${9:-}"
   {
     printf '%s\n' "1"             # Deployment profile: dev
     printf '\n'                    # Name prefix
@@ -125,7 +125,7 @@ write_fresh_answers() {
     else
       printf '\n\n\n'              # SmithDB min, max, disk defaults
     fi
-    printf '\n'                    # Deployments: no
+    printf '%s\n' "$deployments_answer" # Deployments (blank accepts the default: no)
     printf '\n'                    # Fleet: no
     printf '\n'                    # LangSmith Chat: no
     printf '\n'                    # Insights: no
@@ -403,6 +403,24 @@ fi
 sed 's/^enable_nginx_ingress = true$/enable_nginx_ingress = false/' "$TMP/nginx.before" > "$NGINX_INFRA/terraform.tfvars"
 run_wizard "a false written by an earlier QuickStart does not stop the update" "$NGINX_INFRA" \
   "$TMP/update.answers" "$TMP/nginx-false.log"
+
+echo "11. ALB-only mode stops on agent deployments before writing the configuration"
+ALB_DEPLOY_INFRA="$TMP/alb-deployments"
+mkdir -p "$ALB_DEPLOY_INFRA"
+write_fresh_answers "$TMP/alb-deployments.answers" \
+  "arn:aws:acm:us-west-2:123456789012:certificate/abc123" "alb.example.com" "" "" "" false "" y
+if INFRA_DIR="$ALB_DEPLOY_INFRA" bash "$SRC" < "$TMP/alb-deployments.answers" > "$TMP/alb-deployments.log" 2>&1; then
+  bad "ALB-only mode with agent deployments stops (wizard exited 0)"
+else
+  ok "ALB-only mode with agent deployments stops"
+fi
+log_has "the stop names the gateway it needs" "$TMP/alb-deployments.log" \
+  "Agent deployment endpoints require Envoy (recommended) or Istio."
+if [[ -f "$ALB_DEPLOY_INFRA/terraform.tfvars" ]]; then
+  bad "ALB-only mode with agent deployments writes no terraform.tfvars"
+else
+  ok "ALB-only mode with agent deployments writes no terraform.tfvars"
+fi
 
 echo ""
 echo "passed=$PASS failed=$FAIL"

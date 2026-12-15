@@ -732,8 +732,9 @@ _section "8. Traffic Routing"
 echo ""
 printf "  ${DIM}Choose how traffic reaches LangSmith. These options are mutually exclusive:${RESET}\n"
 printf "  ${DIM}only one gateway controller can be active at a time.${RESET}\n"
-printf "  ${DIM}Envoy Gateway is recommended for new configurations. ALB is simplest if${RESET}\n"
-printf "  ${DIM}you don't need Gateway API. Istio is another split-dataplane option.${RESET}\n"
+printf "  ${DIM}Envoy Gateway is recommended for new configurations.${RESET}\n"
+printf "  ${DIM}ALB is simplest if you don't need Gateway API, but agent deployments need Envoy or Istio.${RESET}\n"
+printf "  ${DIM}Istio is another split-dataplane option.${RESET}\n"
 
 _ex_envoy=$(_existing "enable_envoy_gateway" "false")
 _ex_istio=$(_existing "enable_istio_gateway" "false")
@@ -820,20 +821,17 @@ elif [[ "$GATEWAY_MODE" == "envoy" ]]; then
   esac
   TLS_MODE="$_CHOICE"  # 1=acm, 2=no_tls
 else
-  _tls_default_alb=3
+  _tls_default_alb=2
   [[ "$_ex_tls" == "acm" ]] && _tls_default_alb=1
-  [[ "$_ex_tls" == "letsencrypt" ]] && _tls_default_alb=2
   _tls_recommended_alb=""
-  [[ "$UPDATE_MODE" != "true" ]] && _tls_recommended_alb=3
+  [[ "$UPDATE_MODE" != "true" ]] && _tls_recommended_alb=2
   _ask_choice "$(_choice_arg "tls_certificate_source")" "$_tls_default_alb" --recommended "$_tls_recommended_alb" "$(_numbered_prompt "9.2" "HTTPS readiness:")" \
     "ACM — configure HTTPS through AWS Certificate Manager" \
-    "Let's Encrypt — auto-provisioned through cert-manager HTTP-01" \
     "None — prepare DNS and an ACM certificate first, then enable HTTPS on a later run"
   TLS_MODE="$_CHOICE"
   case "$_CHOICE" in
     1) TLS_SOURCE="acm" ;;
-    2) TLS_SOURCE="letsencrypt" ;;
-    3) TLS_SOURCE="none" ;;
+    2) TLS_SOURCE="none" ;;
   esac
 fi
 
@@ -1247,6 +1245,12 @@ _show_summary() {
   _summary_bool_row "Insights:" "$ENABLE_INSIGHTS"
   _summary_bool_row "Sandboxes:" "$ENABLE_SANDBOXES"
 }
+
+if [[ "$GATEWAY_MODE" == "alb" && "$ENABLE_DEPLOYMENTS" == "true" ]]; then
+  _red "ERROR: Agent deployment endpoints require Envoy (recommended) or Istio."
+  _red "Rerun QuickStart and select a gateway."
+  exit 1
+fi
 
 _section "Review your configuration"
 _show_summary
