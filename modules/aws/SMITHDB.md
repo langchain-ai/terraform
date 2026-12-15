@@ -139,8 +139,8 @@ An install with traces in ClickHouse turns SmithDB on in stages instead: set
 `smithdb_ingestion_enabled = false` and `smithdb_query_enabled = false` in
 `infra/terraform.tfvars`, then follow the installation guide provided by
 LangChain to validate services and dual ingestion, optionally migrate historical
-data, and finally switch queries, running `make init-values` and `make deploy` for each stage. The gates
-count only with `enable_smithdb = true`; with it false, both are off
+data, and finally switch queries, running `make init-values` and `make deploy` for each stage. The ingest/query enablement gates
+count only with the SmithDB feature enablement gate, `enable_smithdb = true`; with it false, both are off
 whatever they are set to.
 
 Historical backfill is customer-managed, including Helm values, TaskDB, and
