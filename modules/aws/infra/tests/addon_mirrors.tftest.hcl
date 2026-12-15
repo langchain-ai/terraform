@@ -78,12 +78,17 @@ run "no_mirror_changes_nothing" {
   }
 
   assert {
-    condition = output.addon_images == {
+    condition     = length(terraform_data.letsencrypt_cluster_issuer[0].triggers_replace) == 1
+    error_message = "Without a pull Secret the HTTP-01 issuer has an extra trigger, so an existing install would replace it"
+  }
+
+  assert {
+    condition = jsonencode(output.addon_images) == jsonencode({
       keda             = ["ghcr.io/kedacore/keda:2.19.0", "ghcr.io/kedacore/keda-metrics-apiserver:2.19.0", "ghcr.io/kedacore/keda-admission-webhooks:2.19.0"]
       cert_manager     = ["quay.io/jetstack/cert-manager-controller:v1.20.0", "quay.io/jetstack/cert-manager-webhook:v1.20.0", "quay.io/jetstack/cert-manager-cainjector:v1.20.0", "quay.io/jetstack/cert-manager-startupapicheck:v1.20.0", "quay.io/jetstack/cert-manager-acmesolver:v1.20.0"]
       external_secrets = ["ghcr.io/external-secrets/external-secrets:v2.1.0"]
-      envoy_gateway    = ["docker.io/envoyproxy/gateway:v1.9.4", "docker.io/envoyproxy/envoy:distroless-v1.39.6"]
-    }
+      envoy_gateway    = ["docker.io/envoyproxy/gateway:v1.9.4", "docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"]
+    })
     error_message = "The default add-on images are not the ones the charts pull"
   }
 }
@@ -178,6 +183,29 @@ run "mirror_keeping_the_source_host" {
     error_message = "External Secrets' three repositories are not <mirror>/ghcr.io/external-secrets/external-secrets"
   }
 
+  # The pull Secret goes through the chart-wide key: External Secrets has three Deployments
+  # and the per-chart key reaches only the first of them.
+  assert {
+    condition     = anytrue([for s in helm_release.external_secrets.set : s.name == "global.imagePullSecrets[0].name" && s.value == "regcred"]) && !anytrue([for s in helm_release.external_secrets.set : s.name == "imagePullSecrets[0].name"])
+    error_message = "External Secrets does not pass the pull Secret through global.imagePullSecrets, so its webhook and cert controller would not get it"
+  }
+
+  # A Secret name must stay a string, whatever it looks like.
+  assert {
+    condition = alltrue([
+      for r in [helm_release.keda, helm_release.cert_manager[0], helm_release.external_secrets, helm_release.envoy_gateway[0]] :
+      alltrue([for s in r.set : s.type == "string" if can(regex("(?i)registry|imagePullSecrets|image\\.repository", s.name))])
+    ])
+    error_message = "A mirror value is not typed as a string, so a numeric-looking Secret name would reach the chart as a number"
+  }
+
+  # cert-manager creates the HTTP-01 solver pod in the Challenge's namespace from the issuer's
+  # pod template, so the Secret has to be on the issuer too, and a change reapplies it.
+  assert {
+    condition     = length(terraform_data.letsencrypt_cluster_issuer[0].triggers_replace) == 2 && yamldecode(terraform_data.letsencrypt_cluster_issuer[0].triggers_replace[1]).podTemplate.spec.imagePullSecrets[0].name == "regcred"
+    error_message = "The HTTP-01 issuer does not give the solver pod the pull Secret"
+  }
+
   # Envoy Gateway: the registry for the controller, a full reference for the proxy.
   assert {
     condition     = anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.imageRegistry" && s.value == "mirror.example.com/docker.io"])
@@ -188,7 +216,7 @@ run "mirror_keeping_the_source_host" {
   # EnvoyProxy that the GatewayClass points at replaces the chart's proxy defaults, so a
   # chart value would never reach the proxy pods.
   assert {
-    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "mirror.example.com/docker.io/envoyproxy/envoy:distroless-v1.39.6"
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "mirror.example.com/docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
     error_message = "The EnvoyProxy does not carry the mirror's copy of the proxy image"
   }
 
@@ -219,7 +247,7 @@ run "mirror_keeping_the_source_host" {
       output.addon_images.cert_manager[4] == "mirror.example.com:8443/team/quay.io/jetstack/cert-manager-acmesolver:v1.20.0",
       output.addon_images.external_secrets[0] == "mirror.example.com/ghcr.io/external-secrets/external-secrets:v2.1.0",
       output.addon_images.envoy_gateway[0] == "mirror.example.com/docker.io/envoyproxy/gateway:v1.9.4",
-      output.addon_images.envoy_gateway[1] == "mirror.example.com/docker.io/envoyproxy/envoy:distroless-v1.39.6",
+      output.addon_images.envoy_gateway[1] == "mirror.example.com/docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994",
     ])
     error_message = "The addon_images output does not list what the mirrored charts pull"
   }
@@ -276,7 +304,7 @@ run "mirror_dropping_the_source_host" {
       anytrue([for s in helm_release.cert_manager[0].set : s.name == "imageRegistry" && s.value == "mirror.example.com"]),
       anytrue([for s in helm_release.external_secrets.set : s.name == "image.repository" && s.value == "mirror.example.com/external-secrets/external-secrets"]),
       anytrue([for s in helm_release.envoy_gateway[0].set : s.name == "global.imageRegistry" && s.value == "mirror.example.com"]),
-      yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "mirror.example.com/envoyproxy/envoy:distroless-v1.39.6",
+      yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "mirror.example.com/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994",
     ])
     error_message = "A mirror that drops the source host does not get the registry without the source host"
   }
@@ -345,7 +373,7 @@ run "envoy_proxy_image_with_a_registry_path_is_not_doubled" {
   }
 
   assert {
-    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "nexus.example.com:8443/mirror/docker.io/envoyproxy/envoy:distroless-v1.39.6"
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "nexus.example.com:8443/mirror/docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
     error_message = "A registry with a path, keeping the source host, does not give <registry>/docker.io/envoyproxy/envoy"
   }
 
@@ -403,7 +431,7 @@ run "envoy_proxy_image_with_a_registry_path_not_keeping_the_host_is_not_doubled"
   }
 
   assert {
-    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "nexus.example.com:8443/mirror/envoyproxy/envoy:distroless-v1.39.6"
+    condition     = yamldecode(terraform_data.envoy_gateway_resource[0].triggers_replace[1]).spec.provider.kubernetes.envoyDeployment.container.image == "nexus.example.com:8443/mirror/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
     error_message = "A registry with a path, dropping the source host, does not give <registry>/envoyproxy/envoy"
   }
 
@@ -467,6 +495,12 @@ run "one_add_on_mirrored_cert_manager_not_installed" {
     error_message = "KEDA ignores its mirror"
   }
 
+  # addon_images lists what the nodes will pull, so an add-on that is not installed is empty.
+  assert {
+    condition     = length(output.addon_images.cert_manager) == 0 && length(output.addon_images.envoy_gateway) == 0 && length(output.addon_images.keda) == 3 && length(output.addon_images.external_secrets) == 1
+    error_message = "addon_images lists images for an add-on that is not installed"
+  }
+
   assert {
     condition     = length([for s in helm_release.external_secrets.set : s.name if can(regex("(?i)image\\.repository", s.name))]) == 0
     error_message = "External Secrets takes a mirror that was not set"
@@ -511,6 +545,8 @@ run "root_inputs_reach_the_add_on_releases" {
   command = plan
 
   variables {
+    tls_certificate_source                         = "letsencrypt"
+    letsencrypt_email                              = "ops@example.com"
     keda_image_registry                            = "mirror.example.com"
     cert_manager_image_registry                    = "mirror.example.com"
     external_secrets_image_registry                = "mirror.example.com"

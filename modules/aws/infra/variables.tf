@@ -1493,7 +1493,7 @@ variable "cert_manager_image_registry_keeps_source_host" {
 
 variable "cert_manager_image_pull_secret_name" {
   type        = string
-  description = "Name of a kubernetes.io/dockerconfigjson Secret in the cert-manager namespace that cert-manager's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace cert-manager; the release accepts an existing namespace). An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires cert_manager_image_registry."
+  description = "Name of a kubernetes.io/dockerconfigjson Secret in the cert-manager namespace that cert-manager's pods pull with. The Secret has to exist before the release is installed, and the release creates the namespace, so create the namespace and the Secret first (kubectl create namespace cert-manager; the release accepts an existing namespace). With tls_certificate_source = 'letsencrypt' the HTTP-01 issuer also hands the Secret to the solver pod, which cert-manager starts in the namespace of each Certificate, so the Secret has to exist under this name in each of those namespaces too. An ECR mirror in the same account needs no Secret: the node role pulls. Empty (default) pulls without credentials. Requires cert_manager_image_registry."
   default     = ""
 
   validation {

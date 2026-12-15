@@ -67,6 +67,14 @@ locals {
   cert_manager_version     = "v1.20.0"
   external_secrets_version = "2.1.0"
 
+  # cert-manager creates the HTTP-01 solver pod in the namespace of the Challenge and takes
+  # its pull Secrets from the solver's pod template, not from the chart, so the issuer
+  # carries the Secret. It has to exist under this name in each namespace that asks for a
+  # certificate this way.
+  http01_pod_template = local.mirror.cert_manager.image_pull_secret_name == "" ? "" : "          ${indent(10, chomp(yamlencode({
+    podTemplate = { spec = { imagePullSecrets = [{ name = local.mirror.cert_manager.image_pull_secret_name }] } }
+  })))}"
+
   keda_mirror = local.mirror.keda.image_registry != ""
   keda_registry = local.keda_mirror ? (
     local.mirror.keda.image_registry_keeps_source_host ? "${local.mirror.keda.image_registry}/ghcr.io" : local.mirror.keda.image_registry
@@ -99,13 +107,15 @@ locals {
       "webhook.image.repository"        = local.external_secrets_repository
       "certController.image.repository" = local.external_secrets_repository
     } : {},
-    local.mirror.external_secrets.image_pull_secret_name != "" ? { "imagePullSecrets[0].name" = local.mirror.external_secrets.image_pull_secret_name } : {},
+    local.mirror.external_secrets.image_pull_secret_name != "" ? { "global.imagePullSecrets[0].name" = local.mirror.external_secrets.image_pull_secret_name } : {},
   )
 
   # The default Envoy proxy image of each Envoy Gateway version this module pins (the
-  # image the controller picks when the chart sets none). Bump it with the version.
+  # image the controller picks when the chart sets none), without the registry and with
+  # the digest the controller pins it by, so a mirror serves the same manifest instead of
+  # a mutable tag. Bump it with the version.
   envoy_proxy_default_images = {
-    "v1.9.4" = "envoyproxy/envoy:distroless-v1.39.6"
+    "v1.9.4" = "envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
   }
 
   envoy_gateway_mirror = local.mirror.envoy_gateway.image_registry != ""
@@ -175,6 +185,8 @@ resource "helm_release" "keda" {
     content {
       name  = set.key
       value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
     }
   }
 }
@@ -235,6 +247,8 @@ resource "helm_release" "cert_manager" {
     content {
       name  = set.key
       value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
     }
   }
 }
@@ -276,6 +290,8 @@ resource "helm_release" "external_secrets" {
     content {
       name  = set.key
       value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
     }
   }
 }
@@ -289,7 +305,8 @@ resource "helm_release" "external_secrets" {
 resource "terraform_data" "letsencrypt_cluster_issuer" {
   count = var.tls_certificate_source == "letsencrypt" && !var.create_cert_manager_irsa ? 1 : 0
 
-  triggers_replace = [var.letsencrypt_email]
+  # The pull Secret joins the triggers only when set, so an install without one plans no change.
+  triggers_replace = concat([var.letsencrypt_email], local.http01_pod_template == "" ? [] : [local.http01_pod_template])
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
@@ -308,7 +325,7 @@ spec:
     solvers:
     - http01:
         ingress:
-          ingressClassName: alb
+          ingressClassName: alb${local.http01_pod_template == "" ? "" : "\n${local.http01_pod_template}"}
 MANIFEST
     EOT
   }
@@ -683,6 +700,8 @@ resource "helm_release" "envoy_gateway" {
     content {
       name  = set.key
       value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
     }
   }
 
