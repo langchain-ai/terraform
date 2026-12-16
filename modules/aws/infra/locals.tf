@@ -66,11 +66,8 @@ locals {
   pod_cidr_blocks = !local.custom_networking ? [] : (
     var.create_vpc ? [var.eks_pod_cidr] : [for s in data.aws_subnet.pod : s.cidr_block]
   )
-  # In-cluster callers of the LangSmith hostname reach an internal ALB from
-  # their pod IPs, so a restricted alb_allowed_cidr_blocks still admits them.
-  # sandbox_nat_egress_cidrs is empty unless separate-cluster sandboxes opt in
-  # (see below).
-  alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.pod_cidr_blocks, local.sandbox_nat_egress_cidrs))
+  # sandbox_nat_egress_cidrs is empty unless separate-cluster sandboxes opt in (see below).
+  alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.sandbox_nat_egress_cidrs))
 
   # Who reaches the LangSmith Postgres and Redis. Separate-cluster sandbox nodes
   # share the private subnets, so a CIDR rule would admit them: those stores
@@ -210,30 +207,15 @@ locals {
   sandbox_juicefs_bucket_url = "https://${module.storage.bucket_name}.s3.${var.region}.amazonaws.com"
 
   # ── Sandbox cluster reachability to the LangSmith API ───────────────────────
-  # With the in-cluster runtime the sandbox host talks to the platform backend over
-  # in-cluster Service DNS, so none of this applies. With an external runtime it
-  # calls https://<langsmith_domain>/api, which is fronted by the ALB, and the
-  # route in depends on the ALB scheme.
-  #
-  # Internal ALB: the request stays inside the VPC and keeps its source security
-  # group, so we can name the sandbox node group directly. This is the tight,
-  # self-maintaining form and needs no operator action, except with
-  # alb_existing_security_group_id: Terraform writes no rules onto a supplied
-  # group, so allow the sandbox_node_security_group_id output there yourself.
-  alb_allowed_security_group_ids = (
-    local.external_sandbox_runtime && var.alb_scheme == "internal"
-  ) ? [module.sandbox_eks[0].node_security_group_id] : []
-
-  # Internet-facing ALB: the request exits through the NAT gateway and comes back
-  # as public traffic, so only alb_allowed_cidr_blocks can match it. An allowlist
-  # left at 0.0.0.0/0 already admits it; a narrowed one does not, and we refuse to
-  # widen it implicitly because the NAT address is shared with untrusted sandbox
-  # workloads. See variables.tf (sandbox_alb_allow_nat_egress).
+  # With the in-cluster runtime the sandbox host talks to the platform backend over in-cluster Service DNS, so none of this applies.
+  # With an external runtime it calls https://<langsmith_domain>/api through the internet-facing ALB.
+  # The request exits through the NAT gateway and comes back as public traffic, so only alb_allowed_cidr_blocks can match it.
+  # An allowlist left at 0.0.0.0/0 already admits it; a narrowed one does not, and we refuse to widen it implicitly because the NAT address is shared with untrusted sandbox workloads.
+  # See variables.tf (sandbox_alb_allow_nat_egress).
   alb_allowlist_is_open = contains(var.alb_allowed_cidr_blocks, "0.0.0.0/0")
 
   sandbox_nat_egress_cidrs = (
     local.external_sandbox_runtime
-    && var.alb_scheme == "internet-facing"
     && var.sandbox_alb_allow_nat_egress
     && var.create_vpc
   ) ? [for ip in module.vpc[0].nat_public_ips : "${ip}/32"] : []

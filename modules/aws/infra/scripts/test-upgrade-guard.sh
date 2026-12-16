@@ -30,6 +30,9 @@ case "$*" in
     [[ "$s" == NOSTATE ]] && { echo "No state file was found!"; exit 1; }
     [[ "$s" == BROKEN ]] && { echo "Error: backend unreachable"; exit 1; }
     printf '%s\n' "$s" ;;
+  *"state show -no-color "*)
+    [[ -f "$FAKE/alb_state" && "${*: -1}" == "$(cat "$FAKE/alb_address")" ]] || exit 1
+    cat "$FAKE/alb_state" ;;
   *"output -json"*) cat "$FAKE/outputs.json" ;;
   *"output -raw enable_nginx_ingress"*)
     [[ -s "$FAKE/nginx_output" ]] || { echo 'Error: Output "enable_nginx_ingress" not found' >&2; exit 1; }
@@ -92,6 +95,28 @@ run "0.17 state with RDS and postgres_engine_version = 16 passes" 0 "" "${S0}pos
 run "0.17 state with RDS under a wrapper module refuses" 1 "set postgres_engine_version" "$S0" 'module.langsmith.module.postgres[0].aws_db_instance.this'
 run "0.17 state with only the SmithDB metastore passes" 0 "" "$S0" 'module.smithdb.aws_db_instance.metastore[0]'
 run "0.18 state with RDS and the default version passes" 0 "" "$R" "$PG" "$V018"
+
+ALB='module.alb.aws_lb.this'
+ALB_WRAPPED='module.langsmith["prod"].module.alb.aws_lb.this'
+ALB_INTERNAL='still has an internal ALB'
+ALB_READ='could not verify the ALB scheme'
+printf '%s' "$ALB" > "$TMP/alb_address"
+printf 'resource "aws_lb" "this" {\n    internal = true\n}\n' > "$TMP/alb_state"
+V018_INTERNAL='{"alb_scheme":{"value":"internal"},"smithdb_query_enabled":{"value":true}}'
+run "0.18 internal ALB refuses even after removing the setting" 1 "$ALB_INTERNAL" "$R" "$ALB" "$V018_INTERNAL"
+run "0.18 internal ALB refuses and gives migration advice even after changing the setting" 1 \
+  "migrate on 0.18 first: configure public subnets and trusted public CIDRs" \
+  "${R}alb_scheme = \"internet-facing\"\n" "$ALB" "$V018_INTERNAL"
+printf '%s' "$ALB_WRAPPED" > "$TMP/alb_address"
+run "internal ALB under a wrapper refuses even without a scheme output" 1 "$ALB_INTERNAL" "$R" "$ALB_WRAPPED" "$V018"
+printf '%s' "$ALB" > "$TMP/alb_address"
+printf 'resource "aws_lb" "this" {\n    internal = false\n}\n' > "$TMP/alb_state"
+run "internet-facing ALB passes when the removed output is absent" 0 "" "$R" "$ALB" "$V018"
+printf 'resource "aws_lb" "this" {}\n' > "$TMP/alb_state"
+run "an ALB with an unknown scheme refuses" 1 "$ALB_READ" "$R" "$ALB" "$V018"
+rm "$TMP/alb_state"
+run "an unreadable ALB refuses" 1 "$ALB_READ" "$R" "$ALB" "$V018"
+run "an unrelated ALB does not affect the upgrade" 0 "" "$R" 'module.other.aws_lb.this' "$V018"
 
 # nginx_stop <name> <want exit> <enable_nginx_ingress output, empty when absent> <tfvars>
 nginx_stop() {

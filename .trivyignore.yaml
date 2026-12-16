@@ -9,10 +9,8 @@ misconfigurations:
     paths:
       - "modules/aws/infra/modules/alb/main.tf"
     statement: |
-      The ALB is intentionally internet-facing in the default starter configuration.
-      It is the published entry point for the LangSmith UI and ingest API and must be
-      reachable by browsers and SDKs. The behaviour is gated by var.internal (default
-      false) — operators who require an internal-only ALB pass internal = true.
+      The ALB is intentionally internet-facing.
+      It is the published entry point for the LangSmith UI and ingest API and must be reachable by browsers and SDKs.
     expired_at: 2027-01-01
 
   - id: AZU-0013

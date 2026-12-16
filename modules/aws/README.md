@@ -644,7 +644,7 @@ The S3 bucket and the dedicated `noeviction` ElastiCache metadata store remain s
 
 - **TCP 19190 into the sandbox nodes** comes from two sources only, both named by security group: the LangSmith cluster's node security group (where `platform-backend` and `ingest-queue` run; pod ENIs carry the same group, with custom networking too) and the sandbox nodes themselves, which forward ingress requests, dial sandbox links and send live-migration streams to each other on that port. Nothing else opens 19190.
 - **That hop is plain HTTP** and carries sandbox commands, files and credentials. This example keeps it inside the VPC. If the two clusters are in different networks, or the traffic would leave a network you trust, enable the runtime chart's host ingress with TLS (`sandboxHost.ingress` in `langsmith-sandbox`) and set its `https://` origin as `sandboxes.external.hostIngressEndpoint` in the LangSmith values instead of widening 19190.
-- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address (see `sandbox_alb_allow_nat_egress` in `terraform.tfvars.example`); `terraform plan` fails otherwise. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself. With `create_firewall = true`, `langsmith_domain` is added to the allowed FQDNs.
+- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the internet-facing ALB. With a narrowed `alb_allowed_cidr_blocks`, the plan requires `sandbox_alb_allow_nat_egress = true`, which requires a Terraform-managed VPC and admits everything sharing its NAT gateway. If you supply your own ALB security group, Terraform writes no rules on it; allow the NAT addresses on the ALB ports yourself. With `create_firewall = true`, `langsmith_domain` is added to the allowed FQDNs.
 - **Sandbox nodes reach Redis and S3** inside the VPC: the JuiceFS Redis admits the VPC CIDR, and S3 goes through the VPC gateway endpoint.
 - **Sandbox nodes cannot reach the LangSmith Postgres or Redis.** The sandbox nodes share the private subnets, so in this mode the RDS and ElastiCache security groups admit the LangSmith node security group (which pod ENIs carry, with custom networking too) and the bastion's, not the VPC CIDR. Other clients in the VPC lose access to those databases in this mode. If one needs them, supply your own groups with `postgres_existing_security_group_id` and `redis_existing_security_group_id`; Terraform writes no rules on those, so keep the sandbox nodes out of them.
 
@@ -1699,7 +1699,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `create_vpc` | `true` | no | Create a new VPC (set false to use existing) |
 | `vpc_id` | `null` | when !create_vpc | Existing VPC ID |
 | `private_subnets` | `[]` | when !create_vpc | Existing private subnet IDs |
-| `public_subnets` | `[]` | when !create_vpc | Existing public subnet IDs |
+| `public_subnets` | `[]` | when !create_vpc | Existing public subnet IDs for the ALB |
 | `vpc_cidr_block` | `null` | when !create_vpc | Existing VPC CIDR block |
 | `enable_public_eks_cluster` | `true` | no | Enable public EKS API endpoint |
 | `eks_public_access_cidrs` | `["0.0.0.0/0"]` | no | CIDRs allowed to reach the public EKS API endpoint |
@@ -1719,7 +1719,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `sandbox_namespace` | `langsmith-sandbox` | separate cluster | Namespace for the standalone sandbox runtime |
 | `sandbox_service_account_name` | `sandbox-host` | no | ServiceAccount trusted by the sandbox IRSA role. `init-values.sh` writes it into `sandboxHost.serviceAccount.name`, so change it here rather than in the values file |
 | `sandbox_runtime_secret_revision` | `1` | no | Increment to rewrite the write-only runtime Secret in the sandbox cluster |
-| `sandbox_alb_allow_nat_egress` | `false` | no | Separate cluster with an internet-facing ALB: append the NAT gateway addresses to the ALB allowlist. Admits everything behind the NAT, sandboxes included; prefer an internal ALB |
+| `sandbox_alb_allow_nat_egress` | `false` | no | Separate sandbox cluster: append the NAT gateway addresses to the ALB allowlist. Admits everything behind the NAT, sandboxes included |
 | `sandbox_host_node_count` | `1` | when enabled | Fixed number of KVM-capable sandbox nodes |
 | `sandbox_host_instance_types` | `["m5d.metal"]` | when enabled | KVM-capable EC2 instance types for sandbox-host |
 | `langsmith_helm_chart_version` | `""` | separate cluster | Exact 0.18.x chart version; empty deploys the latest 0.18.x. An external sandbox runtime requires an exact version |
@@ -1755,7 +1755,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `dns_include_wildcard_san` | `false` | no | Add `*.langsmith_domain` to the managed ACM certificate |
 | `langsmith_namespace` | `langsmith` | no | Kubernetes namespace for LangSmith |
 | `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
-| `alb_scheme` | `internet-facing` | no | ALB scheme: `internet-facing` or `internal` |
 | `alb_access_logs_enabled` | `false` | no | Enable ALB access logging to S3 |
 | `alb_existing_security_group_id` | `null` | no | Attach an existing SG to the ALB instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
 | `create_bastion` | `false` | no | Create EC2 bastion host for private cluster access (SSM or SSH) |
@@ -1807,6 +1806,27 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
 | `tags` | `{}` | no | Additional tags applied to all resources |
+
+---
+
+## Upgrading from 0.18
+
+0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
+
+### Internal ALB
+
+0.19 removes `alb_scheme`. The ALB is always internet-facing, and an existing VPC must supply public subnets. Use `alb_allowed_cidr_blocks` to narrow who can reach it.
+
+The upgrade guard checks the deployed ALB in Terraform state. If it is still internal, `make apply` and `make quickdeploy` refuse, because the apply would replace it with an internet-facing one.
+
+Stay on 0.18 if you need private access. Otherwise, do these on 0.18 before upgrading:
+
+1. Configure public subnets and trusted public CIDRs.
+2. Plan for replacement downtime.
+3. Verify DNS, client, and sandbox access.
+4. Remove `alb_scheme` from `terraform.tfvars` when you upgrade.
+
+An existing VPC with an external sandbox runtime and a narrowed ALB allowlist has no supported setup on 0.19, because `sandbox_alb_allow_nat_egress` needs `create_vpc = true`.
 
 ---
 
