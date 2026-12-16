@@ -649,9 +649,6 @@ variable "firewall_subnet_cidr" {
 }
 
 #------------------------------------------------------------------------------
-# WAF
-#------------------------------------------------------------------------------
-#------------------------------------------------------------------------------
 # Bastion Host
 #------------------------------------------------------------------------------
 variable "create_bastion" {
@@ -694,12 +691,6 @@ variable "bastion_existing_security_group_id" {
   type        = string
   description = "ID of an existing security group to attach to the bastion instead of letting Terraform create one. Terraform does not manage rules on a supplied group; it must already allow the access this bastion needs. bastion_enable_ssh still controls subnet placement and public IP assignment, but no longer causes Terraform to add an SSH ingress rule to the supplied group."
   default     = null
-}
-
-variable "create_waf" {
-  type        = bool
-  description = "Attach a WAFv2 Web ACL to the ALB. Includes AWS managed rules for OWASP Top 10, IP reputation, and known bad inputs. Cost: ~$8-10/mo base."
-  default     = false
 }
 
 #------------------------------------------------------------------------------

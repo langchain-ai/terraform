@@ -93,6 +93,3 @@ alb_access_logs_enabled = true
 create_cloudtrail             = false
 cloudtrail_multi_region       = true
 cloudtrail_log_retention_days = 365
-
-# WAF — OWASP Top 10, IP reputation, known bad inputs. ~$8-10/mo.
-create_waf = true

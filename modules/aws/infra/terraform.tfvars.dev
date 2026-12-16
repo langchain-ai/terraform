@@ -85,4 +85,3 @@ s3_ttl_long_days  = 90
 #------------------------------------------------------------------------------
 # alb_access_logs_enabled = false
 # create_cloudtrail       = false
-# create_waf              = false

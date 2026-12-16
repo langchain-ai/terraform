@@ -143,7 +143,6 @@ aws/
 │       ├── k8s-bootstrap/  ← Namespace, KEDA, cert-manager, ESO Helm release
 │       ├── bastion/        ← EC2 bastion host for private cluster access (optional)
 │       ├── cloudtrail/     ← CloudTrail trail to S3 (optional)
-│       ├── waf/            ← WAFv2 Web ACL attached to ALB (optional)
 │       └── firewall/       ← AWS Network Firewall, FQDN-based egress filtering (optional)
 └── helm/                   ← Pass 2: script-driven Helm deploy
     ├── scripts/
@@ -1770,7 +1769,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `cloudtrail_log_retention_days` | `365` | no | Days to retain CloudTrail logs |
 | `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
 | `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
-| `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
 | `create_firewall` | `false` | no | Deploy AWS Network Firewall for FQDN-based egress filtering. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB. |
 | `firewall_allowed_fqdns` | `["beacon.langchain.com"]` | no | Domains allowed for outbound internet traffic when `create_firewall = true`. Matched against TLS SNI (HTTPS) and HTTP Host header. All other destinations are dropped. |
 | `firewall_subnet_cidr` | `"10.0.64.0/21"` | no | CIDR for the firewall subnet. Must not overlap with private (10.0.0.0/21–10.0.32.0/21) or public (10.0.40.0/21–10.0.56.0/21) subnets. |
@@ -1807,6 +1805,18 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
 | `tags` | `{}` | no | Additional tags applied to all resources |
+
+---
+
+## Upgrading from 0.18
+
+0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
+
+### Managed WAF
+
+0.19 removes the `create_waf` input and the `waf` module that managed the web ACL and its ALB association.
+The upgrade guard refuses when the Terraform state still manages the web ACL or its association, because applying 0.19 would remove WAF protection from the ALB.
+On 0.18, move WAF management outside this Terraform root, or remove it if you no longer need it, before upgrading.
 
 ---
 
