@@ -10,34 +10,13 @@ variable "vpc_id" {
 
 variable "subnets" {
   type        = list(string)
-  description = "Subnet IDs for the ALB. Use public subnets for internet-facing, private subnets for internal."
-}
-
-variable "internal" {
-  type        = bool
-  description = "If true, provisions an internal ALB on private subnets. If false, provisions an internet-facing ALB on public subnets."
-  default     = false
+  description = "Public subnet IDs for the internet-facing ALB."
 }
 
 variable "allowed_cidr_blocks" {
   type        = list(string)
-  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS. Defaults to open (0.0.0.0/0). Restrict to VPN/office CIDRs for internal deployments."
+  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS. Defaults to open (0.0.0.0/0). Restrict to trusted public CIDRs for limited access."
   default     = ["0.0.0.0/0"]
-}
-
-# Security-group-scoped ingress, evaluated in addition to allowed_cidr_blocks.
-# Preferred over widening allowed_cidr_blocks when the caller is a known workload
-# in this VPC: the rule names the source security group, so it stays valid as
-# node IPs churn and it grants nothing to unrelated traffic.
-#
-# Only effective for an internal ALB. Traffic from a private subnet to an
-# internet-facing ALB leaves via the NAT gateway and arrives with the NAT
-# Elastic IP as its source, so the source security group is no longer visible
-# and these rules will not match.
-variable "allowed_security_group_ids" {
-  type        = list(string)
-  description = "Security group IDs allowed to reach the ALB on HTTP/HTTPS, in addition to allowed_cidr_blocks. Only matches for an internal ALB."
-  default     = []
 }
 
 variable "tls_certificate_source" {

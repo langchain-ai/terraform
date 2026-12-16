@@ -522,20 +522,9 @@ variable "sandbox_juicefs_csi_config_secret_revision" {
 #------------------------------------------------------------------------------
 # ALB Configuration
 #------------------------------------------------------------------------------
-variable "alb_scheme" {
-  type        = string
-  description = "ALB scheme: 'internet-facing' (public subnets, default) or 'internal' (private subnets, reachable only via VPN/peering/PrivateLink)."
-  default     = "internet-facing"
-
-  validation {
-    condition     = contains(["internet-facing", "internal"], var.alb_scheme)
-    error_message = "alb_scheme must be 'internet-facing' or 'internal'."
-  }
-}
-
 variable "alb_allowed_cidr_blocks" {
   type        = list(string)
-  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS. Defaults to open. Restrict to VPN/office CIDRs for internal or limited-access deployments."
+  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS. Defaults to open. Restrict to trusted public CIDRs for limited access."
   default     = ["0.0.0.0/0"]
 }
 
@@ -554,11 +543,7 @@ variable "alb_existing_security_group_id" {
 # Escape hatch for separate-cluster sandboxes behind an internet-facing ALB.
 #
 # The sandbox cluster reaches the LangSmith API at https://<langsmith_domain>/api.
-# With an internal ALB that path is covered automatically by a security group
-# rule naming the sandbox node group. With an internet-facing ALB the request
-# leaves via the NAT gateway and returns as public traffic, so it is matched by
-# alb_allowed_cidr_blocks instead — and is therefore blocked whenever that list
-# has been narrowed away from the default.
+# The request leaves via the NAT gateway and returns as public traffic, so a narrowed alb_allowed_cidr_blocks can block it.
 #
 # Setting this to true appends the NAT gateway Elastic IPs to the ALB allowlist.
 # Understand what that grants before enabling it: with single_nat_gateway = true
@@ -566,12 +551,9 @@ variable "alb_existing_security_group_id" {
 # sandboxes themselves, which run untrusted user code. Allowing that address
 # re-exposes the LangSmith API to anything running in the VPC, which is usually
 # the opposite of why alb_allowed_cidr_blocks was narrowed.
-#
-# Prefer alb_scheme = "internal", or terminate the sandbox callback on a
-# separate internal load balancer, and leave this false.
 variable "sandbox_alb_allow_nat_egress" {
   type        = bool
-  description = "Append the NAT gateway Elastic IPs to alb_allowed_cidr_blocks so separate-cluster sandboxes can reach the LangSmith API through an internet-facing ALB. Grants ALB access to every workload sharing the NAT gateway, including untrusted sandbox code. Prefer alb_scheme = 'internal'."
+  description = "Append the NAT gateway Elastic IPs to alb_allowed_cidr_blocks so separate-cluster sandboxes can reach the LangSmith API through an internet-facing ALB. Grants ALB access to every workload sharing the NAT gateway, including untrusted sandbox code."
   default     = false
 }
 
