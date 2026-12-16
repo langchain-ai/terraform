@@ -977,7 +977,6 @@ if [[ -z "${ALB_SCHEME:-}" ]]; then
   ALB_SCHEME="internet-facing"
   [[ "$PROFILE" == "dev" ]] && ALB_SCHEME="$(_existing "alb_scheme" "internet-facing")"
 fi
-ALB_LOGS="$(_existing "alb_access_logs_enabled" "false")"
 CREATE_CLOUDTRAIL="$(_existing "create_cloudtrail" "false")"
 CREATE_WAF="$(_existing "create_waf" "false")"
 CREATE_FIREWALL="$(_existing "create_firewall" "false")"
@@ -992,8 +991,6 @@ if [[ "$PROFILE" == "prod" ]]; then
     ALB_SCHEME="internal"
   fi
 
-  echo ""
-  _ask_yn "$(_choice_arg "alb_access_logs_enabled")" "$(_numbered_prompt "10.2" "Enable ALB access logs?")" "$([[ "$(_existing "alb_access_logs_enabled" "false")" == "true" ]] && echo "y" || echo "n")" && ALB_LOGS="true" || ALB_LOGS="false"
   echo ""
   _ask_yn "$(_choice_arg "create_cloudtrail")" "$(_numbered_prompt "10.3" "Create CloudTrail?" " — skip if an organization-level trail exists")" "$([[ "$(_existing "create_cloudtrail" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_CLOUDTRAIL="true" || CREATE_CLOUDTRAIL="false"
   echo ""
@@ -1225,7 +1222,6 @@ _show_summary() {
 
   _summary_section "10. Security & Access"
   _summary_row "ALB scheme:" "$ALB_SCHEME"
-  _summary_bool_row "ALB access logs:" "$ALB_LOGS"
   _summary_bool_row "CloudTrail:" "$CREATE_CLOUDTRAIL"
   _summary_bool_row "WAF:" "$CREATE_WAF"
   _summary_bool_row "Network Firewall:" "$CREATE_FIREWALL"
@@ -1423,7 +1419,6 @@ cat >> "$OUTPUT" << TFVARS
 # Security & Access
 #------------------------------------------------------------------------------
 alb_scheme              = "${ALB_SCHEME}"
-alb_access_logs_enabled = ${ALB_LOGS}
 create_cloudtrail       = ${CREATE_CLOUDTRAIL}
 create_waf              = ${CREATE_WAF}
 create_firewall         = ${CREATE_FIREWALL}

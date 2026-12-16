@@ -539,12 +539,6 @@ variable "alb_allowed_cidr_blocks" {
   default     = ["0.0.0.0/0"]
 }
 
-variable "alb_access_logs_enabled" {
-  type        = bool
-  description = "Enable ALB access logging to a dedicated S3 bucket. Useful for traffic analysis and compliance."
-  default     = false
-}
-
 variable "alb_existing_security_group_id" {
   type        = string
   description = "ID of an existing security group to attach to the ALB instead of letting Terraform create one. Terraform does not manage rules on a supplied group; it must already allow inbound HTTP/HTTPS per alb_allowed_cidr_blocks."
