@@ -43,10 +43,15 @@ run "engine_off_by_default" {
   command = plan
 
   variables {
-    enable_sandboxes      = true
-    enable_bedrock_access = true
+    enable_sandboxes        = true
+    enable_bedrock_access   = true
+    alb_allowed_cidr_blocks = ["198.51.100.0/24"]
   }
 
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24"])
+    error_message = "A restricted ALB must not add NAT CIDRs while Engine is disabled"
+  }
   assert {
     condition = (
       length(aws_iam_role.engine) == 0 &&
@@ -60,6 +65,100 @@ run "engine_off_by_default" {
   assert {
     condition     = output.engine_irsa_role_arn == null
     error_message = "engine_irsa_role_arn must be null while enable_engine = false"
+  }
+}
+
+run "engine_admits_managed_nat_to_restricted_public_alb" {
+  command = plan
+
+  variables {
+    enable_engine           = true
+    enable_sandboxes        = true
+    alb_allowed_cidr_blocks = ["198.51.100.0/24"]
+    eks_network_mode        = "custom-networking"
+  }
+
+  override_resource {
+    target          = module.vpc[0].module.vpc.aws_eip.nat[0]
+    override_during = plan
+    values          = { public_ip = "203.0.113.5" }
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24", "100.64.0.0/16", "203.0.113.5/32"])
+    error_message = "Engine must add the managed NAT public IPv4 address without removing the configured or pod CIDRs"
+  }
+}
+
+run "engine_omits_managed_nat_after_opt_out" {
+  command = plan
+
+  variables {
+    enable_engine               = true
+    enable_sandboxes            = true
+    engine_alb_allow_nat_egress = false
+    alb_allowed_cidr_blocks     = ["198.51.100.0/24"]
+  }
+
+  override_resource {
+    target          = module.vpc[0].module.vpc.aws_eip.nat[0]
+    override_during = plan
+    values          = { public_ip = "203.0.113.5" }
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24"])
+    error_message = "With Engine NAT egress disabled, the ALB must not automatically admit the managed NAT address"
+  }
+}
+
+run "engine_keeps_open_alb_allowlist_unchanged" {
+  command = plan
+
+  variables {
+    enable_engine    = true
+    enable_sandboxes = true
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["0.0.0.0/0"])
+    error_message = "Engine must not add redundant NAT CIDRs to an open ALB allowlist"
+  }
+}
+
+run "engine_keeps_internal_alb_allowlist_unchanged" {
+  command = plan
+
+  variables {
+    enable_engine           = true
+    enable_sandboxes        = true
+    alb_scheme              = "internal"
+    alb_allowed_cidr_blocks = ["198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24"])
+    error_message = "Engine must not add NAT CIDRs to an internal ALB"
+  }
+}
+
+run "engine_keeps_byo_vpc_allowlist_unchanged" {
+  command = plan
+
+  variables {
+    enable_engine           = true
+    enable_sandboxes        = true
+    alb_allowed_cidr_blocks = ["198.51.100.0/24"]
+    create_vpc              = false
+    vpc_id                  = "vpc-00000000000000001"
+    vpc_cidr_block          = "10.0.0.0/16"
+    private_subnets         = ["subnet-00000000000000001", "subnet-00000000000000002"]
+    public_subnets          = ["subnet-00000000000000003", "subnet-00000000000000004"]
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24"])
+    error_message = "Engine must not change the configured ALB allowlist for a BYO VPC"
   }
 }
 

@@ -535,7 +535,7 @@ variable "alb_scheme" {
 
 variable "alb_allowed_cidr_blocks" {
   type        = list(string)
-  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS. Defaults to open. Restrict to VPN/office CIDRs for internal or limited-access deployments."
+  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS.\nDefaults to open.\nRestrict to VPN/office CIDRs for internal or limited-access deployments.\nWith Engine enabled, a restricted internet-facing ALB security group managed by Terraform also allows the managed VPC NAT public IPs by default, admitting any workload sharing them.\nSet engine_alb_allow_nat_egress = false to skip the Engine additions."
   default     = ["0.0.0.0/0"]
 }
 
@@ -1377,8 +1377,15 @@ variable "smithdb_node_root_volume_size_gb" {
 #------------------------------------------------------------------------------
 variable "enable_engine" {
   type        = bool
-  description = "Enable LangSmith Engine (chart 0.17+). Creates an IRSA role for Engine's API server and queue, with Amazon Bedrock Mantle access and the shared role's LangSmith bucket access. Makes init-values.sh merge langsmith-values-engine.yaml into langsmith-values-overrides.yaml. Requires enable_sandboxes = true and a license with the Engine entitlement."
+  description = "Enable LangSmith Engine (chart 0.17+).\nCreates an IRSA role for Engine's API server and queue, with Amazon Bedrock Mantle access and the shared role's LangSmith bucket access.\nMakes init-values.sh merge langsmith-values-engine.yaml into langsmith-values-overrides.yaml.\nRequires enable_sandboxes = true and a license with the Engine entitlement.\nSee engine_alb_allow_nat_egress for automatic NAT access to a restricted internet-facing ALB, including access from sandbox code."
   default     = false
+}
+
+variable "engine_alb_allow_nat_egress" {
+  type        = bool
+  description = "Automatically allow the managed VPC's NAT public IPs on a restricted internet-facing ALB security group managed by Terraform when Engine is enabled.\nThis allows every workload sharing those IPs to reach the ALB, including sandbox code.\nDisable only if Engine and its sandboxes can reach LangSmith another way.\nDoes not override sandbox_alb_allow_nat_egress."
+  default     = true
+  nullable    = false
 }
 
 variable "engine_bedrock_policy_arn" {

@@ -614,8 +614,14 @@ langsmith_namespace = "langsmith"
 #
 # alb_allowed_cidr_blocks = ["10.0.0.0/8", "172.16.0.0/12"]
 #   Restricts which IPs can reach ports 80/443 on the ALB security group.
-#   Defaults to ["0.0.0.0/0"] (open). Set to your VPN/office CIDRs for
-#   internal or limited-access deployments.
+#   Defaults to ["0.0.0.0/0"] (open).
+#   Set to your VPN/office CIDRs for internal or limited-access deployments.
+#   With Engine enabled, a restricted internet-facing ALB security group managed by Terraform also allows the managed VPC's NAT public IPs as /32s.
+#   This admits every workload sharing those IPs, including sandbox code.
+#   Set engine_alb_allow_nat_egress = false to skip Engine's automatic additions if Engine and its sandboxes can reach LangSmith another way.
+#   The separate sandbox_alb_allow_nat_egress opt-in is unaffected.
+#   For a BYO VPC or supplied ALB security group, manage access yourself.
+# engine_alb_allow_nat_egress = true
 #
 # GOING PUBLIC LATER:
 #   1. Set alb_scheme = "internet-facing"  (switches to public subnets)
