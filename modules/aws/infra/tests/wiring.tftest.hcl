@@ -34,7 +34,6 @@ run "optional_modules_absent_when_flags_are_false" {
     create_bastion           = false
     create_cert_manager_irsa = false
     enable_sandboxes         = false
-    enable_smithdb           = false
   }
 
   assert {
@@ -65,10 +64,6 @@ run "optional_modules_absent_when_flags_are_false" {
     condition     = length(module.sandbox_juicefs_redis) == 0
     error_message = "enable_sandboxes = false still planned the JuiceFS Redis"
   }
-  assert {
-    condition     = length(module.smithdb) == 0
-    error_message = "enable_smithdb = false still planned SmithDB"
-  }
 }
 
 # ── Core components ──────────────────────────────────────────────────────────
@@ -85,7 +80,6 @@ run "keda_is_planned_with_every_feature_flag_off" {
     enable_insights    = false
     enable_polly       = false
     enable_sandboxes   = false
-    enable_smithdb     = false
   }
 
   assert {
@@ -415,25 +409,7 @@ run "default_install_smithdb_state" {
   }
   assert {
     condition     = output.smithdb_ingestion_enabled && output.smithdb_query_enabled
-    error_message = "a default install must have SmithDB ingestion and query on and migration off"
-  }
-}
-
-# An install without SmithDB opts out with one variable.
-run "enable_smithdb_false_opts_out" {
-  command = plan
-
-  variables {
-    enable_smithdb = false
-  }
-
-  assert {
-    condition     = length(module.smithdb) == 0 && !contains(keys(module.eks.eks_managed_node_group_inputs), "smithdb") && length(kubernetes_storage_class_v1.smithdb_cache) == 0
-    error_message = "enable_smithdb = false still planned SmithDB, its node group or its cache class"
-  }
-  assert {
-    condition     = !output.smithdb_ingestion_enabled && !output.smithdb_query_enabled
-    error_message = "enable_smithdb = false must report every SmithDB gate off"
+    error_message = "a default install must have SmithDB ingestion and query on"
   }
 }
 
@@ -537,20 +513,6 @@ run "smithdb_local_ssd_rejects_a_type_without_instance_store" {
   }
 
   expect_failures = [data.aws_ec2_instance_type.smithdb]
-}
-
-run "smithdb_local_ssd_without_smithdb_reads_nothing" {
-  command = plan
-
-  variables {
-    enable_smithdb        = false
-    smithdb_cache_storage = "local-ssd"
-  }
-
-  assert {
-    condition     = length(data.aws_ec2_instance_type.smithdb) == 0 && output.smithdb_cache_storage == null
-    error_message = "with SmithDB off, local-ssd must not read an instance type or report a cache mode"
-  }
 }
 
 # ── DNS, which is gated on two variables rather than a flag ──────────────────

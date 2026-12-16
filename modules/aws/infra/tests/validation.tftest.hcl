@@ -43,7 +43,6 @@ run "enums_reject_an_unlisted_value" {
     alb_scheme               = "public"
     environment              = "qa"
     tls_certificate_source   = "self-signed"
-    clickhouse_source        = "langsmith-managed"
     smithdb_metastore_source = "import"
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"
@@ -58,7 +57,6 @@ run "enums_reject_an_unlisted_value" {
     var.alb_scheme,
     var.environment,
     var.tls_certificate_source,
-    var.clickhouse_source,
     var.smithdb_metastore_source,
     var.smithdb_cache_storage,
     var.eks_network_mode,

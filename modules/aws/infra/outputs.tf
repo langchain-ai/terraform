@@ -215,16 +215,13 @@ output "engine_irsa_role_arn" {
 }
 
 #------------------------------------------------------------------------------
-# SmithDB (populated only when enable_smithdb = true)
+# SmithDB
 #------------------------------------------------------------------------------
 output "enable_smithdb" {
   description = "Whether SmithDB cloud dependencies were provisioned"
   value       = var.enable_smithdb
 }
 
-# The applied LangSmith gates, read by init-values.sh: a gate left out of
-# terraform.tfvars takes its variable default, which the tfvars file cannot show.
-# A gate is on only with SmithDB on.
 output "smithdb_ingestion_enabled" {
   description = "Whether LangSmith writes runs to SmithDB"
   value       = var.enable_smithdb && var.smithdb_ingestion_enabled
@@ -236,7 +233,7 @@ output "smithdb_query_enabled" {
 }
 
 output "smithdb_object_store_bucket" {
-  description = "SmithDB object-store S3 bucket name (null when enable_smithdb = false)"
+  description = "SmithDB object-store S3 bucket name"
   value       = var.enable_smithdb ? module.smithdb[0].object_store_bucket_name : null
 }
 
@@ -246,17 +243,17 @@ output "smithdb_s3_vpc_endpoint_id" {
 }
 
 output "smithdb_irsa_role_arn" {
-  description = "IAM role ARN for the SmithDB service account, IRSA (null when enable_smithdb = false)"
+  description = "IAM role ARN for the SmithDB service account, IRSA"
   value       = var.enable_smithdb ? module.smithdb[0].irsa_role_arn : null
 }
 
 output "smithdb_metastore_host" {
-  description = "SmithDB metastore Postgres hostname (null when enable_smithdb = false)"
+  description = "SmithDB metastore Postgres hostname"
   value       = var.enable_smithdb ? module.smithdb[0].metastore_host : null
 }
 
 output "smithdb_metastore_port" {
-  description = "SmithDB metastore Postgres port (null when enable_smithdb = false)"
+  description = "SmithDB metastore Postgres port"
   value       = var.enable_smithdb ? module.smithdb[0].metastore_port : null
 }
 
@@ -266,7 +263,7 @@ output "smithdb_metastore_use_ssl" {
 }
 
 output "smithdb_metastore_security_group_id" {
-  description = "Security group ID attached to the metastore RDS instance (null when enable_smithdb = false)"
+  description = "Security group ID attached to the metastore RDS instance"
   value       = var.enable_smithdb ? module.smithdb[0].metastore_security_group_id : null
 }
 

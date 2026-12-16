@@ -44,7 +44,6 @@ if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
   _tls=$(_read_tfvar tls_certificate_source)
   _pg_source=$(_read_tfvar postgres_source)
   _redis_source=$(_read_tfvar redis_source)
-  _ch_source=$(_read_tfvar clickhouse_source)
   _sandbox_mode=""
   if _tfvar_is_true "enable_sandboxes"; then
     _sandbox_mode=$(_read_tfvar sandbox_runtime_source) || _sandbox_mode=""
@@ -61,7 +60,7 @@ if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
     set_next "Edit infra/terraform.tfvars — fill in name_prefix, environment, region"
   fi
   [[ -n "$_tls" ]] && info "TLS: ${_tls}" || info "TLS: not set (defaults to none)"
-  info "Services: postgres=${_pg_source:-external}  redis=${_redis_source:-external}  clickhouse=${_ch_source:-in-cluster}"
+  info "Services: postgres=${_pg_source:-external}  redis=${_redis_source:-external}"
   [[ -n "$_sandbox_mode" ]] && info "Sandboxes: ${_sandbox_mode}"
 else
   fail "terraform.tfvars not found"

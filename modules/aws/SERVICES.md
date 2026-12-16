@@ -16,7 +16,7 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 ### `langsmith-backend`
 - **What**: Main API server — traces, runs, projects, API keys, feedback
 - **Exposes**: Port 1984
-- **Depends on**: Postgres, Redis, ClickHouse, S3
+- **Depends on**: Postgres, Redis, SmithDB, S3
 - **HPA**: 3–10 replicas · **IRSA** (S3 access)
 
 ### `langsmith-platform-backend`
@@ -33,13 +33,13 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 - **HPA**: 1–10 replicas
 
 ### `langsmith-queue`
-- **What**: Trace ingestion worker — dequeues from Redis, writes to ClickHouse + S3
-- **Depends on**: Redis, ClickHouse, S3
+- **What**: Background job worker — dequeues jobs from Redis
+- **Depends on**: Redis, S3
 - **KEDA**: 1–10 replicas by default (queue backlog from the `backend` metrics API, CPU, memory) · **IRSA**
 
 ### `langsmith-ingest-queue`
-- **What**: Dedicated high-throughput ingestion worker — parallel to `queue`, handles burst traffic
-- **Depends on**: Redis, S3
+- **What**: Dedicated high-throughput ingestion worker — sends traces to SmithDB and writes payloads to S3
+- **Depends on**: Redis, SmithDB, S3
 - **KEDA**: 3–6 replicas by default (ingest backlog from the `platform-backend` metrics API, CPU, memory) · **IRSA**
 
 ### `langsmith-ace-backend`
@@ -47,16 +47,10 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 - **Depends on**: Postgres, Redis
 - **HPA**: 1–5 replicas
 
-### `langsmith-clickhouse`
-- **What**: Columnar database — trace spans, run metadata, eval results
-- **Type**: StatefulSet · 500Gi PVC (EBS GP3) · requires memory-optimized node
-- **Notes**: In-cluster is for dev/POC only (single pod, no replication, no backups). For production, use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
-
 ### One-time Jobs (Pass 2)
 | Job | Purpose |
 |-----|---------|
 | `langsmith-backend-migrations` | PostgreSQL schema migrations |
-| `langsmith-backend-ch-migrations` | ClickHouse schema migrations |
 | `langsmith-backend-auth-bootstrap` | Initial org/admin account creation — reads `initial_org_admin_password` from `langsmith-config` |
 
 ---
@@ -122,7 +116,7 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 - **IRSA**: Yes — EC2 Auto Scaling permissions
 
 ### `ebs-csi-driver`
-- **What**: Provisions EBS volumes for PersistentVolumeClaims (used by ClickHouse)
+- **What**: Provisions EBS volumes for PersistentVolumeClaims (including SmithDB gp3 caches)
 - **Namespace**: `kube-system`
 - **IRSA**: Yes — EC2 EBS permissions
 
@@ -151,7 +145,7 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 - **Scheduling**: Dedicated EKS managed node group for SmithDB services; gp3 cache volumes, or the nodes' local NVMe with `smithdb_cache_storage = "local-ssd"`
 - **Autoscaling**: query and ingestion use HPAs; the compaction worker uses KEDA on pending compaction jobs and CPU (1–10 replicas by default)
 - **Network**: Same-region S3 traffic uses the shared Gateway VPC endpoint
-- **Rollout**: on by default, with ingestion and query on and migration off; an install with traces in ClickHouse enables them in separate stages
+- **Required**: All installs use SmithDB for trace ingestion and queries
 
 ---
 

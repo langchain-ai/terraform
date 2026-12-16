@@ -63,11 +63,6 @@ smithdb_metastore_skip_final_snapshot = true
 redis_instance_type = "cache.t3.medium"    # 2 vCPU, 3 GB — fine for dev
 
 #------------------------------------------------------------------------------
-# ClickHouse — in-cluster for dev
-#------------------------------------------------------------------------------
-clickhouse_source = "in-cluster"
-
-#------------------------------------------------------------------------------
 # TLS — start with HTTP, upgrade later
 #------------------------------------------------------------------------------
 tls_certificate_source = "none"

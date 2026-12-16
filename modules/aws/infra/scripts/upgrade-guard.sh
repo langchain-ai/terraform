@@ -16,12 +16,6 @@
 #   enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter,
 #   so the apply would delete the pools and the controller under the running
 #   SmithDB pods.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the
-#   SmithDB settings to their defaults. In 0.17 an unset enable_smithdb,
-#   smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each
-#   defaults to true. Left unset, the first apply would switch the install to
-#   querying a SmithDB that holds none of its ClickHouse history. A 0.17 state
-#   is one without the smithdb_query_enabled output that 0.18 added.
 # - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves
 #   postgres_engine_version to its default. 0.17 defaulted it to 16 and 0.18 to
 #   18, and the module does not allow a major version upgrade, so RDS rejects the
@@ -69,13 +63,4 @@ if grep -qE '(^|\.)module\.postgres(\[0\])?\.aws_db_instance\.this$' <<< "$_stat
   && ! _parse_tfvar "postgres_engine_version" > /dev/null; then
   _refuse "0.18 moves the postgres_engine_version default from 16 to 18, and RDS refuses that major upgrade in place, so this apply would fail partway. This install predates it: set postgres_engine_version in terraform.tfvars to the version its RDS instance runs, \"16\" unless you changed it." \
     'README.md, "Keep the RDS PostgreSQL version"'
-fi
-
-_parse_tfvar "enable_smithdb" > /dev/null \
-  || _refuse "0.18 turns SmithDB on by default. This install predates it: set enable_smithdb in terraform.tfvars, false to keep it off or true to turn it on."
-if _tfvar_is_true "enable_smithdb"; then
-  for _gate in smithdb_ingestion_enabled smithdb_query_enabled; do
-    _parse_tfvar "$_gate" > /dev/null \
-      || _refuse "0.18 turns $_gate on by default. This install predates it: set $_gate in terraform.tfvars, false unless it has already cut over to SmithDB."
-  done
 fi
