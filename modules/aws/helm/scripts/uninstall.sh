@@ -27,12 +27,6 @@ RELEASE_NAME="${RELEASE_NAME:-langsmith}"
 NAMESPACE="${NAMESPACE:-langsmith}"
 SANDBOX_RELEASE_NAME="${SANDBOX_RELEASE_NAME:-langsmith-sandbox}"
 DELETE_TIMEOUT="${DELETE_TIMEOUT:-120s}"
-# In-cluster ClickHouse holds trace data, so its claim is kept by default:
-# uninstall is also the path to a clean Helm reinstall on the same cluster.
-# Set to true when the cluster is going away, so the EBS CSI driver reclaims
-# the volume before terraform destroy removes the driver.
-DELETE_DATA_PVCS="${DELETE_DATA_PVCS:-false}"
-
 # Names of resources of type $1 whose name matches extended regex $2.
 # Resource names rather than labels: the sandbox-host workload is named
 # "sandbox-host" on some chart versions and "<release>-sandbox-host" on
@@ -137,11 +131,6 @@ echo "  - Helm release '$RELEASE_NAME' from namespace '$NAMESPACE'"
 echo "  - ExternalSecret 'langsmith-config' from namespace '$NAMESPACE'"
 echo "  - ClusterSecretStore 'langsmith-ssm'"
 echo "  - JuiceFS / sandbox volumes (while CSI is still present)"
-if [[ "$DELETE_DATA_PVCS" == "true" ]]; then
-  echo "  - ClickHouse data PVCs — TRACE DATA IS DELETED (DELETE_DATA_PVCS=true)"
-else
-  echo "  - Keeps ClickHouse data PVCs (set DELETE_DATA_PVCS=true to delete)"
-fi
 echo ""
 printf "Proceed? [y/N] "
 read -r _confirm
@@ -233,31 +222,5 @@ echo ""
 echo "Clearing pods stuck in Terminating (JuiceFS finalizers)..."
 _force_clear_stuck_pods
 echo ""
-
-# ── Reclaim dynamically provisioned EBS before terraform destroy ──────────────
-# data-langsmith-clickhouse-* is provisioned by the EBS CSI driver, so Terraform
-# has no record of the volume. Destroying the cluster first leaves it billing
-# with nothing attached, because the driver that would reclaim it goes with the
-# cluster. Deleting the claim here is the only point where reclaim still works.
-_data_pvcs=$(_names_matching pvc 'clickhouse')
-if [[ -n "$_data_pvcs" ]]; then
-  if [[ "$DELETE_DATA_PVCS" == "true" ]]; then
-    echo "Deleting ClickHouse data PVCs (reclaims EBS while the CSI driver is alive)..."
-    while IFS= read -r _pvc; do
-      [[ -z "$_pvc" ]] && continue
-      echo "  deleting PVC $_pvc"
-      kubectl delete pvc "$_pvc" -n "$NAMESPACE" \
-        --ignore-not-found --timeout="$DELETE_TIMEOUT" || true
-    done <<< "$_data_pvcs"
-  else
-    echo "Keeping ClickHouse data PVCs (DELETE_DATA_PVCS is not true):"
-    echo "$_data_pvcs" | sed 's|^|  |'
-    echo "  These are dynamically provisioned EBS volumes that Terraform does not"
-    echo "  track. Before 'terraform destroy', delete them so the volumes are"
-    echo "  reclaimed instead of orphaned:"
-    echo "    DELETE_DATA_PVCS=true $0"
-  fi
-  echo ""
-fi
 
 echo "Uninstall complete."

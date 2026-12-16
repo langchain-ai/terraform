@@ -36,18 +36,6 @@ LangChain Beacon [icon: globe, color: orange] {
 }
 
 // ─────────────────────────────────────────────
-// ClickHouse Options (choose one per deployment)
-// ─────────────────────────────────────────────
-Option A: LangChain Managed ClickHouse [icon: database, color: yellow] {
-  LangChain ClickHouse Cloud [icon: database, color: yellow]
-}
-
-Option B: In-Cluster ClickHouse [icon: database, color: red] {
-  ClickHouse StatefulSet [icon: database, color: red]
-  ClickHouse PVC [icon: server, color: red]
-}
-
-// ─────────────────────────────────────────────
 // AWS Account
 // ─────────────────────────────────────────────
 AWS Account [icon: aws, color: orange] {
@@ -58,6 +46,7 @@ AWS Account [icon: aws, color: orange] {
   SSM Parameter Store [icon: aws-systems-manager, color: gray]
   AWS Secrets Manager [icon: aws-systems-manager, color: gray]
   S3 Traces Bucket [icon: aws-simple-storage-service, color: green]
+  SmithDB Bucket [icon: aws-simple-storage-service, color: green]
 
   // ─────────────────────────────────────────────
   // VPC 10.0.0.0/16
@@ -140,6 +129,8 @@ AWS Account [icon: aws, color: orange] {
             ingestQueue [icon: aws-elastic-kubernetes-service, color: yellow]
           }
 
+          SmithDB Services [icon: server, color: blue]
+
           // LangGraph agent deployment subsystem (optional add-on)
           LangGraph Deployments [color: green] {
             listener [icon: aws-elastic-kubernetes-service, color: green]
@@ -153,8 +144,9 @@ AWS Account [icon: aws, color: orange] {
       }
 
       // ── Managed Data Stores ───────────────────
-      // Both deployed in private subnets — no public endpoint
+      // Deployed in private subnets — no public endpoint
       RDS PostgreSQL [icon: aws-rds, color: blue]
+      SmithDB Metastore [icon: aws-rds, color: blue]
       ElastiCache Redis [icon: aws-elasticache, color: red]
 
     }
@@ -197,17 +189,11 @@ ingestQueue > RDS PostgreSQL: :5432
 ingestQueue > S3 Gateway Endpoint: :443 HTTPS
 S3 Gateway Endpoint > S3 Traces Bucket: :443 VPC Gateway (no NAT)
 
-// ── ClickHouse — Option A: LangChain Managed ──
-// Requires network path from cluster egress to LangChain's ClickHouse Cloud
-backend --> LangChain ClickHouse Cloud: :9000 TCP (egress via NAT)
-ingestQueue --> LangChain ClickHouse Cloud: :9000 TCP (egress via NAT)
-
-// ── ClickHouse — Option B: In-Cluster (dev/POC) ─
-// Single StatefulSet pod — no replication, no backups
-// NOT for production use
-backend > ClickHouse StatefulSet: :9000 TCP (in-cluster)
-ingestQueue > ClickHouse StatefulSet: :9000 TCP (in-cluster)
-ClickHouse StatefulSet > ClickHouse PVC: persistent volume
+backend > SmithDB Services: trace queries
+ingestQueue > SmithDB Services: trace ingestion
+SmithDB Services > SmithDB Metastore: :5432 Postgres
+SmithDB Services > S3 Gateway Endpoint: :443 HTTPS via SmithDB IRSA
+S3 Gateway Endpoint > SmithDB Bucket: private AWS fabric (no NAT)
 
 // ── LangGraph Deployments ─────────────────────
 listener > operator: event stream
@@ -223,7 +209,6 @@ ESO Controller --> langsmith: inject langsmith-config-secret
 // ── Controlled egress (private → internet via NAT) ─
 Private Subnets AZ1-3 > NAT Gateway: controlled egress only
 NAT Gateway --> beacon.langchain.com: :443 HTTPS (required)
-NAT Gateway --> LangChain ClickHouse Cloud: :9000 TCP (Option A only)
 
 // ── Observability ─────────────────────────────
 backend --> CloudWatch Logs: :443 HTTPS
@@ -241,8 +226,6 @@ legend [position: bottom-right] {
   [color: gray, label: AWS infrastructure and system controllers]
   [color: green, label: LangGraph agent deployments (optional)]
   [color: yellow, label: Async trace ingestion pipeline]
-  [color: red, label: Option B — In-cluster ClickHouse (dev/POC only — no HA)]
-  [color: yellow, label: Option A — LangChain Managed ClickHouse (production)]
   [color: orange, label: Required egress — beacon.langchain.com]
   [color: purple, label: langsmith Kubernetes namespace]
   [color: green, label: S3 — always via VPC Gateway Endpoint (no NAT cost)]

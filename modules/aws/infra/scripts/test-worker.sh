@@ -111,7 +111,6 @@ create_gp3_storage_class = true
 #── Backend Services ──────────────────────────────────────────────────────────
 postgres_deletion_protection = false
 postgres_skip_final_snapshot = true
-clickhouse_source = "in-cluster"
 
 #── Namespace ─────────────────────────────────────────────────────────────────
 langsmith_namespace = "langsmith"

@@ -219,11 +219,9 @@ resource "terraform_data" "validate_inputs" {
       error_message = "letsencrypt_email is required when create_cert_manager_irsa = true (DNS-01 Let's Encrypt path)."
     }
 
-    # The gates default to true, so they count only with SmithDB on: opting
-    # out takes enable_smithdb = false alone (outputs.tf reports them the same way).
     precondition {
-      condition     = !var.enable_smithdb || !var.smithdb_query_enabled || var.smithdb_ingestion_enabled
-      error_message = "smithdb_query_enabled requires smithdb_ingestion_enabled = true."
+      condition     = var.enable_smithdb && var.smithdb_ingestion_enabled && var.smithdb_query_enabled
+      error_message = "AWS requires enable_smithdb, smithdb_ingestion_enabled, and smithdb_query_enabled to be true."
     }
 
     # Engine runs every analysis in a sandbox, and the chart rejects Engine

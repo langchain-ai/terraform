@@ -65,27 +65,6 @@ run "alarms_cover_redis_and_both_postgres_instances" {
   }
 }
 
-run "no_metastore_alarms_without_smithdb" {
-  command = plan
-
-  variables {
-    name_prefix         = "plantest"
-    postgres_password   = "fixture-not-a-real-secret-Aa1"
-    redis_auth_token    = "fixture-not-a-real-token-0123456789"
-    acm_certificate_arn = "arn:aws:acm:us-east-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
-    create_monitoring   = true
-    enable_smithdb      = false
-  }
-
-  assert {
-    condition = toset(output.monitoring_alarm_names) == toset([
-      "plantest-dev-redis-memory-warning", "plantest-dev-redis-memory-critical", "plantest-dev-redis-evictions",
-      "plantest-dev-postgres-cpu-warning", "plantest-dev-postgres-cpu-critical", "plantest-dev-postgres-free-storage",
-    ])
-    error_message = "enable_smithdb = false still planned alarms on a metastore that does not exist"
-  }
-}
-
 run "alarms_follow_the_recommended_thresholds" {
   command = plan
 

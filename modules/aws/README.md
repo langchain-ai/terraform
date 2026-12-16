@@ -19,14 +19,14 @@ A [Makefile](Makefile) wraps all commands — run `make help` to see available t
 
 ### Two deployment tiers
 
-| Tier | Postgres | Redis | ClickHouse | Use case |
-|------|---------|-------|-----------|---------|
-| **Dev** | RDS PostgreSQL (small instance) | ElastiCache Redis (small instance) | In-cluster pod | Demo / POC |
-| **Production** | RDS PostgreSQL (private) | ElastiCache Redis (private) | In-cluster ClickHouse | Scalable / persistent |
+| Tier | Postgres | Redis | Use case |
+|------|---------|-------|---------|
+| **Dev** | RDS PostgreSQL (small instance) | ElastiCache Redis (small instance) | Demo / POC |
+| **Production** | RDS PostgreSQL (private) | ElastiCache Redis (private) | Scalable / persistent |
 
 > **As of LangSmith v0.18, blob storage is required.** The module creates the S3 bucket and points LangSmith at it.
->
-> **In-cluster ClickHouse is recommended for production during the transition to SmithDB.** It runs as a single StatefulSet. Customers who prefer a managed ClickHouse lifecycle can use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+
+**SmithDB is the required trace store for both tiers.** It handles all trace ingestion and queries. Before upgrading to 0.19, complete the cutover to SmithDB on an earlier release. See [Upgrade prerequisites](SMITHDB.md#upgrade-prerequisites).
 
 ---
 
@@ -414,48 +414,6 @@ Runs still in the old queue are not processed.
    `make apply`. It creates the ElastiCache instance.
 3. Run `make init-values` and `make deploy`. The deploy removes the in-cluster Redis.
 
-### Move Fleet, Chat or Insights data to RDS
-
-From 0.18 Fleet, LangSmith Chat and Insights always use their own database on the
-shared RDS instance (`langsmith_fleet`, `langsmith_polly`, `langsmith_insights`) and
-their own DB index on the shared ElastiCache (1, 2 and 3). Engine uses the Insights
-storage. `fleet_storage`, `polly_storage` or `insights_storage = "in-cluster"` fails
-at plan while that add-on is on (for `insights_storage`, Insights or Engine).
-`enable_standalone_polly` and `enable_standalone_insights` always fail at plan, and
-`make deploy` stops on them too: replace them with `enable_polly = true`,
-`polly_storage = "external"`, `enable_insights = true` and
-`insights_storage = "external"`.
-
-The first 0.18 deploy points each feature at its new, empty database, so move the data
-before it. The steps use Chat (`polly`); for Fleet or Insights, put `fleet` or
-`insights` in its place. Redis holds only each feature's job queue, so there is no data
-to copy there. But writes made after the dump are not copied, and jobs still in the
-in-cluster queue are not run, so stop using the feature until the move is done.
-
-1. Dump the in-cluster database to your machine:
-
-   ```bash
-   kubectl exec -n langsmith langsmith-standalone-polly-postgres-0 -c postgres -- \
-     sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
-     > polly.dump
-   ```
-
-2. Set `polly_storage = "external"` in `infra/terraform.tfvars`, then run `make apply`.
-   It creates the `langsmith_polly` database and the `langsmith-polly-postgres` Secret.
-   `make deploy` stops on a release that keeps the feature in the cluster until this
-   line says `external`. It also stops when the line is missing, because 0.17 read an
-   unset `polly_storage` or `insights_storage` as `in-cluster`.
-3. Restore the dump with the `pg-restore.yaml` pod from
-   [Move an in-cluster PostgreSQL to RDS](#move-an-in-cluster-postgresql-to-rds), with
-   the Secret `name: langsmith-polly-postgres` and `key: postgres_connection_url`.
-4. Run `make init-values` and `make deploy`. The deploy removes the in-cluster
-   StatefulSets and keeps their volumes.
-5. When the feature shows its data, delete the old volumes. This cannot be undone:
-
-   ```bash
-   kubectl delete pvc -n langsmith data-langsmith-standalone-polly-postgres-0 data-langsmith-standalone-polly-redis-0
-   ```
-
 ---
 
 ## Pod networking
@@ -518,9 +476,8 @@ networking settings. Treat the mode as fixed for the life of the cluster.
 ## Bring your own security groups
 
 By default, every module that needs one creates a dedicated security group: ALB,
-bastion, RDS PostgreSQL, ElastiCache Redis, and (when `enable_smithdb = true`) the
-SmithDB metastore RDS instance. If your network team requires a pre-approved
-security group instead, for example one that already carries a compliance tag
+bastion, RDS PostgreSQL, ElastiCache Redis, and the SmithDB metastore RDS
+instance. If your network team requires a pre-approved security group instead, for example one that already carries a compliance tag
 set or a mandated egress policy, supply its ID and Terraform skips creating its
 own:
 
@@ -568,9 +525,6 @@ Leave `smithdb_metastore_manage_existing_security_group_rules` at its default (`
 Set it to `true` and Terraform adds that ingress rule to your security group.
 `terraform destroy` removes the rule.
 Manual teardown without Terraform state leaves the rule in place; see [Teardown](#teardown) / `TEARDOWN.md` for removal instructions.
-
-Before 0.18 these two settings were `smithdb_existing_metastore_security_group_id` and `smithdb_manage_byo_security_group_rules`.
-The old names fail at plan, so rename them in `infra/terraform.tfvars` before the first 0.18 apply.
 
 ### What Terraform does not check
 
@@ -734,7 +688,7 @@ make deploy            # deploy LangSmith via Helm (includes ESO wiring)
 
 `init-values.sh` reads the `enable_*` flags from `terraform.tfvars` and the Terraform outputs, then writes `helm/values/langsmith-values.yaml` and `helm/values/langsmith-values-overrides.yaml`. Each run writes both files again; your own changes go in `helm/values/langsmith-values-local.yaml` (see [Helm values](#helm-values)).
 
-Every install runs one sizing, the scale guide's medium reads, medium writes pattern: the base values run the frontend at 2 replicas, the backend on an HPA from 8 to 16, and KEDA for `queue`, `ingest-queue`, and the SmithDB compaction worker. Requests stay at the chart's defaults. Cluster Autoscaler adds LangSmith nodes up to the node group's `max_size`, and on `m6a.2xlarge` nodes the sizing needs up to 8 at maximum replicas. See [SIZING.md](helm/values/examples/SIZING.md) to size beyond it, or to move from a 0.17 `sizing_profile`.
+Every install runs one sizing, the scale guide's medium reads, medium writes pattern: the base values run the frontend at 2 replicas, the backend on an HPA from 8 to 16, and KEDA for `queue`, `ingest-queue`, and the SmithDB compaction worker. Requests stay at the chart's defaults. Cluster Autoscaler adds LangSmith nodes up to the node group's `max_size`. See [SIZING.md](helm/values/examples/SIZING.md) to size beyond it, or to move from a 0.17 `sizing_profile`.
 
 ---
 
@@ -757,7 +711,7 @@ The values files hold no secrets. ESO syncs the secrets from SSM into the `langs
 
 Do not edit the two generated files. Line 1 of each holds a sha256 of the rest of the file, so `make init-values` and `make deploy` find a hand edit. `make init-values` then prints the edit and writes nothing.
 
-Some values come from `terraform.tfvars`, and `make init-values` sets them after every file, so the local file cannot change them: `polly.enabled`, `insights.enabled`, `hostBackend.enabled` while Fleet is on, the storage of Fleet, Chat, and Insights, and the SmithDB tier and caches. Change the `enable_*` flags and the SmithDB inputs in `terraform.tfvars` instead. The header of `langsmith-values-overrides.yaml` lists these settings, the sources in merge order, and the inputs of the file.
+Some values come from `terraform.tfvars`, and `make init-values` sets them after every file, so the local file cannot change them: `polly.enabled`, `insights.enabled`, `hostBackend.enabled` while Fleet is on, the storage of Fleet, Chat, and Insights, and the SmithDB cache configuration. Change feature flags and SmithDB infrastructure inputs in `terraform.tfvars`. `make init-values` also enforces that SmithDB, ingestion, and queries stay enabled. To change the SmithDB tier, see [Scaling up](SMITHDB.md#scaling-up). The header of `langsmith-values-overrides.yaml` lists these settings, the sources in merge order, and the inputs of the file.
 
 ### What `make deploy` checks
 
@@ -765,10 +719,9 @@ Before it touches the cluster, `make deploy` stops when:
 
 - a values file is missing, or was edited after `make init-values` wrote it;
 - `terraform.tfvars`, an example file, a module script, or the local file changed after `make init-values` wrote the overrides file;
-- the gateway mode or SmithDB, as Terraform applied them, differ from the file;
+- the applied gateway mode or SmithDB cache configuration differs from the file;
+- the applied Terraform settings disable SmithDB, trace ingestion, or trace queries;
 - a values file from the 0.17 layout is still in `helm/values` (see [Move from the 0.17 values layout](#move-from-the-017-values-layout)).
-
-After it points kubectl at the cluster, and before the Helm upgrade, `make deploy` also stops when the values turn on an external ClickHouse and the namespace has no Secret of the name they read (`langsmith-clickhouse`). `make init-values` asks for the ClickHouse details on its first run only. A later run finds the Secret name in the earlier overrides file, or in `langsmith-values-local.yaml`, and does not contact the cluster.
 
 Each message names the fix. In most cases it is `make init-values`.
 
@@ -776,7 +729,7 @@ Each message names the fix. In most cases it is `make init-values`.
 
 The two files are complete Helm values. A pipeline can apply them without `deploy.sh`:
 
-1) Run `make init-values` in the pipeline, after `terraform apply`, so the files match the Terraform state. It needs `helm`, `terraform`, and read access to the state. With an external ClickHouse, the first run also looks up the `langsmith-clickhouse` Secret with `kubectl`, and asks for the connection details in a terminal when the Secret is missing. Later runs do not contact the cluster.
+1) Run `make init-values` in the pipeline, after `terraform apply`, so the files match the Terraform state. It needs `helm`, `terraform`, and read access to the state.
 2) Keep the two files as build artifacts. Do not commit them to this repository: `.gitignore` excludes them.
 3) Apply them with the chart version that `deploy.sh` pins:
 
@@ -788,7 +741,7 @@ helm upgrade --install langsmith langchain/langsmith \
   --set-string images.sandboxHostImage.tag=<chart-appVersion>   # only with enable_sandboxes = true
 ```
 
-`deploy.sh` also does work that the values do not hold: it applies the ESO `ExternalSecret` (`make apply-eso`), checks the SSO and storage cutovers, checks that the external ClickHouse Secret exists, and refreshes the hostname from the ALB. A pipeline that skips `deploy.sh` must do those steps, or run `make apply-eso` first. With Helm 4, add `--server-side=false` (see [`make deploy`](#make-deploy), Step 8).
+`deploy.sh` also does work that the values do not hold: it applies the ESO `ExternalSecret` (`make apply-eso`), checks the SSO and storage cutovers, and refreshes the hostname from the ALB. A pipeline that skips `deploy.sh` must do those steps, or run `make apply-eso` first. With Helm 4, add `--server-side=false` (see [`make deploy`](#make-deploy), Step 8).
 
 ### Move from the 0.17 values layout
 
@@ -896,7 +849,7 @@ make deploy
 `make init-values` sets the chart's `config.customCa` (`secretName` and `secretKey`) from it, and `make deploy` checks that the Secret exists and holds the key before Helm runs. It stops with the command above if not. With `langsmith_custom_ca_secret_name` unset, nothing changes.
 
 - **Which pods get it:** the chart mounts the bundle and sets `SSL_CERT_FILE` in backend, platform-backend, host-backend, queue, ingest-queue, listener and playground; in the Insights, Polly and Fleet workloads, agent-gateway, presidio-analyzer and the sandbox host of the in-cluster runtime when those are enabled; and in the backend migration and bootstrap Jobs (not the SmithDB metastore migration Job).
-- **Which pods do not:** the frontend, the operator, the agent deployments the operator creates, ace-backend, the sandbox host and the JuiceFS format Job of an external runtime (`sandbox_runtime_source = "external"`, which runs from the separate `langsmith-sandbox` chart, and that chart's own `config.customCa` is not set by this module), and the SmithDB workloads (query, ingestion, compaction, compaction-worker, cluster-manager) with their metastore migration Job. SmithDB is on by default, and its TLS connections, including the one to its Postgres metastore, do not use the bundle. If those must trust the CA, they need wiring this module does not yet do.
+- **Which pods do not:** the frontend, the operator, the agent deployments the operator creates, ace-backend, the sandbox host and the JuiceFS format Job of an external runtime (`sandbox_runtime_source = "external"`, which runs from the separate `langsmith-sandbox` chart, and that chart's own `config.customCa` is not set by this module), and the SmithDB workloads (query, ingestion, compaction, compaction-worker, cluster-manager) with their metastore migration Job. SmithDB TLS connections, including the one to its Postgres metastore, do not use the bundle. If those must trust the CA, they need wiring this module does not yet do.
 - **It replaces the default trust store** for those pods, so append the public roots (for example your OS CA bundle) if they also reach public endpoints, such as Beacon for an online license or the model providers the playground calls.
 
 ### Dataplane RBAC
@@ -979,7 +932,7 @@ and this module does not use it.
 ### Instance page
 
 LangSmith has a [built-in health page](https://docs.langchain.com/langsmith/self-host-instance-health) at Settings >
-Infrastructure > Instance. It shows SmithDB, ingestion, queries, ClickHouse reads, Redis, and Postgres for the last 7
+Infrastructure > Instance. It shows SmithDB, ingestion, queries, Redis, and Postgres for the last 7
 days, with no monitoring stack. Only an instance admin can open it, and the module makes no one an instance admin. To
 name them, list them in `helm/values/langsmith-values-local.yaml`, then run `make init-values` and `make deploy`:
 
@@ -1071,7 +1024,6 @@ Then run `make apply`. `terraform -chdir=infra output monitoring_alarm_names` li
   clear. Terraform does not create the topic, so use the one that your paging tool already reads. The topic must be in
   the same region as the install, and it can be in another account. Without a topic, the alarms show their state in the
   CloudWatch console only. [PERMISSIONS.md](PERMISSIONS.md) lists what the topic must allow.
-- **Metastore.** The `metastore` alarms exist only with `enable_smithdb = true`.
 - **Storage autoscaling.** The free storage thresholds come from `postgres_storage_gb` and
   `smithdb_metastore_allocated_storage`. RDS storage autoscaling can grow the LangSmith instance up to
   `postgres_max_storage_gb`, but the threshold stays at 15% of the first size, so on a grown volume the alarm fires later.
@@ -1087,7 +1039,7 @@ dimensions, or that the topic accepts the notifications. After `make apply`, che
 `cloudwatch:DescribeAlarmHistory`, and `sns:ListSubscriptionsByTopic`, `sns:GetTopicAttributes`, and
 `kms:GetKeyPolicy` on the topic and its key, in the topic's account if it is another one.
 
-1. Check that the alarms exist: nine with SmithDB, six without.
+1. Check that the alarms exist: nine, including the SmithDB metastore alarms.
 
    ```bash
    alarms=$(terraform -chdir=infra output -json monitoring_alarm_names | jq -r '.[]')
@@ -1225,7 +1177,7 @@ All commands are run from `terraform/aws/`. Run `make help` for a quick summary.
 
 **When to use:** First time setting up a new deployment, or any time you want to update `terraform.tfvars`. During updates, the wizard keeps the existing name prefix, environment, and AWS region unchanged because they identify the deployment and its SSM secrets. It also keeps the custom domain unchanged because changing it requires a guided DNS and certificate migration. Other prompts pre-select their current values.
 
-Runs `infra/scripts/quickstart.sh` — an interactive wizard that asks you questions (name prefix, region, TLS method, external vs in-cluster services, add-ons) and writes a ready-to-use `infra/terraform.tfvars` file. Each menu marks the current or default option and accepts Enter to confirm it, so re-runs are fast. Saves you from editing the example file by hand.
+Runs `infra/scripts/quickstart.sh` — an interactive wizard that asks you questions (name prefix, region, TLS method, add-ons, and SmithDB node counts) and writes a ready-to-use `infra/terraform.tfvars` file. Each menu marks the current or default option and accepts Enter to confirm it, so re-runs are fast. SmithDB is required and QuickStart does not offer a way to turn it off.
 
 ```bash
 make quickstart
@@ -1405,7 +1357,7 @@ Runs `helm/scripts/init-values.sh`. This script is the bridge between Pass 1 and
    - `enable_fleet = true` → `langsmith-values-fleet.yaml`
    - `enable_llm_gateway = true` → the gateway with the LangSmith IRSA role, and Presidio with `enable_gateway_pii_redaction = true` (see [LLM Gateway](#llm-gateway))
    - `enable_sso_oidc = true` → `langsmith-values-sso.yaml`
-   - `enable_smithdb = true` → `langsmith-values-smithdb.yaml`, and the SmithDB bucket, role, and cache from Terraform
+   - Always merges `langsmith-values-smithdb.yaml` and the SmithDB bucket, role, and cache from Terraform
 
 Re-running is safe: each run writes both files again from the same inputs, and keeps your admin email. When a generated file was edited by hand, the run stops, prints the edit, and writes nothing. See [Helm values](#helm-values).
 
@@ -1754,7 +1706,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `dns_existing_zone_id` | `""` | when reusing DNS | Existing public parent or same-name Route 53 zone ID |
 | `dns_include_wildcard_san` | `false` | no | Add `*.langsmith_domain` to the managed ACM certificate |
 | `langsmith_namespace` | `langsmith` | no | Kubernetes namespace for LangSmith |
-| `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
 | `alb_scheme` | `internet-facing` | no | ALB scheme: `internet-facing` or `internal` |
 | `alb_access_logs_enabled` | `false` | no | Enable ALB access logging to S3 |
 | `alb_existing_security_group_id` | `null` | no | Attach an existing SG to the ALB instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
@@ -1786,10 +1737,9 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `engine_intelligence_base_url` | `""` | no | Empty keeps the chart default (usage reporting only). `https://beacon.aws.langchain.com/intelligence` runs Engine's models on LangSmith Intelligence |
 | `enable_llm_gateway` | `false` | no | Enable the LLM Gateway (chart `agentGateway`, beta, chart 0.17). With Envoy Gateway, adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute. See [LLM Gateway](#llm-gateway) |
 | `enable_gateway_pii_redaction` | `false` | no | Add Presidio PII redaction for gateway traffic. Requires `enable_llm_gateway` |
-| `enable_smithdb` | `true` | no | Provision SmithDB PostgreSQL, S3 (no TTL rules on it; compaction handles retention, see [SMITHDB.md](SMITHDB.md#blob-storage)), IRSA, a managed node group, and EBS caches. An install upgraded from 0.17 without SmithDB sets `false` first. See [SMITHDB.md](SMITHDB.md). |
-| `smithdb_ingestion_enabled` | `true` | no | Write new runs to SmithDB. Counts only with `enable_smithdb = true` |
-| `smithdb_query_enabled` | `true` | no | Serve reads from SmithDB. An install with traces in ClickHouse keeps it `false` until they are migrated |
-| `smithdb_metastore_source` | `create` | no | Only `create` (dedicated RDS) from 0.18; `external` fails at plan. See [Move an external metastore to RDS](SMITHDB.md#move-an-external-metastore-to-rds) |
+| `enable_smithdb` | `true` | no | Only `true` is accepted. See [SmithDB infrastructure](SMITHDB.md#what-is-provisioned). |
+| `smithdb_ingestion_enabled` | `true` | no | Write new runs to SmithDB. Only `true` is accepted. |
+| `smithdb_query_enabled` | `true` | no | Serve reads from SmithDB. Only `true` is accepted. |
 | `smithdb_metastore_engine_version` | `18` | no | PostgreSQL major version for the managed SmithDB metastore |
 | `smithdb_metastore_existing_security_group_id` | `null` | no | Attach an existing SG to the metastore RDS instance instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
 | `smithdb_metastore_manage_existing_security_group_rules` | `false` | no | Let Terraform still write the required EKS-node ingress rule onto a supplied metastore SG. See [bring your own security groups](#bring-your-own-security-groups) |

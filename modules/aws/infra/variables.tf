@@ -332,7 +332,7 @@ variable "postgres_existing_security_group_id" {
 # Only "external" since 0.18, kept for the same reason as postgres_source: a 0.17
 # tfvars file that says in-cluster fails at plan. ElastiCache runs in OSS mode, not
 # cluster mode, because the chart needs several DB indexes (DB 0 for LangSmith,
-# 1-3 for Fleet, Chat and Insights on external storage).
+# 1-3 for Fleet, Chat and Insights).
 variable "redis_source" {
   type        = string
   description = "Redis deployment type. Only 'external' (ElastiCache with private access) is supported from 0.18."
@@ -889,27 +889,6 @@ variable "tags" {
 }
 
 #------------------------------------------------------------------------------
-# ClickHouse Configuration
-#------------------------------------------------------------------------------
-# No Terraform resource reads this — where ClickHouse runs is a Helm-values
-# decision, and helm/scripts/init-values.sh parses it out of terraform.tfvars.
-# The declaration earns its place through the validation block: init-values.sh
-# tests only for "in-cluster" and treats everything else as external, so without
-# a plan-time check a typo would silently start prompting for the connection
-# details of an external ClickHouse the operator never meant to use.
-# tflint-ignore: terraform_unused_declarations
-variable "clickhouse_source" {
-  type        = string
-  description = "ClickHouse deployment type. 'in-cluster' deploys ClickHouse as a StatefulSet via Helm and is recommended for production during the transition to SmithDB. 'external' uses LangChain Managed ClickHouse — see https://docs.langchain.com/langsmith/langsmith-managed-clickhouse"
-  default     = "in-cluster"
-
-  validation {
-    condition     = contains(["in-cluster", "external"], var.clickhouse_source)
-    error_message = "clickhouse_source must be 'in-cluster' or 'external'."
-  }
-}
-
-#------------------------------------------------------------------------------
 # ESO-managed secrets. setup-env.sh exports them as TF_VAR_* and writes them to
 # SSM, and ESO syncs SSM into the namespace. Terraform uses none of them, except
 # that sandbox_runtime_source = "external" writes
@@ -994,51 +973,16 @@ variable "enable_insights" {
   default     = false
 }
 
-variable "insights_storage" {
-  type        = string
-  description = "Insights storage. Only 'external' is supported from 0.18: the langsmith_insights database on the shared RDS instance and DB index 3 on the shared ElastiCache. Engine uses the same storage. Setting it explicitly confirms to make deploy that a 0.17 install, which read an unset value as in-cluster, has moved its data."
-  default     = "external"
-
-  validation {
-    # The 0.17 QuickStart wrote "in-cluster" for an add-on that was off, where it
-    # does nothing, so the value only fails while the add-on runs.
-    condition     = var.insights_storage == "external" || !(var.enable_insights || var.enable_engine)
-    error_message = "insights_storage = \"in-cluster\" was removed in 0.18: Insights uses its own database on the shared RDS instance (langsmith_insights) and its own DB index on the shared ElastiCache. Back up the in-cluster Insights database, then set this to \"external\" in terraform.tfvars: the next deploy points Insights at a new, empty database. See \"Move Fleet, Chat or Insights data to RDS\" in modules/aws/README.md."
-  }
-}
-
 variable "enable_polly" {
   type        = bool
   description = "Enable LangSmith Chat (formerly Polly) using the chart's top-level polly services. Does not require enable_deployments. Requires the LangSmith Chat entitlement in the license."
   default     = false
 }
 
-variable "polly_storage" {
-  type        = string
-  description = "LangSmith Chat storage. Only 'external' is supported from 0.18: the langsmith_polly database on the shared RDS instance and DB index 2 on the shared ElastiCache. Setting it explicitly confirms to make deploy that a 0.17 install, which read an unset value as in-cluster, has moved its data."
-  default     = "external"
-
-  validation {
-    condition     = var.polly_storage == "external" || !var.enable_polly
-    error_message = "polly_storage = \"in-cluster\" was removed in 0.18: Chat uses its own database on the shared RDS instance (langsmith_polly) and its own DB index on the shared ElastiCache. Back up the in-cluster Chat database, then set this to \"external\" in terraform.tfvars: the next deploy points Chat at a new, empty database. See \"Move Fleet, Chat or Insights data to RDS\" in modules/aws/README.md."
-  }
-}
-
 variable "enable_fleet" {
   type        = bool
   description = "Enable Fleet and the host-backend it requires. Full LangSmith Deployments is optional."
   default     = false
-}
-
-variable "fleet_storage" {
-  type        = string
-  description = "Fleet storage. Only 'external' is supported from 0.18: the langsmith_fleet database on the shared RDS instance and DB index 1 on the shared ElastiCache. Setting it explicitly confirms to make deploy that a 0.17 install that set it to in-cluster has moved its data."
-  default     = "external"
-
-  validation {
-    condition     = var.fleet_storage == "external" || !var.enable_fleet
-    error_message = "fleet_storage = \"in-cluster\" was removed in 0.18: Fleet uses its own database on the shared RDS instance (langsmith_fleet) and its own DB index on the shared ElastiCache. Back up the in-cluster Fleet database, then set this to \"external\" in terraform.tfvars: the next deploy points Fleet at a new, empty database. See \"Move Fleet, Chat or Insights data to RDS\" in modules/aws/README.md."
-  }
 }
 
 variable "enable_llm_gateway" {
@@ -1055,32 +999,6 @@ variable "enable_gateway_pii_redaction" {
   validation {
     condition     = !var.enable_gateway_pii_redaction || var.enable_llm_gateway
     error_message = "enable_gateway_pii_redaction = true requires enable_llm_gateway = true: Presidio only serves the gateway."
-  }
-}
-
-# The two standalone switches were removed in 0.18, when external storage became
-# the only option. They stay as variables only so a terraform.tfvars that still
-# sets one fails at plan: an undeclared variable is just a warning, and Chat or
-# Insights would silently turn off.
-variable "enable_standalone_polly" {
-  type        = bool
-  description = "Removed in 0.18. Set enable_polly = true instead; Chat always uses the shared RDS and ElastiCache."
-  default     = false
-
-  validation {
-    condition     = !var.enable_standalone_polly
-    error_message = "enable_standalone_polly was removed in 0.18: Chat always uses the shared RDS and ElastiCache. Replace it with enable_polly = true and polly_storage = \"external\" in terraform.tfvars."
-  }
-}
-
-variable "enable_standalone_insights" {
-  type        = bool
-  description = "Removed in 0.18. Set enable_insights = true instead; Insights always uses the shared RDS and ElastiCache."
-  default     = false
-
-  validation {
-    condition     = !var.enable_standalone_insights
-    error_message = "enable_standalone_insights was removed in 0.18: Insights always uses the shared RDS and ElastiCache. Replace it with enable_insights = true and insights_storage = \"external\" in terraform.tfvars."
   }
 }
 
@@ -1214,19 +1132,19 @@ variable "langsmith_polly_encryption_key" {
 #------------------------------------------------------------------------------
 variable "enable_smithdb" {
   type        = bool
-  description = "Provision the SmithDB metastore, S3 bucket, IRSA role, managed node group, and EBS cache storage. On by default: SmithDB is part of every install from 0.18. An install upgraded from 0.17 without SmithDB must set this to false, or follow SMITHDB.md, before it applies."
+  description = "Provision the required SmithDB metastore, S3 bucket, IAM role, managed node group, and EBS cache storage. Must be true."
   default     = true
 }
 
 variable "smithdb_ingestion_enabled" {
   type        = bool
-  description = "Write new LangSmith runs to SmithDB (and to ClickHouse too while ClickHouse is on). On by default for a new install."
+  description = "Write new LangSmith runs to SmithDB. Must be true."
   default     = true
 }
 
 variable "smithdb_query_enabled" {
   type        = bool
-  description = "Serve LangSmith queries from SmithDB. On by default for a new install, which has no history to migrate. An install with traces in ClickHouse keeps this false until they are migrated (SMITHDB.md)."
+  description = "Serve LangSmith queries from SmithDB. Must be true."
   default     = true
 }
 
@@ -1237,20 +1155,6 @@ variable "langsmith_release_name" {
 }
 
 # ── Metastore (dedicated RDS Postgres) ────────────────────────────────────────
-# Only "create" since 0.18, kept for the same reason as postgres_source: a 0.17
-# tfvars file that says external fails at plan instead of silently pointing
-# SmithDB at a new, empty RDS instance.
-variable "smithdb_metastore_source" {
-  type        = string
-  description = "SmithDB metastore Postgres. Only 'create' (a dedicated RDS instance) is supported from 0.18."
-  default     = "create"
-
-  validation {
-    condition     = var.smithdb_metastore_source == "create"
-    error_message = "smithdb_metastore_source = \"external\" was removed in 0.18: Terraform always creates a dedicated RDS instance for the SmithDB metastore. Copy the external metastore before you remove this line and the smithdb_external_metastore_* lines from terraform.tfvars, because the next apply points SmithDB at a new, empty RDS instance. See \"Move an external metastore to RDS\" in modules/aws/SMITHDB.md."
-  }
-}
-
 variable "smithdb_metastore_instance_class" {
   type        = string
   description = "RDS instance class for the SmithDB metastore."
@@ -1315,32 +1219,6 @@ variable "smithdb_metastore_manage_existing_security_group_rules" {
   type        = bool
   description = "When smithdb_metastore_existing_security_group_id is set, allow Terraform to write the tcp/5432-from-EKS-nodes ingress rule onto that supplied security group. Default false (attach-only). This helps on a new deployment because the EKS node security group ID is created in the same apply."
   default     = false
-}
-
-# Renamed in 0.18. The old names stay as variables only so a terraform.tfvars
-# that still sets one fails at plan: an undeclared variable is just a warning,
-# and the next apply would swap the supplied security group for a new one, or
-# delete the ingress rule that Terraform manages on it.
-variable "smithdb_existing_metastore_security_group_id" {
-  type        = string
-  description = "Renamed in 0.18. Set smithdb_metastore_existing_security_group_id instead."
-  default     = null
-
-  validation {
-    condition     = var.smithdb_existing_metastore_security_group_id == null || var.smithdb_existing_metastore_security_group_id == ""
-    error_message = "smithdb_existing_metastore_security_group_id was renamed in 0.18: rename it to smithdb_metastore_existing_security_group_id in terraform.tfvars."
-  }
-}
-
-variable "smithdb_manage_byo_security_group_rules" {
-  type        = bool
-  description = "Renamed in 0.18. Set smithdb_metastore_manage_existing_security_group_rules instead."
-  default     = false
-
-  validation {
-    condition     = !var.smithdb_manage_byo_security_group_rules
-    error_message = "smithdb_manage_byo_security_group_rules was renamed in 0.18: rename it to smithdb_metastore_manage_existing_security_group_rules in terraform.tfvars."
-  }
 }
 
 # ── Object store (S3) ─────────────────────────────────────────────────────────

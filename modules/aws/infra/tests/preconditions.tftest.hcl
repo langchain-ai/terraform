@@ -254,13 +254,31 @@ run "pod_subnets_in_another_vpc_are_rejected" {
 
 # ── SmithDB ──────────────────────────────────────────────────────────────────
 
-run "smithdb_query_without_ingestion_is_rejected" {
+run "rejects_enable_smithdb_false" {
   command = plan
 
   variables {
-    enable_smithdb            = true
+    enable_smithdb = false
+  }
+
+  expect_failures = [terraform_data.validate_inputs]
+}
+
+run "rejects_smithdb_ingestion_enabled_false" {
+  command = plan
+
+  variables {
     smithdb_ingestion_enabled = false
-    smithdb_query_enabled     = true
+  }
+
+  expect_failures = [terraform_data.validate_inputs]
+}
+
+run "rejects_smithdb_query_enabled_false" {
+  command = plan
+
+  variables {
+    smithdb_query_enabled = false
   }
 
   expect_failures = [terraform_data.validate_inputs]

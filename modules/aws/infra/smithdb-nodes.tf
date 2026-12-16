@@ -72,7 +72,7 @@ data "aws_ec2_instance_type" "smithdb" {
 }
 
 output "smithdb_cache_storage" {
-  description = "SmithDB cache storage: network-disk or local-ssd (null when enable_smithdb = false). deploy.sh writes the matching Helm cache values."
+  description = "SmithDB cache storage: network-disk or local-ssd. deploy.sh writes the matching Helm cache values."
   value       = var.enable_smithdb ? var.smithdb_cache_storage : null
 }
 
