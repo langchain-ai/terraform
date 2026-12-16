@@ -28,7 +28,6 @@ A custom policy needs these services. The **Required when** column is the config
 | ACM | `acm:*` | The LangSmith certificate and its validation | `langsmith_domain` is set and `acm_certificate_arn` is not |
 | Route 53 | `route53:*` | Hosted zone and records | `langsmith_domain` is set and `acm_certificate_arn` is not |
 | WAF | `wafv2:*` | Web ACL and its ALB association | `create_waf = true` |
-| Network Firewall | `network-firewall:*` | Egress firewall, policy, rule group | `create_firewall = true` |
 | CloudTrail | `cloudtrail:*` | Trail | `create_cloudtrail = true` |
 | CloudWatch | `cloudwatch:PutMetricAlarm`, `cloudwatch:DescribeAlarms`, `cloudwatch:DeleteAlarms`, `cloudwatch:ListTagsForResource`, `cloudwatch:TagResource`, `cloudwatch:UntagResource` on the `<base_name>-*` alarms | Alarms on Redis and the PostgreSQL instances | `create_monitoring = true` |
 | KMS | `kms:Decrypt`, `kms:GenerateDataKey` on the key | Bucket encryption with a customer-managed key | `s3_kms_key_arn` is set |
