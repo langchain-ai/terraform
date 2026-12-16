@@ -60,6 +60,11 @@ R='region = "us-west-2"\n'
 V018='{"smithdb_query_enabled":{"value":true}}'
 
 run "a new install with no state passes" 0 "" "$R" "NOSTATE"
+
+run "0.18 state with CloudTrail refuses even without its tfvars" 1 "still manages CloudTrail" "$R" 'module.eks.x\nmodule.cloudtrail[0].aws_cloudtrail.this' "$V018"
+run "a CloudTrail log bucket left under a wrapper module refuses" 1 "still manages CloudTrail" "$R" 'module.langsmith.module.cloudtrail[0].aws_s3_bucket.cloudtrail' "$V018"
+run "a counted CloudTrail lifecycle rule left alone refuses" 1 "still manages CloudTrail" "$R" 'module.cloudtrail[0].aws_s3_bucket_lifecycle_configuration.cloudtrail[0]' "$V018"
+run "data-only CloudTrail state and unrelated trails pass" 0 "" "$R" 'module.cloudtrail_external[0].aws_cloudtrail.this\naws_cloudtrail.external\nmodule.cloudtrail[0].data.aws_caller_identity.current' "$V018"
 run "an empty state passes" 0 "" "$R" ""
 run "an unreadable state refuses" 1 "could not read the Terraform state" "$R" "BROKEN"
 # The first 0.18 apply of a 0.17 install (no smithdb_query_enabled output yet).

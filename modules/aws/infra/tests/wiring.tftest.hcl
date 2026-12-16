@@ -28,7 +28,6 @@ run "optional_modules_absent_when_flags_are_false" {
 
   variables {
     create_firewall          = false
-    create_cloudtrail        = false
     create_monitoring        = false
     create_waf               = false
     create_bastion           = false
@@ -40,10 +39,6 @@ run "optional_modules_absent_when_flags_are_false" {
   assert {
     condition     = length(module.firewall) == 0
     error_message = "create_firewall = false still planned the firewall"
-  }
-  assert {
-    condition     = length(module.cloudtrail) == 0
-    error_message = "create_cloudtrail = false still planned CloudTrail"
   }
   assert {
     condition     = length(module.monitoring) == 0
@@ -132,24 +127,7 @@ run "create_firewall_adds_only_the_firewall" {
   }
 }
 
-run "create_cloudtrail_adds_only_cloudtrail" {
-  command = plan
-
-  variables {
-    create_cloudtrail = true
-  }
-
-  assert {
-    condition     = length(module.cloudtrail) == 1
-    error_message = "create_cloudtrail = true did not plan CloudTrail"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_cloudtrail = true also planned the WAF"
-  }
-}
-
-run "create_waf_adds_only_the_waf" {
+run "create_waf_adds_the_waf" {
   command = plan
 
   variables {
@@ -159,10 +137,6 @@ run "create_waf_adds_only_the_waf" {
   assert {
     condition     = length(module.waf) == 1
     error_message = "create_waf = true did not plan the WAF"
-  }
-  assert {
-    condition     = length(module.cloudtrail) == 0
-    error_message = "create_waf = true also planned CloudTrail"
   }
 }
 

@@ -47,10 +47,6 @@ AWS Account [icon: aws, color: blue] {
 
   // ── Account-level services (outside VPC) ──────────────────
 
-  // CloudTrail — opt-in: create_cloudtrail = true in tfvars
-  // Captures EKS API audit events and AWS API calls for compliance
-  CloudTrail [icon: aws-cloudtrail, color: gray]
-
   // CloudWatch Logs — receives logs from EKS nodes, controllers, LangSmith pods
   CloudWatch Logs [icon: server, color: gray]
 
@@ -383,7 +379,6 @@ Private Subnets AZ1-3 --> AWS Network Firewall: egress filtered by domain rules
 AWS Network Firewall --> NAT Gateway: allowed domains only
 
 // ── Observability ─────────────────────────────────────────────
-CloudTrail --> CloudWatch Logs: API audit events
 langsmith-backend --> CloudWatch Logs: application logs
 aws-load-balancer-controller --> CloudWatch Logs: controller logs
 

@@ -4,28 +4,23 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# upgrade-guard.sh — Refuses a 0.18 apply that would break a running install.
-# make apply and make quickdeploy run it before terraform apply. It refuses:
+# upgrade-guard.sh refuses an apply that would break a running install.
+# make apply and make quickdeploy run it before terraform apply.
+# It refuses:
 #
-# - any apply while the state still holds the NGINX ingress controller. 0.18
-#   removed enable_nginx_ingress, so the apply would delete the controller, its
-#   TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind
-#   it. The variable's validation catches a terraform.tfvars that still sets
-#   it; this catches one that no longer does.
-# - any apply while the state still holds the Karpenter SmithDB pools. In 0.17,
-#   enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter,
-#   so the apply would delete the pools and the controller under the running
-#   SmithDB pods.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the
-#   SmithDB settings to their defaults. In 0.17 an unset enable_smithdb,
-#   smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each
-#   defaults to true. Left unset, the first apply would switch the install to
-#   querying a SmithDB that holds none of its ClickHouse history. A 0.17 state
-#   is one without the smithdb_query_enabled output that 0.18 added.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves
-#   postgres_engine_version to its default. 0.17 defaulted it to 16 and 0.18 to
-#   18, and the module does not allow a major version upgrade, so RDS rejects the
-#   change and the apply fails partway, as does every apply after it.
+# - any apply while the state still holds the managed CloudTrail trail or its log bucket.
+#   0.19 removed them, so the apply would delete the trail and its audit logs.
+# - any apply while the state still holds the NGINX ingress controller.
+#   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
+#   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
+# - any apply while the state still holds the Karpenter SmithDB pools.
+#   In 0.17, enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter, so the apply would delete the pools and the controller under the running SmithDB pods.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the SmithDB settings to their defaults.
+#   In 0.17 an unset enable_smithdb, smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each defaults to true.
+#   Left unset, the first apply would switch the install to querying a SmithDB that holds none of its ClickHouse history.
+#   A 0.17 state is one without the smithdb_query_enabled output that 0.18 added.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves postgres_engine_version to its default.
+#   0.17 defaulted it to 16 and 0.18 to 18, and the module does not allow a major version upgrade, so RDS rejects the change and the apply fails partway, as does every apply after it.
 #
 # A new install (no state) passes. A failed read of the state refuses, because
 # it cannot show the apply is safe.
@@ -49,6 +44,14 @@ if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
   grep -q "No state file was found" <<< "$_state" && exit 0
   _refuse "could not read the Terraform state, so the upgrade checks cannot run: $_state"
 fi
+
+if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(_[[:alnum:]_]+)?\.cloudtrail)(\[[0-9]+\])?$' <<< "$_state"; then
+  _refuse "this state still manages CloudTrail resources, which 0.19 removed.
+       Applying could delete the trail and its audit logs.
+       Stay on 0.18 until you have moved management of the trail and log bucket out of this Terraform state or retired them and preserved any required logs." \
+    'README.md, "Upgrading from 0.18"'
+fi
+
 [[ -n "$_state" ]] || exit 0
 
 # Any one of the three: a failed apply can leave part of the set behind.

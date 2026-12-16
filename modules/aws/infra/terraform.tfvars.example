@@ -667,15 +667,6 @@ langsmith_namespace = "langsmith"
 #   Cost: S3 storage only (~$0.023/GB/month in us-east-1).
 # alb_access_logs_enabled = false
 
-# CloudTrail — records all AWS API calls in this account to S3:
-#   who did what, when, from where (IAM, S3, EKS, RDS, etc.).
-#   SKIP THIS if your organization already has an account-level or org-level
-#   CloudTrail — adding another is redundant and doubles your storage costs.
-#   To check: aws cloudtrail describe-trails --query 'trailList[*].Name'
-# create_cloudtrail             = false
-# cloudtrail_multi_region       = true    # recommended — catches global IAM events
-# cloudtrail_log_retention_days = 365     # set 0 to keep indefinitely
-
 # CloudWatch alarms on the data stores, at LangSmith's recommended thresholds:
 #   Redis memory above 80% (warning) and 90% (critical) of maxmemory, Redis
 #   evictions, and for each RDS PostgreSQL instance a 15-minute CPU above 60% and
