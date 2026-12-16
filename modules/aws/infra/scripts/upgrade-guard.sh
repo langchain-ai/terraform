@@ -4,28 +4,23 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# upgrade-guard.sh — Refuses a 0.18 apply that would break a running install.
-# make apply and make quickdeploy run it before terraform apply. It refuses:
+# upgrade-guard.sh refuses an apply that would break a running install.
+# make apply and make quickdeploy run it before terraform apply.
+# It refuses:
 #
-# - any apply while the state still holds the NGINX ingress controller. 0.18
-#   removed enable_nginx_ingress, so the apply would delete the controller, its
-#   TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind
-#   it. The variable's validation catches a terraform.tfvars that still sets
-#   it; this catches one that no longer does.
-# - any apply while the state still holds the Karpenter SmithDB pools. In 0.17,
-#   enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter,
-#   so the apply would delete the pools and the controller under the running
-#   SmithDB pods.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the
-#   SmithDB settings to their defaults. In 0.17 an unset enable_smithdb,
-#   smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each
-#   defaults to true. Left unset, the first apply would switch the install to
-#   querying a SmithDB that holds none of its ClickHouse history. A 0.17 state
-#   is one without the smithdb_query_enabled output that 0.18 added.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves
-#   postgres_engine_version to its default. 0.17 defaulted it to 16 and 0.18 to
-#   18, and the module does not allow a major version upgrade, so RDS rejects the
-#   change and the apply fails partway, as does every apply after it.
+# - any apply of an existing install whose terraform.tfvars still sets enable_public_eks_cluster = false, or whose state shows a private-only EKS API endpoint or cannot confirm public access.
+#   0.19 removed the private-only option, so the apply would open the API on the public endpoint.
+# - any apply while the state still holds the NGINX ingress controller.
+#   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
+#   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
+# - any apply while the state still holds the Karpenter SmithDB pools.
+#   In 0.17, enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter, so the apply would delete the pools and the controller under the running SmithDB pods.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the SmithDB settings to their defaults.
+#   In 0.17 an unset enable_smithdb, smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each defaults to true.
+#   Left unset, the first apply would switch the install to querying a SmithDB that holds none of its ClickHouse history.
+#   A 0.17 state is one without the smithdb_query_enabled output that 0.18 added.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves postgres_engine_version to its default.
+#   0.17 defaulted it to 16 and 0.18 to 18, and the module does not allow a major version upgrade, so RDS rejects the change and the apply fails partway, as does every apply after it.
 #
 # A new install (no state) passes. A failed read of the state refuses, because
 # it cannot show the apply is safe.
@@ -45,9 +40,38 @@ _refuse() {
   exit 1
 }
 
+_check_eks_api_access() {
+  local state="$1" cluster cluster_state doc migration
+  doc='README.md, "Upgrading from 0.18"'
+  migration='Stay on 0.18 if you require private-only API access.
+       Otherwise, migrate the existing clusters on 0.18 to public API access restricted to trusted eks_public_access_cidrs, and remove enable_public_eks_cluster from your inputs before upgrading.'
+  if grep -Eq '^[[:space:]]*enable_public_eks_cluster[[:space:]]*=[[:space:]]*(false|"false")[[:space:]]*($|#|//|/\*)' "$INFRA_DIR/terraform.tfvars" 2>/dev/null; then
+    _refuse "terraform.tfvars still sets enable_public_eks_cluster = false, which 0.19 no longer supports.
+       $migration" "$doc"
+  fi
+
+  while IFS= read -r cluster; do
+    [[ "$cluster" =~ (^|\.)module\.(eks|sandbox_eks(\[[0-9]+\])?)\.module\.eks\.aws_eks_cluster\.this(\[[0-9]+\])?$ ]] || continue
+    if ! cluster_state=$(terraform -chdir="$INFRA_DIR" state show -no-color "$cluster" 2>/dev/null); then
+      _refuse "could not verify public access for $cluster in Terraform state.
+       Refusing to change EKS API access." "$doc"
+    fi
+    if grep -Eq '^[[:space:]]*endpoint_public_access[[:space:]]*=[[:space:]]*false[[:space:]]*$' <<< "$cluster_state"; then
+      _refuse "$cluster still has a private-only EKS API endpoint.
+       $migration" "$doc"
+    fi
+    if ! grep -Eq '^[[:space:]]*endpoint_public_access[[:space:]]*=[[:space:]]*true[[:space:]]*$' <<< "$cluster_state"; then
+      _refuse "could not verify public access for $cluster in Terraform state.
+       Refusing to change EKS API access." "$doc"
+    fi
+  done <<< "$state"
+}
+
 if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
   grep -q "No state file was found" <<< "$_state" && exit 0
   _refuse "could not read the Terraform state, so the upgrade checks cannot run: $_state"
+elif [[ -n "$_state" ]]; then
+  _check_eks_api_access "$_state"
 fi
 [[ -n "$_state" ]] || exit 0
 

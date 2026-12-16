@@ -141,7 +141,7 @@ aws/
 │       ├── storage/        ← Platform S3 bucket, VPC Gateway Endpoint, bucket policy, TTL lifecycle (platform bucket only)
 │       ├── alb/            ← Application Load Balancer, security group, ACM integration
 │       ├── k8s-bootstrap/  ← Namespace, KEDA, cert-manager, ESO Helm release
-│       ├── bastion/        ← EC2 bastion host for private cluster access (optional)
+│       ├── bastion/        ← EC2 bastion host for in-VPC access (optional)
 │       ├── cloudtrail/     ← CloudTrail trail to S3 (optional)
 │       ├── waf/            ← WAFv2 Web ACL attached to ALB (optional)
 │       └── firewall/       ← AWS Network Firewall, FQDN-based egress filtering (optional)
@@ -1146,22 +1146,15 @@ install that does not set it sees no change. Audit policies often ask for 365 da
 
 ---
 
-## Private Cluster with Bastion Host
+## EKS API access and bastion host
 
-For customers who require a fully private EKS cluster (`enable_public_eks_cluster = false`), the EKS API endpoint is only reachable from within the VPC. A bastion host provides the access point.
+The main and optional dedicated sandbox EKS clusters have in-VPC and public API endpoints. Public access requires authentication and can be restricted with `eks_public_access_cidrs`.
 
-### How it works
-
-1. **First run from your workstation** — Deploy infrastructure with `create_bastion = true` and `enable_public_eks_cluster = true` (temporarily). This creates the bastion alongside everything else.
-2. **Switch to private** — Set `enable_public_eks_cluster = false` and re-apply. The EKS API endpoint becomes private-only.
-3. **All future work happens on the bastion** — SSM into the bastion, clone the repo, copy your `terraform.tfvars` and secrets, and run Pass 1/2 from there.
-
-### Setup
+To run deployment and troubleshooting commands from inside the VPC, you can provision an optional bastion host:
 
 ```hcl
 # terraform.tfvars
-enable_public_eks_cluster = false   # private API endpoint
-create_bastion            = true    # bastion for access
+create_bastion = true
 
 # Optional SSH (SSM is the default — no key needed):
 # bastion_key_name          = "my-keypair"
@@ -1201,8 +1194,7 @@ make deploy
 ### Important notes
 
 - The bastion's IAM role has `AmazonSSMManagedInstanceCore` attached, plus an inline policy that allows `eks:DescribeCluster` and `eks:ListClusters`. Add additional policies if you need the bastion to manage other AWS resources.
-- The bastion lives in a **public subnet** (for SSM agent connectivity). It does not need a public IP if your VPC has VPC endpoints for SSM (`ssm`, `ssmmessages`, `ec2messages`).
-- When the EKS API is private, `terraform plan/apply` targeting EKS resources **must** be run from within the VPC (i.e., the bastion). Running from your laptop will timeout.
+- By default the bastion lives in a **private subnet** without a public IP. Its SSM agent needs outbound connectivity through a NAT gateway or the SSM VPC endpoints (`ssm`, `ssmmessages`, `ec2messages`). Enabling SSH places it in a public subnet with a public IP.
 
 ---
 
@@ -1701,7 +1693,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `private_subnets` | `[]` | when !create_vpc | Existing private subnet IDs |
 | `public_subnets` | `[]` | when !create_vpc | Existing public subnet IDs |
 | `vpc_cidr_block` | `null` | when !create_vpc | Existing VPC CIDR block |
-| `enable_public_eks_cluster` | `true` | no | Enable public EKS API endpoint |
 | `eks_public_access_cidrs` | `["0.0.0.0/0"]` | no | CIDRs allowed to reach the public EKS API endpoint |
 | `eks_cluster_version` | `1.34` | no | EKS Kubernetes version |
 | `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups |
@@ -1758,7 +1749,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `alb_scheme` | `internet-facing` | no | ALB scheme: `internet-facing` or `internal` |
 | `alb_access_logs_enabled` | `false` | no | Enable ALB access logging to S3 |
 | `alb_existing_security_group_id` | `null` | no | Attach an existing SG to the ALB instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
-| `create_bastion` | `false` | no | Create EC2 bastion host for private cluster access (SSM or SSH) |
+| `create_bastion` | `false` | no | Create EC2 bastion host for in-VPC access (SSM or SSH) |
 | `bastion_instance_type` | `t3.micro` | no | EC2 instance type for bastion |
 | `bastion_key_name` | `null` | no | EC2 key pair for SSH (empty = SSM only) |
 | `bastion_enable_ssh` | `false` | no | Open port 22 on bastion security group |
@@ -1807,6 +1798,23 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
 | `tags` | `{}` | no | Additional tags applied to all resources |
+
+---
+
+## Upgrading from 0.18
+
+0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
+
+### Private-only EKS API
+
+0.19 removes `enable_public_eks_cluster`. The main and sandbox clusters always enable the public API endpoint, restricted by `eks_public_access_cidrs`.
+
+The guard refuses while `terraform.tfvars` still sets the input to `false`, while either cluster's endpoint is private-only, or when the state cannot show that public access is on. `make apply` and `make quickdeploy` both refuse.
+
+Stay on 0.18 if you need a private-only API. Otherwise, on 0.18:
+
+1. Move the clusters to public access restricted to trusted `eks_public_access_cidrs`.
+2. Remove `enable_public_eks_cluster` from `terraform.tfvars`.
 
 ---
 

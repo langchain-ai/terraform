@@ -25,6 +25,15 @@ mkdir -p "$TMP/bin" "$TMP/infra"
 cat > "$TMP/bin/terraform" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
+  *"state show -no-color"*)
+    address="${@: -1}"
+    case "$address" in
+      'module.eks.module.eks.aws_eks_cluster.this[0]') access="${MAIN_EKS_ACCESS:-true}" ;;
+      'module.sandbox_eks[0].module.eks.aws_eks_cluster.this[0]') access="${SANDBOX_EKS_ACCESS:-true}" ;;
+      *) exit 1 ;;
+    esac
+    [[ "$access" != BROKEN ]] || { echo 'Error: unsupported state schema' >&2; exit 1; }
+    printf '# %s:\nresource "aws_eks_cluster" "this" {\n    vpc_config {\n        endpoint_private_access = true\n        endpoint_public_access  = %s\n    }\n}\n' "$address" "$access" ;;
   *"state list"*)
     s=$(cat "$FAKE/state")
     [[ "$s" == NOSTATE ]] && { echo "No state file was found!"; exit 1; }
@@ -55,6 +64,16 @@ run() {
     FAIL=$((FAIL + 1)); echo "  FAIL  $name (exit $got, want $want)"; sed 's/^/        /' "$TMP/out"
   fi
 }
+
+EKS_V018='{"smithdb_query_enabled":{"value":true}}'
+EKS='module.eks.module.eks.aws_eks_cluster.this[0]'
+SANDBOX_EKS='module.sandbox_eks[0].module.eks.aws_eks_cluster.this[0]'
+run "a stale private-only tfvar refuses even when the main EKS endpoint is public" 1 "enable_public_eks_cluster = false" "enable_public_eks_cluster = false # private\n" "$EKS" "$EKS_V018"
+MAIN_EKS_ACCESS=false run "private main EKS state refuses without the old tfvar" 1 "private-only EKS API endpoint" "" "$EKS" "$EKS_V018"
+SANDBOX_EKS_ACCESS=false run "private sandbox EKS state refuses even when the main endpoint is public" 1 "private-only EKS API endpoint" "" "$EKS\n$SANDBOX_EKS" "$EKS_V018"
+run "public EKS endpoints pass with the old public setting" 0 "" "enable_public_eks_cluster = true\n" "$EKS\n$SANDBOX_EKS" "$EKS_V018"
+MAIN_EKS_ACCESS=BROKEN run "unreadable EKS endpoint state refuses" 1 "could not verify public access" "" "$EKS" "$EKS_V018"
+MAIN_EKS_ACCESS=null run "unknown EKS endpoint state refuses" 1 "could not verify public access" "" "$EKS" "$EKS_V018"
 
 R='region = "us-west-2"\n'
 V018='{"smithdb_query_enabled":{"value":true}}'

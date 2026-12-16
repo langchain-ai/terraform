@@ -316,50 +316,11 @@ terraform apply -var-file=terraform.tfvars
 
 ---
 
-### Issue #13 — Private EKS cluster unreachable from outside the VPC
+### Issue #13: EKS API unreachable from outside the VPC
 
-**Symptom:** `kubectl` and `terraform apply` timeout when `enable_public_eks_cluster = false`. During Pass 1 the in-cluster resources (gp3 StorageClass, AWS Load Balancer Controller, Cluster Autoscaler, Metrics Server) all fail together:
-```
-Error: Post "https://<cluster-id>.gr7.<region>.eks.amazonaws.com/apis/storage.k8s.io/v1/storageclasses":
-       dial tcp 10.0.3.234:443: i/o timeout
+**Symptom:** `kubectl` or `terraform apply` times out when run from a workstation or CI/CD runner outside the VPC.
 
-Error: Kubernetes cluster unreachable: Get "https://<cluster-id>.gr7.<region>.eks.amazonaws.com/version":
-       dial tcp 10.0.3.234:443: i/o timeout
-```
-
-**Cause:** The EKS API endpoint is private-only. The `kubernetes` and `helm` providers run wherever Terraform runs, so the address in the error is a private VPC IP with no route from outside. You must run commands from within the VPC — via the bastion host or a VPN connection — or expose the endpoint.
-
-**Fix — from inside the VPC:**
-
-```bash
-# If bastion was provisioned (create_bastion = true):
-aws ssm start-session --target <bastion-instance-id>
-
-# From the bastion, update kubeconfig and proceed normally:
-aws eks update-kubeconfig --region <region> --name <cluster-name>
-kubectl get nodes
-```
-
-If the bastion wasn't provisioned, set `create_bastion = true` and re-apply.
-
-**Fix — from a workstation outside the VPC:** expose the API endpoint and restrict it to your address:
-
-```bash
-curl -s https://checkip.amazonaws.com
-```
-
-```hcl
-# terraform.tfvars
-enable_public_eks_cluster = true
-eks_public_access_cidrs   = ["<your-ip>/32"]
-```
-
-```bash
-make plan    # shows the endpoint update plus the in-cluster resources still to add
-make apply
-```
-
-The endpoint update takes a few minutes, after which the previously failed resources converge on the same apply run. Note the allowlist has to be updated whenever your address changes — point it at a stable VPN egress range for anything beyond one-off testing, and never widen it to `0.0.0.0/0`.
+**Fix:** Check that `eks_public_access_cidrs` includes the client's public egress IP. Use a stable egress range, such as your corporate VPN, and keep the allowlist restricted. If the current restriction blocks Terraform itself, run the update from inside the VPC, for example through an existing SSM bastion.
 
 ---
 
@@ -622,7 +583,7 @@ Error: creating EC2 Instance: operation error EC2: RunInstances, ...
 bastion_root_volume_size_gb = 30   # 40 leaves headroom for kubectl and helm caches, and logs
 ```
 
-If the bastion is not needed — for example when the EKS endpoint is public with an IP allowlist (Issue #13) — set `create_bastion = false` instead.
+If you do not need the bastion for in-VPC access, set `create_bastion = false` instead.
 
 ---
 
