@@ -85,17 +85,6 @@ variable "vpc_cidr_block" {
   }
 }
 
-variable "enable_public_eks_cluster" {
-  type        = bool
-  description = <<-EOT
-    Whether to enable public access to the EKS cluster API endpoint.
-    Defaults to true for ease of initial setup. For production, set to false
-    and enable create_bastion to run all Terraform and Helm operations from
-    the bastion via SSM Session Manager.
-  EOT
-  default     = true
-}
-
 variable "eks_public_access_cidrs" {
   type        = list(string)
   description = "CIDRs allowed to reach the public EKS API endpoint. Defaults to unrestricted (0.0.0.0/0). Set to your corporate VPN egress CIDRs to lock down access while keeping the endpoint public."
@@ -656,7 +645,7 @@ variable "firewall_subnet_cidr" {
 #------------------------------------------------------------------------------
 variable "create_bastion" {
   type        = bool
-  description = "Create an EC2 bastion host in a public subnet for private EKS cluster access. Access via SSM Session Manager (default) or optional SSH."
+  description = "Create an EC2 bastion host for in-VPC access. Access via SSM Session Manager (default) or optional SSH."
   default     = false
 }
 

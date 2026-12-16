@@ -526,35 +526,12 @@ echo ""
 _ask "$(_choice_arg "eks_cluster_version")" "$(_numbered_prompt "4.1" "EKS Kubernetes version")" "$(_existing "eks_cluster_version" "1.34")"
 EKS_VERSION="$_REPLY"
 
-_existing_eks_public=$(_existing "enable_public_eks_cluster" "true")
-_existing_eks_public_cidrs=$(_existing "eks_public_access_cidrs" "0.0.0.0/0")
-EKS_PUBLIC="$_existing_eks_public"; EKS_PUBLIC_CIDRS="$_existing_eks_public_cidrs"; CREATE_BASTION="false"
+EKS_PUBLIC_CIDRS="$(_existing "eks_public_access_cidrs" "0.0.0.0/0")"
 
 if [[ "$PROFILE" == "prod" ]]; then
-  _eks_access_default=1; [[ "$_existing_eks_public" == "false" ]] && _eks_access_default=2
-  _ask_choice "$(_choice_arg "enable_public_eks_cluster")" "$_eks_access_default" "$(_numbered_prompt "4.2" "EKS API endpoint access:")" \
-    "Public — accessible from the internet (restrict with CIDRs)" \
-    "Private — accessible only from within the VPC (bastion recommended)"
-  if [[ "$_CHOICE" == "2" ]]; then
-    EKS_PUBLIC="false"
-    if [[ "$UPDATE_MODE" == "true" && "$_existing_eks_public" == "false" ]]; then
-      CREATE_BASTION="$(_existing "create_bastion" "false")"
-    else
-      CREATE_BASTION="true"
-      printf "\n  $(_dim "Bastion will be created for private cluster access via SSM.")\n"
-    fi
-  else
-    EKS_PUBLIC="true"
-    echo ""
-    _ask "$(_choice_arg "eks_public_access_cidrs")" "$(_numbered_prompt "4.3" "Restrict EKS API to specific CIDRs?" " — comma-separated")" "$(_existing "eks_public_access_cidrs" "0.0.0.0/0")"
-    EKS_PUBLIC_CIDRS="$_REPLY"
-  fi
-else
-  if [[ "$UPDATE_MODE" == "true" ]]; then
-    printf "  $(_dim "Dev profile: keeping the current EKS API endpoint access and CIDRs.")\n"
-  else
-    printf "  $(_dim "Dev profile: EKS API endpoint will be public.")\n"
-  fi
+  echo ""
+  _ask "$(_choice_arg "eks_public_access_cidrs")" "$(_numbered_prompt "4.3" "Restrict EKS API to specific CIDRs?" " (comma-separated)")" "$EKS_PUBLIC_CIDRS"
+  EKS_PUBLIC_CIDRS="$_REPLY"
 fi
 
 NODE_INSTANCE="$(_existing "instance_types" "m6a.2xlarge")"
@@ -1005,11 +982,7 @@ if [[ "$PROFILE" == "prod" ]]; then
     printf "  %s ${DIM}(unavailable: requires a Terraform-managed VPC)${RESET}\n" "$(_numbered_prompt "10.5" "AWS Network Firewall")"
   fi
   echo ""
-  if [[ "${CREATE_BASTION:-false}" != "true" ]]; then
-    _ask_yn "$(_choice_arg "create_bastion")" "$(_numbered_prompt "10.6" "Create a bastion host?")" "$([[ "$(_existing "create_bastion" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_BASTION="true" || CREATE_BASTION="${CREATE_BASTION:-false}"
-  else
-    printf "  %s ${DIM}(selected: yes)${RESET} — used for private EKS access\n" "$(_numbered_prompt "10.6" "Create a bastion host?")"
-  fi
+  _ask_yn "$(_choice_arg "create_bastion")" "$(_numbered_prompt "10.6" "Create a bastion host?")" "$([[ "$(_existing "create_bastion" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_BASTION="true" || CREATE_BASTION="false"
 else
   CREATE_BASTION="$(_existing "create_bastion" "false")"
   printf "  $(_dim "Dev profile: security add-ons skipped. Edit terraform.tfvars to enable.")\n"
@@ -1177,13 +1150,7 @@ _show_summary() {
 
   _summary_section "4. EKS Cluster"
   _summary_row "Kubernetes version:" "$EKS_VERSION"
-  local eks_api_summary="public"
-  if [[ "$EKS_PUBLIC" != "true" ]]; then
-    eks_api_summary="private"
-    [[ "$CREATE_BASTION" == "true" ]] && eks_api_summary="private + bastion"
-  fi
-  _summary_row "EKS API:" "$eks_api_summary"
-  [[ "$EKS_PUBLIC" == "true" && -n "$EKS_PUBLIC_CIDRS" ]] && _summary_row "EKS public CIDRs:" "$EKS_PUBLIC_CIDRS"
+  [[ -n "$EKS_PUBLIC_CIDRS" ]] && _summary_row "EKS public CIDRs:" "$EKS_PUBLIC_CIDRS"
   _summary_row "Node instance type:" "$NODE_INSTANCE"
   _summary_row "Node minimum:" "$NODE_MIN"
   _summary_row "Node maximum:" "$NODE_MAX"
@@ -1317,8 +1284,7 @@ cat >> "$OUTPUT" << TFVARS
 #------------------------------------------------------------------------------
 # EKS
 #------------------------------------------------------------------------------
-eks_cluster_version       = "${EKS_VERSION}"
-enable_public_eks_cluster = ${EKS_PUBLIC}
+eks_cluster_version = "${EKS_VERSION}"
 TFVARS
 
 [[ -n "$EKS_PUBLIC_CIDRS" ]] && echo "eks_public_access_cidrs = $(_tf_list "$EKS_PUBLIC_CIDRS")" >> "$OUTPUT"

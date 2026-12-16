@@ -35,12 +35,6 @@ variable "cluster_addons" {
   default     = {}
 }
 
-variable "public_cluster_enabled" {
-  type        = bool
-  description = "Whether the sandbox EKS API endpoint is publicly reachable"
-  default     = false
-}
-
 variable "public_access_cidrs" {
   type        = list(string)
   description = "CIDRs allowed to reach the public sandbox EKS API endpoint"

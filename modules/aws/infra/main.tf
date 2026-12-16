@@ -317,7 +317,6 @@ module "eks" {
   eks_managed_node_group_defaults = var.eks_managed_node_group_defaults
   eks_managed_node_groups         = var.eks_managed_node_groups
   extra_eks_managed_node_groups   = local.extra_eks_managed_node_groups
-  public_cluster_enabled          = var.enable_public_eks_cluster
   public_access_cidrs             = var.eks_public_access_cidrs
   create_langsmith_irsa_role      = var.create_langsmith_irsa_role
   langsmith_namespace             = var.langsmith_namespace
@@ -338,7 +337,6 @@ module "sandbox_eks" {
   subnet_ids                  = local.private_subnets
   managed_node_group_defaults = var.eks_managed_node_group_defaults
   cluster_addons              = var.eks_addons
-  public_cluster_enabled      = var.enable_public_eks_cluster
   public_access_cidrs         = var.eks_public_access_cidrs
   cluster_enabled_log_types   = var.eks_cluster_enabled_log_types
   cluster_log_retention_days  = var.eks_cluster_log_retention_days
