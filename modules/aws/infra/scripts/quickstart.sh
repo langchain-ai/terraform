@@ -980,10 +980,8 @@ fi
 ALB_LOGS="$(_existing "alb_access_logs_enabled" "false")"
 CREATE_CLOUDTRAIL="$(_existing "create_cloudtrail" "false")"
 CREATE_WAF="$(_existing "create_waf" "false")"
-CREATE_FIREWALL="$(_existing "create_firewall" "false")"
 # No SSO question: `make sso` turns it on after checking its prerequisites, so keep the existing value instead of dropping it.
 ENABLE_SSO_OIDC="$(_existing "enable_sso_oidc" "false")"
-[[ "$CREATE_VPC" == "false" ]] && CREATE_FIREWALL="false"
 
 if [[ "$PROFILE" == "prod" ]]; then
   if [[ "${ALB_SCHEME:-}" == "internal" ]]; then
@@ -998,12 +996,6 @@ if [[ "$PROFILE" == "prod" ]]; then
   _ask_yn "$(_choice_arg "create_cloudtrail")" "$(_numbered_prompt "10.3" "Create CloudTrail?" " — skip if an organization-level trail exists")" "$([[ "$(_existing "create_cloudtrail" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_CLOUDTRAIL="true" || CREATE_CLOUDTRAIL="false"
   echo ""
   _ask_yn "$(_choice_arg "create_waf")" "$(_numbered_prompt "10.4" "Enable WAF on the ALB?" " — ~\$10/month")" "$([[ "$(_existing "create_waf" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_WAF="true" || CREATE_WAF="false"
-  echo ""
-  if [[ "$CREATE_VPC" == "true" ]]; then
-    _ask_yn "$(_choice_arg "create_firewall")" "$(_numbered_prompt "10.5" "Enable AWS Network Firewall?" " — FQDN egress filtering, ~\$0.40/hour")" "$([[ "$(_existing "create_firewall" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_FIREWALL="true" || CREATE_FIREWALL="false"
-  else
-    printf "  %s ${DIM}(unavailable: requires a Terraform-managed VPC)${RESET}\n" "$(_numbered_prompt "10.5" "AWS Network Firewall")"
-  fi
   echo ""
   if [[ "${CREATE_BASTION:-false}" != "true" ]]; then
     _ask_yn "$(_choice_arg "create_bastion")" "$(_numbered_prompt "10.6" "Create a bastion host?")" "$([[ "$(_existing "create_bastion" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_BASTION="true" || CREATE_BASTION="${CREATE_BASTION:-false}"
@@ -1228,7 +1220,6 @@ _show_summary() {
   _summary_bool_row "ALB access logs:" "$ALB_LOGS"
   _summary_bool_row "CloudTrail:" "$CREATE_CLOUDTRAIL"
   _summary_bool_row "WAF:" "$CREATE_WAF"
-  _summary_bool_row "Network Firewall:" "$CREATE_FIREWALL"
   _summary_bool_row "Bastion:" "$CREATE_BASTION"
   _summary_bool_row "SSO login:" "$ENABLE_SSO_OIDC"
 
@@ -1426,7 +1417,6 @@ alb_scheme              = "${ALB_SCHEME}"
 alb_access_logs_enabled = ${ALB_LOGS}
 create_cloudtrail       = ${CREATE_CLOUDTRAIL}
 create_waf              = ${CREATE_WAF}
-create_firewall         = ${CREATE_FIREWALL}
 create_bastion          = ${CREATE_BASTION}
 enable_sso_oidc         = ${ENABLE_SSO_OIDC}
 

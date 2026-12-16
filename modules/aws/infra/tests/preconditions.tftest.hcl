@@ -108,12 +108,8 @@ run "cert_manager_irsa_without_an_email_is_rejected" {
 
 # ── Bring your own VPC ───────────────────────────────────────────────────────
 
-# Two bring-your-own-VPC rules have no run here: create_vpc = false with none of
-# the VPC inputs, and create_vpc = false with create_firewall = true. Terraform
-# keeps planning past an expected failure, so each run reaches the configuration
-# the precondition exists to prevent and fails there instead, on a null VPC ID
-# and on module.vpc[0] against an empty tuple. A precondition is testable this
-# way only when the configuration it rejects still evaluates.
+# The rule requiring existing VPC inputs has no run here.
+# Terraform keeps planning past an expected failure and runs into a null VPC ID, which makes the rest of the configuration fail independently of the precondition.
 
 run "byo_vpc_serving_the_internet_without_public_subnets_is_rejected" {
   command = plan
