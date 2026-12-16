@@ -751,15 +751,6 @@ enable_istio_gateway = false
 #   aws route53 list-hosted-zones --query 'HostedZones[*].[Name,Id]' --output table
 # cert_manager_hosted_zone_id = "Z1ABCDEF123456"
 
-# WAF (Web Application Firewall) — attaches a WAFv2 Web ACL to the ALB.
-#   Docs: https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html
-#   Includes AWS managed rule groups:
-#     - AWSManagedRulesCommonRuleSet (OWASP Top 10)
-#     - AWSManagedRulesKnownBadInputsRuleSet (Log4Shell, etc.)
-#     - AWSManagedRulesAmazonIpReputationList (known bad IPs)
-#   Cost: ~$5/mo base + $1/mo per rule group + $0.60/million requests.
-# create_waf = false
-
 # Network Firewall — FQDN-based egress filtering for outbound internet traffic.
 #   Deploys an AWS Network Firewall between private subnets and the NAT gateway.
 #   All traffic leaving the VPC is inspected. Only destinations in

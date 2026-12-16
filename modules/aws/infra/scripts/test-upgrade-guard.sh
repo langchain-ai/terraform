@@ -61,6 +61,9 @@ V018='{"smithdb_query_enabled":{"value":true}}'
 
 run "a new install with no state passes" 0 "" "$R" "NOSTATE"
 run "an empty state passes" 0 "" "$R" ""
+run "0.18 state with only the WAF ACL refuses even without create_waf" 1 "still manages AWS WAF" "$R" 'module.eks.x\nmodule.waf[0].aws_wafv2_web_acl.this' "$V018"
+run "0.18 state with only the WAF association under a wrapper refuses" 1 "still manages AWS WAF" "$R" 'module.install.module.waf[0].aws_wafv2_web_acl_association.this' "$V018"
+run "0.18 state with a separately managed WAF passes" 0 "" "$R" 'module.edge.aws_wafv2_web_acl.this\nmodule.waf[0].data.aws_wafv2_web_acl.this' "$V018"
 run "an unreadable state refuses" 1 "could not read the Terraform state" "$R" "BROKEN"
 # The first 0.18 apply of a 0.17 install (no smithdb_query_enabled output yet).
 run "0.17 state without enable_smithdb refuses" 1 "set enable_smithdb" "$R" 'module.eks.x'

@@ -30,7 +30,6 @@ run "optional_modules_absent_when_flags_are_false" {
     create_firewall          = false
     create_cloudtrail        = false
     create_monitoring        = false
-    create_waf               = false
     create_bastion           = false
     create_cert_manager_irsa = false
     enable_sandboxes         = false
@@ -48,10 +47,6 @@ run "optional_modules_absent_when_flags_are_false" {
   assert {
     condition     = length(module.monitoring) == 0
     error_message = "create_monitoring = false still planned the CloudWatch alarms"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_waf = false still planned the WAF"
   }
   assert {
     condition     = length(module.bastion) == 0
@@ -126,10 +121,6 @@ run "create_firewall_adds_only_the_firewall" {
     condition     = length(module.firewall) == 1
     error_message = "create_firewall = true did not plan the firewall"
   }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_firewall = true also planned the WAF"
-  }
 }
 
 run "create_cloudtrail_adds_only_cloudtrail" {
@@ -143,27 +134,6 @@ run "create_cloudtrail_adds_only_cloudtrail" {
     condition     = length(module.cloudtrail) == 1
     error_message = "create_cloudtrail = true did not plan CloudTrail"
   }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_cloudtrail = true also planned the WAF"
-  }
-}
-
-run "create_waf_adds_only_the_waf" {
-  command = plan
-
-  variables {
-    create_waf = true
-  }
-
-  assert {
-    condition     = length(module.waf) == 1
-    error_message = "create_waf = true did not plan the WAF"
-  }
-  assert {
-    condition     = length(module.cloudtrail) == 0
-    error_message = "create_waf = true also planned CloudTrail"
-  }
 }
 
 run "create_bastion_adds_only_the_bastion" {
@@ -176,10 +146,6 @@ run "create_bastion_adds_only_the_bastion" {
   assert {
     condition     = length(module.bastion) == 1
     error_message = "create_bastion = true did not plan the bastion"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_bastion = true also planned the WAF"
   }
 }
 
