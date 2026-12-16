@@ -1,9 +1,7 @@
-# Bastion host for private EKS cluster access.
+# Bastion host for in-VPC access.
 # Defaults to a private subnet with SSM Session Manager (no public IP needed).
-# Set enable_ssh = true + associate_public_ip = true for SSH access from a
-# public subnet. Pre-installs kubectl, helm, aws cli, and terraform so
-# operators can run Pass 1/2 from the bastion when the EKS API endpoint
-# is private-only.
+# Set enable_ssh = true + associate_public_ip = true for SSH access from a public subnet.
+# Pre-installs kubectl, helm, aws cli, and terraform so operators can run Pass 1/2 from within the VPC.
 
 data "aws_ami" "al2023" {
   most_recent = true
