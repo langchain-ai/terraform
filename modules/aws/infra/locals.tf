@@ -68,9 +68,7 @@ locals {
   )
   # In-cluster callers of the LangSmith hostname reach an internal ALB from
   # their pod IPs, so a restricted alb_allowed_cidr_blocks still admits them.
-  # sandbox_nat_egress_cidrs is empty unless separate-cluster sandboxes opt in
-  # (see below).
-  alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.pod_cidr_blocks, local.sandbox_nat_egress_cidrs))
+  alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.pod_cidr_blocks, local.alb_nat_egress_cidrs))
 
   # Who reaches the LangSmith Postgres and Redis. Separate-cluster sandbox nodes
   # share the private subnets, so a CIDR rule would admit them: those stores
@@ -224,18 +222,19 @@ locals {
     local.external_sandbox_runtime && var.alb_scheme == "internal"
   ) ? [module.sandbox_eks[0].node_security_group_id] : []
 
-  # Internet-facing ALB: the request exits through the NAT gateway and comes back
-  # as public traffic, so only alb_allowed_cidr_blocks can match it. An allowlist
-  # left at 0.0.0.0/0 already admits it; a narrowed one does not, and we refuse to
-  # widen it implicitly because the NAT address is shared with untrusted sandbox
-  # workloads. See variables.tf (sandbox_alb_allow_nat_egress).
+  # Internet-facing ALB: requests that exit through the NAT gateway come back as public traffic.
+  # An open allowlist already admits them.
+  # With a restricted allowlist, Engine admits the NAT addresses unless engine_alb_allow_nat_egress is false.
+  # The separate sandbox runtime still needs its own opt-in, because the NAT is shared with untrusted workloads.
   alb_allowlist_is_open = contains(var.alb_allowed_cidr_blocks, "0.0.0.0/0")
 
-  sandbox_nat_egress_cidrs = (
-    local.external_sandbox_runtime
-    && var.alb_scheme == "internet-facing"
-    && var.sandbox_alb_allow_nat_egress
+  alb_nat_egress_cidrs = (
+    var.alb_scheme == "internet-facing"
     && var.create_vpc
+    && (
+      (var.enable_engine && var.engine_alb_allow_nat_egress && !local.alb_allowlist_is_open)
+      || (local.external_sandbox_runtime && var.sandbox_alb_allow_nat_egress)
+    )
   ) ? [for ip in module.vpc[0].nat_public_ips : "${ip}/32"] : []
 
   # Egress filtering is FQDN-based and applies to the shared private route tables,
