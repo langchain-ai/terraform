@@ -74,7 +74,6 @@ _region=$(_parse_tfvar "region") || _region="${AWS_REGION:-}"
 _tls_source=$(_parse_tfvar "tls_certificate_source") || _tls_source="none"
 _acm_arn=$(_parse_tfvar "acm_certificate_arn") || _acm_arn=""
 _alb_scheme=$(_parse_tfvar "alb_scheme") || _alb_scheme="internet-facing"
-_clickhouse_source=$(_parse_tfvar "clickhouse_source") || _clickhouse_source="in-cluster"
 _langsmith_domain=$(_parse_tfvar "langsmith_domain") || _langsmith_domain=""
 _sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source="in-cluster"
 # Gateway mode comes from the Terraform outputs, not the tfvars text: enable_envoy_gateway
@@ -84,27 +83,8 @@ _sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_run
 _enable_envoy_gateway=$(_read_applied_flag "enable_envoy_gateway" false)
 _enable_istio_gateway=$(_read_applied_flag "enable_istio_gateway" false)
 
-# The defaults match variables.tf, for a run before the first apply.
-_enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
-_smithdb_ingestion_enabled=$(_read_applied_flag "smithdb_ingestion_enabled" true)
-_smithdb_query_enabled=$(_read_applied_flag "smithdb_query_enabled" true)
+_smithdb_require_enabled || exit 1
 _smithdb_metastore_use_ssl=$(_parse_tfvar "smithdb_metastore_use_ssl") || _smithdb_metastore_use_ssl="true"
-
-# The gates default to true and count only with SmithDB on (as in outputs.tf).
-if [[ "$_enable_smithdb" != "true" ]]; then
-  _smithdb_ingestion_enabled=false; _smithdb_query_enabled=false
-fi
-if [[ "$_smithdb_ingestion_enabled" != "true" && "$_smithdb_query_enabled" == "true" ]]; then
-  echo "ERROR: SmithDB queries require smithdb_ingestion_enabled = true." >&2
-  exit 1
-fi
-# upgrade-guard.sh covers only make apply, and an unset query gate defaults to on,
-# so confirm it against the live release before writing it.
-if [[ "$_smithdb_query_enabled" == "true" ]] && ! _tfvar_is_true "smithdb_query_enabled"; then
-  _tf_release_name=$(_parse_tfvar "langsmith_release_name") || _tf_release_name="langsmith"
-  _tf_namespace=$(_parse_tfvar "langsmith_namespace") || _tf_namespace="langsmith"
-  _smithdb_query_cutover_check "${RELEASE_NAME:-$_tf_release_name}" "${NAMESPACE:-$_tf_namespace}" || exit 1
-fi
 
 _gateway_modes=0
 [[ "$_enable_envoy_gateway" == "true" ]] && _gateway_modes=$(( _gateway_modes + 1 )) || true
@@ -397,99 +377,6 @@ else
   echo "  ✗ Deployments (enable_deployments = false)"
 fi
 
-# Insights. In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
-# The chart reads every connection field of an external ClickHouse from the
-# langsmith-clickhouse Secret, so the values hold only the pointer to it. As on
-# 0.17, the details are asked for on the first run only: an earlier overrides
-# file or langsmith-values-local.yaml that names the Secret means it was set up,
-# and a re-run then needs no cluster. deploy.sh checks that the Secret exists.
-if [[ "$_enable_insights" == "true" ]]; then
-  echo "  ✔ Insights (ClickHouse: $_clickhouse_source)"
-  if [[ "$_clickhouse_source" != "in-cluster" ]]; then
-    cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
-clickhouse:
-  external:
-    enabled: true
-    existingSecretName: "langsmith-clickhouse"
-CHEOF
-    _ch_ref=""
-    for _ch_file in "$VALUES_DIR/$_VALUES_OVERRIDES" "$VALUES_DIR/$_VALUES_LOCAL"; do
-      [[ -z "$_ch_ref" && -f "$_ch_file" ]] || continue
-      _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
-    done
-    _ch_state=present
-    if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
-      echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
-      echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
-      exit 1
-    fi
-    if [[ "$_ch_state" == missing ]]; then
-      if [[ ! -t 0 ]]; then
-        echo "ERROR: clickhouse_source = external, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
-        echo "       Run make init-values in a terminal to enter the ClickHouse connection details." >&2
-        exit 1
-      fi
-      echo ""
-      echo "  Insights requires an external ClickHouse instance."
-      printf "  ClickHouse host: "
-      read -r _ch_host
-      if [[ -z "$_ch_host" ]]; then
-        echo "ERROR: ClickHouse host is required." >&2
-        exit 1
-      fi
-      printf "  ClickHouse port [8123]: "
-      read -r _ch_port
-      _ch_port="${_ch_port:-8123}"
-      printf "  ClickHouse native port [9000]: "
-      read -r _ch_native_port
-      _ch_native_port="${_ch_native_port:-9000}"
-      if ! [[ "$_ch_port" =~ ^[0-9]+$ && "$_ch_native_port" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: ClickHouse ports must be numeric." >&2
-        exit 1
-      fi
-      printf "  ClickHouse database [default]: "
-      read -r _ch_db
-      _ch_db="${_ch_db:-default}"
-      printf "  ClickHouse username [default]: "
-      read -r _ch_user
-      _ch_user="${_ch_user:-default}"
-      printf "  ClickHouse password: "
-      read -rs _ch_pass
-      echo ""
-      printf "  Enable TLS? [Y/n]: "
-      read -r _ch_tls
-      _ch_tls="${_ch_tls:-Y}"
-      [[ "$_ch_tls" =~ ^[Yy] ]] && _ch_tls_val="true" || _ch_tls_val="false"
-
-      # The password goes through a file only its owner can read, never
-      # --from-literal: argv is world-readable in the process list for as long
-      # as kubectl runs. The EXIT trap removes $_frag_dir and the file.
-      _ch_pass_file="$_frag_dir/clickhouse-password"
-      (umask 077 && printf '%s' "$_ch_pass" > "$_ch_pass_file")
-      unset _ch_pass
-
-      echo ""
-      echo "  Creating langsmith-clickhouse K8s Secret..."
-      # A failure stops here, before any overrides file names a Secret that the
-      # next run would then take as set up.
-      if ! kubectl create secret generic langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
-        --from-literal=clickhouse_host="${_ch_host}" \
-        --from-literal=clickhouse_port="${_ch_port}" \
-        --from-literal=clickhouse_native_port="${_ch_native_port}" \
-        --from-literal=clickhouse_user="${_ch_user}" \
-        --from-file=clickhouse_password="$_ch_pass_file" \
-        --from-literal=clickhouse_db="${_ch_db}" \
-        --from-literal=clickhouse_tls="${_ch_tls_val}" \
-        --dry-run=client -o yaml | kubectl apply -f -; then
-        echo "ERROR: could not create the Secret langsmith-clickhouse in namespace ${NAMESPACE:-langsmith} (message above)." >&2
-        echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
-        exit 1
-      fi
-      echo "  Secret langsmith-clickhouse created/updated."
-    fi
-  fi
-fi
-
 # ── Fleet ────────────────────────────────────────────────────────────────────
 # Fleet, Chat and Insights each use their own database on the shared RDS and
 # their own DB index on the shared ElastiCache (K8s Secrets created by
@@ -508,7 +395,9 @@ else
   echo "  ✗ LangSmith Chat (formerly Polly) (enable_polly = false)"
 fi
 
-if [[ "$_enable_insights" != "true" ]]; then
+if [[ "$_enable_insights" == "true" ]]; then
+  echo "  ✔ Insights"
+else
   echo "  ✗ Insights (enable_insights = false)"
 fi
 
@@ -947,10 +836,6 @@ commonEnv:
     value: "${_region}"
   - name: AWS_DEFAULT_REGION
     value: "${_region}"
-  # The medium reads, medium writes pattern in the scale guide; commonEnv lives here
-  # because a list in a later file replaces the base values' list.
-  - name: CLICKHOUSE_ASYNC_INSERT_WAIT_PCT_FLOAT
-    value: "0"
 $( [[ "$_enable_usage_telemetry" == "true" ]] && cat <<'TELEMETRY'
   - name: PHONE_HOME_USAGE_REPORTING_ENABLED
     value: "true"
@@ -1016,26 +901,22 @@ YAML
 # below add the object-store bucket, region, IRSA role ARN, and metastore
 # secret-key mapping from the infra outputs, and the node selector and
 # tolerations that put SmithDB on its own node group.
-if [[ "$_enable_smithdb" == "true" ]]; then
-  _smithdb_overrides="$_frag_dir/smithdb-overrides.yaml"
+_smithdb_overrides="$_frag_dir/smithdb-overrides.yaml"
 
-  SMITHDB_BUCKET=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_object_store_bucket 2>/dev/null) || SMITHDB_BUCKET=""
-  SMITHDB_IRSA_ROLE_ARN=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_irsa_role_arn 2>/dev/null) || SMITHDB_IRSA_ROLE_ARN=""
-  SMITHDB_CACHE_STORAGE_CLASS=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage_class_name 2>/dev/null) || SMITHDB_CACHE_STORAGE_CLASS=""
-  if [[ -z "$SMITHDB_BUCKET" || -z "$SMITHDB_IRSA_ROLE_ARN" || -z "$SMITHDB_CACHE_STORAGE_CLASS" ]]; then
-    echo "ERROR: enable_smithdb = true but smithdb_object_store_bucket / smithdb_irsa_role_arn / smithdb_cache_storage_class_name outputs are empty." >&2
-    echo "       Is 'terraform apply' complete in $INFRA_DIR with enable_smithdb = true?" >&2
-    exit 1
-  fi
-  echo "  smithdb_object_store_bucket = $SMITHDB_BUCKET"
-  echo "  smithdb_irsa_role_arn       = $SMITHDB_IRSA_ROLE_ARN"
+SMITHDB_BUCKET=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_object_store_bucket 2>/dev/null) || SMITHDB_BUCKET=""
+SMITHDB_IRSA_ROLE_ARN=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_irsa_role_arn 2>/dev/null) || SMITHDB_IRSA_ROLE_ARN=""
+SMITHDB_CACHE_STORAGE_CLASS=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage_class_name 2>/dev/null) || SMITHDB_CACHE_STORAGE_CLASS=""
+if [[ -z "$SMITHDB_BUCKET" || -z "$SMITHDB_IRSA_ROLE_ARN" || -z "$SMITHDB_CACHE_STORAGE_CLASS" ]]; then
+  echo "ERROR: SmithDB requires the smithdb_object_store_bucket, smithdb_irsa_role_arn, and smithdb_cache_storage_class_name outputs." >&2
+  echo "       Is 'terraform apply' complete in $INFRA_DIR?" >&2
+  exit 1
+fi
+echo "  smithdb_object_store_bucket = $SMITHDB_BUCKET"
+echo "  smithdb_irsa_role_arn       = $SMITHDB_IRSA_ROLE_ARN"
 
-  cat > "$_smithdb_overrides" << SMITHDB_YAML
+cat > "$_smithdb_overrides" << SMITHDB_YAML
 # Auto-generated by init-values.sh — SmithDB environment-specific overrides.
 # Re-run init-values.sh to refresh from Terraform outputs.
-#
-# Advance these flags one stage at a time by following the SmithDB installation
-# guide.
 smithdb:
   cache:
     storageClassName: "${SMITHDB_CACHE_STORAGE_CLASS}"
@@ -1085,18 +966,7 @@ $(_smithdb_pool_scheduling "      ")
   clusterManager:
     deployment:
 $(_smithdb_pool_scheduling "      ")
-  migration:
-    taskdb:
-      postgres:
-        statefulSet:
-$(_smithdb_pool_scheduling "          ")
-  langsmith:
-    ingestion:
-      enabled: ${_smithdb_ingestion_enabled}
-    query:
-      enabled: ${_smithdb_query_enabled}
 SMITHDB_YAML
-fi
 
 # ── Merge everything into langsmith-values-overrides.yaml ─────────────────────
 # The sources merge in the order deploy.sh layered them on 0.17, after the base
@@ -1116,9 +986,6 @@ if [[ "$_enable_engine" == "true" ]]; then
 fi
 if [[ "$_enable_insights" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-insights.yaml"
-  if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
-    _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the external ClickHouse Secret, from clickhouse_source"
-  fi
 fi
 if [[ "$_enable_polly" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-polly.yaml"
@@ -1135,10 +1002,9 @@ fi
 if [[ "$_enable_sso_oidc" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-sso.yaml"
 fi
-if [[ "$_enable_smithdb" == "true" ]]; then
-  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
-  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity, node group and gates from Terraform outputs"
-fi
+_values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
+_values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity and node group from Terraform outputs"
+
 if [[ "$_observability_collector" != "none" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-observability-${_observability_collector}.yaml"
 fi
@@ -1146,19 +1012,24 @@ _values_plan_local "$VALUES_DIR"
 
 # The SmithDB cache volumes and tier resources, worked out from the merged values
 # with the base values first, as make deploy did before 0.18.
-if [[ "$_enable_smithdb" == "true" ]]; then
-  _smithdb_cache_storage=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage 2>/dev/null) || _smithdb_cache_storage=""
-  _smithdb_cache_storage=$(_smithdb_cache_mode "$_smithdb_cache_storage" "$(_parse_tfvar "smithdb_cache_storage" || true)") || exit 1
-  VALUES_ARGS=(-f "$EXAMPLES_DIR/$_VALUES_BASE" "${_VALUES_PLAN_ARGS[@]}")
-  _i=${#VALUES_ARGS[@]}
-  _smithdb_managed_values "$_smithdb_cache_storage" || exit 1
-  while (( _i < ${#VALUES_ARGS[@]} )); do
-    _values_plan_set "${VALUES_ARGS[_i]}" "${VALUES_ARGS[_i + 1]}"
-    _i=$((_i + 2))
-  done
-  _values_plan_resolved smithdb_cache_storage "$_smithdb_cache_storage"
-  echo "SmithDB: ${SMITHDB_RESOURCE_TIER} tier, ${_smithdb_cache_storage} cache"
-fi
+_smithdb_cache_storage=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage 2>/dev/null) || _smithdb_cache_storage=""
+_smithdb_cache_storage=$(_smithdb_cache_mode "$_smithdb_cache_storage" "$(_parse_tfvar "smithdb_cache_storage" || true)") || exit 1
+VALUES_ARGS=(-f "$EXAMPLES_DIR/$_VALUES_BASE" "${_VALUES_PLAN_ARGS[@]}")
+_i=${#VALUES_ARGS[@]}
+_smithdb_managed_values "$_smithdb_cache_storage" || exit 1
+while (( _i < ${#VALUES_ARGS[@]} )); do
+  _values_plan_set "${VALUES_ARGS[_i]}" "${VALUES_ARGS[_i + 1]}"
+  _i=$((_i + 2))
+done
+_values_plan_resolved smithdb_cache_storage "$_smithdb_cache_storage"
+echo "SmithDB: ${SMITHDB_RESOURCE_TIER} tier, ${_smithdb_cache_storage} cache"
+
+_values_plan_set --set "clickhouse.enabled=false"
+_values_plan_set --set "clickhouse.external.enabled=false"
+_values_plan_set --set "smithdb.enabled=true"
+_values_plan_set --set "smithdb.langsmith.ingestion.enabled=true"
+_values_plan_set --set "smithdb.langsmith.query.enabled=true"
+_values_plan_set --set "smithdb.langsmith.migration.enabled=false"
 
 # The chart defaults Chat and Insights to enabled, and Fleet needs host-backend.
 _values_plan_set --set "polly.enabled=$_enable_polly"
@@ -1180,7 +1051,7 @@ done
 
 # Recorded in the header, so make deploy stops when one of them changes.
 _values_plan_tfvars name_prefix environment region tls_certificate_source acm_certificate_arn \
-  alb_scheme clickhouse_source langsmith_domain langsmith_admin_email sandbox_runtime_source \
+  alb_scheme langsmith_domain langsmith_admin_email sandbox_runtime_source \
   sandbox_service_url_base_url enable_envoy_gateway enable_istio_gateway \
   enable_deployments enable_insights enable_polly enable_usage_telemetry enable_fleet \
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \
@@ -1190,7 +1061,6 @@ _values_plan_tfvars name_prefix environment region tls_certificate_source acm_ce
   langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key
 _values_plan_resolved enable_envoy_gateway "$_enable_envoy_gateway"
 _values_plan_resolved enable_istio_gateway "$_enable_istio_gateway"
-_values_plan_resolved enable_smithdb "$_enable_smithdb"
 _values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh \
   helm/scripts/_addon-storage.sh infra/scripts/_smithdb.sh
 

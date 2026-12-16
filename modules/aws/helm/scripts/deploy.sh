@@ -32,14 +32,15 @@ source "$SCRIPT_DIR/_values.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 _stop_if_nginx_applied || exit 1
+source "$MODULE_DIR/infra/scripts/_smithdb.sh"
+_smithdb_require_enabled || exit 1
 
 # Stop before anything touches the cluster: the 0.17 layout, a missing or
 # hand-edited values file, or one that make init-values wrote for other inputs.
 _values_check "$MODULE_DIR" "$VALUES_DIR" || exit 1
 _values_stale=$(_values_resolved_drift "$ENV_FILE" \
   "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
-  "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-  "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+  "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)")
 if [[ -n "$_values_stale" ]]; then
   echo "ERROR: $_VALUES_OVERRIDES is out of date:" >&2
   sed 's/^/         /' <<< "$_values_stale" >&2
@@ -264,10 +265,6 @@ _custom_ca_secret_check "$NAMESPACE" "$_custom_ca_secret" "$_custom_ca_key" || e
 "$SCRIPT_DIR/preflight-check.sh"
 echo ""
 
-# Here, after kubectl points at this cluster: make init-values asks for the
-# external ClickHouse details on its first run only.
-_values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
-
 # Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
 # chart 0.17 deletes. If the upgrade removes the driver while those volumes are
 # mounted, kubelet can no longer unmount them and the old sandbox-host pods hang in
@@ -452,7 +449,6 @@ _tfvar_is_true "enable_insights"      && _enable_insights=true
 _tfvar_is_true "enable_polly"         && _enable_polly=true
 _tfvar_is_true "enable_fleet"               && _enable_fleet=true
 _tfvar_is_true "enable_sandboxes"     && _enable_sandboxes=true
-_enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
 
 # Gateway flags come from the Terraform outputs, not the tfvars text: enable_envoy_gateway
 # is derived (unset = on unless Istio was chosen), and getting this wrong sends the
@@ -536,20 +532,17 @@ fi
 # SmithDB: the tier comes from the values and the node size from Terraform, so
 # only a deploy can compare them. The cache mode follows smithdb_cache_storage
 # and the applied nodes, so a make apply that changed it needs make init-values.
-if [[ "$_enable_smithdb" == "true" ]]; then
-  source "$MODULE_DIR/infra/scripts/_smithdb.sh"
-  _smithdb_cache_storage=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage 2>/dev/null) || _smithdb_cache_storage=""
-  _smithdb_cache_storage=$(_smithdb_cache_mode "$_smithdb_cache_storage" "$(_parse_tfvar "smithdb_cache_storage" || true)") || exit 1
-  _values_stale=$(_values_resolved_drift "$ENV_FILE" "smithdb_cache_storage=$_smithdb_cache_storage")
-  if [[ -n "$_values_stale" ]]; then
-    echo "ERROR: $_VALUES_OVERRIDES is out of date: $_values_stale" >&2
-    echo "       Run make init-values, then make deploy." >&2
-    exit 1
-  fi
-  SMITHDB_RESOURCE_TIER=$(_values_get "$BASE_FILE" "$ENV_FILE" -- smithdb resourceTier) || SMITHDB_RESOURCE_TIER=small
-  _smithdb_tier_fits "$SMITHDB_RESOURCE_TIER" "$_smithdb_cache_storage" || exit 1
-  echo "  ✔ SmithDB ${SMITHDB_RESOURCE_TIER} tier fits node-group-smithdb (${_smithdb_cache_storage} cache)"
+_smithdb_cache_storage=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage 2>/dev/null) || _smithdb_cache_storage=""
+_smithdb_cache_storage=$(_smithdb_cache_mode "$_smithdb_cache_storage" "$(_parse_tfvar "smithdb_cache_storage" || true)") || exit 1
+_values_stale=$(_values_resolved_drift "$ENV_FILE" "smithdb_cache_storage=$_smithdb_cache_storage")
+if [[ -n "$_values_stale" ]]; then
+  echo "ERROR: $_VALUES_OVERRIDES is out of date: $_values_stale" >&2
+  echo "       Run make init-values, then make deploy." >&2
+  exit 1
 fi
+SMITHDB_RESOURCE_TIER=$(_values_get "$BASE_FILE" "$ENV_FILE" -- smithdb resourceTier) || SMITHDB_RESOURCE_TIER=small
+_smithdb_tier_fits "$SMITHDB_RESOURCE_TIER" "$_smithdb_cache_storage" || exit 1
+echo "  ✔ SmithDB ${SMITHDB_RESOURCE_TIER} tier fits node-group-smithdb (${_smithdb_cache_storage} cache)"
 
 # ── Pre-deploy hostname check ────────────────────────────────────────────────
 # On upgrades verify config.hostname matches the external entry hostname.

@@ -1,14 +1,12 @@
 # SmithDB on AWS
 
 This module provides AWS reference infrastructure and Helm values for SmithDB.
-From 0.18, SmithDB is part of every install: `enable_smithdb` defaults to
-`true`, and a new install writes runs to SmithDB and serves reads from it from
-the start. It shares the LangSmith cluster and Helm release. ClickHouse stays on
-alongside it unless you turn it off.
+SmithDB is the only trace store. Every install writes runs to SmithDB and serves
+reads from it. It shares the LangSmith cluster and Helm release.
 
 ## What is provisioned
 
-With `enable_smithdb = true` (the default), the infrastructure pass creates:
+The infrastructure pass creates:
 
 - a dedicated PostgreSQL 18 RDS metastore;
 - a dedicated S3 object-store bucket;
@@ -27,7 +25,7 @@ LangSmith uses at least two buckets on AWS, and they follow different retention 
 | Bucket | Created by | Lifecycle (TTL) rules |
 |---|---|---|
 | Platform bucket (trace blobs) | `modules/storage` | Yes. `ttl_s/` expires after 14 days, `ttl_l/` after 400 days, and `ttl_1d/` after 1 day. Set with `s3_ttl_enabled`, `s3_ttl_short_days`, and `s3_ttl_long_days`. |
-| SmithDB bucket | `modules/smithdb`, when `enable_smithdb = true` | **None. Do not add any.** |
+| SmithDB bucket | `modules/smithdb` | **None. Do not add any.** |
 
 **Do not set a TTL on the SmithDB bucket.** Compaction handles retention
 there, and deleting live objects can make data unavailable. The module creates
@@ -56,8 +54,10 @@ The module sets no size limit on Sandbox storage: the bucket grows with use.
 ## Configure infrastructure
 
 Run `make quickstart`, or leave the SmithDB settings out of `infra/terraform.tfvars` to take the defaults.
+`enable_smithdb`, `smithdb_ingestion_enabled`, and `smithdb_query_enabled`
+accept only `true`. QuickStart does not offer an opt-out.
 Terraform always creates the metastore RDS instance and the S3 bucket, both dedicated to SmithDB.
-An install that used an external metastore in 0.17 moves it first: see [Move an external metastore to RDS](#move-an-external-metastore-to-rds).
+For upgrades, see [Upgrade prerequisites](#upgrade-prerequisites).
 
 SmithDB services run on their own EKS managed node group. Every sizing
 profile runs the SmithDB small tier, and the defaults below fit it. For the medium
@@ -86,7 +86,7 @@ resources and cache sizes. By default, caches use gp3
 **Scheduling.** `make init-values` writes the node selector and tolerations for the
 SmithDB group (`langsmith-nodepool/smithdb`) into
 `langsmith-values-overrides.yaml`, for every SmithDB service, the metastore
-migration Job and TaskDB. `make deploy` does not add them.
+migration Job. `make deploy` does not add them.
 
 **Tier and node size.** The SmithDB example, `helm/values/examples/langsmith-values-smithdb.yaml`,
 sets `smithdb.resourceTier: small`, so every install runs the small tier on the default
@@ -123,29 +123,17 @@ The deploy script pins the latest 0.18.x Helm chart (`~0.18.0`):
 make deploy
 ```
 
-The generated values follow the three LangSmith gates. A new install has no
-history to migrate, so it starts with ingestion and query on:
+The generated values keep SmithDB, ingestion, and query enabled:
 
 ```yaml
 smithdb:
+  enabled: true
   langsmith:
     ingestion:
       enabled: true
     query:
       enabled: true
 ```
-
-An install with traces in ClickHouse turns SmithDB on in stages instead: set
-`smithdb_ingestion_enabled = false` and `smithdb_query_enabled = false` in
-`infra/terraform.tfvars`, then follow the installation guide provided by
-LangChain to validate services and dual ingestion, optionally migrate historical
-data, and finally switch queries, applying each stage separately. The gates
-count only with `enable_smithdb = true`; with it false, both are off
-whatever they are set to.
-
-Historical backfill is customer-managed, including Helm values, TaskDB, and
-source-storage permissions. Follow the
-[SmithDB migration guide](https://docs.langchain.com/langsmith/self-host-smithdb-migrate).
 
 ## Scaling up
 
@@ -296,28 +284,20 @@ kubectl exec -n langsmith deploy/langsmith-smithdb-query -- df -h /data
   reach PostgreSQL and S3.
 - For the best cache performance, use the [local SSD cache](#local-ssd-cache).
 
+## Upgrade prerequisites
+
+Before using the AWS 0.19 module, complete the SmithDB cutover on an earlier
+release. Verify the existing deployment already uses SmithDB for both trace
+ingestion and queries and that any required historical data is present. This
+module does not provide staged rollout or trace backfill.
+
+For version upgrades, follow the [LangSmith upgrade guide](https://docs.langchain.com/langsmith/self-host-upgrades)
+and contact [LangChain Support](https://support.langchain.com) for assistance.
+
 ## Upgrading from 0.17
 
-For version upgrades, follow the [official LangSmith upgrade guide](https://docs.langchain.com/langsmith/self-host-upgrades) and contact [LangChain Support](https://support.langchain.com) for assistance. The Terraform module also requires the settings below.
-
-**SmithDB settings.** The defaults now turn SmithDB on with queries served from
-it. In 0.17 an unset `enable_smithdb`, `smithdb_ingestion_enabled` or
-`smithdb_query_enabled` meant off, so a `terraform.tfvars` that leaves them out
-would switch an install to querying a SmithDB that holds none of its ClickHouse
-history. Before the first 0.18 apply, write them explicitly:
-
-- without SmithDB: `enable_smithdb = false`, or turn it on and stage it as above;
-- with SmithDB still staged: `smithdb_ingestion_enabled` and
-  `smithdb_query_enabled` as they are today, `false` unless already cut over.
-
-`make apply` and `make quickdeploy` refuse the first 0.18 apply until these are
-set (`infra/scripts/upgrade-guard.sh`). Installs written by the QuickStart
-wizard already carry them.
-
-`make init-values` also checks the live Helm release, so it covers an apply run
-outside `make apply` too, such as a plain `terraform apply` or a CI pipeline. It
-refuses to switch a release that serves reads from ClickHouse to SmithDB unless
-`terraform.tfvars` sets `smithdb_query_enabled = true`.
+These infrastructure steps are for the move from 0.17 to 0.18. Complete them on
+that earlier release before applying the 0.19 module.
 
 **Metastore settings.** `smithdb_metastore_source = "external"` fails at plan,
 because Terraform always creates the metastore. Move the data first, as in

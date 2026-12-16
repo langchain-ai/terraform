@@ -26,13 +26,6 @@ LangChain Beacon [icon: globe, color: orange] {
   beacon.langchain.com [icon: globe, color: orange]
 }
 
-// LangChain Managed ClickHouse — OPTIONAL production ClickHouse
-// Accessed via AWS PrivateLink (preferred) or NAT egress
-// Required for production; in-cluster ClickHouse is dev/POC only
-LangChain Managed ClickHouse [icon: database, color: yellow] {
-  ClickHouse Cloud Endpoint [icon: database, color: yellow]
-}
-
 // Let's Encrypt ACME — OPTIONAL, only needed for DNS-01 cert path
 // cert-manager performs DNS-01 challenge via Route 53 API
 // Not required when using ACM certificates (the default path)
@@ -67,6 +60,7 @@ AWS Account [icon: aws, color: blue] {
   // Blob storage is required as of LangSmith v0.18
   // Accessed via VPC Gateway Endpoint — no NAT cost, no public route
   S3 Traces Bucket [icon: aws-simple-storage-service, color: green]
+  SmithDB Bucket [icon: aws-simple-storage-service, color: green]
 
   // ACM Certificate — auto-provisioned by Terraform dns module
   // Validated via Route 53 DNS-01 challenge (automatic)
@@ -129,11 +123,6 @@ AWS Account [icon: aws, color: blue] {
       // VPC Gateway Endpoint — S3 traffic stays on AWS fabric
       // No internet traversal, no NAT cost for blob storage access
       S3 Gateway Endpoint [icon: aws-simple-storage-service, color: green]
-
-      // PrivateLink Interface Endpoint — optional
-      // Required only when using LangChain Managed ClickHouse via PrivateLink
-      // Avoids routing ClickHouse traffic through NAT Gateway
-      PrivateLink Endpoint [icon: server, color: yellow]
 
       // ── EKS Cluster ─────────────────────────────────────
       EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
@@ -256,12 +245,7 @@ AWS Account [icon: aws, color: blue] {
             langsmith-standalone-insights-queue [icon: server, color: gray]
           }
 
-          // ── In-cluster data stores (dev/POC ONLY) ─────
-          // NOT for production — single pod, no HA, no backups
-          // Replace with Managed ClickHouse for prod
-          In-Cluster Data Stores [color: red] {
-            langsmith-clickhouse [icon: database, color: red]
-          }
+          SmithDB Services [icon: server, color: blue]
 
         }
 
@@ -270,6 +254,7 @@ AWS Account [icon: aws, color: blue] {
       // ── Managed External Data Stores ──────────────────
       // Production-grade: deployed in private subnets, no public endpoint
       RDS PostgreSQL [icon: aws-rds, color: blue]
+      SmithDB Metastore [icon: aws-rds, color: blue]
       ElastiCache Redis [icon: aws-elasticache, color: blue]
 
     }
@@ -336,14 +321,11 @@ langsmith-ingest-queue > RDS PostgreSQL: :5432 Postgres
 langsmith-ingest-queue > S3 Gateway Endpoint: :443 HTTPS
 S3 Gateway Endpoint > S3 Traces Bucket: private AWS fabric (no NAT)
 
-// ── ClickHouse — production path via PrivateLink ─────────────
-langsmith-backend --> PrivateLink Endpoint: ClickHouse :9000 (via PrivateLink)
-langsmith-ingest-queue --> PrivateLink Endpoint: ClickHouse :9000
-PrivateLink Endpoint > ClickHouse Cloud Endpoint: PrivateLink tunnel
-
-// ── ClickHouse — dev/POC in-cluster path ─────────────────────
-langsmith-backend > langsmith-clickhouse: :9000 TCP (in-cluster)
-langsmith-ingest-queue > langsmith-clickhouse: :9000 TCP (in-cluster)
+langsmith-backend > SmithDB Services: trace queries
+langsmith-ingest-queue > SmithDB Services: trace ingestion
+SmithDB Services > SmithDB Metastore: :5432 Postgres
+SmithDB Services > S3 Gateway Endpoint: :443 HTTPS via SmithDB IRSA
+S3 Gateway Endpoint > SmithDB Bucket: private AWS fabric (no NAT)
 
 // ── LangGraph Deployments ─────────────────────────────────────
 langsmith-listener > langsmith-operator: event stream
@@ -375,7 +357,6 @@ ESO Role --> SSM Parameter Store: ssm:GetParameter
 
 // ── Egress via NAT ────────────────────────────────────────────
 NAT Gateway --> beacon.langchain.com: :443 HTTPS (REQUIRED — license validation)
-NAT Gateway --> ClickHouse Cloud Endpoint: :9000 TCP (if not PrivateLink)
 NAT Gateway --> acme-v02.api.letsencrypt.org: :443 HTTPS (cert-manager only)
 
 // ── Network Firewall (opt-in) ─────────────────────────────────
@@ -397,7 +378,6 @@ Legend [icon: shield, color: gray] {
   LangGraph Deployments optional [icon: server, color: green]
   Fleet optional [icon: server, color: pink]
   Product Services [icon: server, color: gray]
-  In-Cluster Dev Only Data [icon: database, color: red]
   External Production Data [icon: database, color: blue]
   Secrets and IAM [icon: lock, color: green]
   Gateway Controllers [icon: server, color: purple]

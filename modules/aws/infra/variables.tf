@@ -889,27 +889,6 @@ variable "tags" {
 }
 
 #------------------------------------------------------------------------------
-# ClickHouse Configuration
-#------------------------------------------------------------------------------
-# No Terraform resource reads this — where ClickHouse runs is a Helm-values
-# decision, and helm/scripts/init-values.sh parses it out of terraform.tfvars.
-# The declaration earns its place through the validation block: init-values.sh
-# tests only for "in-cluster" and treats everything else as external, so without
-# a plan-time check a typo would silently start prompting for the connection
-# details of an external ClickHouse the operator never meant to use.
-# tflint-ignore: terraform_unused_declarations
-variable "clickhouse_source" {
-  type        = string
-  description = "ClickHouse deployment type. 'in-cluster' deploys ClickHouse as a StatefulSet via Helm and is recommended for production during the transition to SmithDB. 'external' uses LangChain Managed ClickHouse — see https://docs.langchain.com/langsmith/langsmith-managed-clickhouse"
-  default     = "in-cluster"
-
-  validation {
-    condition     = contains(["in-cluster", "external"], var.clickhouse_source)
-    error_message = "clickhouse_source must be 'in-cluster' or 'external'."
-  }
-}
-
-#------------------------------------------------------------------------------
 # ESO-managed secrets. setup-env.sh exports them as TF_VAR_* and writes them to
 # SSM, and ESO syncs SSM into the namespace. Terraform uses none of them, except
 # that sandbox_runtime_source = "external" writes
@@ -1214,19 +1193,19 @@ variable "langsmith_polly_encryption_key" {
 #------------------------------------------------------------------------------
 variable "enable_smithdb" {
   type        = bool
-  description = "Provision the SmithDB metastore, S3 bucket, IRSA role, managed node group, and EBS cache storage. On by default: SmithDB is part of every install from 0.18. An install upgraded from 0.17 without SmithDB must set this to false, or follow SMITHDB.md, before it applies."
+  description = "Provision the required SmithDB metastore, S3 bucket, IAM role, managed node group, and EBS cache storage. Must be true."
   default     = true
 }
 
 variable "smithdb_ingestion_enabled" {
   type        = bool
-  description = "Write new LangSmith runs to SmithDB (and to ClickHouse too while ClickHouse is on). On by default for a new install."
+  description = "Write new LangSmith runs to SmithDB. Must be true."
   default     = true
 }
 
 variable "smithdb_query_enabled" {
   type        = bool
-  description = "Serve LangSmith queries from SmithDB. On by default for a new install, which has no history to migrate. An install with traces in ClickHouse keeps this false until they are migrated (SMITHDB.md)."
+  description = "Serve LangSmith queries from SmithDB. Must be true."
   default     = true
 }
 

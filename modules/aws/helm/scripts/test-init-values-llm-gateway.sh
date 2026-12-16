@@ -26,6 +26,9 @@ case "$key" in
   langsmith_irsa_role_arn) echo "$MOCK_IRSA_ARN" ;;
   enable_envoy_gateway) echo "$MOCK_TF_ENVOY" ;;
   enable_istio_gateway) echo "false" ;;
+  smithdb_object_store_bucket) echo "llmgw-test-smithdb" ;;
+  smithdb_irsa_role_arn) echo "$MOCK_IRSA_ARN" ;;
+  smithdb_cache_storage_class_name) echo "smithdb-cache" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -35,14 +38,13 @@ chmod +x "$TEST_TMP/bin/terraform" "$TEST_TMP/bin/kubectl"
 fail() { echo "FAIL: $1" >&2; FAILURES=$((FAILURES + 1)); }
 
 # new_tree <name> <extra tfvars lines>: a fresh copy of the scripts and examples.
-# SmithDB is off, so the run needs no SmithDB outputs.
 new_tree() {
   local root="$TEST_TMP/$1"
   mkdir -p "$root/helm/scripts" "$root/helm/values" "$root/infra/scripts"
   cp "$SCRIPT_DIR/init-values.sh" "$SCRIPT_DIR/_values.sh" "$SCRIPT_DIR/_addon-storage.sh" "$root/helm/scripts/"
   cp -R "$HELM_SRC/values/examples" "$root/helm/values/"
   cp "$INFRA_SRC/scripts/_common.sh" "$INFRA_SRC/scripts/_smithdb.sh" "$root/infra/scripts/"
-  printf 'name_prefix = "llmgw"\nenvironment = "test"\nregion = "us-west-2"\nlangsmith_admin_email = "admin@example.com"\nenable_smithdb = false\n%s\n' "$2" \
+  printf 'name_prefix = "llmgw"\nenvironment = "test"\nregion = "us-west-2"\nlangsmith_admin_email = "admin@example.com"\n%s\n' "$2" \
     > "$root/infra/terraform.tfvars"
   echo "$root"
 }
