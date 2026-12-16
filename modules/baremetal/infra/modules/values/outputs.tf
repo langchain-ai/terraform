@@ -190,3 +190,46 @@ output "problems" {
     platform             = local.platform_problems
   }
 }
+
+locals {
+  # The langsmith-config Secret's keys and where each value comes from. A feature's keys are here exactly when
+  # output features turns it on (a top-level flag, or a standalone product), as deploy.sh read it before this list
+  # moved here.
+  config_from_secrets_file = concat(
+    [
+      { key = "langsmith_license_key", name = "LANGSMITH_LICENSE_KEY" },
+      { key = "api_key_salt", name = "API_KEY_SALT" },
+      { key = "jwt_secret", name = "JWT_SECRET" },
+      { key = "initial_org_admin_password", name = "INITIAL_ORG_ADMIN_PASSWORD" },
+      { key = "langsmith_signing_jwks", name = "LANGSMITH_SIGNING_JWKS" },
+    ],
+    # Fleet keeps the chart's legacy key name.
+    contains(keys(local.standalone_features), "fleet") ? [{ key = "agent_builder_encryption_key", name = "AGENT_BUILDER_ENCRYPTION_KEY" }] : [],
+    contains(keys(local.standalone_features), "insights") ? [{ key = "insights_encryption_key", name = "INSIGHTS_ENCRYPTION_KEY" }] : [],
+    contains(keys(local.standalone_features), "polly") ? [{ key = "polly_encryption_key", name = "POLLY_ENCRYPTION_KEY" }] : [],
+    var.enable_sandboxes ? [{ key = "sandbox_callback_signing_jwk", name = "SANDBOX_CALLBACK_SIGNING_JWK" }] : [],
+    var.enable_engine ? [
+      { key = "engine_encryption_key", name = "ENGINE_ENCRYPTION_KEY" },
+      { key = "engine_usage_signing_secret", name = "ENGINE_USAGE_SIGNING_SECRET" },
+    ] : [],
+    var.enable_sso_oidc ? [
+      { key = "oauth_client_id", name = "OAUTH_CLIENT_ID" },
+      { key = "oauth_client_secret", name = "OAUTH_CLIENT_SECRET" },
+      { key = "oauth_issuer_url", name = "OAUTH_ISSUER_URL" },
+    ] : [],
+  )
+  # config.blobStorage uses the same RustFS keys as SmithDB.
+  config_from_cluster_secrets = var.enable_blob_storage ? [
+    { key = "blob_storage_access_key", secret = "smithdb-config", secret_key = "smithdb_s3_access_key" },
+    { key = "blob_storage_access_key_secret", secret = "smithdb-config", secret_key = "smithdb_s3_secret_key" },
+  ] : []
+}
+
+output "config_secret" {
+  description = "The langsmith-config Secret: its name, the keys whose values are in the secrets file (from_secrets_file: key, name), and the keys copied from a Secret Terraform made (from_cluster_secrets: key, secret, secret_key). deploy.sh builds the Secret from this; an install that applies the chart with its own Helm or Argo CD makes the same keys. No secrets."
+  value = {
+    name                 = "langsmith-config"
+    from_secrets_file    = local.config_from_secrets_file
+    from_cluster_secrets = local.config_from_cluster_secrets
+  }
+}
