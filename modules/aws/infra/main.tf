@@ -291,6 +291,7 @@ module "eks" {
   eks_addons                      = var.eks_addons
   pod_subnet_ids_by_az            = local.pod_subnet_ids_by_az
   cluster_enabled_log_types       = var.eks_cluster_enabled_log_types
+  cluster_log_retention_days      = var.eks_cluster_log_retention_days
   enable_istio_gateway            = var.enable_istio_gateway
 }
 
@@ -306,6 +307,7 @@ module "sandbox_eks" {
   cluster_addons              = var.eks_addons
   public_access_cidrs         = var.eks_public_access_cidrs
   cluster_enabled_log_types   = var.eks_cluster_enabled_log_types
+  cluster_log_retention_days  = var.eks_cluster_log_retention_days
   tags                        = merge(local.common_tags, { component = "sandbox" })
 
   # The in-cluster sandbox-host node group's role is <base_name>-sandbox-host.
@@ -794,6 +796,21 @@ resource "aws_vpc_security_group_ingress_rule" "alb_to_istio" {
   ip_protocol                  = "tcp"
   description                  = "Allow ALB to reach Istio ingress gateway pods on HTTP (target-type: ip)"
 
+  tags = local.common_tags
+}
+
+module "monitoring" {
+  source = "./modules/monitoring"
+  count  = var.create_monitoring ? 1 : 0
+
+  name            = local.base_name
+  alarm_topic_arn = var.monitoring_alarm_topic_arn
+  # The Redis module runs one cache cluster, the node that ElastiCache reports on.
+  redis_clusters = { redis = one(module.redis[0].member_cluster_ids) }
+  postgres_instances = merge(
+    { postgres = { identifier = module.postgres[0].identifier, allocated_storage_gb = var.postgres_storage_gb } },
+    var.enable_smithdb ? { metastore = { identifier = module.smithdb[0].metastore_identifier, allocated_storage_gb = var.smithdb_metastore_allocated_storage } } : {},
+  )
   tags = local.common_tags
 }
 

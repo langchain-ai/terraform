@@ -27,11 +27,16 @@ run "optional_modules_absent_when_flags_are_false" {
   command = plan
 
   variables {
+    create_monitoring        = false
     create_cert_manager_irsa = false
     enable_sandboxes         = false
     enable_smithdb           = false
   }
 
+  assert {
+    condition     = length(module.monitoring) == 0
+    error_message = "create_monitoring = false still planned the CloudWatch alarms"
+  }
   assert {
     condition     = length(module.cert_manager) == 0
     error_message = "create_cert_manager_irsa = false still planned the cert-manager IRSA role"

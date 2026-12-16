@@ -271,6 +271,14 @@ output "langsmith_url" {
 }
 
 #------------------------------------------------------------------------------
+# Monitoring
+#------------------------------------------------------------------------------
+output "monitoring_alarm_names" {
+  description = "Names of the CloudWatch alarms that create_monitoring creates (empty when it is off)"
+  value       = var.create_monitoring ? module.monitoring[0].alarm_names : []
+}
+
+#------------------------------------------------------------------------------
 # Configuration
 #------------------------------------------------------------------------------
 output "langsmith_namespace" {

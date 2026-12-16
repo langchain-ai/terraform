@@ -20,6 +20,11 @@ output "port" {
   value       = 6379
 }
 
+output "member_cluster_ids" {
+  description = "IDs of the cache clusters (nodes) in the replication group. ElastiCache publishes node metrics, such as memory use and evictions, per cache cluster."
+  value       = aws_elasticache_replication_group.redis.member_clusters
+}
+
 output "security_group_id" {
   description = "Security group ID attached to Redis (created by this module, or the supplied existing_security_group_id)"
   value       = local.security_group_id

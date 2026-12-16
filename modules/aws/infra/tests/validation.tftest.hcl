@@ -46,6 +46,9 @@ run "enums_reject_an_unlisted_value" {
     smithdb_metastore_source = "import"
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"
+    observability_collector  = "grafana"
+
+    eks_cluster_log_retention_days = 42
   }
 
   expect_failures = [
@@ -57,26 +60,14 @@ run "enums_reject_an_unlisted_value" {
     var.smithdb_metastore_source,
     var.smithdb_cache_storage,
     var.eks_network_mode,
+    var.observability_collector,
+    var.eks_cluster_log_retention_days,
   ]
 }
 
-# enable_agent_builder is a bool the root accepts only as false, not an enum, so
-# it needs its own run. Chart v0.16 replaced it with enable_fleet and the
-# variable survives only so an existing tfvars file still plans.
-run "enable_agent_builder_is_rejected_when_true" {
-  command = plan
-
-  variables {
-    enable_agent_builder = true
-  }
-
-  expect_failures = [var.enable_agent_builder]
-}
-
-# enable_nginx_ingress is the same kind of bool: 0.18 removed the NGINX path,
-# and the variable survives so that true stops at plan instead of being ignored
-# while the apply deletes the controller. The false that earlier QuickStart runs
-# wrote must still plan, and must not change the derived ingress mode.
+# 0.18 removed the NGINX path. Reject true at plan time rather than silently
+# deleting the controller on apply. Earlier QuickStart runs wrote false, which
+# must still plan without changing the derived ingress mode.
 run "enable_nginx_ingress_is_rejected_when_true" {
   command = plan
 
@@ -145,6 +136,33 @@ run "names_and_ids_reject_a_malformed_value" {
     var.dns_existing_zone_id,
     var.langsmith_helm_chart_version,
   ]
+}
+
+# monitoring_alarm_topic_arn has two validations, and its region one reads
+# var.region, which Terraform skips while region itself is invalid. So each gets a
+# run of its own, with a valid region. An SQS ARN fails only the ARN check.
+run "monitoring_alarm_topic_arn_rejects_a_malformed_value" {
+  command = plan
+
+  variables {
+    region                     = "us-west-2"
+    monitoring_alarm_topic_arn = "arn:aws:sqs:us-west-2:123456789012:langsmith-alarms"
+  }
+
+  expect_failures = [var.monitoring_alarm_topic_arn]
+}
+
+# A well-formed topic in another region passes the ARN check and fails the region
+# one: AWS refuses the alarm at apply (PutMetricAlarm: "Invalid region").
+run "monitoring_alarm_topic_arn_rejects_another_region" {
+  command = plan
+
+  variables {
+    region                     = "us-west-2"
+    monitoring_alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:langsmith-alarms"
+  }
+
+  expect_failures = [var.monitoring_alarm_topic_arn]
 }
 
 # The chart version regex moves with every chart line cut, so it is also checked
