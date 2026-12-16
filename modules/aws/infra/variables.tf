@@ -89,9 +89,8 @@ variable "enable_public_eks_cluster" {
   type        = bool
   description = <<-EOT
     Whether to enable public access to the EKS cluster API endpoint.
-    Defaults to true for ease of initial setup. For production, set to false
-    and enable create_bastion to run all Terraform and Helm operations from
-    the bastion via SSM Session Manager.
+    Defaults to true for ease of initial setup.
+    For production, set to false only if the machine running Terraform and Helm can reach the endpoint in the VPC.
   EOT
   default     = true
 }
@@ -651,51 +650,6 @@ variable "firewall_subnet_cidr" {
 #------------------------------------------------------------------------------
 # WAF
 #------------------------------------------------------------------------------
-#------------------------------------------------------------------------------
-# Bastion Host
-#------------------------------------------------------------------------------
-variable "create_bastion" {
-  type        = bool
-  description = "Create an EC2 bastion host in a public subnet for private EKS cluster access. Access via SSM Session Manager (default) or optional SSH."
-  default     = false
-}
-
-variable "bastion_instance_type" {
-  type        = string
-  description = "EC2 instance type for the bastion host."
-  default     = "t3.micro"
-}
-
-variable "bastion_key_name" {
-  type        = string
-  description = "EC2 key pair name for SSH access to the bastion. Leave empty to use SSM Session Manager only."
-  default     = null
-}
-
-variable "bastion_enable_ssh" {
-  type        = bool
-  description = "Open port 22 on the bastion security group. Only needed when using an SSH key pair."
-  default     = false
-}
-
-variable "bastion_ssh_allowed_cidrs" {
-  type        = list(string)
-  description = "CIDRs allowed to SSH into the bastion. Only used when bastion_enable_ssh = true."
-  default     = []
-}
-
-variable "bastion_root_volume_size_gb" {
-  type        = number
-  description = "Root EBS volume size in GB for the bastion host."
-  default     = 20
-}
-
-variable "bastion_existing_security_group_id" {
-  type        = string
-  description = "ID of an existing security group to attach to the bastion instead of letting Terraform create one. Terraform does not manage rules on a supplied group; it must already allow the access this bastion needs. bastion_enable_ssh still controls subnet placement and public IP assignment, but no longer causes Terraform to add an SSH ingress rule to the supplied group."
-  default     = null
-}
-
 variable "create_waf" {
   type        = bool
   description = "Attach a WAFv2 Web ACL to the ALB. Includes AWS managed rules for OWASP Top 10, IP reputation, and known bad inputs. Cost: ~$8-10/mo base."

@@ -4,28 +4,23 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# upgrade-guard.sh — Refuses a 0.18 apply that would break a running install.
-# make apply and make quickdeploy run it before terraform apply. It refuses:
+# upgrade-guard.sh refuses an apply that would break a running install.
+# make apply and make quickdeploy run it before terraform apply.
+# It refuses:
 #
-# - any apply while the state still holds the NGINX ingress controller. 0.18
-#   removed enable_nginx_ingress, so the apply would delete the controller, its
-#   TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind
-#   it. The variable's validation catches a terraform.tfvars that still sets
-#   it; this catches one that no longer does.
-# - any apply while the state still holds the Karpenter SmithDB pools. In 0.17,
-#   enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter,
-#   so the apply would delete the pools and the controller under the running
-#   SmithDB pods.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the
-#   SmithDB settings to their defaults. In 0.17 an unset enable_smithdb,
-#   smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each
-#   defaults to true. Left unset, the first apply would switch the install to
-#   querying a SmithDB that holds none of its ClickHouse history. A 0.17 state
-#   is one without the smithdb_query_enabled output that 0.18 added.
-# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves
-#   postgres_engine_version to its default. 0.17 defaulted it to 16 and 0.18 to
-#   18, and the module does not allow a major version upgrade, so RDS rejects the
-#   change and the apply fails partway, as does every apply after it.
+# - any apply while the state still holds the AWS bastion.
+#   0.19 removed it, so the apply would delete an instance operators may still use for access.
+# - any apply while the state still holds the NGINX ingress controller.
+#   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
+#   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
+# - any apply while the state still holds the Karpenter SmithDB pools.
+#   In 0.17, enable_smithdb = true runs SmithDB on Karpenter, and 0.18 has no Karpenter, so the apply would delete the pools and the controller under the running SmithDB pods.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves the SmithDB settings to their defaults.
+#   In 0.17 an unset enable_smithdb, smithdb_ingestion_enabled or smithdb_query_enabled meant off; in 0.18 each defaults to true.
+#   Left unset, the first apply would switch the install to querying a SmithDB that holds none of its ClickHouse history.
+#   A 0.17 state is one without the smithdb_query_enabled output that 0.18 added.
+# - the first 0.18 apply of a 0.17 install whose terraform.tfvars leaves postgres_engine_version to its default.
+#   0.17 defaulted it to 16 and 0.18 to 18, and the module does not allow a major version upgrade, so RDS rejects the change and the apply fails partway, as does every apply after it.
 #
 # A new install (no state) passes. A failed read of the state refuses, because
 # it cannot show the apply is safe.
@@ -59,6 +54,13 @@ fi
 
 if grep -qE 'karpenter|(^|\.)kubectl_manifest\.smithdb_' <<< "$_state"; then
   _refuse "this state still has the Karpenter SmithDB node pools, and 0.18 has no Karpenter. This apply would delete them under the running SmithDB pods. Contact LangChain Support before you upgrade this install, or build a new 0.18 install."
+fi
+
+if grep -qE '(^|\.)module\.bastion\[0\]\.aws_instance\.bastion$' <<< "$_state"; then
+  _refuse "this install still manages the AWS bastion, which 0.19 removed.
+       This apply would delete it.
+       On 0.18, establish and verify another access path, set create_bastion = false and apply, then remove the bastion settings before upgrading." \
+    'README.md, "Upgrading from 0.18"'
 fi
 
 _outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \

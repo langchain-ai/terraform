@@ -213,7 +213,6 @@ vpc  ──►  firewall  (AWS Network Firewall, optional — create_firewall = 
 ├──►  alb         (pre-provisioned ALB, public subnets)
 │     └──►  alb_access_logs  (S3 bucket for ALB access logs — opt-in)
 ├──►  dns         (Route 53 zone + ACM cert, optional)
-├──►  bastion     (jump host for private EKS access, optional)
 ├──►  cloudtrail  (audit logging, optional)
 ├──►  waf         (WAF ACL on ALB, optional)
 └──►  firewall    (Network Firewall egress filter, optional)
