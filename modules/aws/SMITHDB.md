@@ -141,7 +141,9 @@ An install with traces in ClickHouse turns SmithDB on in stages instead: set
 LangChain to validate services and dual ingestion, optionally migrate historical
 data, and finally switch queries, applying each stage separately. The gates
 count only with `enable_smithdb = true`; with it false, both are off
-whatever they are set to.
+whatever they are set to. `make init-values` checks the live Helm release and
+refuses to switch its queries from ClickHouse to SmithDB unless
+`terraform.tfvars` explicitly sets `smithdb_query_enabled = true`.
 
 Historical backfill is customer-managed, including Helm values, TaskDB, and
 source-storage permissions. Follow the
@@ -300,25 +302,6 @@ kubectl exec -n langsmith deploy/langsmith-smithdb-query -- df -h /data
 
 For version upgrades, follow the [official LangSmith upgrade guide](https://docs.langchain.com/langsmith/self-host-upgrades) and contact [LangChain Support](https://support.langchain.com) for assistance. The Terraform module also requires the settings below.
 
-**SmithDB settings.** The defaults now turn SmithDB on with queries served from
-it. In 0.17 an unset `enable_smithdb`, `smithdb_ingestion_enabled` or
-`smithdb_query_enabled` meant off, so a `terraform.tfvars` that leaves them out
-would switch an install to querying a SmithDB that holds none of its ClickHouse
-history. Before the first 0.18 apply, write them explicitly:
-
-- without SmithDB: `enable_smithdb = false`, or turn it on and stage it as above;
-- with SmithDB still staged: `smithdb_ingestion_enabled` and
-  `smithdb_query_enabled` as they are today, `false` unless already cut over.
-
-`make apply` and `make quickdeploy` refuse the first 0.18 apply until these are
-set (`infra/scripts/upgrade-guard.sh`). Installs written by the QuickStart
-wizard already carry them.
-
-`make init-values` also checks the live Helm release, so it covers an apply run
-outside `make apply` too, such as a plain `terraform apply` or a CI pipeline. It
-refuses to switch a release that serves reads from ClickHouse to SmithDB unless
-`terraform.tfvars` sets `smithdb_query_enabled = true`.
-
 **Metastore settings.** `smithdb_metastore_source = "external"` fails at plan,
 because Terraform always creates the metastore. Move the data first, as in
 [Move an external metastore to RDS](#move-an-external-metastore-to-rds).
@@ -328,23 +311,6 @@ because Terraform always creates the metastore. Move the data first, as in
 `smithdb_metastore_manage_existing_security_group_rules`, and the old names fail
 at plan.
 
-### Existing Karpenter deployments
-
-In 0.17, `enable_smithdb = true` runs SmithDB on Karpenter node pools, and 0.18
-has no Karpenter. An apply would delete those pools and the Karpenter controller
-under the running SmithDB pods. `make apply` and `make quickdeploy` refuse a
-state that still has them, but a plain `terraform apply` does not check. Contact
-LangChain Support before you upgrade such an install, or build a new 0.18
-install.
-
-0.18 also removes the settings that configured those pools:
-`smithdb_karpenter_chart_version`, `smithdb_karpenter_ami_alias`,
-`smithdb_node_arch`, `smithdb_capacity_type`, `smithdb_instance_store_sizes`,
-`smithdb_instance_store_min_local_nvme_gib`, `smithdb_instance_store_limits`,
-`smithdb_compute_sizes`, and `smithdb_compute_limits`. Delete them from
-`terraform.tfvars`. Terraform only warns about a value that it no longer
-declares.
-
 ### Move an external metastore to RDS
 
 From 0.18 the module always creates the SmithDB metastore as a dedicated RDS
@@ -352,8 +318,6 @@ instance, and `smithdb_metastore_source = "external"` fails at plan. Move the da
 before the first 0.18 apply. That apply points the `smithdb-local` Secret at a new,
 empty RDS instance. Writes made after the dump are not copied, so stop sending
 traces until the move is done. The commands use the default namespace, `langsmith`.
-In 0.17, an install with SmithDB also runs it on Karpenter, and `make apply`
-refuses that state. Read [Existing Karpenter deployments](#existing-karpenter-deployments) first.
 
 1. Save this pod as `smithdb-pg.yaml`. It reads the metastore connection from
    `smithdb-local` when it starts: before the apply, that is the external
