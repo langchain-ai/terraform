@@ -330,7 +330,7 @@ locals {
       {
         Sid       = "ReadCloudWatchMetrics"
         Effect    = "Allow"
-        Action    = ["cloudwatch:GetMetricData"]
+        Action    = ["cloudwatch:GetMetricData", "elasticloadbalancing:DescribeLoadBalancers"]
         Resource  = ["*"]
         Condition = local.regional_condition
       },
