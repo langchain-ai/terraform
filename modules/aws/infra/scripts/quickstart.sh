@@ -339,17 +339,6 @@ if [[ -f "$OUTPUT" && "$FRESH" == "false" ]]; then
   esac
 fi
 
-# 0.18 removed NGINX ingress. A terraform.tfvars that runs NGINX enables neither
-# Envoy nor Istio, so the menu below would preselect ALB, and the next apply
-# would delete the controller that serves the deployment today.
-if [[ "$UPDATE_MODE" == "true" ]] && _tfvar_is_true "enable_nginx_ingress"; then
-  echo ""
-  _red "ERROR"; printf ": %s sets enable_nginx_ingress = true, and 0.18 removed NGINX ingress.\n" "$OUTPUT_DISPLAY"
-  printf "  Keep the previous release until the deployment has moved to Envoy Gateway, Istio, or ALB.\n"
-  printf "  See README.md, \"Moving off NGINX ingress\". terraform.tfvars was not changed.\n"
-  exit 1
-fi
-
 # In update mode, check for conflicting values already in the file.
 if [[ "$UPDATE_MODE" == "true" ]]; then
   _validate_conflicts
@@ -596,8 +585,7 @@ fi
 PG_INSTANCE="$(_existing "postgres_instance_type" "$([[ "$PROFILE" == "prod" ]] && echo "db.r6g.xlarge" || echo "db.t3.large")")"
 PG_STORAGE="$(_existing "postgres_storage_gb" "$([[ "$PROFILE" == "prod" ]] && echo "50" || echo "20")")"
 PG_MAX_STORAGE="$(_existing "postgres_max_storage_gb" "$([[ "$PROFILE" == "prod" ]] && echo "500" || echo "100")")"
-# A 0.17 install pins its running major version, 16, because 0.18 defaults to 18
-# and RDS refuses that upgrade in place; dropping the pin would fail the next apply.
+# Keep an explicit engine version: dropping it can request an unsupported major upgrade.
 PG_ENGINE_HCL=""
 _ex_pg_engine=$(_existing "postgres_engine_version" "")
 [[ -z "$_ex_pg_engine" ]] || PG_ENGINE_HCL="postgres_engine_version      = \"${_ex_pg_engine}\""$'\n'

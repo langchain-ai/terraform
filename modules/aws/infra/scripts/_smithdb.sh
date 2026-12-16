@@ -31,9 +31,8 @@ _smithdb_query_cutover_check() {
   [[ "$live" == "true" ]] && return 0
   echo "ERROR: release $release serves reads from ClickHouse, and these values would switch them to SmithDB." >&2
   echo "       The UI would stop showing its existing traces until they are migrated." >&2
-  echo "       Set smithdb_query_enabled = false in terraform.tfvars (enable_smithdb = false keeps SmithDB off)," >&2
-  echo "       or set it to true to confirm, then run make apply and make init-values." >&2
-  echo "       See SMITHDB.md, \"Upgrading from 0.17\"." >&2
+  echo "       Set smithdb_query_enabled = false in terraform.tfvars (enable_smithdb = false keeps SmithDB off), or set it to true to confirm, then run make apply and make init-values." >&2
+  echo "       See SMITHDB.md, \"Deploy SmithDB services\"." >&2
   return 1
 }
 
