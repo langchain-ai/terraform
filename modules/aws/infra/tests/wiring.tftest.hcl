@@ -31,7 +31,6 @@ run "optional_modules_absent_when_flags_are_false" {
     create_cloudtrail        = false
     create_monitoring        = false
     create_waf               = false
-    create_bastion           = false
     create_cert_manager_irsa = false
     enable_sandboxes         = false
     enable_smithdb           = false
@@ -52,10 +51,6 @@ run "optional_modules_absent_when_flags_are_false" {
   assert {
     condition     = length(module.waf) == 0
     error_message = "create_waf = false still planned the WAF"
-  }
-  assert {
-    condition     = length(module.bastion) == 0
-    error_message = "create_bastion = false still planned the bastion"
   }
   assert {
     condition     = length(module.cert_manager) == 0
@@ -163,23 +158,6 @@ run "create_waf_adds_only_the_waf" {
   assert {
     condition     = length(module.cloudtrail) == 0
     error_message = "create_waf = true also planned CloudTrail"
-  }
-}
-
-run "create_bastion_adds_only_the_bastion" {
-  command = plan
-
-  variables {
-    create_bastion = true
-  }
-
-  assert {
-    condition     = length(module.bastion) == 1
-    error_message = "create_bastion = true did not plan the bastion"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_bastion = true also planned the WAF"
   }
 }
 
@@ -404,10 +382,6 @@ run "default_install_smithdb_state" {
   assert {
     condition     = length(module.smithdb) == 1 && output.enable_smithdb
     error_message = "a default install did not plan SmithDB"
-  }
-  assert {
-    condition     = length(module.bastion) == 0
-    error_message = "a default install with SmithDB also planned the bastion"
   }
   assert {
     condition     = length(kubernetes_storage_class_v1.smithdb_cache) == 1 && module.eks.eks_managed_node_group_inputs["smithdb"].min_size == 2

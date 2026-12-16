@@ -875,28 +875,6 @@ module "waf" {
   depends_on = [module.alb]
 }
 
-module "bastion" {
-  source = "./modules/bastion"
-  count  = var.create_bastion ? 1 : 0
-
-  name                = local.bastion_name
-  vpc_id              = local.vpc_id
-  subnet_id           = var.bastion_enable_ssh ? local.public_subnets[0] : local.private_subnets[0]
-  associate_public_ip = var.bastion_enable_ssh
-  cluster_name        = module.eks.cluster_name
-  region              = var.region
-  instance_type       = var.bastion_instance_type
-  key_name            = var.bastion_key_name
-  enable_ssh          = var.bastion_enable_ssh
-  ssh_allowed_cidrs   = var.bastion_ssh_allowed_cidrs
-  root_volume_size_gb = var.bastion_root_volume_size_gb
-  tags                = local.common_tags
-
-  existing_security_group_id = var.bastion_existing_security_group_id
-
-  depends_on = [module.vpc]
-}
-
 # The ALB controller (installed by EKS blueprints) registers a mutating webhook
 # that intercepts Service creation. Its pods need time to become ready after the
 # EKS module completes. Without this delay, k8s-bootstrap Helm releases (ESO,

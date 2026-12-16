@@ -69,6 +69,9 @@ run "0.17 SmithDB state without the ingestion gate refuses" 1 "set smithdb_inges
 run "0.17 SmithDB state without the query gate refuses" 1 "set smithdb_query_enabled" "${R}enable_smithdb = true\nsmithdb_ingestion_enabled = false\n" 'module.eks.x'
 run "0.17 SmithDB state with both gates set passes" 0 "" "${R}enable_smithdb = true\nsmithdb_ingestion_enabled = true\nsmithdb_query_enabled = false\n" 'module.eks.x'
 run "0.18 state with settings left to their defaults passes" 0 "" "$R" 'module.eks.x' "$V018"
+run "0.18 state with the bastion still in use refuses" 1 "still manages the AWS bastion" "${R}create_bastion = true\n" 'module.bastion[0].aws_instance.bastion' "$V018"
+run "removing the bastion setting does not bypass the state check" 1 "still manages the AWS bastion" "$R" 'module.langsmith["prod"].module.bastion[0].aws_instance.bastion' "$V018"
+run "unrelated EC2 access hosts do not trip the bastion check" 0 "" "$R" 'module.access.aws_instance.bastion\nmodule.bastion_other[0].aws_instance.bastion' "$V018"
 # A state that still runs NGINX refuses whatever terraform.tfvars says: before
 # the SmithDB checks (they would pass here), and before the early exit a state
 # with the 0.18 outputs takes.

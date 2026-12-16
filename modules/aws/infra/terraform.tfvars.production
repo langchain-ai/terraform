@@ -29,7 +29,7 @@ cost_center = "engineering"
 create_vpc = true
 
 #------------------------------------------------------------------------------
-# EKS — private API endpoint (kubectl requires VPN or bastion)
+# EKS: private API endpoint (kubectl requires network access to the VPC)
 #------------------------------------------------------------------------------
 enable_public_eks_cluster = false
 eks_cluster_version       = "1.34"
