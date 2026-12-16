@@ -35,6 +35,38 @@ run "no_alarms_by_default" {
     condition     = length(output.monitoring_alarm_names) == 0
     error_message = "monitoring_alarm_names lists alarms while create_monitoring is off"
   }
+  assert {
+    condition = (
+      toset(var.eks_cluster_enabled_log_types) == toset(["api", "audit", "authenticator", "controllerManager", "scheduler"]) &&
+      var.eks_cluster_log_retention_days == 90 && module.alb.access_logs_bucket_name == null
+    )
+    error_message = "the baseline must keep all five EKS control plane logs for 90 days without an ALB log bucket"
+  }
+}
+
+run "alb_access_logs_do_not_require_cloudwatch_alarms" {
+  command = plan
+
+  variables {
+    name_prefix             = "plantest"
+    postgres_password       = "fixture-not-a-real-secret-Aa1"
+    redis_auth_token        = "fixture-not-a-real-token-0123456789"
+    acm_certificate_arn     = "arn:aws:acm:us-east-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+    alb_access_logs_enabled = true
+    create_monitoring       = false
+  }
+
+  # The ALB module reports the bucket ID, which is otherwise unknown at plan time.
+  override_resource {
+    target          = module.alb.aws_s3_bucket.access_logs[0]
+    override_during = plan
+    values          = { id = "plantest-dev-alb-access-logs-01234567" }
+  }
+
+  assert {
+    condition     = module.alb.access_logs_bucket_name == "plantest-dev-alb-access-logs-01234567" && length(module.monitoring) == 0
+    error_message = "enabling ALB access logs alone must create the log bucket without data store alarms"
+  }
 }
 
 run "alarms_cover_redis_and_both_postgres_instances" {
@@ -46,6 +78,9 @@ run "alarms_cover_redis_and_both_postgres_instances" {
     redis_auth_token    = "fixture-not-a-real-token-0123456789"
     acm_certificate_arn = "arn:aws:acm:us-east-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
     create_monitoring   = true
+
+    # The data store metrics must not depend on control plane logging.
+    eks_cluster_enabled_log_types = []
     # Another account than the mocked caller's, in the alarms' region: a topic
     # policy can allow CloudWatch from this account, so the root must accept it.
     monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:210987654321:langsmith-alarms"
@@ -54,6 +89,10 @@ run "alarms_cover_redis_and_both_postgres_instances" {
   assert {
     condition     = length(module.monitoring) == 1
     error_message = "create_monitoring = true did not plan the alarms"
+  }
+  assert {
+    condition     = module.alb.access_logs_bucket_name == null
+    error_message = "enabling the data store alarms must not turn on ALB access logging"
   }
   assert {
     condition = toset(output.monitoring_alarm_names) == toset([
