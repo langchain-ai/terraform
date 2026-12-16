@@ -260,6 +260,8 @@ gar_image_mirror_repository = {
 
 With `byo_iam`, the module creates the `langsmith-image-mirror` service account with `roles/artifactregistry.writer` on that repository only. Without `byo_iam`, it changes nothing.
 
+To stop using the repository, have LangSmith remove it from the data plane before you set `gar_image_mirror_repository` back to `null`. With `byo_iam`, that deletes the `langsmith-image-mirror` service account, and copies of later LangSmith releases fail until the data plane stops using the repository.
+
 ## Inputs
 
 | Name | Description | Default |
