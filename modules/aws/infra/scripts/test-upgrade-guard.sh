@@ -19,8 +19,9 @@ PASS=0
 FAIL=0
 
 # The fake reads its answers from files: state (the state list, or the word
-# NOSTATE / BROKEN), outputs.json, and nginx_output (empty when the state has
-# no enable_nginx_ingress output).
+# NOSTATE / BROKEN), show (what state show prints for any address),
+# outputs.json, and nginx_output (empty when the state has no
+# enable_nginx_ingress output).
 mkdir -p "$TMP/bin" "$TMP/infra"
 cat > "$TMP/bin/terraform" <<'FAKE'
 #!/usr/bin/env bash
@@ -30,6 +31,7 @@ case "$*" in
     [[ "$s" == NOSTATE ]] && { echo "No state file was found!"; exit 1; }
     [[ "$s" == BROKEN ]] && { echo "Error: backend unreachable"; exit 1; }
     printf '%s\n' "$s" ;;
+  *"state show"*) cat "$FAKE/show" ;;
   *"output -json"*) cat "$FAKE/outputs.json" ;;
   *"output -raw enable_nginx_ingress"*)
     [[ -s "$FAKE/nginx_output" ]] || { echo 'Error: Output "enable_nginx_ingress" not found' >&2; exit 1; }
@@ -45,6 +47,7 @@ run() {
   [[ -n "$outputs_json" ]] || outputs_json='{}'
   printf '%b' "$tfvars" > "$TMP/infra/terraform.tfvars"
   printf '%b' "$state" > "$TMP/state"
+  printf '%b' "${SHOW:-}" > "$TMP/show"
   printf '%s' "$outputs_json" > "$TMP/outputs.json"
   local got=0
   PATH="$TMP/bin:$PATH" FAKE="$TMP" INFRA_DIR="$TMP/infra" HOME="$TMP" \
@@ -92,6 +95,27 @@ run "0.17 state with RDS and postgres_engine_version = 16 passes" 0 "" "${S0}pos
 run "0.17 state with RDS under a wrapper module refuses" 1 "set postgres_engine_version" "$S0" 'module.langsmith.module.postgres[0].aws_db_instance.this'
 run "0.17 state with only the SmithDB metastore passes" 0 "" "$S0" 'module.smithdb.aws_db_instance.metastore[0]'
 run "0.18 state with RDS and the default version passes" 0 "" "$R" "$PG" "$V018"
+
+# 0.19 removed the WAF, CloudTrail, the Network Firewall, the bastion, ALB
+# access logs, the internal ALB, and the private-only EKS API. A 0.18 state
+# that has one refuses.
+run "0.18 state with the Network Firewall refuses" 1 "runs the Network Firewall" "$R" 'module.eks.x\nmodule.firewall[0].aws_networkfirewall_firewall.this' "$V018"
+run "0.18 state with the WAF refuses" 1 "runs the WAF" "$R" 'module.waf[0].aws_wafv2_web_acl.this' "$V018"
+run "0.18 state with CloudTrail refuses" 1 "delete it and its stored audit records" "$R" 'module.cloudtrail[0].aws_cloudtrail.this' "$V018"
+run "0.18 state with the bastion refuses" 1 "runs the bastion" "$R" 'module.bastion[0].aws_instance.bastion' "$V018"
+run "0.18 state with ALB access logs refuses" 1 "delete it and the stored logs" "$R" 'module.alb.aws_s3_bucket.access_logs[0]' "$V018"
+run "a removed option under a wrapper module refuses" 1 "runs the WAF" "$R" 'module.langsmith.module.waf[0].aws_wafv2_web_acl.this' "$V018"
+run "0.18 state with only the ALB passes" 0 "" "$R" 'module.alb.aws_security_group.alb[0]' "$V018"
+SHOW='resource "aws_lb" "this" {\n    internal                   = true\n}' \
+  run "0.18 state with an internal ALB refuses" 1 "runs an internal ALB" "$R" 'module.alb.aws_lb.this' "$V018"
+SHOW='resource "aws_lb" "this" {\n    internal                   = false\n}' \
+  run "0.18 state with an internet-facing ALB passes" 0 "" "$R" 'module.alb.aws_lb.this' "$V018"
+SHOW='resource "aws_eks_cluster" "this" {\n    vpc_config {\n        endpoint_public_access  = false\n    }\n}' \
+  run "0.18 state with a private-only EKS API refuses" 1 "private-only EKS API" "$R" 'module.eks.module.eks.aws_eks_cluster.this[0]' "$V018"
+SHOW='resource "aws_eks_cluster" "this" {\n    vpc_config {\n        endpoint_public_access  = false\n    }\n}' \
+  run "0.18 state with a private-only sandbox EKS API refuses" 1 "private-only EKS API" "$R" 'module.sandbox_eks[0].module.eks.aws_eks_cluster.this[0]' "$V018"
+SHOW='resource "aws_eks_cluster" "this" {\n    vpc_config {\n        endpoint_public_access  = true\n    }\n}' \
+  run "0.18 state with a public EKS API passes" 0 "" "$R" 'module.eks.module.eks.aws_eks_cluster.this[0]' "$V018"
 
 # nginx_stop <name> <want exit> <enable_nginx_ingress output, empty when absent> <tfvars>
 nginx_stop() {
