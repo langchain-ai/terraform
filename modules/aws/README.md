@@ -1756,7 +1756,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `langsmith_namespace` | `langsmith` | no | Kubernetes namespace for LangSmith |
 | `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
 | `alb_scheme` | `internet-facing` | no | ALB scheme: `internet-facing` or `internal` |
-| `alb_access_logs_enabled` | `false` | no | Enable ALB access logging to S3 |
 | `alb_existing_security_group_id` | `null` | no | Attach an existing SG to the ALB instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
 | `create_bastion` | `false` | no | Create EC2 bastion host for private cluster access (SSM or SSH) |
 | `bastion_instance_type` | `t3.micro` | no | EC2 instance type for bastion |
@@ -1807,6 +1806,22 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
 | `tags` | `{}` | no | Additional tags applied to all resources |
+
+---
+
+## Upgrading from 0.18
+
+0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
+
+### ALB access logs
+
+0.19 removes the `alb_access_logs_enabled` input and the managed ALB access log bucket, its policy, and its public access block.
+The upgrade guard checks the state for those resources, and `make apply` and `make quickdeploy` refuse while it still holds them.
+Destroying the bucket deletes its logs, so before upgrading, on 0.18:
+
+1. Back up any logs you need.
+2. Set `alb_access_logs_enabled = false` and apply.
+3. Remove the `alb_access_logs_enabled` setting.
 
 ---
 

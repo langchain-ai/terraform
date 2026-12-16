@@ -197,31 +197,6 @@ them post-deployment.
 For each module: uncomment the relevant variable(s) in `terraform.tfvars`, plan to confirm the
 expected resources, apply, then verify.
 
-### ALB Access Logs
-
-```hcl
-# terraform.tfvars
-alb_access_logs_enabled = true
-```
-
-**Expected plan**: +2 resources — `aws_s3_bucket.access_logs`, `aws_s3_bucket_policy.access_logs`;
-`aws_lb.this` updated in-place to attach the `access_logs` block.
-
-**Verify**:
-```bash
-NAME_PREFIX=$(grep '^name_prefix' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
-ENVIRONMENT=$(grep '^environment' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
-aws s3api get-bucket-policy --bucket "${NAME_PREFIX}-${ENVIRONMENT}-alb-access-logs" \
-  | grep elasticloadbalancing   # ELB delivery service principal present
-
-# Confirm access logs are enabled on the ALB
-ALB_ARN=$(terraform -chdir=infra output -raw alb_arn)
-aws elbv2 describe-load-balancer-attributes --load-balancer-arn "$ALB_ARN" \
-  --query 'Attributes[?Key==`access_logs.s3.enabled`].Value'   # ["true"]
-```
-
----
-
 ### CloudTrail
 
 Skip if the account already has an org-level or account-level trail.

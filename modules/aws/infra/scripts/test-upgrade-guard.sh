@@ -112,6 +112,11 @@ nginx_stop "the Helm steps continue on a state last applied without NGINX" 0 "fa
 nginx_stop "the Helm steps continue on a 0.18 state and the false QuickStart wrote" 0 "" "${R}enable_nginx_ingress = false\n"
 nginx_stop "the Helm steps stop with no output and true in terraform.tfvars" 1 "" "${R}enable_nginx_ingress = true\n"
 
+run "0.18 state with the ALB access log bucket refuses" 1 "still has Terraform-managed ALB access logs" "$R" 'module.alb.aws_s3_bucket.access_logs[0]' "$V018"
+run "the ALB access log policy still refuses with the old option set to false" 1 "still has Terraform-managed ALB access logs" "${R}alb_access_logs_enabled = false\n" 'module.alb.aws_s3_bucket_policy.access_logs[0]' "$V018"
+run "ALB access log public access block under a wrapper module refuses" 1 "still has Terraform-managed ALB access logs" "$R" 'module.langsmith.module.alb.aws_s3_bucket_public_access_block.access_logs[0]' "$V018"
+run "0.18 state with a regular ALB and shared storage passes" 0 "" "$R" 'module.alb.aws_lb.this\nmodule.storage.aws_s3_bucket.bucket\nmodule.other.aws_s3_bucket.access_logs[0]' "$V018"
+
 echo ""
 echo "passed=$PASS failed=$FAIL"
 (( FAIL == 0 ))
