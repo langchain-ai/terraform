@@ -234,10 +234,6 @@ run "external_runtime_iam_and_network_are_scoped" {
     )
     error_message = "TCP 19190 between sandbox nodes must be allowed by security group reference"
   }
-  assert {
-    condition     = length(local.alb_allowed_security_group_ids) == 0
-    error_message = "an internet-facing ALB cannot match the sandbox security group, so none should be added"
-  }
   # The sandbox nodes share the private subnets, so a VPC CIDR rule would admit
   # them to the LangSmith Postgres and Redis.
   assert {
@@ -288,37 +284,6 @@ run "external_runtime_data_stores_admit_the_bastion" {
       jsonencode(local.data_store_ingress_security_group_ids) == jsonencode(["sg-00000000000000001", "sg-00000000000000003"])
     )
     error_message = "with a bastion, the LangSmith Postgres and Redis must admit the LangSmith nodes and the bastion only"
-  }
-}
-
-run "an_internal_alb_admits_the_sandbox_nodes" {
-  command = plan
-
-  variables {
-    alb_scheme              = "internal"
-    alb_allowed_cidr_blocks = ["10.10.0.0/16"]
-  }
-
-  override_module {
-    target = module.sandbox_eks
-    outputs = {
-      cluster_name                       = "plantest-dev-sandbox-eks"
-      cluster_endpoint                   = "https://FEDCBA9876543210.gr7.us-east-2.eks.amazonaws.com"
-      cluster_certificate_authority_data = "ZmFrZS1jYS1mb3ItcGxhbi10ZXN0cw=="
-      oidc_provider                      = "oidc.eks.us-east-2.amazonaws.com/id/FEDCBA9876543210"
-      oidc_provider_arn                  = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-2.amazonaws.com/id/FEDCBA9876543210"
-      node_security_group_id             = "sg-00000000000000002"
-      managed_node_group_input           = {}
-    }
-  }
-
-  assert {
-    condition     = jsonencode(local.alb_allowed_security_group_ids) == jsonencode(["sg-00000000000000002"])
-    error_message = "an internal ALB should admit the sandbox node security group"
-  }
-  assert {
-    condition     = jsonencode(local.alb_ingress_cidr_blocks) == jsonencode(["10.10.0.0/16"])
-    error_message = "the sandbox cluster widened the ALB CIDR allowlist"
   }
 }
 
@@ -413,7 +378,6 @@ run "a_narrowed_internet_facing_alb_is_rejected" {
   command = plan
 
   variables {
-    alb_scheme              = "internet-facing"
     alb_allowed_cidr_blocks = ["203.0.113.0/24"]
   }
 

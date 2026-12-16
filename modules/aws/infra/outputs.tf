@@ -278,11 +278,6 @@ output "alb_arn" {
   value       = module.alb.alb_arn
 }
 
-output "alb_scheme" {
-  description = "ALB scheme: internet-facing or internal"
-  value       = var.alb_scheme
-}
-
 output "alb_dns_name" {
   description = "ALB DNS hostname — use as config.hostname in Helm values"
   value       = module.alb.alb_dns_name
