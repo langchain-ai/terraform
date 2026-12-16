@@ -222,30 +222,6 @@ aws elbv2 describe-load-balancer-attributes --load-balancer-arn "$ALB_ARN" \
 
 ---
 
-### CloudTrail
-
-Skip if the account already has an org-level or account-level trail.
-
-```hcl
-# terraform.tfvars
-create_cloudtrail             = true
-cloudtrail_multi_region       = true
-cloudtrail_log_retention_days = 365
-```
-
-**Expected plan**: +3 resources — `aws_s3_bucket.cloudtrail`, `aws_s3_bucket_policy.cloudtrail`,
-`aws_cloudtrail.this`.
-
-**Verify**:
-```bash
-NAME_PREFIX=$(grep '^name_prefix' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
-ENVIRONMENT=$(grep '^environment' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
-aws cloudtrail get-trail-status --name "${NAME_PREFIX}-${ENVIRONMENT}-trail" \
-  --query 'IsLogging'   # true
-```
-
----
-
 ### WAF
 
 Requires the ALB module to be enabled (`create_alb = true`) — WAF attaches to the ALB ARN.
