@@ -274,7 +274,7 @@ resource "terraform_data" "fit" {
     }
     precondition {
       condition     = length(module.lite.missing_credentials) == 0
-      error_message = "lite.stores names a store of your own without its credentials: ${join(", ", module.lite.missing_credentials)}. Put them in box/.secrets.env as STORE_CREDENTIALS={...} (OPERATE.md, Stores of your own)."
+      error_message = "lite.stores names a store of your own without its credentials: ${join(", ", module.lite.missing_credentials)}. Put them in box/installs/${local.name}/.secrets.env as STORE_CREDENTIALS={...} (OPERATE.md, Stores of your own)."
     }
     # Without the resolved versions the plan would install each chart's bare line, and a tag such as
     # 1.2.0 for Mission Control that is not a release. make plan resolves them first.
