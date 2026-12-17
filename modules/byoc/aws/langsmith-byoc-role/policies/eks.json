@@ -99,6 +99,7 @@
     "Action": [
       "eks:AssociateAccessPolicy",
       "eks:DisassociateAccessPolicy",
+      "eks:UpdateAccessEntry",
       "eks:TagResource",
       "eks:UntagResource"
     ],
