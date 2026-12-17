@@ -15,9 +15,9 @@ locals {
     tolerations  = var.platform.placement.tolerations
   }))
 
-  # The chart has no switch for playground (prompts against model providers, not tracing) or ace-backend
-  # (code evaluators), so a service Lite does not run gets replicas = 0. Built through JSON because a
-  # conditional's two branches must be objects of the same shape.
+  # The chart has no switch for playground (model calls: LLM-as-a-judge and the Playground) or ace-backend
+  # (code evaluators), so each runs only with its setting (llm_evaluators, code_evaluators) and otherwise gets
+  # replicas = 0. Built through JSON because a conditional's two branches must be objects of the same shape.
   services = ["platformBackend", "ingestQueue", "queue", "playground", "aceBackend"]
 
   # Every LangSmith and SmithDB pod waits until Postgres accepts connections. A new pod can be refused

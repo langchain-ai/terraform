@@ -282,14 +282,14 @@ run "retention_set_is_said_so" {
   }
 }
 
-run "tracing_runs_no_playground_or_code_evaluators" {
+run "tracing_runs_no_evaluator_services" {
   command = plan
   variables {
     lite = { size = "s" }
   }
   assert {
     condition     = !contains(keys(output.plan.pods), "playground") && output.values.langsmith.values.playground.deployment.replicas == 0 && output.values.langsmith.values.aceBackend.deployment.replicas == 0
-    error_message = "playground should never run, and ace-backend not unless code_evaluators is set."
+    error_message = "playground runs only with llm_evaluators, and ace-backend only with code_evaluators."
   }
 }
 
@@ -301,6 +301,17 @@ run "code_evaluators_turned_on_is_sized_and_runs" {
   assert {
     condition     = contains(keys(output.plan.pods), "aceBackend") && output.values.langsmith.values.aceBackend.deployment.replicas == 1
     error_message = "code_evaluators on should size ace-backend and run one replica."
+  }
+}
+
+run "llm_evaluators_turned_on_is_sized_and_runs" {
+  command = plan
+  variables {
+    lite = { size = "l", llm_evaluators = true }
+  }
+  assert {
+    condition     = contains(keys(output.plan.pods), "playground") && output.values.langsmith.values.playground.deployment.replicas == 1 && output.values.langsmith.values.aceBackend.deployment.replicas == 0
+    error_message = "llm_evaluators on should size playground and run one replica, and leave ace-backend off."
   }
 }
 

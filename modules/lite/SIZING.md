@@ -274,6 +274,7 @@ pay for it.
 | CoreDNS, metrics-server | k3s's own | 200m | 140 MiB |
 | **Total** | | **2.45 vCPU** | **16.7 GiB** |
 | ace-backend | custom code evaluators | off: `code_evaluators = true` runs it | |
+| playground | LLM-as-a-judge evaluators and the Playground | off: `llm_evaluators = true` runs it, at 100m and 1 GiB, not measured | |
 
 The other sizes scale the same rows; `make plan` lists every pod. Two are set by what was measured, not by the
 rate:
@@ -363,7 +364,8 @@ and so does the plan.
 | `max_payload_mb`, `blob_min_kb` | 25, 20 | the largest request; the size a payload goes to RustFS at |
 | `prometheus_retention_days` | 15 | days of metrics |
 | `observability`, `mission_control` | on, but off at `xs` and for a cluster's tenants | the stack on the box |
-| `code_evaluators` | off | ace-backend, for custom code evaluators |
+| `code_evaluators` | off | ace-backend, for custom code evaluators LangSmith runs |
+| `llm_evaluators` | off | playground, for LLM-as-a-judge evaluators LangSmith runs and the Playground |
 | `resources`, `volumes` | none | a measured size in place of a computed one; a key that names no pod is refused |
 | `emulate_machine` (a box's own, beside `lite`) | off | bare metal: every pod together held to the size's machine, to measure a smaller size on a larger box |
 
@@ -374,7 +376,7 @@ inputs   peak runs/s (the rating unless set), readers, short and long TTL, exten
          payload_kib_per_run, attachments, the run expiry, the machine
 
 # pods: from the measured cost of a run, at the peak
-for each LangSmith service s, and SmithDB's and RustFS's CPU:  # ace-backend only with code_evaluators
+for each LangSmith service s, and SmithDB's and RustFS's CPU:  # ace-backend, playground only with their switches
     s.cpu = max(50m, (s.idle + s.per_run x the peak) x 1.25)    # or x readers, or fixed
     s.mem = s.measured_peak x 1.2                               # limit: 2x, at least 256 MiB above
     GOMEMLIMIT = 0.9 x s.limit, for the Go services             # platform-backend, ingest-queue

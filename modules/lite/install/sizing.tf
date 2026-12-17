@@ -20,6 +20,7 @@ locals {
 
   features = {
     code_evaluators = local.s.code_evaluators
+    llm_evaluators  = local.s.llm_evaluators
     # On a cluster neither, unless asked: tenants would collide on their cluster-wide roles, and the
     # cluster watches every tenant from one stack.
     observability   = coalesce(local.s.observability, var.platform.observability_default && local.preset.features.observability)

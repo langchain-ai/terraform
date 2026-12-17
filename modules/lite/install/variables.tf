@@ -15,6 +15,7 @@ variable "settings" {
     payload_kib_per_run = optional(number, 40)
 
     code_evaluators = optional(bool, false)
+    llm_evaluators  = optional(bool, false)
     observability   = optional(bool)
     mission_control = optional(bool)
     resources       = optional(map(object({ cpu_m = number, mem_mi = number, lim_cpu_m = number, lim_mem_mi = number })), {})
@@ -83,7 +84,12 @@ variable "settings" {
     readers                   People reading traces at once; sizes the frontend and backend. Unset: the size's.
     payload_kib_per_run       Average KiB a run sends, its inputs and outputs; the stores keep about 1.2 times it
                               (sizes.yaml, storage). Unset: 40, the application traffic Lite is measured with.
-    code_evaluators           Run ace-backend, which executes custom code evaluators. Off: Lite is tracing.
+    code_evaluators           Run ace-backend, which executes the custom code evaluators LangSmith runs itself: online
+                              on traces, or bound to a dataset on each experiment. Off: Lite is tracing. Evaluators run
+                              in your own code with the SDK need neither switch (README.md, Which evaluations run).
+    llm_evaluators            Run playground, which calls a model provider for LLM-as-a-judge evaluators LangSmith runs
+                              itself and for the Playground. Needs egress to the provider and its key in the workspace's
+                              secrets.
     observability             Prometheus, Grafana and the exporters of its own. Unset: the size's on a box (off at xs);
                               off on a cluster, which watches every tenant from one stack.
     mission_control           Mission Control of its own. Unset: as observability.
