@@ -38,6 +38,8 @@ while IFS= read -r line; do
 done <"$SRC/lite.env"
 : "${NAME:?} ${K3S_VERSION:?} ${MACHINE_CPU:?} ${MACHINE_MEM_GI:?} ${MACHINE_DISK_GI:?} ${DISK_FREE_GI:?} ${ACCESS:?} ${DATASTORES_TGZ:?}"
 : "${DATA_MOUNT:?} ${NS:?} ${NS_DATA:?} ${RELEASES:?} ${POD_CPU_M:?} ${POD_MEM_MI:?}"
+# Set, and empty when every store is the operator's own: absent, stores_ready would wait for nothing.
+: "${STORES?}"
 export MACHINE_CPU MACHINE_MEM_GI MACHINE_DISK_GI DISK_FREE_GI DATA_DISK_GI DATA_MOUNT DATA_DEVICES ACCESS
 
 heading "$NAME" "k3s $K3S_VERSION on $(hostname)"
@@ -338,7 +340,7 @@ wait_release() {
 stores_ready() {
   local sts stores
   # Only the stores that run here: one of the operator's own has no StatefulSet (lite.env STORES).
-  read -ra stores <<<"${STORES:-}"
+  read -ra stores <<<"$STORES"
   for sts in "${stores[@]}"; do
     kubectl -n "$NS_DATA" rollout status "statefulset/$sts" --timeout=600s || return 1
   done

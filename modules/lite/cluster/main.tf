@@ -266,6 +266,11 @@ resource "terraform_data" "tenants" {
       condition     = length(flatten([for t in module.tenant : values(t.lite.namespaces)])) == length(distinct(flatten([for t in module.tenant : values(t.lite.namespaces)])))
       error_message = "Two tenants' namespaces collide: each tenant takes <namespace>, -data, -observe, -tunnel and -ingress. Give each tenant a namespace no other tenant's starts with."
     }
+    # A key naming no tenant, a typo, was dropped without a word.
+    precondition {
+      condition     = length(setsubtract(nonsensitive(keys(var.store_credentials)), keys(local.tenants))) == 0
+      error_message = "STORE_CREDENTIALS names tenants this cluster does not have: ${join(", ", sort(tolist(setsubtract(nonsensitive(keys(var.store_credentials)), keys(local.tenants)))))}. Its keys are tenant names, as in tenants."
+    }
     precondition {
       condition     = alltrue([for t in module.tenant : length(t.missing_credentials) == 0])
       error_message = "A tenant names a store of its own without its credentials: ${join(", ", flatten([for name, t in module.tenant : [for c in t.missing_credentials : "${name}.${c}"]]))}. Put them in cluster/.secrets.env as STORE_CREDENTIALS={\"<tenant>\": {...}} (OPERATE.md, Stores of your own)."

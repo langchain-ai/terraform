@@ -141,3 +141,37 @@ run "an_azure_store_without_its_account_is_refused" {
   }
   expect_failures = [var.settings]
 }
+
+# Azure Managed Redis with the OSS cluster policy takes the cluster client; with the Enterprise policy the
+# standalone client in cluster-safe mode.
+run "a_redis_cluster_takes_the_cluster_client" {
+  command = plan
+  variables {
+    settings          = { stores = { redis = { host = "acme.westus2.redis.azure.net", port = 10000, mode = "cluster" } } }
+    store_credentials = { redis_password = "placeholder" }
+  }
+  assert {
+    condition     = output.releases.each.langsmith.values.redis.external.cluster.enabled && !output.releases.each.langsmith.values.redis.external.clusterSafeMode
+    error_message = "mode = cluster turns on the chart's Redis Cluster client."
+  }
+}
+
+run "a_cluster_safe_redis_keeps_the_standalone_client" {
+  command = plan
+  variables {
+    settings          = { stores = { redis = { host = "acme.westus2.redis.azure.net", port = 10000, mode = "cluster_safe" } } }
+    store_credentials = { redis_password = "placeholder" }
+  }
+  assert {
+    condition     = !output.releases.each.langsmith.values.redis.external.cluster.enabled && output.releases.each.langsmith.values.redis.external.clusterSafeMode
+    error_message = "mode = cluster_safe keeps the standalone client and turns on clusterSafeMode."
+  }
+}
+
+run "an_unknown_redis_mode_is_refused" {
+  command = plan
+  variables {
+    settings = { stores = { redis = { host = "redis.example.com", port = 6380, mode = "sentinel" } } }
+  }
+  expect_failures = [var.settings]
+}

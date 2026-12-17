@@ -24,9 +24,11 @@ locals {
   # before k3s's network policy admits its IP, and some callers give up on the first refusal.
   # Postgres is installed by the datastores release, or is the operator's (settings.stores).
   wait_for_postgres = [{
-    name    = "wait-for-postgres"
-    image   = local.pins.images.postgres
-    command = ["sh", "-c", "until pg_isready -q -h ${local.postgres.host} -p ${local.postgres.port}; do sleep 1; done"]
+    name  = "wait-for-postgres"
+    image = local.pins.images.postgres
+    # Bounded and named: with a Postgres of the operator's, a wrong host or a closed firewall held every pod in
+    # Init for the install's 30 minutes with nothing saying why. The pod restarts and waits again.
+    command = ["sh", "-c", "for i in $(seq 300); do pg_isready -q -h ${local.postgres.host} -p ${local.postgres.port} && exit 0; sleep 1; done; echo \"Postgres at ${local.postgres.host}:${local.postgres.port} did not answer in 300 s\"; exit 1"]
     resources = {
       requests = { cpu = "10m", memory = "16Mi" }
       limits   = { cpu = "100m", memory = "64Mi" }
@@ -111,7 +113,14 @@ locals {
         deployment  = merge({ replicas = 1, resources = local.k8s.frontend }, local.pin)
       }
       postgres = { external = { enabled = true, existingSecretName = "langsmith-postgres" } }
-      redis    = { external = { enabled = true, existingSecretName = "langsmith-redis" } }
+      # A Redis Cluster takes the cluster client and the discovery endpoint in the same connection_url; an Azure
+      # Enterprise cluster takes the standalone client with cluster-safe commands (the chart's clusterSafeMode).
+      redis = { external = {
+        enabled            = true
+        existingSecretName = "langsmith-redis"
+        cluster            = { enabled = local.redis.mode == "cluster" }
+        clusterSafeMode    = local.redis.mode == "cluster_safe"
+      } }
       # Every product beyond tracing off, and ClickHouse, the store SmithDB replaces.
       clickhouse         = { enabled = false }
       insights           = { enabled = false }

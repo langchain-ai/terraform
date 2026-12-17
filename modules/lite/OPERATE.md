@@ -455,7 +455,7 @@ in its namespace and move Postgres and the object store to Azure.
 ```hcl
 stores = {
   postgres     = { host = "acme.postgres.database.azure.com", user = "langsmith" }
-  redis        = { host = "acme.redis.cache.windows.net", port = 6380 }
+  redis        = { host = "acme.westus2.redis.azure.net", port = 10000, mode = "cluster" }   # Azure Managed Redis, OSS cluster policy
   object_store = { type = "azure", account = "acmelite" }   # or { type = "s3", region = "us-east-1" }, endpoint for not AWS
 }
 ```
@@ -469,20 +469,29 @@ STORE_CREDENTIALS={"customer-a":{"postgres_password":"...","object_store_access_
 ```
 
 `object_store_access_key` is the storage account key on Azure, the access key id on S3, which also needs
-`object_store_secret_key`. The plan refuses a store named without its credentials.
+`object_store_secret_key`. The plan refuses a store named without its credentials, and on a cluster a key that
+names no tenant. Terraform reads the line as HCL, so a `${` or `%{` inside a password is written `$${` or `%%{`.
 
 What has to exist before `make up`, made by you:
 
 - **Postgres:** PostgreSQL 18 or later, as SmithDB asks ([SmithDB's metastore](https://docs.langchain.com/langsmith/self-host-smithdb-infrastructure#postgresql-metastore)); the user, the `langsmith` database it owns, and SmithDB's metastore as a second database,
-  `smithdb_metastore`, owned by the same user (`database` and `metastore_database` rename them). TLS is asked
-  (`sslmode=require`) unless `tls = false`. Size `max_connections` to the plan's `postgres_max_connections`.
+  `smithdb_metastore`, owned by the same user (`database` and `metastore_database` rename them). The user creates
+  LangSmith's extensions on first install: `btree_gin`, `btree_gist`, `pgcrypto`, `citext`, `ltree` and `pg_trgm`
+  ([External Postgres](https://docs.langchain.com/langsmith/self-host-external-postgres#requirements)); on Azure
+  Database for PostgreSQL, allow them in the server's `azure.extensions` first, or the migrations fail. TLS is
+  asked (`sslmode=require`) unless `tls = false`, against the certificate roots in the images: Azure's and
+  Google Cloud's are there, a private CA is not, and Lite does not wire the chart's `config.customCa` yet. Size
+  `max_connections` to the plan's `postgres_max_connections`. Every pod waits up to 5 minutes for Postgres at
+  start and then restarts, its log naming the address it could not reach.
 - **Redis:** `maxmemory-policy noeviction`: a Redis that evicts drops queued runs. At least the plan's
-  `redis_maxmemory_mi`. TLS (`rediss://`) unless `tls = false`.
+  `redis_maxmemory_mi`. TLS (`rediss://`) unless `tls = false`. `mode` matches the endpoint: `standalone`;
+  `cluster` for a Redis Cluster endpoint (Azure Managed Redis with the OSS cluster policy, an ElastiCache
+  configuration endpoint); `cluster_safe` for Azure Managed Redis with the Enterprise cluster policy.
 - **The object store:** two buckets (containers on Azure), `smithdb` and `langsmith-blobs`
   (`smithdb_bucket`, `blobs_bucket`). Lite's RustFS expires blobs on their TTL; on your store add the same
   lifecycle rules: objects under `ttl_s/` after `short_ttl_days`, under `ttl_l/` after `long_ttl_days`
-  ([Configure blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)). SmithDB deletes its
-  own objects.
+  ([Configure blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)); `make plan` prints
+  them with their days. Without them blobs are never deleted. SmithDB deletes its own objects.
 
 A store of yours leaves the install: no pod, no volume, no exporter and no health signal of its own here, and the
 fit no longer counts it. Its backups, monitoring, patching and size are then the provider's, and so is its

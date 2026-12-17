@@ -64,7 +64,7 @@ locals {
     metastore = "smithdb_metastore"
     tls       = false
   }
-  redis = local.own.redis ? local.s.stores.redis : { host = "redis-langsmith.${local.ns.data}.svc.cluster.local", port = 6379, database = 0, tls = false }
+  redis = local.own.redis ? local.s.stores.redis : { host = "redis-langsmith.${local.ns.data}.svc.cluster.local", port = 6379, database = 0, tls = false, mode = "standalone" }
   # type s3 for RustFS, the in-cluster store, which serves plain HTTP inside the cluster.
   object_store = local.own.object_store ? {
     type     = local.s.stores.object_store.type

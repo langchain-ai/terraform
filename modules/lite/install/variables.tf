@@ -59,6 +59,7 @@ variable "settings" {
         port     = number
         database = optional(number, 0)
         tls      = optional(bool, true)
+        mode     = optional(string, "standalone")
       }))
       object_store = optional(object({
         type           = string
@@ -134,8 +135,11 @@ variable "settings" {
                               smithdb_metastore. tls (default true) asks sslmode=require, as Azure Database for
                               PostgreSQL and RDS do.
       redis                   host and port (Azure Managed Redis serves TLS on 10000, Azure Cache for Redis on 6380);
-                              database 0 and tls (rediss://) by default. LangSmith needs noeviction: a store that
-                              evicts drops queued runs.
+                              database 0 and tls (rediss://) by default. mode: standalone (default); cluster for a
+                              Redis Cluster endpoint the client discovers the nodes from (Azure Managed Redis's OSS
+                              cluster policy, ElastiCache's configuration endpoint); cluster_safe for one that takes the
+                              standalone client but refuses cross-slot commands (Azure Managed Redis's Enterprise
+                              cluster policy). LangSmith needs noeviction: a store that evicts drops queued runs.
       object_store            type s3 or azure, for LangSmith's blobs and SmithDB's objects alike, in two buckets
                               (containers on Azure), smithdb_bucket and blobs_bucket, made before the install. s3: an
                               https endpoint, empty for AWS, and region. azure: account, the storage account; endpoint
@@ -210,6 +214,10 @@ variable "settings" {
       false
     )
     error_message = "stores.object_store.type must be s3 or azure; an s3 endpoint must be https:// (empty for AWS); azure needs account, the storage account."
+  }
+  validation {
+    condition     = try(var.settings.stores.redis, null) == null ? true : contains(["standalone", "cluster", "cluster_safe"], var.settings.stores.redis.mode)
+    error_message = "stores.redis.mode must be standalone, cluster or cluster_safe."
   }
 }
 

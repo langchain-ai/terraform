@@ -97,7 +97,7 @@ locals {
       }) },
       # The chart's format: no scheme for Postgres, a scheme for Redis (rediss:// for TLS).
       { name = "langsmith-postgres", namespace = local.ns.langsmith, data = {
-        connection_url = "${local.postgres.user}:${urlencode(local.secret.postgres)}@${local.postgres.host}:${local.postgres.port}/${local.postgres.database}${local.postgres.tls ? "?sslmode=require" : ""}"
+        connection_url = "${urlencode(local.postgres.user)}:${urlencode(local.secret.postgres)}@${local.postgres.host}:${local.postgres.port}/${local.postgres.database}${local.postgres.tls ? "?sslmode=require" : ""}"
       } },
       { name = "langsmith-redis", namespace = local.ns.langsmith, data = {
         connection_url = "${local.redis.tls ? "rediss" : "redis"}://:${urlencode(local.secret.redis)}@${local.redis.host}:${local.redis.port}/${local.redis.database}"

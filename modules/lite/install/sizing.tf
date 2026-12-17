@@ -48,10 +48,12 @@ locals {
       # limit rises with it.
       lim_cpu_m  = max(w.lim_cpu_m, ceil((w.base + w.per_unit * local.work[w.work]) * local.model.headroom * 1000))
       lim_mem_mi = max(ceil(w.mem_mi * local.model.mem_headroom) * local.model.mem_limit_factor, ceil(w.mem_mi * local.model.mem_headroom) + local.model.mem_limit_floor_mi)
-    } if try(local.features[w.feature], true)
+    } if lookup(w, "feature", null) == null || local.features[lookup(w, "feature", "")]
   }
   go_services = [for name, w in local.model.workloads : name if try(w.go, false)]
-  fixed_pods  = { for name, p in local.sizes.fixed : name => p if local.features[p.feature] && try(local.exporters[trimsuffix(name, "-exporter")], true) }
+  # A store's exporter by name, so a new row in sizes.yaml's fixed is never taken for one.
+  exporter_of = { "redis-exporter" = "redis", "postgres-exporter" = "postgres" }
+  fixed_pods  = { for name, p in local.sizes.fixed : name => p if local.features[p.feature] && (!contains(keys(local.exporter_of), name) || local.exporters[lookup(local.exporter_of, name, "")]) }
 }
 
 # SIZING.md's computation, what a run costs: decimal KB in each store, in proportion to the KB a run sends.
@@ -108,7 +110,7 @@ locals {
     rustfs   = merge(local.preset.rustfs, { cpu_m = local.store_cpu_m.rustfs, lim_cpu_m = max(local.preset.rustfs.lim_cpu_m, 2 * local.store_cpu_m.rustfs) })
     postgres = merge(local.preset.postgres, { lim_mem_mi = local.preset.postgres.mem_mi })
     redis    = { cpu_m = local.rd.cpu_m, mem_mi = local.redis_limit_mi, lim_cpu_m = local.rd.lim_cpu_m, lim_mem_mi = local.redis_limit_mi }
-  } : name => p if !try(local.own[{ rustfs = "object_store" }[name]], local.own[name], false) }
+  } : name => p if !lookup({ smithdb = false, rustfs = local.own.object_store, postgres = local.own.postgres, redis = local.own.redis }, name) }
 
   # A measured size replaces a pod's whole size, so a measured request never mixes with a modelled limit.
   pods_sized = merge(local.service_pods, { for k, v in local.store_pods : k => { cpu_m = v.cpu_m, mem_mi = v.mem_mi, lim_cpu_m = v.lim_cpu_m, lim_mem_mi = v.lim_mem_mi } }, { for k, v in local.fixed_pods : k => { cpu_m = v.cpu_m, mem_mi = v.mem_mi, lim_cpu_m = v.lim_cpu_m, lim_mem_mi = v.lim_mem_mi } })
