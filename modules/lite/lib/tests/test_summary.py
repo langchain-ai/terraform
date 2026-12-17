@@ -111,6 +111,12 @@ class Summary(unittest.TestCase):
                      "runs a day of 40 KiB", "125 runs/s of application traffic at peak, 5 readers"):
             self.assertIn(line, text)
 
+    def test_stores_of_your_own_are_named_with_no_volume(self) -> None:
+        doc = plan()
+        doc["planned_values"]["outputs"]["plan"]["value"]["stores"] = {"own": ["postgres", "object_store"], "in_cluster": ["redis-langsmith"]}
+        _, out = printed(doc)
+        self.assertIn("postgres, object_store: no volume here", out)
+
     def test_retention_left_at_the_defaults_is_said_loudly(self) -> None:
         _, text = printed(plan(set_by_person=False))
         self.assertIn("the defaults", text)

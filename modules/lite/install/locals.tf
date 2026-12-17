@@ -44,19 +44,40 @@ locals {
   # Where a box's data disk is mounted, for the disk alert; / on a cluster, which has none of its own.
   data_mount = var.platform.data_mount
 
-  # Each store at the address the datastores chart gives it (its README, "Two runtimes, one interface").
-  postgres = {
-    host     = "postgres-langsmith.${local.ns.data}.svc.cluster.local"
-    port     = 5432
-    user     = "langsmith"
-    database = "langsmith"
-    # SmithDB's metastore is a second database on the same Postgres: one box runs one Postgres.
+  # Which stores are the operator's own (settings.stores); the rest run in the cluster.
+  own = { for k in ["postgres", "redis", "object_store"] : k => try(local.s.stores[k], null) != null }
+
+  # Each store at the address the datastores chart gives it (its README, "Two runtimes, one interface"), or the
+  # operator's. SmithDB's metastore is a second database on the same Postgres.
+  postgres = local.own.postgres ? {
+    host      = local.s.stores.postgres.host
+    port      = local.s.stores.postgres.port
+    user      = local.s.stores.postgres.user
+    database  = local.s.stores.postgres.database
+    metastore = local.s.stores.postgres.metastore_database
+    tls       = local.s.stores.postgres.tls
+    } : {
+    host      = "postgres-langsmith.${local.ns.data}.svc.cluster.local"
+    port      = 5432
+    user      = "langsmith"
+    database  = "langsmith"
     metastore = "smithdb_metastore"
+    tls       = false
   }
-  redis_host = "redis-langsmith.${local.ns.data}.svc.cluster.local"
-  s3 = {
+  redis = local.own.redis ? local.s.stores.redis : { host = "redis-langsmith.${local.ns.data}.svc.cluster.local", port = 6379, database = 0, tls = false }
+  # type s3 for RustFS, the in-cluster store, which serves plain HTTP inside the cluster.
+  object_store = local.own.object_store ? {
+    type     = local.s.stores.object_store.type
+    endpoint = local.s.stores.object_store.endpoint
+    region   = local.s.stores.object_store.region
+    account  = local.s.stores.object_store.account
+    smithdb  = local.s.stores.object_store.smithdb_bucket
+    blobs    = local.s.stores.object_store.blobs_bucket
+    } : {
+    type     = "s3"
     endpoint = "http://rustfs.${local.ns.data}.svc.cluster.local:9000"
     region   = "us-east-1"
+    account  = ""
     smithdb  = "smithdb"
     blobs    = "langsmith-blobs"
   }

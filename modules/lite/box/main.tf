@@ -24,9 +24,10 @@ module "lite" {
     observability_default = true
     flush_ms              = try(local.data_disk_spec.flush_ms, null)
   }
-  resolved     = var.resolved
-  license_key  = var.langsmith_license_key
-  tunnel_token = var.tunnel_token
+  resolved          = var.resolved
+  license_key       = var.langsmith_license_key
+  tunnel_token      = var.tunnel_token
+  store_credentials = var.store_credentials
 }
 
 locals {

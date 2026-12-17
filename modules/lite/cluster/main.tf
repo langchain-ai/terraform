@@ -221,10 +221,11 @@ module "tenant" {
     observability_default = false
     flush_ms              = try(local.disk_spec.flush_ms, null)
   }
-  resolved    = var.resolved
-  license_key = var.langsmith_license_key
-  datastores  = "${path.module}/../../baremetal/charts/datastores"
-  objects     = "${path.module}/charts/objects"
+  resolved          = var.resolved
+  license_key       = var.langsmith_license_key
+  store_credentials = try(var.store_credentials[each.key], {})
+  datastores        = "${path.module}/../../baremetal/charts/datastores"
+  objects           = "${path.module}/charts/objects"
   ingress = !local.own_ingress ? null : {
     chart         = { repo = local.pins.charts.traefik.repo, chart = local.pins.charts.traefik.chart, version = try(var.resolved.charts.traefik, local.pins.charts.traefik.version) }
     acme_email    = var.acme_email
@@ -264,6 +265,10 @@ resource "terraform_data" "tenants" {
     precondition {
       condition     = length(flatten([for t in module.tenant : values(t.lite.namespaces)])) == length(distinct(flatten([for t in module.tenant : values(t.lite.namespaces)])))
       error_message = "Two tenants' namespaces collide: each tenant takes <namespace>, -data, -observe, -tunnel and -ingress. Give each tenant a namespace no other tenant's starts with."
+    }
+    precondition {
+      condition     = alltrue([for t in module.tenant : length(t.missing_credentials) == 0])
+      error_message = "A tenant names a store of its own without its credentials: ${join(", ", flatten([for name, t in module.tenant : [for c in t.missing_credentials : "${name}.${c}"]]))}. Put them in cluster/.secrets.env as STORE_CREDENTIALS={\"<tenant>\": {...}} (OPERATE.md, Stores of your own)."
     }
     # As a box refuses them (box/bundle.tf): a misspelled pod name was dropped and the pod kept its sizing.
     precondition {

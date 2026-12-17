@@ -27,7 +27,8 @@ the live Helm repositories.
 
 **Secrets stay on the laptop.** The license key from your LangChain account team is asked once and kept
 beside the install's settings, mode 600: `box/installs/<name>/.secrets.env` or `cluster/.secrets.env`
-(`make secrets` changes it). Terraform generates every other credential into its state,
+(`make secrets` changes it), with the credentials of any store of your own ([Stores of your
+own](#stores-of-your-own)). Terraform generates every other credential into its state,
 `box/terraform.tfstate.d/<name>/` or `cluster/terraform.tfstate`. Back the state up with the data: without it
 the stores' passwords are gone.
 
@@ -445,13 +446,61 @@ such a change.
 `FRESH=1 make up` empties a box and installs it again on the same k3s: its releases, namespaces and volumes go,
 k3s and its images stay. It asks for the install's name, or takes `CONFIRM=<name>`.
 
+## Stores of your own
+
+Postgres, Redis and the object store each run beside LangSmith unless `stores` names one of yours: a box's
+`lite.stores`, or a tenant's `stores` in `tenants`. Each is chosen on its own, so a tenant on AKS can keep Redis
+in its namespace and move Postgres and the object store to Azure.
+
+```hcl
+stores = {
+  postgres     = { host = "acme.postgres.database.azure.com", user = "langsmith" }
+  redis        = { host = "acme.redis.cache.windows.net", port = 6380 }
+  object_store = { type = "azure", account = "acmelite" }   # or { type = "s3", region = "us-east-1" }, endpoint for not AWS
+}
+```
+
+Their credentials never go in a tfvars: add one line to the install's `.secrets.env` (a box's as one object,
+a cluster's, keyed by tenant), which `bin/lite` passes to Terraform as `TF_VAR_store_credentials`.
+
+```
+STORE_CREDENTIALS={"postgres_password":"...","redis_password":"...","object_store_access_key":"..."}
+STORE_CREDENTIALS={"customer-a":{"postgres_password":"...","object_store_access_key":"..."}}
+```
+
+`object_store_access_key` is the storage account key on Azure, the access key id on S3, which also needs
+`object_store_secret_key`. The plan refuses a store named without its credentials.
+
+What has to exist before `make up`, made by you:
+
+- **Postgres:** PostgreSQL 18 or later, as SmithDB asks ([SmithDB's metastore](https://docs.langchain.com/langsmith/self-host-smithdb-infrastructure#postgresql-metastore)); the user, the `langsmith` database it owns, and SmithDB's metastore as a second database,
+  `smithdb_metastore`, owned by the same user (`database` and `metastore_database` rename them). TLS is asked
+  (`sslmode=require`) unless `tls = false`. Size `max_connections` to the plan's `postgres_max_connections`.
+- **Redis:** `maxmemory-policy noeviction`: a Redis that evicts drops queued runs. At least the plan's
+  `redis_maxmemory_mi`. TLS (`rediss://`) unless `tls = false`.
+- **The object store:** two buckets (containers on Azure), `smithdb` and `langsmith-blobs`
+  (`smithdb_bucket`, `blobs_bucket`). Lite's RustFS expires blobs on their TTL; on your store add the same
+  lifecycle rules: objects under `ttl_s/` after `short_ttl_days`, under `ttl_l/` after `long_ttl_days`
+  ([Configure blob storage](https://docs.langchain.com/langsmith/self-host-blob-storage)). SmithDB deletes its
+  own objects.
+
+A store of yours leaves the install: no pod, no volume, no exporter and no health signal of its own here, and the
+fit no longer counts it. Its backups, monitoring, patching and size are then the provider's, and so is its
+part of a restore: Postgres's point-in-time restore and SmithDB's bucket have to be brought back to the same
+moment, and SmithDB keeps superseded objects for an hour only unless the chart's `smithdb.recoveryStrategy` is
+on ([Disaster recovery](https://docs.langchain.com/langsmith/self-host-disaster-recovery)).
+
+Workload identity (an Azure managed identity or IRSA in place of a key) is not built: the chart supports it,
+and the upgrade path is a ServiceAccount annotation a tenant.
+
 ## Keeping its data
 
 | What | Where | Copy |
 |:--|:--|:--|
 | traces, payloads, SmithDB's segments; users, projects, the metastore | the box's data disk; a tenant's Retain volumes | a box on a cloud: its daily snapshots; a tenant on EKS, AKS or GKE: its daily backup; elsewhere a disk snapshot, or `pg_dumpall` in the Postgres pod and any S3 client through a port-forward |
 | every credential, and a cloud box's login key | Terraform's state on the laptop | beside the backups, every time it changes |
-| the license key | `.secrets.env` on the laptop | where licenses live |
+| the license key, a store of your own's credentials | `.secrets.env` on the laptop | where licenses live |
+| a store of your own: its data | the provider | the provider's backups ([Stores of your own](#stores-of-your-own)) |
 
 A snapshot is crash-consistent: it captures what a power cut would leave, which Postgres and SmithDB recover
 from. A tenant restores through its cloud's backup service into its own namespaces: AWS Backup's namespace

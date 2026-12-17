@@ -336,8 +336,10 @@ wait_release() {
 }
 
 stores_ready() {
-  local sts
-  for sts in postgres-langsmith redis-langsmith rustfs; do
+  local sts stores
+  # Only the stores that run here: one of the operator's own has no StatefulSet (lite.env STORES).
+  read -ra stores <<<"${STORES:-}"
+  for sts in "${stores[@]}"; do
     kubectl -n "$NS_DATA" rollout status "statefulset/$sts" --timeout=600s || return 1
   done
 }

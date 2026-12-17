@@ -27,6 +27,12 @@ locals {
     tunnel          = var.platform.tunnel
     k3s             = var.platform.k3s
   }
+  # A store's exporter only beside its own observability, and only for a store in the cluster: a provider's
+  # store is watched by the provider.
+  exporters = {
+    redis    = local.features.observability && !local.own.redis
+    postgres = local.features.observability && !local.own.postgres
+  }
 }
 
 # SIZING.md's computation, pods: LangSmith's services from the measured model.
@@ -44,7 +50,7 @@ locals {
     } if try(local.features[w.feature], true)
   }
   go_services = [for name, w in local.model.workloads : name if try(w.go, false)]
-  fixed_pods  = { for name, p in local.sizes.fixed : name => p if local.features[p.feature] }
+  fixed_pods  = { for name, p in local.sizes.fixed : name => p if local.features[p.feature] && try(local.exporters[trimsuffix(name, "-exporter")], true) }
 }
 
 # SIZING.md's computation, what a run costs: decimal KB in each store, in proportion to the KB a run sends.
@@ -73,11 +79,12 @@ locals {
   redis_maxmemory_mi = max(local.rd.min_maxmemory_mi, ceil(local.peak * 1000 * (local.rd.record_kb * local.s.redis_runs_expiry_hours + local.kb.redis * local.rd.stall_hours) * 3600 * local.rd.headroom / pow(1024, 2)))
   redis_limit_mi     = ceil(local.redis_maxmemory_mi / local.rd.maxmemory_share)
 
+  # A store of the operator's own has no volume here (settings.stores); the plan still says what it will hold.
   volumes_asked = {
-    object_store  = coalesce(local.s.volumes.object_store_gi, local.object_store_gi)
+    object_store  = local.own.object_store ? 0 : coalesce(local.s.volumes.object_store_gi, local.object_store_gi)
     smithdb_cache = coalesce(local.s.volumes.smithdb_cache_gi, local.smithdb_cache_gi)
-    redis         = coalesce(local.s.volumes.redis_gi, ceil(local.redis_maxmemory_mi / 1024))
-    postgres      = coalesce(local.s.volumes.postgres_gi, local.preset.postgres.volume_gi)
+    redis         = local.own.redis ? 0 : coalesce(local.s.volumes.redis_gi, ceil(local.redis_maxmemory_mi / 1024))
+    postgres      = local.own.postgres ? 0 : coalesce(local.s.volumes.postgres_gi, local.preset.postgres.volume_gi)
     prometheus    = local.features.observability ? coalesce(local.s.volumes.prometheus_gi, local.preset.prometheus.volume_gi) : 0
   }
   # Each at least what the platform's disk can make (platform.min_volume_gi); a volume not made stays 0.
@@ -94,12 +101,13 @@ locals {
 
   # SmithDB's and RustFS's CPU from the model at the peak (sizes.yaml, model.stores); the rest the size's.
   store_cpu_m = { for name, w in local.model.stores : name => max(local.model.min_cpu_m, ceil((w.base + w.per_unit * local.peak) * local.model.headroom * 1000)) }
-  store_pods = {
+  # A store of the operator's own runs no pod here, so it leaves the fit.
+  store_pods = { for name, p in {
     smithdb  = merge(local.preset.smithdb, { cpu_m = local.store_cpu_m.smithdb, lim_cpu_m = max(local.preset.smithdb.lim_cpu_m, 2 * local.store_cpu_m.smithdb) })
     rustfs   = merge(local.preset.rustfs, { cpu_m = local.store_cpu_m.rustfs, lim_cpu_m = max(local.preset.rustfs.lim_cpu_m, 2 * local.store_cpu_m.rustfs) })
     postgres = merge(local.preset.postgres, { lim_mem_mi = local.preset.postgres.mem_mi })
     redis    = { cpu_m = local.rd.cpu_m, mem_mi = local.redis_limit_mi, lim_cpu_m = local.rd.lim_cpu_m, lim_mem_mi = local.redis_limit_mi }
-  }
+  } : name => p if !try(local.own[{ rustfs = "object_store" }[name]], local.own[name], false) }
 
   # A measured size replaces a pod's whole size, so a measured request never mixes with a modelled limit.
   pods_sized = merge(local.service_pods, { for k, v in local.store_pods : k => { cpu_m = v.cpu_m, mem_mi = v.mem_mi, lim_cpu_m = v.lim_cpu_m, lim_mem_mi = v.lim_mem_mi } }, { for k, v in local.fixed_pods : k => { cpu_m = v.cpu_m, mem_mi = v.mem_mi, lim_cpu_m = v.lim_cpu_m, lim_mem_mi = v.lim_mem_mi } })

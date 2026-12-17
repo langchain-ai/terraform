@@ -318,6 +318,10 @@ Kept, in order of what they would save on box `s`:
 On a box every volume is a folder on the data disk, not a quota; the plan keeps their sum within 80% of the
 disk, and the health dashboard turns orange at 80% of each disk and alerts at 90%.
 
+A store of your own (`stores`) has no volume or pod here and leaves the fit; the plan still computes what it
+will hold, so `redis_maxmemory_mi`, `postgres_max_connections` and the object store's GiB are what to size the
+managed one to.
+
 **Redis.** From chart 0.18, with ClickHouse off, ingest deletes a run's payload once the run is stored and keeps
 a small record of it until the run expiry, so late feedback can still find its run. That record measured 2.0 KB
 a run at every rate and size; LangChain's own load test at 20,000 to 200,000 runs a second measured about 2.5

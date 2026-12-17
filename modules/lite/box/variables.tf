@@ -270,6 +270,18 @@ variable "tunnel_token" {
   description = "access = tunnel: the Cloudflare Tunnel's token. make secrets saves it."
 }
 
+variable "store_credentials" {
+  type = object({
+    postgres_password       = optional(string, "")
+    redis_password          = optional(string, "")
+    object_store_access_key = optional(string, "")
+    object_store_secret_key = optional(string, "")
+  })
+  default     = {}
+  sensitive   = true
+  description = "lite.stores: the credentials of the stores of your own (install/variables.tf, store_credentials), from box/.secrets.env's STORE_CREDENTIALS line as TF_VAR_store_credentials."
+}
+
 variable "azure_resource_group" {
   type        = string
   default     = ""

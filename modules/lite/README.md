@@ -160,8 +160,10 @@ and Lite makes the cluster or installs into yours, such as an AKS cluster with a
 with LangSmith's own dashboard and recommended SmithDB alerts; on a cluster it installs none, and the cluster's
 own monitoring scrapes each tenant ([ARCHITECTURE.md, Observability](ARCHITECTURE.md#observability-comes-from-upstream-at-the-installed-release)).
 
-**Can Postgres and the object store be outside?** Not in Lite today: each install keeps its stores beside it.
-LangSmith itself reaches an external Postgres and S3, which is the path for a tenant that needs managed stores.
+**Can Postgres, Redis and the object store be outside?** Yes, each on its own: `stores` in a box's `lite` or a
+tenant's settings names a managed Postgres, Redis, or an S3 or Azure Blob store, and that store then leaves the
+install, its sizing and its backups ([OPERATE.md, Stores of your own](OPERATE.md#stores-of-your-own)). A store
+left out runs beside LangSmith as before.
 
 **Air-gapped?** No: an install pulls k3s, the charts and the images from the internet.
 
@@ -173,9 +175,10 @@ administrators, the license key and one Terraform state; never its processes, st
 
 - **Not highly available.** A box is one machine and one failure domain; its data survives through daily
   snapshots, not replicas.
-- **Not production stores.** Postgres, Redis and the object store run beside LangSmith on the same disk;
-  LangChain's docs call one in-cluster object store on one volume fit for proof and test ([Configure blob
-  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)).
+- **Not production stores, by default.** Postgres, Redis and the object store run beside LangSmith on the same
+  disk; LangChain's docs call one in-cluster object store on one volume fit for proof and test ([Configure blob
+  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)). For production, move Postgres and the
+  object store to managed ones with `stores` ([OPERATE.md, Stores of your own](OPERATE.md#stores-of-your-own)).
 - **Not every product.** Tracing only: no playground, Insights, Polly, Fleet or LangGraph deployments. Custom
   code evaluators run with `code_evaluators = true`.
 - **Not past `xl`.** Above 500 runs/s use a full deployment: [`../aws`](../aws), [`../gcp`](../gcp),
