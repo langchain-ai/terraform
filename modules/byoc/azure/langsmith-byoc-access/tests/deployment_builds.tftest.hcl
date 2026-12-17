@@ -9,9 +9,10 @@ mock_provider "azurerm" {
   }
   mock_data "azurerm_container_registry" {
     defaults = {
-      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod/providers/Microsoft.ContainerRegistry/registries/prodmirror"
-      location     = "eastus"
-      login_server = "ProdMirror-abc123.azurecr.io"
+      id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod/providers/Microsoft.ContainerRegistry/registries/prodmirror"
+      admin_enabled = false
+      location      = "eastus"
+      login_server  = "ProdMirror-abc123.azurecr.io"
     }
   }
   mock_data "azurerm_resources" {
@@ -237,6 +238,24 @@ run "mirror_without_byo_iam" {
     condition     = length(azurerm_user_assigned_identity.data_plane) + length(azurerm_role_assignment.image_mirror_push) + length(azurerm_role_assignment.image_mirror_pull) + length(data.azurerm_resources.kubelet_cluster) == 0 && length(azurerm_role_assignment.langsmith_user_access_administrator) == 1
     error_message = "LangSmith creates the mirror identity and grants without a Terraform AKS lookup."
   }
+}
+
+run "mirror_admin_enabled" {
+  command = plan
+
+  variables {
+    data_planes = { prod = { location = "eastus", image_mirror_registry_name = "prodmirror" } }
+  }
+
+  override_data {
+    target = data.azurerm_container_registry.image_mirror["prod"]
+    values = {
+      location      = "eastus"
+      admin_enabled = true
+    }
+  }
+
+  expect_failures = [data.azurerm_container_registry.image_mirror["prod"]]
 }
 
 run "mirror_wrong_region" {

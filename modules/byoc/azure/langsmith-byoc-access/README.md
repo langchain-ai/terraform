@@ -302,7 +302,7 @@ Before you set `dedicated_deployments` back to `false`, delete the dedicated dep
 </summary>
 
 1. Apply this module without `image_mirror_registry_name` to create the resource group. With `byo_iam`, wait until the data plane is active: AKS creates its kubelet identity with the cluster.
-2. Create a dedicated Azure Container Registry in that resource group, subscription and region. Choose **RBAC Registry Permissions** (not **RBAC Registry + ABAC Repository Permissions**). AzureRM does not expose that setting on the data source, and `AcrPush` and `AcrPull` do not work in ABAC mode. Leave the admin user disabled: otherwise AzureRM reads the admin password into Terraform state. Ensure the cluster can reach the registry.
+2. Create a dedicated Azure Container Registry in that resource group, subscription and region. Choose **RBAC Registry Permissions** (not **RBAC Registry + ABAC Repository Permissions**). AzureRM does not expose that setting on the data source, and `AcrPush` and `AcrPull` do not work in ABAC mode. Disable the admin user before the first lookup and keep it disabled. The module rejects admin-enabled registries, but AzureRM can read the password into Terraform state before that check runs. Ensure the cluster can reach the registry.
 3. Set the registry name, not its URL, and apply with `reduced_access = false`:
 
 ```hcl

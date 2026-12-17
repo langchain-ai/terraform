@@ -28,6 +28,11 @@ data "azurerm_container_registry" "image_mirror" {
 
   lifecycle {
     postcondition {
+      condition     = self.admin_enabled == false
+      error_message = "Disable the admin user on image mirror registry ${each.value.image_mirror_registry_name} before enabling mirroring."
+    }
+
+    postcondition {
       condition     = self.location == azurerm_resource_group.data_plane[each.key].location
       error_message = "The image mirror registry must be in the same region as data plane ${each.key}."
     }
