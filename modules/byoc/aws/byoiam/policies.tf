@@ -137,7 +137,7 @@ locals {
       Effect    = "Deny"
       Action    = ["rds:AddTagsToResource", "rds:ModifyDBInstance", "rds:DeleteDBInstance"]
       Resource  = [for region in sort(tolist(var.regions)) : "arn:${local.partition}:rds:${region}:${local.account_id}:db:*"]
-      Condition = { StringEquals = { "aws:ResourceTag/managed_by" = "langsmith" } }
+      Condition = local.langsmith_resource_condition
     }
   ] : statement if var.dedicated_deployments]
   ecr_authentication_statement = {
@@ -171,6 +171,40 @@ locals {
       ]])
     }
   ] : statement if var.deployment_builds]
+  deployment_log_group_arns = flatten([for region in sort(tolist(var.regions)) : [
+    "arn:${local.partition}:logs:${region}:${local.account_id}:log-group:*-smith-deployment-logs",
+    "arn:${local.partition}:logs:${region}:${local.account_id}:log-group:*-smith-deployment-logs:*"
+  ]])
+  deployment_metrics_workspace_arns = [for region in sort(tolist(var.regions)) : "arn:${local.partition}:aps:${region}:${local.account_id}:workspace/*"]
+  langsmith_resource_condition      = { StringEquals = { "aws:ResourceTag/managed_by" = "langsmith" } }
+  deployment_observability_read_statements = [for statement in [
+    {
+      Sid      = "ReadDeploymentLogs"
+      Effect   = "Allow"
+      Action   = ["logs:FilterLogEvents", "logs:GetLogEvents"]
+      Resource = local.deployment_log_group_arns
+    },
+    {
+      Sid       = "QueryDeploymentMetrics"
+      Effect    = "Allow"
+      Action    = ["aps:QueryMetrics", "aps:GetSeries", "aps:GetLabels", "aps:GetMetricMetadata"]
+      Resource  = local.deployment_metrics_workspace_arns
+      Condition = local.langsmith_resource_condition
+    }
+  ] : statement if var.deployment_observability]
+  deployment_logs_shipper_statements = [for statement in [{
+    Sid      = "WriteDeploymentLogs"
+    Effect   = "Allow"
+    Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+    Resource = local.deployment_log_group_arns
+  }] : statement if var.deployment_observability]
+  deployment_metrics_collector_statements = [for statement in [{
+    Sid       = "RemoteWriteDeploymentMetrics"
+    Effect    = "Allow"
+    Action    = ["aps:RemoteWrite"]
+    Resource  = local.deployment_metrics_workspace_arns
+    Condition = local.langsmith_resource_condition
+  }] : statement if var.deployment_observability]
   cli_source_bucket_arn = "arn:${local.partition}:s3:::*-smith-deployment-sources"
   cli_build_statements = [for statement in [
     {
@@ -415,7 +449,7 @@ locals {
           "arn:${local.partition}:bedrock:*:${local.account_id}:inference-profile/*",
           "arn:${local.partition}:bedrock:*:${local.account_id}:application-inference-profile/*"
         ]
-    }], local.bedrock_assume_role_statements, local.migration_source_blob_statements, local.dedicated_deployment_statements, local.cli_build_statements)
+    }], local.bedrock_assume_role_statements, local.migration_source_blob_statements, local.dedicated_deployment_statements, local.cli_build_statements, local.deployment_observability_read_statements)
     postgres-setup-iam-role = local.setup_statements["postgres-setup-iam-role"]
     smithdb-setup-iam-role  = local.setup_statements["smithdb-setup-iam-role"]
     smithdb-iam-role = concat(local.s3_statements["smithdb-iam-role"], [
@@ -478,8 +512,10 @@ locals {
         "arn:${local.partition}:elasticache:${region}:${local.account_id}:user:*-smith-juicefs-redis-user"
       ]])
     }])
-    playground-iam-role       = local.bedrock_assume_role_statements
-    deployment-build-iam-role = local.deployment_build_statements
+    playground-iam-role                   = local.bedrock_assume_role_statements
+    deployment-build-iam-role             = local.deployment_build_statements
+    deployment-logs-shipper-iam-role      = local.deployment_logs_shipper_statements
+    deployment-metrics-collector-iam-role = local.deployment_metrics_collector_statements
     privatelink-lambda-role = [
       {
         Sid    = "ManageEKSAPITargets"

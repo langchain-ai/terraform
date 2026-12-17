@@ -20,10 +20,14 @@ locals {
     juicefs-csi-iam-role              = { name = "byoc-smith-juicefs-csi-iam-role", service = "pods.eks.amazonaws.com" }
     playground-iam-role               = { name = "byoc-playground-smith-workload-iam-role", service = "pods.eks.amazonaws.com" }
   }
-  # LangSmith observes the build role by its default name, so role_names can't rename it.
+  # LangSmith observes the build and observability roles by their default names, so role_names can't rename them.
   roles = merge(
     { for key, role in local.default_roles : key => merge(role, { name = lookup(var.role_names, key, role.name) }) },
-    var.deployment_builds ? { deployment-build-iam-role = { name = "byoc-build-smith-workload-iam-role", service = "pods.eks.amazonaws.com" } } : {}
+    var.deployment_builds ? { deployment-build-iam-role = { name = "byoc-build-smith-workload-iam-role", service = "pods.eks.amazonaws.com" } } : {},
+    var.deployment_observability ? {
+      deployment-logs-shipper-iam-role      = { name = "byoc-logs-smith-workload-iam-role", service = "pods.eks.amazonaws.com" }
+      deployment-metrics-collector-iam-role = { name = "byoc-metrics-smith-workload-iam-role", service = "pods.eks.amazonaws.com" }
+    } : {}
   )
   role_arns = { for key, role in local.roles : key => "arn:${local.partition}:iam::${local.account_id}:role/${role.name}" }
   # LangSmith observes the CLI push role by this name.
@@ -42,13 +46,15 @@ locals {
         ["*-standalone-insights-api-server", "*-standalone-insights-queue"]
       )
     }
-    postgres-setup-iam-role    = { namespace = "langsmith", service_accounts = ["*-langsmith-postgres-setup"] }
-    smithdb-iam-role           = { namespace = "langsmith", service_accounts = ["*-langsmith-smithdb"] }
-    smithdb-setup-iam-role     = { namespace = "langsmith", service_accounts = ["*-langsmith-smithdb-setup"] }
-    clickhouse-backup-iam-role = { namespace = "langsmith", service_accounts = ["langsmith-clickhouse"] }
-    juicefs-csi-iam-role       = { namespace = "sandbox", service_accounts = ["sandbox-host"] }
-    playground-iam-role        = { namespace = "langsmith", service_accounts = ["*-langsmith-playground"] }
-    deployment-build-iam-role  = { namespace = "langsmith", service_accounts = ["lsd-build"] }
+    postgres-setup-iam-role               = { namespace = "langsmith", service_accounts = ["*-langsmith-postgres-setup"] }
+    smithdb-iam-role                      = { namespace = "langsmith", service_accounts = ["*-langsmith-smithdb"] }
+    smithdb-setup-iam-role                = { namespace = "langsmith", service_accounts = ["*-langsmith-smithdb-setup"] }
+    clickhouse-backup-iam-role            = { namespace = "langsmith", service_accounts = ["langsmith-clickhouse"] }
+    juicefs-csi-iam-role                  = { namespace = "sandbox", service_accounts = ["sandbox-host"] }
+    playground-iam-role                   = { namespace = "langsmith", service_accounts = ["*-langsmith-playground"] }
+    deployment-build-iam-role             = { namespace = "langsmith", service_accounts = ["lsd-build"] }
+    deployment-logs-shipper-iam-role      = { namespace = "observability", service_accounts = ["fluent-bit"] }
+    deployment-metrics-collector-iam-role = { namespace = "observability", service_accounts = ["otel-collector"] }
   }
 
   node_policy_names = ["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly", "AmazonSSMManagedInstanceCore"]
