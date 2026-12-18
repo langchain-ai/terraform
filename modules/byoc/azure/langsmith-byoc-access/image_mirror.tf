@@ -28,6 +28,11 @@ data "azurerm_container_registry" "image_mirror" {
 
   lifecycle {
     postcondition {
+      condition     = self.sku == "Premium"
+      error_message = "The image mirror registry needs Premium for Azure Private Link."
+    }
+
+    postcondition {
       condition     = self.admin_enabled == false
       error_message = "Disable the admin user on image mirror registry ${each.value.image_mirror_registry_name} before enabling mirroring."
     }

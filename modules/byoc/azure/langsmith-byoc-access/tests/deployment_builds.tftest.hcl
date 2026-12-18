@@ -11,6 +11,7 @@ mock_provider "azurerm" {
     defaults = {
       id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod/providers/Microsoft.ContainerRegistry/registries/prodmirror"
       admin_enabled = false
+      sku           = "Premium"
       location      = "eastus"
       login_server  = "ProdMirror-abc123.azurecr.io"
     }
@@ -240,6 +241,21 @@ run "mirror_without_byo_iam" {
   }
 }
 
+run "mirror_without_private_link" {
+  command = plan
+
+  variables {
+    data_planes = { prod = { location = "eastus", image_mirror_registry_name = "prodmirror" } }
+  }
+
+  override_data {
+    target = data.azurerm_container_registry.image_mirror["prod"]
+    values = { sku = "Standard", location = "eastus", admin_enabled = false }
+  }
+
+  expect_failures = [data.azurerm_container_registry.image_mirror["prod"]]
+}
+
 run "mirror_admin_enabled" {
   command = plan
 
@@ -252,6 +268,7 @@ run "mirror_admin_enabled" {
     values = {
       location      = "eastus"
       admin_enabled = true
+      sku           = "Premium"
     }
   }
 
