@@ -137,6 +137,7 @@ The module creates these identities. LangSmith expects these names:
 | `langsmith-workload-identity` | Monitoring Data Reader | resource group |
 | `langsmith-deployment-metrics-collector-identity` | Monitoring Metrics Publisher | resource group |
 | LangSmith application | Azure Kubernetes Service RBAC Cluster Admin | resource group |
+| LangSmith application | Managed Identity Operator | `langsmith-aks-identity` |
 | `langsmith-host-backend-identity`, only with `dedicated_deployments` or `deployment_builds` | Log Analytics Reader, Monitoring Data Reader | resource group |
 | `langsmith-host-backend-identity`, only with `dedicated_deployments` | dedicated deployments role | resource group |
 | `langsmith-deployment-builds-identity`, only with `deployment_builds` | AcrPush | resource group |
@@ -155,6 +156,7 @@ With `byo_iam`, LangSmith does not need these permissions:
 | `User Access Administrator` | You create the role assignments. |
 | `Microsoft.ManagedIdentity/userAssignedIdentities/write` | You create the identities. |
 | `Microsoft.ManagedIdentity/userAssignedIdentities/delete` | You delete the identities. |
+| `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` | LangSmith can assign only `langsmith-aks-identity`, through `Managed Identity Operator` on that identity. |
 
 LangSmith still creates the federated identity credentials. The AKS OIDC issuer exists only after LangSmith creates the cluster.
 
