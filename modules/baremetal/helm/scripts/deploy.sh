@@ -133,42 +133,43 @@ _config_payload() {
   done
 }
 
-config_pairs=(
-  "langsmith_license_key:LANGSMITH_LICENSE_KEY"
-  "api_key_salt:API_KEY_SALT"
-  "jwt_secret:JWT_SECRET"
-  "initial_org_admin_password:INITIAL_ORG_ADMIN_PASSWORD"
-  "langsmith_signing_jwks:LANGSMITH_SIGNING_JWKS"
-)
-# Fleet keeps the chart's legacy key name (agent_builder_encryption_key).
-_feature_on fleet    && config_pairs+=("agent_builder_encryption_key:AGENT_BUILDER_ENCRYPTION_KEY")
-_feature_on insights && config_pairs+=("insights_encryption_key:INSIGHTS_ENCRYPTION_KEY")
-_feature_on polly    && config_pairs+=("polly_encryption_key:POLLY_ENCRYPTION_KEY")
-_feature_on sandboxes && config_pairs+=("sandbox_callback_signing_jwk:SANDBOX_CALLBACK_SIGNING_JWK")
-_feature_on engine   && config_pairs+=("engine_encryption_key:ENGINE_ENCRYPTION_KEY" "engine_usage_signing_secret:ENGINE_USAGE_SIGNING_SECRET")
-_feature_on sso_oidc && config_pairs+=("oauth_client_id:OAUTH_CLIENT_ID" "oauth_client_secret:OAUTH_CLIENT_SECRET" "oauth_issuer_url:OAUTH_ISSUER_URL")
+# The keys and where each value comes from are Terraform's (output config_secret), so an install that applies the chart
+# with its own Helm or Argo CD reads the same list.
+config_json="$(terraform -chdir="$INFRA_DIR" output -json config_secret)" || {
+  fail "terraform output config_secret is missing — run make apply"
+  exit 1
+}
+# One colon-joined line per key of the list named by $1 (from_secrets_file or from_cluster_secrets).
+_config_keys() {
+  python3 -I -c '
+import json, sys
+for k in json.loads(sys.argv[1])[sys.argv[2]]:
+    print(":".join([k["key"], k["name"]] if "name" in k else [k["key"], k["secret"], k["secret_key"]]))
+' "$config_json" "$1"
+}
+# Read whole before the loops: a failure inside <( ) would not stop the script, and the Secret would be applied without
+# the keys it lost.
+from_file="$(_config_keys from_secrets_file)"
+from_cluster="$(_config_keys from_cluster_secrets)"
+config_pairs=()  # bash 3.2 on macOS has no mapfile
+while IFS= read -r pair; do config_pairs+=("$pair"); done <<<"$from_file"
 if ! config_env="$(_config_payload "${config_pairs[@]}")"; then
   fail "The langsmith-config Secret was not changed."
   exit 1
 fi
 
-# Blob storage (config.blobStorage) uses the same RustFS keys as SmithDB:
-# copy them from the Terraform-managed smithdb-config Secret. Held in shell
-# variables only; never printed or passed on argv.
-_secret_key() {
-  _kubectl get secret smithdb-config -n "$NAMESPACE" -o "jsonpath={.data.$1}" | base64 -d
-}
-if _feature_on blob_storage; then
-  blob_key="$(_secret_key smithdb_s3_access_key)" || blob_key=""
-  blob_secret="$(_secret_key smithdb_s3_secret_key)" || blob_secret=""
-  if [[ -z "$blob_key" || -z "$blob_secret" ]]; then
-    fail "smithdb-config has no S3 keys for blob storage — run make apply. The langsmith-config Secret was not changed."
+# Keys copied from a Secret Terraform made. Held in shell variables only; never printed or passed on argv.
+while IFS=: read -r key secret secret_key; do
+  [[ -n "$key" ]] || continue  # an empty list reads as one empty line
+  value="$(_kubectl get secret "$secret" -n "$NAMESPACE" -o "jsonpath={.data.$secret_key}" | base64 -d)" || value=""
+  if [[ -z "$value" ]]; then
+    fail "$secret has no $secret_key — run make apply. The langsmith-config Secret was not changed."
     exit 1
   fi
-  config_env+=$'\n'"blob_storage_access_key=$blob_key"$'\n'"blob_storage_access_key_secret=$blob_secret"
-  config_pairs+=("blob_storage_access_key" "blob_storage_access_key_secret")
-  unset blob_key blob_secret
-fi
+  config_env+=$'\n'"$key=$value"
+  config_pairs+=("$key")
+  unset value
+done <<<"$from_cluster"
 printf '%s\n' "$config_env" | _kubectl create secret generic langsmith-config \
   --namespace "$NAMESPACE" \
   --from-env-file=/dev/stdin \

@@ -137,3 +137,8 @@ output "third_party_charts" {
     { for k, c in module.values.operator_charts : "${k}_operator" => { repository = c.repository, chart = c.chart, version = c.version } if var.datastore_runtime == "operator" && length(k == "postgres" ? module.values.postgres_in_chart : module.values.redis_in_chart) > 0 },
   )
 }
+
+output "config_secret" {
+  description = "The langsmith-config Secret: its name, the keys whose values are in the secrets file (from_secrets_file: key, name), and the keys copied from a Secret Terraform made (from_cluster_secrets: key, secret, secret_key). deploy.sh builds the Secret from this; an install that applies the chart with its own Helm or Argo CD makes the same keys. No secrets."
+  value       = module.values.config_secret
+}

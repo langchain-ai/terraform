@@ -288,7 +288,8 @@ bucket alone.
 | `langsmith-values-local.yaml` | **optional**, yours: your tuning; start from [langsmith-values-local.yaml.example](helm/values/langsmith-values-local.yaml.example) |
 
 Generated files are gitignored. Secrets never go into values files: `deploy.sh` builds the `langsmith-config` Secret from
-`infra/.secrets.env` and passes it to `kubectl` on stdin.
+`infra/.secrets.env` and passes it to `kubectl` on stdin. Which keys it holds, and where each value comes from, is the
+Terraform output `config_secret`: an install that applies the chart with its own Helm or Argo CD makes the same keys.
 
 ## Tuning for your workload
 
