@@ -2,7 +2,7 @@
 # Regression checks for the LLM Gateway values that init-values.sh writes into
 # langsmith-values-overrides.yaml: the PII-without-gateway refusal, the gateway
 # and Presidio settings, the classic ALB idle timeout and its merge with the
-# base values' attributes, and the Envoy no-domain warning. Runs the real script
+# base values' attributes, and no ALB annotation in Envoy mode. Runs the real script
 # in a temp tree with fake terraform and kubectl, so it needs no cloud
 # credentials, cluster, or state.
 # Usage: bash modules/aws/helm/scripts/test-init-values-llm-gateway.sh
@@ -119,13 +119,11 @@ else
     || fail "overrides file replaced the base values' idle timeout"
 fi
 
-# Envoy mode with no domain warns that long model calls will be cut.
-root=$(new_tree envoy-nodomain 'enable_llm_gateway = true')
+# Envoy mode leaves the timeout to Terraform's streams route, not an ALB annotation.
+root=$(new_tree envoy 'enable_llm_gateway = true')
 if ! run_init "$root" true; then
   fail "Envoy run failed: $(tail -5 "$root/out.log")"
 else
-  grep -q 'WARNING: enable_llm_gateway with Envoy Gateway and no langsmith_domain' "$root/out.log" \
-    || fail "Envoy run without a domain printed no warning"
   if [[ -n "$(lb_attributes "$root/helm/values/langsmith-values-overrides.yaml")" ]]; then
     fail "Envoy run wrote an ALB annotation"
   fi
