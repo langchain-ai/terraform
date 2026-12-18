@@ -56,8 +56,8 @@ status-quick: ## Quick status check (skip SSM and K8s queries)
 quickstart: ## Interactive setup wizard — generates terraform.tfvars
 	$(INFRA_DIR)/scripts/quickstart.sh
 
-test-quickstart: ## Test QuickStart Route 53 choices and update-mode defaults (no AWS calls)
-	$(INFRA_DIR)/scripts/test-quickstart-dns.sh
+test-quickstart: ## Test AWS QuickStart and its generated configuration (no AWS calls)
+	$(INFRA_DIR)/scripts/test-quickstart.sh
 
 test-custom-ca: ## Unit-test the custom CA values block and the deploy.sh Secret check (no AWS calls)
 	$(INFRA_DIR)/scripts/test-custom-ca.sh

@@ -213,6 +213,9 @@ eks_managed_node_groups = {
 # EKS control plane logging — sent to CloudWatch Logs (charges apply).
 # Default enables all 5 log types. Set to [] to disable.
 # eks_cluster_enabled_log_types = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+# Days CloudWatch keeps those logs. Audit policies often ask for 365 or more;
+# 0 keeps them forever.
+# eks_cluster_log_retention_days = 90
 
 # gp3 StorageClass — creates a gp3 (General Purpose SSD) StorageClass and
 # sets it as the cluster default. Required for ClickHouse persistent volumes.
@@ -673,6 +676,15 @@ langsmith_namespace = "langsmith"
 # cloudtrail_multi_region       = true    # recommended — catches global IAM events
 # cloudtrail_log_retention_days = 365     # set 0 to keep indefinitely
 
+# CloudWatch alarms on the data stores, at LangSmith's recommended thresholds:
+#   Redis memory above 80% (warning) and 90% (critical) of maxmemory, Redis
+#   evictions, and for each RDS PostgreSQL instance a 15-minute CPU above 60% and
+#   80%, and free storage below 15% of the allocated size.
+#   The alarms notify an SNS topic you already own (for example one wired to your
+#   paging tool). Empty creates them without actions. Cost: ~$0.10/alarm/month.
+# create_monitoring          = false
+# monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:123456789012:langsmith-alarms"
+
 #------------------------------------------------------------------------------
 # INGRESS / GATEWAY MODE
 #------------------------------------------------------------------------------
@@ -816,6 +828,14 @@ enable_polly         = false
 # Extended usage telemetry — sends anonymized usage metrics to LangChain.
 # Default is off. Enable if you want to share usage data.
 enable_usage_telemetry = false
+
+# Scrape annotations for your own monitoring: "prometheus" adds prometheus.io/*
+# annotations, "datadog" adds Datadog Autodiscovery checks, to the SmithDB,
+# ingest-queue, and platform-backend pods. Nothing is installed: your collector
+# must already honor them. A collector that reads annotations cluster-wide starts
+# to ingest these metrics, which Datadog bills as custom metrics. See
+# "Observability" in the README.
+observability_collector = "none"
 
 # SSO login via any standard OIDC provider — Entra ID (Azure AD), Okta,
 # Auth0, Google Workspace, etc. all work through the same generic

@@ -29,6 +29,7 @@ run "optional_modules_absent_when_flags_are_false" {
   variables {
     create_firewall          = false
     create_cloudtrail        = false
+    create_monitoring        = false
     create_waf               = false
     create_bastion           = false
     create_cert_manager_irsa = false
@@ -43,6 +44,10 @@ run "optional_modules_absent_when_flags_are_false" {
   assert {
     condition     = length(module.cloudtrail) == 0
     error_message = "create_cloudtrail = false still planned CloudTrail"
+  }
+  assert {
+    condition     = length(module.monitoring) == 0
+    error_message = "create_monitoring = false still planned the CloudWatch alarms"
   }
   assert {
     condition     = length(module.waf) == 0
