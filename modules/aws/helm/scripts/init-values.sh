@@ -86,8 +86,19 @@ _enable_istio_gateway=$(_read_applied_flag "enable_istio_gateway" false)
 
 # The defaults match variables.tf, for a run before the first apply.
 _enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
-_smithdb_ingestion_enabled=$(_read_applied_flag "smithdb_ingestion_enabled" true)
-_smithdb_query_enabled=$(_read_applied_flag "smithdb_query_enabled" true)
+_smithdb_ingestion_tfvar=$(_parse_tfvar "smithdb_ingestion_enabled") || _smithdb_ingestion_tfvar=""
+_smithdb_query_tfvar=$(_parse_tfvar "smithdb_query_enabled") || _smithdb_query_tfvar=""
+for _gate in "smithdb_ingestion_enabled=$_smithdb_ingestion_tfvar" "smithdb_query_enabled=$_smithdb_query_tfvar"; do
+  case "${_gate#*=}" in
+    ""|true|false) ;;
+    *)
+      echo "ERROR: ${_gate%%=*} = ${_gate#*=} is not true or false." >&2
+      exit 1
+      ;;
+  esac
+done
+_smithdb_ingestion_enabled=${_smithdb_ingestion_tfvar:-true}
+_smithdb_query_enabled=${_smithdb_query_tfvar:-true}
 _smithdb_metastore_use_ssl=$(_parse_tfvar "smithdb_metastore_use_ssl") || _smithdb_metastore_use_ssl="true"
 
 # The gates default to true and count only with SmithDB on (as in outputs.tf).
@@ -100,7 +111,7 @@ if [[ "$_smithdb_ingestion_enabled" != "true" && "$_smithdb_query_enabled" == "t
 fi
 # upgrade-guard.sh covers only make apply, and an unset query gate defaults to on,
 # so confirm it against the live release before writing it.
-if [[ "$_smithdb_query_enabled" == "true" ]] && ! _tfvar_is_true "smithdb_query_enabled"; then
+if [[ "$_smithdb_query_enabled" == "true" && "$_smithdb_query_tfvar" != "true" ]]; then
   _tf_release_name=$(_parse_tfvar "langsmith_release_name") || _tf_release_name="langsmith"
   _tf_namespace=$(_parse_tfvar "langsmith_namespace") || _tf_namespace="langsmith"
   _smithdb_query_cutover_check "${RELEASE_NAME:-$_tf_release_name}" "${NAMESPACE:-$_tf_namespace}" || exit 1
@@ -1137,7 +1148,7 @@ if [[ "$_enable_sso_oidc" == "true" ]]; then
 fi
 if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
-  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity, node group and gates from Terraform outputs"
+  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity and node group from Terraform outputs, and the ingest/query enablement gates from the Terraform inputs"
 fi
 if [[ "$_observability_collector" != "none" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-observability-${_observability_collector}.yaml"
