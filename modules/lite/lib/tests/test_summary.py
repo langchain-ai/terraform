@@ -22,6 +22,7 @@ def plan(cloud: str = "baremetal", set_by_person: bool = True, cost: bool = Fals
         "features": {"observability": True, "mission_control": True, "code_evaluators": False, "tunnel": False, "k3s": True},
         "versions": {"langsmith": "0.18.2", "k3s": "v1.36.6+k3s1", "mission-control": "1.2.10"},
         "releases": ["datastores", "langsmith", "mission-control"],
+        "stores": {"own": [], "in_cluster": ["postgres-langsmith", "redis-langsmith", "rustfs"]},
         "cost_usd_a_month": {"total": 464, "instance_type": "r7i.2xlarge", "instance": 386.32, "disks": 50.4, "snapshots": 23.4, "address": 3.65} if cost else None,
     }
     outputs = {"plan": {"value": p}, "instance": {"value": {"cloud": cloud}}, "ssh": {"value": {"host": "box.example.com"}}, "url": {"value": "http://localhost:8080"}}
@@ -110,6 +111,17 @@ class Summary(unittest.TestCase):
         for line in ("m: 8 vCPU, 64 GiB, on box.example.com", "system's 640 GiB disk, 79% used", "not running", "code evaluators", "2 to add, 0 to change, 1 to destroy; 1 outputs change", "while make access runs",
                      "runs a day of 40 KiB", "125 runs/s of application traffic at peak, 5 readers"):
             self.assertIn(line, text)
+
+    def test_stores_of_your_own_are_named_with_no_volume(self) -> None:
+        doc = plan()
+        doc["planned_values"]["outputs"]["plan"]["value"]["stores"] = {"own": ["postgres", "object_store"], "in_cluster": ["redis-langsmith"]}
+        _, out = printed(doc)
+        self.assertIn("postgres, object_store: no volume here", out)
+        self.assertIn("expire ttl_s/ after 14 days and ttl_l/ after 30", out)
+
+    def test_blob_expiry_is_not_asked_of_lites_own_object_store(self) -> None:
+        _, out = printed(plan())
+        self.assertNotIn("blob expiry", out)
 
     def test_retention_left_at_the_defaults_is_said_loudly(self) -> None:
         _, text = printed(plan(set_by_person=False))
