@@ -171,6 +171,25 @@ locals {
       ]])
     }
   ] : statement if var.deployment_builds]
+  image_mirror_statements = [for statement in [
+    local.ecr_authentication_statement,
+    {
+      Sid    = "PushMirroredImages"
+      Effect = "Allow"
+      Action = local.ecr_push_actions
+      Resource = [for region in sort(tolist(var.regions)) :
+        "arn:${local.partition}:ecr:${region}:${local.account_id}:repository/${coalesce(var.ecr_image_mirror_repository_prefix, "-")}/*"
+      ]
+    },
+    {
+      Sid    = "PullLangSmithImages"
+      Effect = "Allow"
+      Action = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"]
+      Resource = [for region in sort(tolist(var.regions)) :
+        "arn:${local.partition}:ecr:${region}:${local.artifact_account_id}:repository/byoc-*"
+      ]
+    }
+  ] : statement if local.image_mirror_enabled]
   cli_source_bucket_arn = "arn:${local.partition}:s3:::*-smith-deployment-sources"
   cli_build_statements = [for statement in [
     {
@@ -480,6 +499,7 @@ locals {
     }])
     playground-iam-role       = local.bedrock_assume_role_statements
     deployment-build-iam-role = local.deployment_build_statements
+    image-mirror-role         = local.image_mirror_statements
     privatelink-lambda-role = [
       {
         Sid    = "ManageEKSAPITargets"

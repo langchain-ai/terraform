@@ -153,3 +153,14 @@ variable "deployment_builds" {
   type        = bool
   default     = false
 }
+
+variable "ecr_image_mirror_repository_prefix" {
+  description = "Prefix of the ECR repositories in this account that LangSmith copies its images into, such as langsmith for langsmith/langsmith-backend. Creates the byoc-smith-image-mirror-role that copies them. Create the repositories first; see the README."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ecr_image_mirror_repository_prefix == null || can(regex("^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$", var.ecr_image_mirror_repository_prefix))
+    error_message = "The prefix must be an ECR repository name without a trailing slash, such as langsmith or team/langsmith."
+  }
+}

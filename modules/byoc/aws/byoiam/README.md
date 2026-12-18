@@ -35,6 +35,7 @@ module "byoiam" {
 | `workload_migration_source_blob_kms_key_arns` | Optional. KMS keys of those buckets. The workload role may decrypt objects of those buckets only. |
 | `dedicated_deployments` | Optional. Let LangSmith run dedicated deployments. See [Dedicated deployments](#dedicated-deployments). |
 | `deployment_builds` | Optional. Let LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. See [Deployment builds](#deployment-builds). |
+| `ecr_image_mirror_repository_prefix` | Optional. Prefix of the ECR repositories LangSmith copies its images into. See [ECR image mirror repositories](#ecr-image-mirror-repositories). |
 | `tags` | Customer tags. `managed_by` is reserved and enforced as `customer`. |
 
 ## Provisioning requirements
@@ -81,6 +82,24 @@ grants the workload role access to `lsd/*` ECR repositories and the deployment
 source buckets. Run `terraform apply` before LangSmith turns builds on, and
 have LangSmith turn them off before you set it back to `false`. Don't name your
 own ECR repositories `lsd/*`.
+
+### ECR image mirror repositories
+
+`ecr_image_mirror_repository_prefix` names a prefix, such as `langsmith`, for
+ECR repositories in this account that LangSmith copies its images into, so the
+data plane pulls them from your account. It creates the image mirror role
+`byoc-smith-image-mirror-role`, which `role_names` can't rename. The role may
+push to `<prefix>/*` repositories and pull LangSmith's images. LangSmith never
+creates or deletes repositories, or deletes images from them.
+
+Create a repository named `<prefix>/<image>` for each image LangSmith lists
+for your data plane, in the data plane's region. LangSmith checks that they
+all exist when it creates the data plane, and again before each update.
+Immutable tags are fine. Don't set lifecycle rules that expire images: the
+data plane still runs them.
+
+The node roles already pull from ECR in this account. Until LangSmith first
+copies them, a new data plane pulls its images from LangSmith's ECR.
 
 ### Custom names
 
