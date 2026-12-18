@@ -69,6 +69,14 @@ run "optional_modules_absent_when_flags_are_false" {
     condition     = length(module.smithdb) == 0
     error_message = "enable_smithdb = false still planned SmithDB"
   }
+  assert {
+    condition     = output.cluster_name == "plantest-dev-eks"
+    error_message = "turning off optional modules must still leave a managed EKS cluster"
+  }
+  assert {
+    condition     = output.enable_envoy_gateway && length(kubectl_manifest.fleet_stream_httproute) == 0
+    error_message = "Envoy must not plan the hostname-specific streams route without a domain"
+  }
 }
 
 # ── Core components ──────────────────────────────────────────────────────────
@@ -91,6 +99,56 @@ run "keda_is_planned_with_every_feature_flag_off" {
   assert {
     condition     = module.k8s_bootstrap.keda_release_name == "keda"
     error_message = "KEDA was not planned with every feature flag off; the chart's queue ScaledObjects need it on every install"
+  }
+}
+
+run "keda_is_planned_with_deployments_on" {
+  command = plan
+
+  variables {
+    enable_deployments = true
+  }
+
+  assert {
+    condition     = module.k8s_bootstrap.keda_release_name == "keda"
+    error_message = "Deployments must use the same core KEDA release as the queue services"
+  }
+}
+
+# Plan the child to inspect the release and namespace behind its outputs.
+run "bootstrap_installs_keda_outside_the_labeled_app_namespace" {
+  command = plan
+
+  module {
+    source = "./modules/k8s-bootstrap"
+  }
+
+  variables {
+    namespace               = "other-team"
+    postgres_connection_url = "postgresql://fixture:fixture@db.example.internal:5432/langsmith"
+    redis_connection_url    = "redis://fixture@cache.example.internal:6379"
+    eso_irsa_role_arn       = "arn:aws:iam::123456789012:role/fixture-eso"
+  }
+
+  assert {
+    condition = (
+      helm_release.keda.chart == "keda" && helm_release.keda.version == "2.19.0" &&
+      helm_release.keda.namespace == "keda" && helm_release.keda.create_namespace
+    )
+    error_message = "bootstrap must install the pinned KEDA chart in its own namespace"
+  }
+  assert {
+    condition = {
+      for s in helm_release.keda.set : s.name => s.value if startswith(s.name, "resources.operator.requests.")
+    } == { "resources.operator.requests.cpu" = "100m", "resources.operator.requests.memory" = "100Mi" }
+    error_message = "the KEDA operator must request 100m CPU and 100Mi memory"
+  }
+  assert {
+    condition = (
+      kubernetes_namespace.langsmith.metadata[0].name == var.namespace &&
+      kubernetes_namespace.langsmith.metadata[0].labels == tomap({ app = "langsmith", managed-by = "terraform" })
+    )
+    error_message = "the selected app namespace must carry the app and managed-by labels"
   }
 }
 
@@ -220,6 +278,16 @@ run "enable_sandboxes_adds_the_juicefs_redis" {
     condition     = length(module.redis) == 1
     error_message = "the shared Redis is separate from the JuiceFS Redis and must still be planned"
   }
+  assert {
+    condition = (
+      toset(keys(module.eks.eks_managed_node_group_inputs)) == toset(["default", "smithdb", "sandbox_host"]) &&
+      module.eks.eks_managed_node_group_inputs["sandbox_host"].labels["sandbox.langsmith.com/host"] == "true" &&
+      module.eks.eks_managed_node_group_inputs["sandbox_host"].taints.sandbox_host == {
+        key = "sandbox.langsmith.com/host", value = "true", effect = "NO_SCHEDULE"
+      }
+    )
+    error_message = "in-cluster Sandboxes must add an isolated host pool alongside the app and SmithDB pools"
+  }
 }
 
 # The sandbox-host group carries attributes outside the eks_managed_node_groups
@@ -274,8 +342,21 @@ run "default_node_group_with_null_capacity_type_plans" {
   command = plan
 
   assert {
-    condition     = module.eks.eks_managed_node_group_inputs["default"].desired_size == 3
-    error_message = "the default node group, whose capacity_type is left null, failed to plan"
+    condition     = toset(keys(module.eks.eks_managed_node_group_inputs)) == toset(["default", "smithdb"])
+    error_message = "without Sandboxes a default install must have just the app and SmithDB node groups"
+  }
+  assert {
+    condition = (
+      module.eks.eks_managed_node_group_inputs["default"].instance_types == tolist(["m6a.2xlarge"]) &&
+      module.eks.eks_managed_node_group_inputs["default"].min_size == 3 &&
+      module.eks.eks_managed_node_group_inputs["default"].desired_size == 3 &&
+      module.eks.eks_managed_node_group_inputs["default"].max_size == 10
+    )
+    error_message = "the default app pool must start at its minimum of three m6a.2xlarge nodes and scale to ten"
+  }
+  assert {
+    condition     = !contains(keys(module.eks.eks_managed_node_group_inputs["default"]), "capacity_type")
+    error_message = "a null capacity_type must be omitted so EKS keeps the on-demand default"
   }
 }
 
@@ -448,9 +529,20 @@ run "smithdb_node_group_defaults_fit_the_small_tier" {
     condition = (
       module.eks.eks_managed_node_group_inputs["smithdb"].instance_types[0] == "m6a.4xlarge" &&
       module.eks.eks_managed_node_group_inputs["smithdb"].min_size == 2 &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].desired_size == 2 &&
       module.eks.eks_managed_node_group_inputs["smithdb"].max_size == 5
     )
     error_message = "the SmithDB node group should default to m6a.4xlarge, minimum 2, maximum 5"
+  }
+  assert {
+    condition = (
+      module.eks.eks_managed_node_group_inputs["smithdb"].labels["langsmith-nodepool/smithdb"] == "true" &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].taints.smithdb == {
+        key = "langsmith-nodepool/smithdb", value = "true", effect = "NO_SCHEDULE"
+      } &&
+      !contains(keys(module.eks.eks_managed_node_group_inputs["default"].labels), "langsmith-nodepool/smithdb")
+    )
+    error_message = "only the dedicated SmithDB nodes should match the chart's node selector and toleration"
   }
 }
 
@@ -488,7 +580,9 @@ run "smithdb_cache_defaults_to_network_disk" {
       output.smithdb_cache_storage == "network-disk" &&
       length(data.aws_ec2_instance_type.smithdb) == 0 &&
       length(try(module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm, [])) == 0 &&
-      length(kubernetes_storage_class_v1.smithdb_cache) == 1
+      output.smithdb_cache_storage_class_name == "smithdb-cache" &&
+      kubernetes_storage_class_v1.smithdb_cache[0].storage_provisioner == "ebs.csi.aws.com" &&
+      kubernetes_storage_class_v1.smithdb_cache[0].parameters.type == "gp3"
     )
     error_message = "the network-disk default must add no SmithDB node user data, read no instance type, and keep the gp3 StorageClass"
   }
@@ -511,9 +605,10 @@ run "smithdb_local_ssd_joins_the_instance_store_as_raid0" {
   assert {
     condition = (
       output.smithdb_cache_storage == "local-ssd" &&
-      module.eks.eks_managed_node_group_inputs["smithdb"].instance_types[0] == "m6id.4xlarge" &&
+      data.aws_ec2_instance_type.smithdb[0].instance_type == var.smithdb_node_instance_type &&
+      module.eks.eks_managed_node_group_inputs["smithdb"].instance_types[0] == var.smithdb_node_instance_type &&
       module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm[0].content_type == "application/node.eks.aws" &&
-      strcontains(module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm[0].content, "strategy: RAID0")
+      yamldecode(module.eks.eks_managed_node_group_inputs["smithdb"].cloudinit_pre_nodeadm[0].content).spec.instance.localStorage.strategy == "RAID0"
     )
     error_message = "local-ssd must give the SmithDB node group a nodeadm NodeConfig that joins the instance store as RAID0"
   }
@@ -597,7 +692,7 @@ run "a_certificate_arn_plans_no_dns" {
   }
 }
 
-# ── LLM Gateway ──────────────────────────────────────────────────────────────
+# ── Gateway API and LLM Gateway ─────────────────────────────────────────────
 # With Envoy Gateway, /gateway joins the langsmith-fleet-streams HTTPRoute only
 # when the gateway is on, so model calls are not cut at Envoy's 15 s default.
 
@@ -619,16 +714,143 @@ run "streams_route_has_no_gateway_path_by_default" {
   command = plan
 
   variables {
-    langsmith_domain = "plan-tests.example.com"
+    langsmith_domain               = "plan-tests.example.com"
+    langsmith_namespace            = "other-team"
+    alb_existing_security_group_id = "sg-00000000000000001"
   }
 
   assert {
-    condition     = !contains([for m in yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.rules[0].matches : m.path.value], "/gateway")
-    error_message = "the langsmith-fleet-streams HTTPRoute carries /gateway with enable_llm_gateway off"
+    condition = (
+      output.enable_envoy_gateway && length(aws_vpc_security_group_ingress_rule.alb_to_istio) == 0 &&
+      aws_vpc_security_group_ingress_rule.alb_to_envoy[0].referenced_security_group_id == var.alb_existing_security_group_id &&
+      aws_vpc_security_group_ingress_rule.alb_to_envoy[0].ip_protocol == "tcp" &&
+      aws_vpc_security_group_ingress_rule.alb_to_envoy[0].from_port == 10080 &&
+      aws_vpc_security_group_ingress_rule.alb_to_envoy[0].to_port == 10080
+    )
+    error_message = "the default gateway must admit the ALB security group on Envoy's TCP port 10080"
+  }
+  assert {
+    condition = (
+      yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).metadata.namespace == var.langsmith_namespace &&
+      yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.hostnames == [var.langsmith_domain] &&
+      yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.parentRefs == [{ name = "langsmith-gateway" }]
+    )
+    error_message = "the streams HTTPRoute must attach to the app Gateway for the selected hostname and namespace"
+  }
+  assert {
+    condition = (
+      yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.rules[0].backendRefs == [{ name = "langsmith-frontend", port = 80 }] &&
+      yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.rules[0].timeouts.request == "0s"
+    )
+    error_message = "the streams route must reach the frontend without a request timeout"
+  }
+  assert {
+    condition = {
+      for m in yamldecode(kubectl_manifest.fleet_stream_httproute[0].yaml_body).spec.rules[0].matches : m.path.value => m.path.type
+      } == {
+      "/api/v1/fleet/threads" = "PathPrefix"
+      "/api/v1/fleet/lg"      = "PathPrefix"
+      "/api-host/v2"          = "PathPrefix"
+    }
+    error_message = "only the Fleet and Deployments prefixes should match the streams route when LLM Gateway is off"
   }
 }
 
-# ── Bring your own VPC ───────────────────────────────────────────────────────
+run "envoy_disabled_skips_gateway_routing_even_with_a_domain" {
+  command = plan
+
+  variables {
+    enable_envoy_gateway = false
+    langsmith_domain     = "plan-tests.example.com"
+  }
+
+  assert {
+    condition = (
+      !output.enable_envoy_gateway && output.gateway_target_group_arn == null &&
+      length(aws_vpc_security_group_ingress_rule.alb_to_envoy) == 0 && length(kubectl_manifest.fleet_stream_httproute) == 0
+    )
+    error_message = "plain ALB ingress must not create a gateway target group, proxy port rule or streams HTTPRoute"
+  }
+}
+
+# ── Resource tags ────────────────────────────────────────────────────────────
+# The mock does not merge provider default_tags into tags_all. Check the
+# common tags on resources that take them explicitly.
+
+run "default_tags_omit_unset_billing_labels" {
+  command = plan
+
+  assert {
+    condition = aws_iam_role.eso.tags == tomap({
+      app         = "langsmith"
+      environment = "dev"
+      managed-by  = "terraform"
+      name-prefix = "plantest"
+      owner       = ""
+    })
+    error_message = "the default tags must identify the installation and omit unset cost-center and product keys"
+  }
+}
+
+run "custom_tags_reach_iam_and_networking_and_override_built_ins" {
+  command = plan
+
+  variables {
+    environment = "test"
+    owner       = "platform"
+    cost_center = "cc-42"
+    product     = "observability"
+    tags        = { environment = "preview", team = "infra" }
+  }
+
+  assert {
+    condition = aws_iam_role.eso.tags == tomap({
+      app         = "langsmith"
+      environment = "preview"
+      managed-by  = "terraform"
+      name-prefix = "plantest"
+      owner       = "platform"
+      cost-center = "cc-42"
+      product     = "observability"
+      team        = "infra"
+    })
+    error_message = "the ESO role must carry the owner and billing labels with caller tags taking precedence"
+  }
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.alb_to_envoy[0].tags == aws_iam_role.eso.tags
+    error_message = "the ALB ingress rule and the ESO role must receive the same tags"
+  }
+}
+
+# ── Created and supplied VPCs ────────────────────────────────────────────────
+
+run "created_vpc_pairs_subnets_per_az_behind_one_nat_gateway" {
+  command = plan
+
+  # Three AZs are available, but only two private CIDRs. The public side
+  # must shrink with the private side rather than reuse an AZ.
+  variables {
+    region              = "us-east-2"
+    create_vpc          = true
+    vpc_private_subnets = ["10.0.0.0/20", "10.0.16.0/20"]
+  }
+
+  assert {
+    condition = (
+      output.vpc_cidr_block == "10.0.0.0/16" &&
+      module.vpc[0].azs == tolist(["us-east-2a", "us-east-2b"]) &&
+      length(local.private_subnets) == 2 && length(local.public_subnets) == 2
+    )
+    error_message = "the created VPC must have a public and a private subnet in each selected AZ"
+  }
+  assert {
+    condition = (
+      length(module.vpc[0].nat_public_ips) == 1 && module.vpc[0].nat_gateway_az == "us-east-2a" &&
+      length(module.vpc[0].private_route_table_ids) == 1
+    )
+    error_message = "the private subnets must share one route table and a NAT gateway in the first AZ"
+  }
+}
 
 run "create_vpc_false_plans_no_vpc" {
   command = plan
@@ -636,7 +858,7 @@ run "create_vpc_false_plans_no_vpc" {
   variables {
     create_vpc      = false
     vpc_id          = "vpc-00000000000000001"
-    vpc_cidr_block  = "10.0.0.0/16"
+    vpc_cidr_block  = "10.24.0.0/16"
     private_subnets = ["subnet-00000000000000001", "subnet-00000000000000002"]
     public_subnets  = ["subnet-00000000000000003", "subnet-00000000000000004"]
   }
@@ -644,6 +866,13 @@ run "create_vpc_false_plans_no_vpc" {
   assert {
     condition     = length(module.vpc) == 0
     error_message = "create_vpc = false still planned a VPC"
+  }
+  assert {
+    condition = (
+      output.vpc_id == var.vpc_id && output.vpc_cidr_block == var.vpc_cidr_block &&
+      local.private_subnets == var.private_subnets && local.public_subnets == var.public_subnets
+    )
+    error_message = "a supplied VPC must use the caller's ID, CIDR and subnet lists"
   }
 }
 
@@ -806,6 +1035,12 @@ run "each_addon_plans_its_shared_credentials" {
     condition     = length(kubernetes_secret.standalone_polly_postgres) == 1 && length(kubernetes_secret.standalone_polly_redis) == 1
     error_message = "enable_polly did not plan the Chat Postgres and Redis Secrets"
   }
+  # Terraform validates the source. helm/scripts/test-values.sh checks the
+  # StatefulSet or external Secret that Helm selects from the same input.
+  assert {
+    condition     = var.clickhouse_source == "in-cluster"
+    error_message = "the ClickHouse default must match the in-cluster fallback in init-values.sh"
+  }
   assert {
     condition     = length(kubernetes_secret.standalone_insights_postgres) == 1 && length(kubernetes_secret.standalone_insights_redis) == 1
     error_message = "enable_insights did not plan the Insights Postgres and Redis Secrets"
@@ -813,6 +1048,33 @@ run "each_addon_plans_its_shared_credentials" {
   assert {
     condition     = toset(keys(terraform_data.standalone_db)) == toset(["fleet", "polly", "insights"])
     error_message = "the three add-ons did not each plan their database on the shared RDS"
+  }
+}
+
+run "insights_with_external_clickhouse_keeps_its_shared_stores" {
+  command = plan
+
+  variables {
+    enable_insights     = true
+    clickhouse_source   = "external"
+    langsmith_namespace = "other-team"
+  }
+
+  assert {
+    condition = (
+      toset(keys(terraform_data.standalone_db)) == toset(["insights"]) &&
+      jsondecode(terraform_data.standalone_db["insights"].triggers_replace).metadata.namespace == var.langsmith_namespace
+    )
+    error_message = "external ClickHouse must not suppress the Insights database bootstrap Job"
+  }
+  assert {
+    condition = (
+      kubernetes_secret.standalone_insights_postgres[0].metadata[0].name == "langsmith-insights-postgres" &&
+      kubernetes_secret.standalone_insights_redis[0].metadata[0].name == "langsmith-insights-redis" &&
+      kubernetes_secret.standalone_insights_postgres[0].metadata[0].namespace == var.langsmith_namespace &&
+      kubernetes_secret.standalone_insights_redis[0].metadata[0].namespace == var.langsmith_namespace
+    )
+    error_message = "Insights still needs its Postgres and Redis Secrets in the app namespace with external ClickHouse"
   }
 }
 
@@ -827,7 +1089,11 @@ run "addons_off_plan_no_shared_credentials" {
   }
 
   assert {
-    condition     = length(terraform_data.standalone_db) == 0 && length(kubernetes_secret.standalone_polly_redis) == 0 && length(kubernetes_secret.standalone_insights_redis) == 0 && length(kubernetes_secret.fleet_redis) == 0
+    condition = (
+      length(terraform_data.standalone_db) == 0 && length(kubernetes_secret.standalone_polly_redis) == 0 &&
+      length(kubernetes_secret.standalone_insights_postgres) == 0 && length(kubernetes_secret.standalone_insights_redis) == 0 &&
+      length(kubernetes_secret.fleet_redis) == 0
+    )
     error_message = "an add-on that is off still planned a database or Secret"
   }
 }
