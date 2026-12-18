@@ -315,7 +315,7 @@ module "eks" {
   tags                            = local.common_tags
   create_gp3_storage_class        = var.create_gp3_storage_class
   eks_managed_node_group_defaults = var.eks_managed_node_group_defaults
-  eks_managed_node_groups         = var.eks_managed_node_groups
+  eks_managed_node_groups         = local.eks_managed_node_groups
   extra_eks_managed_node_groups   = local.extra_eks_managed_node_groups
   public_cluster_enabled          = var.enable_public_eks_cluster
   public_access_cidrs             = var.eks_public_access_cidrs
@@ -565,6 +565,30 @@ locals {
           "bedrock:GetFoundationModel",
         ]
         Resource = "*"
+      },
+      # The LLM Gateway turns these credentials into short-term Bedrock API keys and calls Bedrock and Bedrock Mantle with them.
+      # See https://docs.langchain.com/langsmith/llm-gateway-provider-authentication#use-an-iam-role
+      # Neither action supports a narrower resource.
+      {
+        Sid    = "BedrockApiKeys"
+        Effect = "Allow"
+        Action = [
+          "bedrock:CallWithBearerToken",
+          "bedrock-mantle:CallWithBearerToken",
+        ]
+        Resource = "*"
+      },
+      # The docs grant bedrock-mantle:*, which includes managing Mantle projects.
+      # These are only the read and inference actions of the AWS managed AmazonBedrockMantleInferenceAccess.
+      {
+        Sid    = "BedrockMantleInference"
+        Effect = "Allow"
+        Action = [
+          "bedrock-mantle:Get*",
+          "bedrock-mantle:List*",
+          "bedrock-mantle:CreateInference",
+        ]
+        Resource = "arn:aws:bedrock-mantle:*:${data.aws_caller_identity.current.account_id}:project/*"
       }
     ]
   })

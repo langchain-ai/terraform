@@ -178,7 +178,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
+CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes llm-gateway sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -203,6 +203,7 @@ case_tfvars() {
     engine) printf '%s\n' 'enable_sandboxes = true' 'enable_engine = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
+    llm-gateway) printf '%s\n' 'enable_llm_gateway = true' 'enable_gateway_pii_redaction = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     telemetry) echo 'enable_usage_telemetry = true' ;;
     custom-ca) echo 'langsmith_custom_ca_secret_name = "langsmith-ca"   # the key defaults to ca.crt' ;;
