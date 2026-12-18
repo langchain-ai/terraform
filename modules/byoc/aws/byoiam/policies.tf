@@ -171,6 +171,8 @@ locals {
       ]])
     }
   ] : statement if var.deployment_builds]
+  image_mirror_account_id = coalesce(try(var.ecr_image_mirror_repositories.account_id, null), local.account_id)
+  image_mirror_prefix     = try(var.ecr_image_mirror_repositories.prefix, "-")
   image_mirror_statements = [for statement in [
     local.ecr_authentication_statement,
     {
@@ -178,7 +180,7 @@ locals {
       Effect = "Allow"
       Action = local.ecr_push_actions
       Resource = [for region in sort(tolist(var.regions)) :
-        "arn:${local.partition}:ecr:${region}:${local.account_id}:repository/${coalesce(var.ecr_image_mirror_repository_prefix, "-")}/*"
+        "arn:${local.partition}:ecr:${region}:${local.image_mirror_account_id}:repository/${local.image_mirror_prefix}/*"
       ]
     },
     {

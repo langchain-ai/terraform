@@ -24,7 +24,7 @@ run "default" {
 
   assert {
     condition     = !contains(keys(aws_iam_role.this), "image-mirror-role") && !contains(keys(aws_iam_role_policy.this), "image-mirror-role")
-    error_message = "Without ecr_image_mirror_repository_prefix, there is no image mirror role."
+    error_message = "Without ecr_image_mirror_repositories, there is no image mirror role."
   }
 }
 
@@ -32,7 +32,7 @@ run "image_mirror" {
   command = plan
 
   variables {
-    ecr_image_mirror_repository_prefix = "team/langsmith"
+    ecr_image_mirror_repositories = { prefix = "team/langsmith" }
   }
 
   assert {
@@ -73,8 +73,34 @@ run "invalid_prefix" {
   command = plan
 
   variables {
-    ecr_image_mirror_repository_prefix = "langsmith/"
+    ecr_image_mirror_repositories = { prefix = "langsmith/" }
   }
 
-  expect_failures = [var.ecr_image_mirror_repository_prefix]
+  expect_failures = [var.ecr_image_mirror_repositories]
+}
+
+run "image_mirror_other_account" {
+  command = plan
+
+  variables {
+    ecr_image_mirror_repositories = { prefix = "langsmith", account_id = "210987654321" }
+  }
+
+  assert {
+    condition = [for statement in jsondecode(aws_iam_role_policy.this["image-mirror-role"].policy).Statement : statement.Resource if statement.Sid == "PushMirroredImages"] == [[
+      "arn:aws:ecr:us-east-1:210987654321:repository/langsmith/*",
+      "arn:aws:ecr:us-west-2:210987654321:repository/langsmith/*"
+    ]]
+    error_message = "The image mirror role pushes to the repositories in the account that owns them."
+  }
+}
+
+run "invalid_account_id" {
+  command = plan
+
+  variables {
+    ecr_image_mirror_repositories = { prefix = "langsmith", account_id = "1234" }
+  }
+
+  expect_failures = [var.ecr_image_mirror_repositories]
 }

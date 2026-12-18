@@ -154,13 +154,21 @@ variable "deployment_builds" {
   default     = false
 }
 
-variable "ecr_image_mirror_repository_prefix" {
-  description = "Prefix of the ECR repositories in this account that LangSmith copies its images into, such as langsmith for langsmith/langsmith-backend. Creates the byoc-smith-image-mirror-role that copies them. Create the repositories first; see the README."
-  type        = string
-  default     = null
+variable "ecr_image_mirror_repositories" {
+  description = "ECR repositories that LangSmith copies its images into: their prefix, such as langsmith for langsmith/langsmith-backend, and the account_id that owns them if not this account. Creates the byoc-smith-image-mirror-role that copies them. Create the repositories first; see the README."
+  type = object({
+    prefix     = string
+    account_id = optional(string)
+  })
+  default = null
 
   validation {
-    condition     = var.ecr_image_mirror_repository_prefix == null || can(regex("^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$", var.ecr_image_mirror_repository_prefix))
+    condition     = var.ecr_image_mirror_repositories == null || can(regex("^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$", var.ecr_image_mirror_repositories.prefix))
     error_message = "The prefix must be an ECR repository name without a trailing slash, such as langsmith or team/langsmith."
+  }
+
+  validation {
+    condition     = try(var.ecr_image_mirror_repositories.account_id, null) == null || can(regex("^[0-9]{12}$", var.ecr_image_mirror_repositories.account_id))
+    error_message = "account_id must be a 12-digit AWS account ID."
   }
 }

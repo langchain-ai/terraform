@@ -49,6 +49,6 @@
     "Sid": "ECRImageMirrorRepositoriesRead",
     "Effect": "Allow",
     "Action": ["ecr:DescribeRepositories"],
-    "Resource": "arn:aws:ecr:*:${account_id}:repository/*"
+    "Resource": "arn:aws:ecr:*:*:repository/*"
   }
 ]

@@ -20,7 +20,7 @@ locals {
     juicefs-csi-iam-role              = { name = "byoc-smith-juicefs-csi-iam-role", service = "pods.eks.amazonaws.com" }
     playground-iam-role               = { name = "byoc-playground-smith-workload-iam-role", service = "pods.eks.amazonaws.com" }
   }
-  image_mirror_enabled = var.ecr_image_mirror_repository_prefix != null
+  image_mirror_enabled = var.ecr_image_mirror_repositories != null
   # LangSmith observes the build and image mirror roles by their default names, so role_names can't rename them.
   roles = merge(
     { for key, role in local.default_roles : key => merge(role, { name = lookup(var.role_names, key, role.name) }) },
