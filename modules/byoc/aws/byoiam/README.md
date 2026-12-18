@@ -96,8 +96,9 @@ create or delete repositories, or delete images.
 Create a repository named `<prefix>/<image>` for each image LangSmith lists
 for your data plane, in the data plane's region. LangSmith checks that they
 all exist when it creates the data plane, and again before each update.
-Immutable tags are fine. Don't set lifecycle rules that expire images: the
-data plane still runs them.
+Immutable tags are fine. We recommend a lifecycle rule that expires images
+two weeks after they are pushed in the repositories of LangSmith's own images,
+and no expiry in the repositories of its dependencies.
 
 The node roles already pull from ECR in this account. When another account
 owns the repositories, give each repository, or that account's registry, a
