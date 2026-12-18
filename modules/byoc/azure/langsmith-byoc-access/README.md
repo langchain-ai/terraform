@@ -301,22 +301,13 @@ Before you set `dedicated_deployments` back to `false`, delete the dedicated dep
 
 </summary>
 
-1. Apply this module without `image_mirror_registry_name` to create the resource group. With `byo_iam`, wait until the data plane is active: AKS creates its kubelet identity with the cluster.
-2. Create a dedicated Premium Azure Container Registry in that resource group, subscription and region. Choose **RBAC Registry Permissions** (not **RBAC Registry + ABAC Repository Permissions**). AzureRM does not expose that setting on the data source, and `AcrPush` and `AcrPull` do not work in ABAC mode. Disable the admin user before the first lookup and keep it disabled. The module rejects admin-enabled registries, but AzureRM can read the password into Terraform state before that check runs. Disable public network access so the registry is reachable only over Private Link.
-3. Set the registry name, not its URL, and apply with `reduced_access = false`:
+1. Apply this module without `image_mirror_registry_name` to create the resource group. Keep `reduced_access = false` through setup.
+2. Create a dedicated Premium Azure Container Registry in that resource group and region. Use **RBAC Registry Permissions**, not repository ABAC: `AcrPush` and `AcrPull` require classic RBAC and the AzureRM data source cannot check the mode. Disable public network access. Disable the admin user **before the first lookup** and keep it disabled. AzureRM can read the password into Terraform state before the module rejects the registry.
+3. Give LangSmith the registry name and actual login server (including any domain name hash) **when creating the data plane**. Without `byo_iam`, set `image_mirror_registry_name = "prodmirror"` on the data plane entry and apply first. You can then use `data_planes.prod.image_mirror_registry` for `name` and `login_server`. LangSmith creates the identity and grants.
+4. With `byo_iam`, wait for AKS to create its kubelet identity, then set `image_mirror_registry_name` and apply. The module grants `langsmith-image-mirror-identity` `AcrPush` and the kubelet `AcrPull` on this registry only. Do not enable `deployment_builds` in this mode: its resource group grants would let build workloads change mirrored images. LangSmith handles federation in both modes.
+5. In the registry’s **Networking → Private endpoint connections**, verify the data plane resource group and approve `<data-plane-name>-smith-image-mirror-endpoint`. Mirroring waits for approval. Repeat only if the endpoint is recreated. Wait for rollout before restoring reduced access.
 
-```hcl
-data_planes = {
-  prod = {
-    location                   = "eastus"
-    image_mirror_registry_name = "prodmirror"
-  }
-}
-```
-
-Keep your existing `byo_iam` setting. With `byo_iam`, the module creates `langsmith-image-mirror-identity` and grants it `AcrPush` and the AKS kubelet `AcrPull` on this registry only. Do not enable `deployment_builds` with this combination: its resource group grants would let build workloads change mirrored images. Without `byo_iam`, LangSmith creates the identity and grants. LangSmith creates the federated identity credential in both cases.
-
-Give LangSmith `data_planes.prod.image_mirror_registry` (`name` and `login_server`) to configure mirroring. In the registry’s **Networking → Private endpoint connections**, verify the data plane resource group and approve `<data-plane-name>-smith-image-mirror-endpoint` promptly. Repeat only if the endpoint is recreated. Wait for rollout before restoring reduced access. Before removing the input, turn off mirroring in LangSmith with full access. The module does not create or delete the registry. Delete it yourself before removing the resource group.
+Keep the input while the data plane uses the mirror. The module does not create or delete the registry. Delete it yourself before removing the resource group.
 
 </details>
 
