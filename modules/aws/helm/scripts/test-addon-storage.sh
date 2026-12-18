@@ -11,6 +11,8 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../infra/scripts/_common.sh
+source "$SCRIPT_DIR/../../infra/scripts/_common.sh"
 # shellcheck source=_addon-storage.sh
 source "$SCRIPT_DIR/_addon-storage.sh"
 TMP="$(mktemp -d)"
@@ -18,13 +20,29 @@ trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
 
-# The fake helm lists the release unless RELEASE is empty, fails to list when
-# RELEASE is BROKEN, and returns LIVE as the release's values.
+# The fake helm acts like Helm 4 on a cluster with one release.
+# It lists the release unless RELEASE is empty, and fails to list when RELEASE is BROKEN.
+# The release has the status in STATUS, deployed by default, and --pending covers every pending-* status as it does in Helm.
+# Like Helm, a list with status flags shows the release only when one of them matches its status, and a list with none shows it in any status.
+# It returns LIVE as the release's values.
 mkdir "$TMP/bin"
 cat > "$TMP/bin/helm" <<'MOCK'
 #!/usr/bin/env bash
 case "$1" in
-  list) [[ "$RELEASE" != BROKEN ]] || exit 1; [[ -z "$RELEASE" ]] || echo langsmith ;;
+  list)
+    asked=""
+    for arg in "$@"; do
+      case "$arg" in
+        -a) echo "Error: unknown shorthand flag: 'a' in -a" >&2; exit 1 ;;
+        --deployed|--failed|--pending|--superseded|--uninstalled|--uninstalling) asked+=" ${arg#--}" ;;
+      esac
+    done
+    [[ "$RELEASE" != BROKEN ]] || exit 1
+    [[ -n "$RELEASE" ]] || exit 0
+    status="${STATUS:-deployed}"
+    [[ "$status" != pending-* ]] || status=pending
+    [[ -z "$asked" || "$asked " == *" $status "* ]] && echo langsmith
+    exit 0 ;;
   get) printf '%s' "$LIVE" ;;
   *) echo "unexpected helm call: $*" >&2; exit 2 ;;
 esac
@@ -61,6 +79,8 @@ run "Chat already external passes" "" langsmith "$CHAT_EXT" polly
 run "Chat off in the release passes" "" langsmith "$CHAT_OFF" polly
 run "Engine alone on in-cluster storage refuses" "keeps Insights and Engine data" langsmith "$ENGINE_IN" engineInsightsAgent
 run "Insights already external passes" "" langsmith "$INSIGHTS_EXT" engineInsightsAgent
+STATUS=failed run "a failed upgrade with Fleet in-cluster still refuses" "keeps Fleet data in the cluster" langsmith "$FLEET_IN" fleet
+STATUS=pending-upgrade run "an interrupted upgrade with Chat in-cluster still refuses" "keeps Chat data in the cluster" langsmith "$CHAT_IN" polly
 run "a failed release list refuses" "could not list the Helm releases" BROKEN "" polly
 run "unreadable release values refuse" "could not read the Chat storage" langsmith "not json" polly
 
