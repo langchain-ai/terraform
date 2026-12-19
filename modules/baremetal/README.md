@@ -431,3 +431,5 @@ modules/baremetal/
 - [SIZING.md](SIZING.md): assumptions and formulas for Redis, ingest workers, query and storage
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md): symptoms, causes and fixes
 - [TEARDOWN.md](TEARDOWN.md): removing LangSmith and the module, and what data survives
+
+This example is not covered by LangSmith support.
