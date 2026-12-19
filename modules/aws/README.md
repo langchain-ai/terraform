@@ -1687,6 +1687,8 @@ aws eks update-kubeconfig --name <cluster_name> --region <region> \
 export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 ```
 
+To add the cluster to `~/.kube/config` instead, run `aws eks update-kubeconfig --name <cluster_name> --region <region>` yourself.
+
 ---
 
 ## Variable Reference
