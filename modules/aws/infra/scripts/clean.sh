@@ -18,6 +18,8 @@ set -euo pipefail
 #   helm/values/langsmith-values*.yaml           — the values files make init-values wrote,
 #                                                  and your langsmith-values-local.yaml
 #   helm/values/langsmith-sandbox-values*.yaml   — generated runtime chart values (external runtime)
+#   ~/.kube/langsmith-<cluster>                  — the kubeconfig files the scripts write for the cluster and the sandbox cluster
+#   ~/.kube/config entries of those clusters     — their contexts, clusters, and users in this account and region
 #
 # Does NOT remove:
 #   infra/terraform.tfvars.example      — template, keep it
@@ -68,7 +70,7 @@ echo "  LangSmith AWS — Clean local files"
 echo "══════════════════════════════════════════════════════"
 echo ""
 warn "This removes local generated files only; it does not delete AWS resources or SSM parameters."
-info "It removes terraform.tfvars, local Terraform state/backups, logs, and generated Helm values."
+info "It removes terraform.tfvars, local Terraform state/backups, logs, generated Helm values, and the cluster's kubeconfig entries."
 echo ""
 
 if ! _has_local_artifacts; then
@@ -185,6 +187,33 @@ header "Helm values"
 # langsmith-sandbox-values*.yaml: the runtime chart's values (external runtime).
 for f in "$HELM_VALUES_DIR"/langsmith-values*.yaml "$HELM_VALUES_DIR"/langsmith-sandbox-values*.yaml; do
   [[ -f "$f" ]] && _rm "$f"
+done
+
+# ── Kubeconfig ────────────────────────────────────────────────────────────────
+header "Kubeconfig"
+_caller=$(_aws sts get-caller-identity --query Arn --output text 2>/dev/null) || _caller=""
+IFS=: read -r _ _partition _ _ _account _ <<< "$_caller"
+_kc=(--kubeconfig "$HOME/.kube/config")
+for _cluster in "${_name_prefix}-${_environment}-eks" "${_name_prefix}-${_environment}-sandbox-eks"; do
+  _rm "$HOME/.kube/langsmith-${_cluster}"
+  # In ~/.kube/config, only the entries named by this cluster's ARN in this partition, account, and region go.
+  # Their removal is best-effort, so a kubectl failure warns and does not stop the cleanup.
+  [[ -n "$_account" && -f "$HOME/.kube/config" ]] && command -v kubectl >/dev/null 2>&1 || continue
+  _arn="arn:${_partition}:eks:${_region}:${_account}:cluster/${_cluster}"
+  _current=$(_kubectl config current-context "${_kc[@]}" 2>/dev/null) || _current=""
+  read -ra _contexts < <(_kubectl config view "${_kc[@]}" -o jsonpath="{.contexts[?(@.context.cluster==\"${_arn}\")].name}" 2>/dev/null) || true
+  for _context in ${_contexts[@]+"${_contexts[@]}"}; do
+    _kubectl config delete-context "$_context" "${_kc[@]}" >/dev/null 2>&1 || { warn "Could not remove context $_context from ~/.kube/config"; continue; }
+    [[ "$_context" != "$_current" ]] || _kubectl config unset current-context "${_kc[@]}" >/dev/null || warn "Could not unset current-context in ~/.kube/config"
+    pass "Removed from ~/.kube/config: context $_context"
+    _removed=$((_removed + 1))
+  done
+  for _kind in cluster user; do
+    grep -qxF "$_arn" < <(_kubectl config "get-${_kind}s" "${_kc[@]}") || continue
+    _kubectl config "delete-${_kind}" "$_arn" "${_kc[@]}" >/dev/null || { warn "Could not remove ${_kind} $_arn from ~/.kube/config"; continue; }
+    pass "Removed from ~/.kube/config: ${_kind} $_arn"
+    _removed=$((_removed + 1))
+  done
 done
 
 header "Terraform config"
