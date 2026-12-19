@@ -286,3 +286,5 @@ To stop using the repository, have LangSmith remove it from every data plane in 
 |------|-------------|
 | `provisioner_service_account` | Email of the provisioner service account. |
 | `byo_iam_service_accounts` | Emails of the data plane service accounts, keyed by account ID. Empty unless `byo_iam` is `true`. |
+
+The LangSmith control plane impersonates this service account.
