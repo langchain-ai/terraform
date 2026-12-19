@@ -3,6 +3,7 @@
 # │  Please edit terraform.tfvars for deployment configuration.               │
 # │  See terraform.tfvars.example for all available options.                   │
 # └─────────────────────────────────────────────────────────────────────────────┘
+# Test line for the PR label automation.
 
 provider "aws" {
   region = var.region
