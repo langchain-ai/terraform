@@ -35,6 +35,7 @@ module "byoiam" {
 | `workload_migration_source_blob_kms_key_arns` | Optional. KMS keys of those buckets. The workload role may decrypt objects of those buckets only. |
 | `dedicated_deployments` | Optional. Let LangSmith run dedicated deployments. See [Dedicated deployments](#dedicated-deployments). |
 | `deployment_builds` | Optional. Let LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. See [Deployment builds](#deployment-builds). |
+| `ecr_image_mirror_repositories` | Optional. Prefix, and owning account if not this one, of the ECR repositories LangSmith copies its images into. See [ECR image mirror repositories](#ecr-image-mirror-repositories). |
 | `tags` | Customer tags. `managed_by` is reserved and enforced as `customer`. |
 
 ## Provisioning requirements
@@ -81,6 +82,39 @@ grants the workload role access to `lsd/*` ECR repositories and the deployment
 source buckets. Run `terraform apply` before LangSmith turns builds on, and
 have LangSmith turn them off before you set it back to `false`. Don't name your
 own ECR repositories `lsd/*`.
+
+### ECR image mirror repositories
+
+`ecr_image_mirror_repositories` names a prefix, such as `langsmith`, for ECR
+repositories that LangSmith copies its images into, so the data plane pulls
+them from your registry. Set `account_id` when another account owns the
+repositories; it defaults to this account. It creates the image mirror role
+`byoc-smith-image-mirror-role`, which `role_names` can't rename. The role may
+only push to `<prefix>/*` repositories and pull LangSmith's images: it can't
+create or delete repositories, or delete images.
+
+Create a repository named `<prefix>/<image>` for each image LangSmith lists
+for your data plane, in the data plane's region. LangSmith checks that they
+all exist when it creates the data plane, and again before each update.
+Immutable tags are fine. We recommend a lifecycle rule that expires images
+two weeks after they are pushed in the repositories of LangSmith's own images,
+and no expiry in the repositories of its dependencies.
+
+The node roles already pull from ECR in this account. When another account
+owns the repositories, give each repository, or that account's registry, a
+policy that allows:
+
+- `byoc-smith-image-mirror-role` to push: `ecr:BatchCheckLayerAvailability`,
+  `ecr:GetDownloadUrlForLayer`, `ecr:BatchGetImage`, `ecr:PutImage`,
+  `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart` and
+  `ecr:CompleteLayerUpload`
+- the EKS and Karpenter node roles to pull: `ecr:BatchCheckLayerAvailability`,
+  `ecr:GetDownloadUrlForLayer` and `ecr:BatchGetImage`
+- the LangSmith provisioning role to check that the repositories exist:
+  `ecr:DescribeRepositories`
+
+Until LangSmith first copies them, a new data plane pulls its images from
+LangSmith's ECR.
 
 ### Custom names
 
