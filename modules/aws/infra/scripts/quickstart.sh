@@ -501,7 +501,7 @@ if [[ "$CREATE_VPC" == "false" && "$UPDATE_MODE" != "true" ]]; then
   VPC_CIDR="$_REPLY"
   _ask_required "$(_numbered_prompt "3.4" "Private subnet IDs" " — comma-separated")" "$(_existing "private_subnets" "")"
   PRIVATE_SUBNETS="$_REPLY"
-  _ask "$(_numbered_prompt "3.5" "Public subnet IDs" " — comma-separated, blank = use an internal ALB")" "$(_existing "public_subnets" "")"
+  _ask_required "$(_numbered_prompt "3.5" "Public subnet IDs" " (comma-separated, required for the ALB)")" "$(_existing "public_subnets" "")"
   PUBLIC_SUBNETS="$_REPLY"
 fi
 
@@ -509,11 +509,7 @@ if [[ "$CREATE_VPC" == "false" && "$UPDATE_MODE" == "true" ]]; then
   [[ -n "$VPC_ID" ]] || { _ask_required "$(_numbered_prompt "3.2" "VPC ID")" ""; VPC_ID="$_REPLY"; }
   [[ -n "$VPC_CIDR" ]] || { _ask_required "$(_numbered_prompt "3.3" "VPC CIDR block")" ""; VPC_CIDR="$_REPLY"; }
   [[ -n "$PRIVATE_SUBNETS" ]] || { _ask_required "$(_numbered_prompt "3.4" "Private subnet IDs" " — comma-separated")" ""; PRIVATE_SUBNETS="$_REPLY"; }
-fi
-
-if [[ "$CREATE_VPC" == "false" && -z "$PUBLIC_SUBNETS" ]]; then
-  ALB_SCHEME="internal"
-  printf '\n  %sNo public subnets — alb_scheme will be set to "internal"%s\n' "$DIM" "$RESET"
+  [[ -n "$PUBLIC_SUBNETS" ]] || { _ask_required "$(_numbered_prompt "3.5" "Public subnet IDs" " (comma-separated, required for the ALB)")" ""; PUBLIC_SUBNETS="$_REPLY"; }
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -755,13 +751,11 @@ case "$_CHOICE" in
   3) GATEWAY_MODE="alb"; ENABLE_ENVOY="false" ;;
 esac
 
-# For Istio: brief note. No input is needed because the gateway service is ClusterIP and the ALB in front of it decides whether it is public or internal.
 if [[ "$GATEWAY_MODE" == "istio" ]]; then
   echo ""
   printf "  ${DIM}Istio: ALB → TargetGroupBinding → istio-ingressgateway pods → LangSmith.${RESET}\n"
-  printf "  ${DIM}Terraform installs the gateway chart with service.type=ClusterIP, so it${RESET}\n"
-  printf "  ${DIM}provisions no NLB of its own. alb_scheme is what makes this public or${RESET}\n"
-  printf "  ${DIM}internal (asked below on the prod profile; dev stays internet-facing).${RESET}\n"
+  printf "  ${DIM}Terraform installs the gateway chart with service.type=ClusterIP, so it provisions no NLB of its own.${RESET}\n"
+  printf "  ${DIM}The internet-facing ALB is the entry point.${RESET}\n"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -973,10 +967,6 @@ fi
 _section "10. Security & Access"
 echo ""
 
-if [[ -z "${ALB_SCHEME:-}" ]]; then
-  ALB_SCHEME="internet-facing"
-  [[ "$PROFILE" == "dev" ]] && ALB_SCHEME="$(_existing "alb_scheme" "internet-facing")"
-fi
 ALB_LOGS="$(_existing "alb_access_logs_enabled" "false")"
 CREATE_CLOUDTRAIL="$(_existing "create_cloudtrail" "false")"
 CREATE_WAF="$(_existing "create_waf" "false")"
@@ -986,13 +976,6 @@ ENABLE_SSO_OIDC="$(_existing "enable_sso_oidc" "false")"
 [[ "$CREATE_VPC" == "false" ]] && CREATE_FIREWALL="false"
 
 if [[ "$PROFILE" == "prod" ]]; then
-  if [[ "${ALB_SCHEME:-}" == "internal" ]]; then
-    printf "  %s ${DIM}(selected: yes)${RESET} — required because there are no public subnets\n" "$(_numbered_prompt "10.1" "Use an internal ALB?")"
-  elif _ask_yn "$(_choice_arg "alb_scheme")" "$(_numbered_prompt "10.1" "Use an internal ALB?" " — private subnets only")" "$([[ "$(_existing "alb_scheme" "internet-facing")" == "internal" ]] && echo "y" || echo "n")"; then
-    ALB_SCHEME="internal"
-  fi
-
-  echo ""
   _ask_yn "$(_choice_arg "alb_access_logs_enabled")" "$(_numbered_prompt "10.2" "Enable ALB access logs?")" "$([[ "$(_existing "alb_access_logs_enabled" "false")" == "true" ]] && echo "y" || echo "n")" && ALB_LOGS="true" || ALB_LOGS="false"
   echo ""
   _ask_yn "$(_choice_arg "create_cloudtrail")" "$(_numbered_prompt "10.3" "Create CloudTrail?" " — skip if an organization-level trail exists")" "$([[ "$(_existing "create_cloudtrail" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_CLOUDTRAIL="true" || CREATE_CLOUDTRAIL="false"
@@ -1224,7 +1207,6 @@ _show_summary() {
   fi
 
   _summary_section "10. Security & Access"
-  _summary_row "ALB scheme:" "$ALB_SCHEME"
   _summary_bool_row "ALB access logs:" "$ALB_LOGS"
   _summary_bool_row "CloudTrail:" "$CREATE_CLOUDTRAIL"
   _summary_bool_row "WAF:" "$CREATE_WAF"
@@ -1422,7 +1404,6 @@ cat >> "$OUTPUT" << TFVARS
 #------------------------------------------------------------------------------
 # Security & Access
 #------------------------------------------------------------------------------
-alb_scheme              = "${ALB_SCHEME}"
 alb_access_logs_enabled = ${ALB_LOGS}
 create_cloudtrail       = ${CREATE_CLOUDTRAIL}
 create_waf              = ${CREATE_WAF}

@@ -40,7 +40,6 @@ run "enums_reject_an_unlisted_value" {
   variables {
     postgres_source          = "rds"
     redis_source             = "elasticache"
-    alb_scheme               = "public"
     environment              = "qa"
     tls_certificate_source   = "self-signed"
     clickhouse_source        = "langsmith-managed"
@@ -55,7 +54,6 @@ run "enums_reject_an_unlisted_value" {
   expect_failures = [
     var.postgres_source,
     var.redis_source,
-    var.alb_scheme,
     var.environment,
     var.tls_certificate_source,
     var.clickhouse_source,

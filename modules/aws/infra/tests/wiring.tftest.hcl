@@ -706,21 +706,6 @@ run "custom_networking_plans_a_pod_subnet_per_az" {
   }
 }
 
-run "custom_networking_admits_pods_to_a_restricted_alb" {
-  command = plan
-
-  variables {
-    eks_network_mode        = "custom-networking"
-    alb_scheme              = "internal"
-    alb_allowed_cidr_blocks = ["10.0.0.0/16"]
-  }
-
-  assert {
-    condition     = local.alb_ingress_cidr_blocks == tolist(["10.0.0.0/16", "100.64.0.0/16"])
-    error_message = "custom networking did not add eks_pod_cidr to the ALB ingress rules"
-  }
-}
-
 run "byo_custom_networking_uses_the_supplied_pod_subnets" {
   command = plan
 

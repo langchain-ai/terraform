@@ -607,24 +607,11 @@ langsmith_namespace = "langsmith"
 
 # ── ALB Network Access ───────────────────────────────────────────────────────
 #
-# alb_scheme = "internet-facing" or "internal"
-#   "internet-facing" → ALB on public subnets (default).
-#   "internal"        → ALB on private subnets (reachable only from within the
-#                       VPC or via VPN/peering/Transit Gateway).
-#
-# alb_allowed_cidr_blocks = ["10.0.0.0/8", "172.16.0.0/12"]
-#   Restricts which IPs can reach ports 80/443 on the ALB security group.
-#   Defaults to ["0.0.0.0/0"] (open). Set to your VPN/office CIDRs for
-#   internal or limited-access deployments.
-#
-# GOING PUBLIC LATER:
-#   1. Set alb_scheme = "internet-facing"  (switches to public subnets)
-#   2. Set alb_allowed_cidr_blocks = ["0.0.0.0/0"]  (opens to all)
-#   3. Run: terraform apply
-#   The ALB DNS name will change — update any DNS records or bookmarks.
-
-# alb_scheme              = "internet-facing"
-# alb_allowed_cidr_blocks = ["0.0.0.0/0"]
+# The ALB is internet-facing and uses public subnets.
+# alb_allowed_cidr_blocks = ["203.0.113.0/24"]
+#   Restricts which source IPs can reach ports 80/443 on the ALB security group.
+#   Defaults to ["0.0.0.0/0"] (open).
+#   Set it to trusted public CIDRs for limited access.
 
 # Attach an existing security group to the ALB (or bastion, if create_bastion
 # = true) instead of letting Terraform create one. Attach-only: Terraform
@@ -635,27 +622,15 @@ langsmith_namespace = "langsmith"
 
 # ── Narrowing the ALB with an external sandbox runtime ────────────────────────
 #
-# Separate-cluster sandboxes call the LangSmith API back through the ALB, so a
-# narrowed alb_allowed_cidr_blocks can cut them off. How that is handled depends
-# on the scheme, and terraform apply fails with instructions if it cannot be:
-#
-#   alb_scheme = "internal"
-#     Handled automatically. The call stays inside the VPC, so Terraform adds an
-#     ALB ingress rule naming the sandbox node security group. Narrow
-#     alb_allowed_cidr_blocks as much as you like. This is the recommended setup.
-#
-#   alb_scheme = "internet-facing"
-#     The call leaves via the NAT gateway and returns as public traffic, so only
-#     alb_allowed_cidr_blocks can match it. Either add your NAT egress address
-#     there yourself, or set the flag below to have Terraform add it.
+# Separate-cluster sandboxes call the LangSmith API through the ALB.
+# The request leaves via the NAT gateway, so the NAT address must be admitted.
+# A narrowed alb_allowed_cidr_blocks requires opting in below; the option is available only in a Terraform-managed VPC.
 #
 # sandbox_alb_allow_nat_egress = true
-#   Appends the NAT gateway Elastic IPs to alb_allowed_cidr_blocks. Read this
-#   before enabling: with a single NAT gateway, every workload in the private
-#   subnets shares that address — including the sandboxes, which run untrusted
-#   user code. Allowing it re-opens the LangSmith API to anything in the VPC,
-#   which is usually the reason you narrowed the allowlist to begin with.
-#   Prefer alb_scheme = "internal". Requires create_vpc = true.
+#   Appends the NAT gateway Elastic IPs to alb_allowed_cidr_blocks.
+#   Read this before enabling: with a single NAT gateway, every workload in the private subnets shares that address, including the sandboxes, which run untrusted user code.
+#   Allowing it re-opens the LangSmith API to anything in the VPC, which is usually the reason you narrowed the allowlist to begin with.
+#   Requires create_vpc = true.
 #
 # sandbox_alb_allow_nat_egress = false
 

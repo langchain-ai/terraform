@@ -120,7 +120,6 @@ run "byo_vpc_serving_the_internet_without_public_subnets_is_rejected" {
 
   variables {
     create_vpc      = false
-    alb_scheme      = "internet-facing"
     vpc_id          = "vpc-00000000000000001"
     vpc_cidr_block  = "10.0.0.0/16"
     private_subnets = ["subnet-00000000000000001", "subnet-00000000000000002"]

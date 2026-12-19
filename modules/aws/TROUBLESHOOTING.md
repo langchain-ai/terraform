@@ -77,7 +77,7 @@ aws eks associate-access-policy --cluster-name <cluster-name> --principal-arn <r
 
 **Symptom:** `kubectl get ingress -n langsmith` shows no ADDRESS after several minutes.
 
-**Cause:** AWS Load Balancer Controller is not running or lacks the required IRSA permissions, the Terraform-provisioned ALB is not being referenced correctly, or `alb_scheme = "internal"` is set (internal ALBs won't have a public address — see Issue #14).
+**Cause:** AWS Load Balancer Controller is not running or lacks the required IRSA permissions, or the Terraform-provisioned ALB is not being referenced correctly.
 
 **Fix:**
 
@@ -360,26 +360,6 @@ make apply
 ```
 
 The endpoint update takes a few minutes, after which the previously failed resources converge on the same apply run. Note the allowlist has to be updated whenever your address changes — point it at a stable VPN egress range for anything beyond one-off testing, and never widen it to `0.0.0.0/0`.
-
----
-
-### Issue #14 — ALB has no public address (internal scheme)
-
-**Symptom:** `kubectl get ingress -n langsmith` shows an ADDRESS, but the hostname resolves only within the VPC. Browser access from outside the network fails.
-
-**Cause:** `alb_scheme = "internal"` was set in `terraform.tfvars`. Internal ALBs are only reachable from within the VPC (via VPN, peering, or PrivateLink).
-
-**Fix:** This is intentional for private deployments. To make it publicly reachable:
-
-```hcl
-# terraform.tfvars
-alb_scheme = "internet-facing"
-```
-
-```bash
-terraform apply -var-file=terraform.tfvars
-# Then redeploy Helm to pick up the new ALB
-```
 
 ---
 
