@@ -476,6 +476,6 @@ echo "  engine_signing    = (hidden — SSM: ${_ssm_prefix}/engine-usage-signing
 echo "  ssm_prefix        = $_ssm_prefix"
 echo ""
 echo "Next:  terraform -chdir=infra apply"
-echo "       aws eks update-kubeconfig --region $AWS_REGION --name ${_name_prefix}-${_environment}-eks"
+echo "       source infra/scripts/set-kubeconfig.sh ${_name_prefix}-${_environment}-eks $AWS_REGION"
 echo "       make init-values  (or: ./helm/scripts/init-values.sh)"
 echo "       ./helm/scripts/deploy.sh"

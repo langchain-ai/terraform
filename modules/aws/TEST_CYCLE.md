@@ -146,7 +146,7 @@ Run these after `apply` completes successfully.
 REGION=$(grep '^region' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
 NAME_PREFIX=$(grep '^name_prefix' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
 ENVIRONMENT=$(grep '^environment' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
-aws eks update-kubeconfig --region "$REGION" --name "${NAME_PREFIX}-${ENVIRONMENT}-eks"
+source infra/scripts/set-kubeconfig.sh
 kubectl get nodes
 ```
 Expected: 1+ nodes in `Ready` state.

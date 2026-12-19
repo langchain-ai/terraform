@@ -187,7 +187,7 @@ kubectl get pods -n keda
 # EKS
 aws eks list-clusters --region <region>
 aws eks describe-cluster --name <cluster-name> --region <region>
-aws eks update-kubeconfig --region <region> --name <cluster-name>
+source infra/scripts/set-kubeconfig.sh <cluster-name> <region>
 
 # RDS
 aws rds describe-db-instances --query "DBInstances[?contains(DBInstanceIdentifier,'langsmith')]"
