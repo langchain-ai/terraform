@@ -44,5 +44,11 @@
         "aws:TagKeys": ["managed_by"]
       }
     }
+  },
+  {
+    "Sid": "ECRImageMirrorRepositoriesRead",
+    "Effect": "Allow",
+    "Action": ["ecr:DescribeRepositories"],
+    "Resource": "arn:aws:ecr:*:*:repository/*"
   }
 ]
