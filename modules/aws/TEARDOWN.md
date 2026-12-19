@@ -25,7 +25,7 @@ Before starting, confirm:
 ```bash
 # Verify AWS identity and region
 aws sts get-caller-identity
-aws eks update-kubeconfig --name <name_prefix>-<environment>-eks --region <region>
+source infra/scripts/set-kubeconfig.sh
 
 # Verify kubectl is pointing to the right cluster
 kubectl config current-context
@@ -86,7 +86,7 @@ DELETE_DATA_PVCS=true ./scripts/uninstall.sh
 **Separate sandbox cluster:** with `sandbox_runtime_source = "external"`, the script first uninstalls the `langsmith-sandbox` release from the sandbox cluster (the `sandbox_cluster_name` output), then removes the `langsmith` release, the reverse of the install order. If Terraform output cannot name the sandbox cluster, the script says so before it asks to proceed; uninstall the runtime from that cluster yourself first:
 
 ```bash
-aws eks update-kubeconfig --name <name_prefix>-<environment>-sandbox-eks --region <region>
+source infra/scripts/set-kubeconfig.sh <name_prefix>-<environment>-sandbox-eks <region>
 helm uninstall langsmith-sandbox -n langsmith-sandbox --wait --timeout 15m
 ```
 
@@ -347,7 +347,7 @@ Same as Option A, but since there's no Terraform to clean up k8s-bootstrap resou
 With a separate sandbox cluster (`sandbox_runtime_source = "external"`), remove the runtime from it first. `uninstall.sh` cannot find that cluster without Terraform output:
 
 ```bash
-aws eks update-kubeconfig --name $PREFIX-sandbox-eks --region $REGION
+source infra/scripts/set-kubeconfig.sh $PREFIX-sandbox-eks $REGION
 helm uninstall langsmith-sandbox -n langsmith-sandbox --wait --timeout 15m
 kubectl delete namespace langsmith-sandbox
 ```
@@ -355,7 +355,7 @@ kubectl delete namespace langsmith-sandbox
 Then point kubectl at the LangSmith cluster, since there is no Terraform output to resolve it:
 
 ```bash
-aws eks update-kubeconfig --name <cluster-name> --region $REGION
+source infra/scripts/set-kubeconfig.sh <cluster-name> $REGION
 kubectl config current-context
 ```
 
