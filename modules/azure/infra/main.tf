@@ -539,7 +539,7 @@ locals {
   common_tags = merge(
     { for k, v in merge(
       {
-        environment = coalesce(var.environment, local.deployment_name, "dev")
+        environment = coalesce(var.environment_tag, local.deployment_name, "dev")
         project     = "langsmith"
         managed_by  = "terraform"
       },

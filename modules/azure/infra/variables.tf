@@ -170,7 +170,7 @@ variable "storage_account_name" {
 # Tags are applied to every Azure resource for cost allocation, compliance,
 # and incident response. Required by most enterprise Azure policies.
 
-variable "environment" {
+variable "environment_tag" {
   type        = string
   description = "Value of the 'environment' tag on all resources. Defaults to name_prefix — set this only when the tag needs to differ from the deployment name (e.g. name_prefix = \"prod-eastus\", environment = \"prod\")."
   default     = ""
