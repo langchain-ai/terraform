@@ -28,6 +28,9 @@ helm --kube-context <ctx> uninstall langsmith -n langsmith
 kubectl --context <ctx> -n langsmith get pvc     # SmithDB cache PVCs (larger tiers) are deleted with their pods
 ```
 
+With `sandbox_runtime_source = "external"`, uninstall the runtime first, so its hosts stop their sandboxes while the
+control plane still answers them: `helm --kube-context <ctx> uninstall langsmith-sandbox -n <sandbox_namespace>`.
+
 ClickHouse's volume stays after the uninstall, on `local-path-retain`: deleting its PVC leaves the data on disk until
 step 4 removes it.
 
@@ -39,7 +42,7 @@ make destroy
 
 This removes the datastores, the add-ons this module installed (MetalLB, Envoy Gateway, metrics-server, local-path,
 each unless its `install_*` input is `false`), the optional tunnel connector, the sandbox nodes' label and taint, the
-`langsmith` namespace, and every Secret Terraform created. While the tunnel flag is on, export
+`langsmith` namespace and the separate runtime's, and every Secret Terraform created. While the tunnel flag is on, export
 `TF_VAR_cloudflare_tunnel_token` first. Delete the tunnel and its DNS record in the Cloudflare dashboard separately.
 
 If a namespace hangs in `Terminating`, a finalizer is waiting on a controller that was already removed; check

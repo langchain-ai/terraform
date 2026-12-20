@@ -88,8 +88,9 @@ resource "kubernetes_priority_class_v1" "pinned" {
 resource "kubernetes_namespace_v1" "langsmith" {
   metadata {
     name = module.values.namespace
-    # sandbox-host runs privileged with host networking: Pod Security Admission must allow it here.
-    labels = var.enable_sandboxes ? { "pod-security.kubernetes.io/enforce" = "privileged" } : {}
+    # sandbox-host runs privileged with host networking: Pod Security Admission must allow it here, unless
+    # the separate runtime runs it in its own namespace.
+    labels = var.enable_sandboxes && var.sandbox_runtime_source == "in-cluster" ? { "pod-security.kubernetes.io/enforce" = "privileged" } : {}
   }
 
   depends_on = [terraform_data.budget, kubernetes_node_taint.sandbox_host, kubernetes_node_taint.smithdb_node]

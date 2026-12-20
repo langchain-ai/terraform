@@ -330,7 +330,7 @@ locals {
       {
         Sid       = "ReadCloudWatchMetrics"
         Effect    = "Allow"
-        Action    = ["cloudwatch:GetMetricData"]
+        Action    = ["cloudwatch:GetMetricData", "elasticloadbalancing:DescribeLoadBalancers", "elasticloadbalancing:DescribeTargetGroups", "elasticloadbalancing:DescribeTargetHealth"]
         Resource  = ["*"]
         Condition = local.regional_condition
       },
@@ -500,7 +500,7 @@ locals {
       {
         Sid       = "DescribeENIs"
         Effect    = "Allow"
-        Action    = ["ec2:DescribeNetworkInterfaces"]
+        Action    = ["ec2:DescribeNetworkInterfaces", "ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeInternetGateways"]
         Resource  = ["*"]
         Condition = local.regional_condition
       },

@@ -159,7 +159,7 @@ locals {
     }
   }
 
-  # The Secrets in LangSmith's namespace the chart can read a store through, with their keys, whether
+  # The Secrets in LangSmith's namespace (the JuiceFS one in the runtime's, when it is separate) the chart can read a store through, with their keys, whether
   # or not this install needs them (datastore_secrets lists those): the root's resources take these
   # names, and applying the chart without the module creates the same. Formats follow chart 0.17:
   # the core Postgres URL has no scheme, Redis's has one, a product's has one.

@@ -293,9 +293,12 @@ locals {
   # minimal tier.
   #----------------------------------------------------------------------------
   node_pools = {
-    # A sandbox node is tainted for sandbox-host alone, so its capacity is not the workers'.
-    workers           = { for k, n in var.cluster_nodes : k => n if n.role == "worker" && !contains(local.sandbox_nodes, k) }
-    sandbox           = { for k, n in var.cluster_nodes : k => n if contains(local.sandbox_nodes, k) }
+    # A tainted sandbox node is for sandbox-host alone, so its capacity is not the workers'. An untainted one
+    # (sandbox_host_taint = false) also runs LangSmith's pods and stays in the workers.
+    # ponytail: the workers' total and its largest node bound the untainted sandbox-host, not the node it
+    # lands on; place it by taint or node selector and the budget would follow.
+    workers           = { for k, n in var.cluster_nodes : k => n if n.role == "worker" && !(var.sandbox_host_taint && contains(local.sandbox_nodes, k)) }
+    sandbox           = { for k, n in var.cluster_nodes : k => n if var.sandbox_host_taint && contains(local.sandbox_nodes, k) }
     "smithdb-cache"   = { for k, n in var.cluster_nodes : k => n if n.role == "smithdb-cache" }
     "smithdb-compute" = { for k, n in var.cluster_nodes : k => n if n.role == "smithdb-compute" }
   }

@@ -56,7 +56,7 @@ AWS Account [icon: aws, color: blue] {
 
   // SSM Parameter Store — primary secret store for most deployments
   // Holds: postgres_password, redis_auth_token, langsmith_license_key,
-  //        langsmith_salt, openai_api_key, agent_builder_key, etc.
+  //        langsmith_salt, openai_api_key, agent-builder-encryption-key, etc.
   SSM Parameter Store [icon: aws-systems-manager, color: green]
 
   // Secrets Manager — alternative to SSM for credential storage
