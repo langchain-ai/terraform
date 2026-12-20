@@ -18,6 +18,12 @@ variable "langsmith_admin_email" {
   description = "Initial LangSmith organization admin email, written to initialOrgAdminEmail in Helm values, as on the cloud modules (#429). Configuration, not a secret; empty falls back to INITIAL_ORG_ADMIN_EMAIL in infra/.secrets.env."
 }
 
+variable "langsmith_helm_chart_version" {
+  type        = string
+  default     = ""
+  description = "Pin the LangSmith chart to one version, as the cloud modules do. Empty: deploy.sh installs the newest 0.18 patch (~0.18.0); CHART_VERSION in its environment overrides this. sandbox_runtime_source = external needs one exact version on 0.18 or later, because deploy.sh picks the langsmith-sandbox chart by that chart's appVersion."
+}
+
 variable "langsmith_url_scheme" {
   type        = string
   default     = "http"
@@ -42,6 +48,11 @@ output "langsmith_helm_values" {
 output "smithdb_helm_values" {
   description = "SmithDB values for the sizing profile (resources, cache, rollout, object store, metastore keys). init-values.sh writes it as YAML. No secrets."
   value       = module.values.smithdb_values
+}
+
+output "sandbox_runtime_helm_values" {
+  description = "Values for the langsmith-sandbox chart with sandbox_runtime_source = external, null otherwise. init-values.sh writes it as YAML for deploy.sh. No secrets."
+  value       = module.values.sandbox_runtime_values
 }
 
 output "langsmith_url" {

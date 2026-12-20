@@ -78,9 +78,14 @@ metallb_addresses = ["10.20.0.51-10.20.0.59"]
 # ── Optional: Sandboxes and Engine (README, "Sandboxes and Engine") ──────────
 
 # enable_sandboxes             = true
-# sandbox_hosts                = ["worker-c"]           # amd64 with KVM, TUN and FUSE; tainted for sandboxes only
+# sandbox_hosts                = ["worker-c"]           # amd64 with KVM, TUN and FUSE; tainted for sandboxes only (sandbox_host_taint)
 # sandbox_source_cidrs         = ["10.20.0.13/32", "10.42.0.0/16"] # each sandbox node, and the pod CIDR
 # sandbox_juicefs_cache_gi     = 50
+# sandbox_host_taint           = true                   # false: label only, so a node that runs LangSmith's stateful pods can host sandboxes
+# sandbox_host_memory_gi       = 8                      # each sandbox-host pod's memory request and limit; the microVMs run inside it
+# sandbox_runtime_source       = "external"             # default "in-cluster"; external: the langsmith-sandbox release in sandbox_namespace
+# sandbox_namespace            = "langsmith-sandbox"    # external only; must differ from langsmith
+# langsmith_helm_chart_version = "0.18.5"               # external needs one exact version: the runtime chart is paired by appVersion
 # enable_engine                = true                   # needs Sandboxes, https and langsmith_domain
 # engine_sandbox_tenant_id     = ""                     # required with more than one shared organization
 # common_env                   = [{ name = "HTTPS_PROXY", value = "http://proxy.corp:3128" }, { name = "NO_PROXY", value = ".svc,.cluster.local,10.42.0.0/16,10.43.0.0/16" }]

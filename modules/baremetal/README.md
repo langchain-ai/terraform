@@ -245,6 +245,8 @@ All settings are in `infra/terraform.tfvars`; [terraform.tfvars.example](infra/t
 | `values_local_file` | no (`helm/values/langsmith-values-local.yaml` when it exists) | The values overlay `deploy.sh` applies last. The budget counts the requests and replica floors set there over the sizing file's, so it counts what Helm deploys |
 | `install_metrics_server`, `install_local_path` (+ `storage_class`), `install_metallb`, `install_envoy_gateway` (+ `existing_gateway`) | no (all `true`) | skip each add-on a cluster already has; the budget counts only what is installed |
 | `enable_sandboxes`, `sandbox_hosts`, `sandbox_source_cidrs`, `sandbox_juicefs_cache_gi` | `sandbox_hosts` and `sandbox_source_cidrs` with `enable_sandboxes` | Sandboxes on KVM nodes ([below](#sandboxes-and-engine-optional)) |
+| `sandbox_host_taint`, `sandbox_host_memory_gi` | no (`true`, the chart's 2Gi) | `false` labels the sandbox nodes and leaves them untainted, so a node that also runs LangSmith's stateful pods can host sandboxes; the memory is each sandbox-host pod's request and limit, in GiB ([below](#sandboxes-and-engine-optional)) |
+| `sandbox_runtime_source`, `sandbox_namespace`, `langsmith_helm_chart_version` | `langsmith_helm_chart_version`, an exact version, with `external` | the runtime in the langsmith release (`in-cluster`, the default) or in its own `langsmith-sandbox` release and namespace (`external`), named as on the cloud modules ([below](#sandboxes-and-engine-optional)) |
 | `enable_engine`, `engine_sandbox_tenant_id`, `engine_intelligence_base_url` | no | Engine, on Sandboxes ([below](#sandboxes-and-engine-optional)) |
 | `blob_storage_ttl_days` | no (`{short = 14, long = 400}`) | days before the blob bucket deletes `ttl_s/` and `ttl_l/` payloads, as the cloud modules expire them |
 | `envoy_gateway_route_timeout` | no (`60s`) | with this module's Envoy Gateway, the request timeout on the chart's route and the LAN route; Envoy's own default of 15 s cuts off slow trace reads. Fleet and Deployments streams have none: with either on, `deploy.sh` applies the `langsmith-fleet-streams` route, and the operator writes `0s` on its agent routes (`HTTPROUTE_REQUEST_TIMEOUT` in the agent-deploys example values) |
@@ -340,14 +342,40 @@ With `enable_deployments = true` (and the Deployments entitlement in your licens
 
 `enable_sandboxes = true` runs Sandboxes on the nodes named in `sandbox_hosts`: amd64 machines with `/dev/kvm`, TUN
 and FUSE, each from `cluster_nodes`. The module labels and taints them `sandbox.langsmith.com/host=true:NoSchedule`, so
-only the sandbox runtime lands there (the budget counts them as a pool of their own, never as worker capacity), and
-gives JuiceFS a Redis of its own (AOF, `noeviction`) and a `sandbox-juicefs` bucket on the same RustFS. The runtime
+only the sandbox runtime lands there (the budget counts them as a pool of their own, never as worker capacity; the
+shared-node case is below), and gives JuiceFS a Redis of its own (AOF, `noeviction`) and a `sandbox-juicefs` bucket on the same RustFS. The runtime
 uses the host network, which no NetworkPolicy namespace selector matches, so `sandbox_source_cidrs`, required, names
 the addresses its traffic comes from: each sandbox node's own, and the pod CIDR (`10.42.0.0/16` on k3s, for
-instance). With Sandboxes on, the `langsmith` namespace runs at the privileged Pod Security level, and `make setup-env` makes the
-callback signing key. Needs the Sandboxes entitlement, and LangSmith 0.17.35 or later (the application version, not the chart's) for S3-compatible storage with static
+instance). With Sandboxes on, the namespace that runs sandbox-host (`langsmith`, or the runtime's own, below) is at the
+privileged Pod Security level, and `make setup-env` makes the callback signing key. Needs the Sandboxes entitlement, and LangSmith 0.17.35 or later (the application version, not the chart's) for S3-compatible storage with static
 keys; the [self-hosted changelog](https://docs.langchain.com/langsmith/self-hosted-changelog) names the chart that
 ships it.
+
+**On shared nodes.** A cluster of a few machines has no node to give Sandboxes alone, and the taint above would strand
+LangSmith's stateful pods on a node's next restart. `sandbox_host_taint = false` labels the nodes and leaves them
+untainted: sandbox-host shares each with LangSmith's pods, the nodes must have `role = "worker"`, and the budget counts
+it with the workers (against the workers' total and their largest node, not the node it lands on). Changing the input
+later makes the next apply set or clear the taint. A node's memory is what a microVM and the pods share, and a
+sandbox-host's small request does not reserve its VMs' memory, so Kubernetes packs the node past what the VMs use.
+`sandbox_host_memory_gi` sets each sandbox-host pod's memory request and limit, so the scheduler accounts for the
+VMs (size it for the memory of the VMs a host runs at once) and the budget counts the same number; unset, the chart's 2Gi
+request stands and the pod has no limit. Because it is a limit too, VMs that together reach it meet the kernel's OOM
+killer inside the pod.
+
+**A runtime of its own.** `sandbox_runtime_source = "external"` runs sandbox-host from the separate `langsmith-sandbox`
+chart, as `modules/aws` and `modules/azure` do in a second cluster, here in `sandbox_namespace` (default
+`langsmith-sandbox`, never LangSmith's) of the same cluster. The module creates that namespace at the privileged Pod
+Security level, so the `langsmith` namespace needs none, and writes the JuiceFS Secret in it; the `langsmith` release
+runs no sandbox-host (`sandboxes.external.enabled`). `make setup-env` makes a service-auth key for the runtime, so it
+holds that key and the callback signing key and never the API key salt: `make deploy` copies those two keys from
+`langsmith-config` into a Secret in the runtime's namespace (the `sandbox_runtime` output names it and them). It
+needs `langsmith_helm_chart_version` set to one exact version on 0.18 or later, such as `"0.18.5"`, since `deploy.sh`
+installs the runtime chart whose appVersion is that chart's; it stops before changing either release when none
+exists. The runtime is installed after the langsmith release, from `helm/values/langsmith-sandbox-values-overrides.yaml`
+(`make init-values` writes it). Moving an install from `in-cluster` copies the egress proxy CA (`smithbox-proxy-ca`)
+into the new namespace first, so sandboxes that resume from saved memory keep trusting it; running sandboxes stop
+during the move, and LangSmith accepts the new hosts a few minutes after the old ones stop reporting. Moving back is
+not tested: remove the `langsmith-sandbox` release first.
 
 Two things on the sandbox hosts the module does not set up, since it does not build the hosts:
 

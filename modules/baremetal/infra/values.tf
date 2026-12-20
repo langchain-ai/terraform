@@ -48,6 +48,7 @@ module "values" {
   install_metallb                   = var.install_metallb
   install_metrics_server            = var.install_metrics_server
   langsmith_domain                  = var.langsmith_domain
+  langsmith_helm_chart_version      = var.langsmith_helm_chart_version
   langsmith_url_scheme              = var.langsmith_url_scheme
   local_path_helper_image           = var.local_path_helper_image
   local_path_image                  = var.local_path_image
@@ -72,8 +73,13 @@ module "values" {
   redis_secret                      = var.redis_secret
   redis_source                      = var.redis_source
   rustfs_image                      = var.rustfs_image
+  sandbox_host_memory_gi            = var.sandbox_host_memory_gi
+  sandbox_host_taint                = var.sandbox_host_taint
   sandbox_hosts                     = var.sandbox_hosts
   sandbox_juicefs_cache_gi          = var.sandbox_juicefs_cache_gi
+  sandbox_namespace                 = var.sandbox_namespace
+  sandbox_runtime_secret_name       = var.sandbox_runtime_secret_name
+  sandbox_runtime_source            = var.sandbox_runtime_source
   sandbox_source_cidrs              = var.sandbox_source_cidrs
   sizing_profile                    = var.sizing_profile
   smithdb_ingestion_enabled         = var.smithdb_ingestion_enabled
