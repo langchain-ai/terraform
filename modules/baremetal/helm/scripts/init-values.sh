@@ -16,6 +16,8 @@
 #   langsmith-values-overrides.yaml        hostname, gateway         (every run)
 #   langsmith-values-admin.yaml            initial admin email       (every run)
 #   langsmith-values-smithdb.yaml          SmithDB sizing + wiring   (every run)
+#   langsmith-sandbox-values-overrides.yaml  the langsmith-sandbox chart (with sandbox_runtime_source =
+#                                          external; removed otherwise)
 #   langsmith-values-sizing-<profile>.yaml app sizing                (every run, from examples/)
 #   langsmith-values-<feature>.yaml        enabled features          (copied once)
 #
@@ -82,7 +84,8 @@ SECTIONS = {
 }
 
 def section(path, pad, out):
-    title = SECTIONS.get(path)
+    # The headers describe the LangSmith and SmithDB files; the runtime chart has a config block of its own.
+    title = SECTIONS.get(path) if src != "sandbox_runtime_helm_values" else None
     if title:
         rule = "-" * max(3, 78 - len(pad) - len(title) - 6)
         out.append("")
@@ -157,6 +160,20 @@ for pair in "langsmith_helm_values:langsmith-values-overrides.yaml" \
 done
 pass "langsmith-values-overrides.yaml (hostname $(_tf_output_raw langsmith_url))"
 pass "langsmith-values-smithdb.yaml (SmithDB → RustFS + postgres-smithdb)"
+
+# The separate sandbox runtime's chart values (sandbox_runtime_source = external). Removed otherwise, so a file
+# from an earlier external install is never handed to Helm.
+runtime_values="$VALUES_DIR/langsmith-sandbox-values-overrides.yaml"
+if ! runtime_json="$(terraform -chdir="$INFRA_DIR" output -json sandbox_runtime_helm_values 2>/dev/null)"; then
+  fail "terraform output sandbox_runtime_helm_values is missing — run make apply first."
+  exit 1
+fi
+if [[ "$runtime_json" == "null" ]]; then
+  rm -f "$runtime_values"
+else
+  _tf_output_yaml sandbox_runtime_helm_values "$runtime_values"
+  pass "langsmith-sandbox-values-overrides.yaml (the separate sandbox runtime)"
+fi
 
 # ── Every run: admin email (terraform.tfvars, as on the cloud modules; else the secrets file) ──
 admin_email="$(_parse_tfvar langsmith_admin_email)"

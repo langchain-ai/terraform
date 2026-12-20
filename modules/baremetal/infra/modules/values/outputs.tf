@@ -170,6 +170,20 @@ output "juicefs_bucket" {
   value       = local.juicefs_bucket
 }
 
+output "sandbox_runtime_values" {
+  description = "The langsmith-sandbox chart's values with sandbox_runtime_source = external (null otherwise): the LangSmith endpoint, the runtime's Secret and the JuiceFS Secret by name, the host's node selector and memory. No secrets."
+  value       = local.sandbox_runtime_values
+}
+
+output "sandbox_runtime" {
+  description = "The separate sandbox runtime, or null: its namespace, the Secret it reads (name, and the keys of output config_secret that deploy.sh copies into it) and the JuiceFS config Secret the root writes beside it."
+  value = local.external_sandbox_runtime ? {
+    namespace      = var.sandbox_namespace
+    secret         = { name = var.sandbox_runtime_secret_name, keys = local.sandbox_runtime_secret_keys }
+    juicefs_secret = local.secret_names.juicefs
+  } : null
+}
+
 output "smithdb_dedicated_nodes" {
   description = "Nodes given a SmithDB role: name -> the label and taint key."
   value       = local.smithdb_dedicated_nodes
@@ -208,6 +222,8 @@ locals {
     contains(keys(local.standalone_features), "insights") ? [{ key = "insights_encryption_key", name = "INSIGHTS_ENCRYPTION_KEY" }] : [],
     contains(keys(local.standalone_features), "polly") ? [{ key = "polly_encryption_key", name = "POLLY_ENCRYPTION_KEY" }] : [],
     var.enable_sandboxes ? [{ key = "sandbox_callback_signing_jwk", name = "SANDBOX_CALLBACK_SIGNING_JWK" }] : [],
+    # The runtime outside the release signs and verifies with a key of its own, never the API key salt.
+    local.external_sandbox_runtime ? [{ key = "sandbox_service_auth_secret", name = "SANDBOX_SERVICE_AUTH_SECRET" }] : [],
     var.enable_engine ? [
       { key = "engine_encryption_key", name = "ENGINE_ENCRYPTION_KEY" },
       { key = "engine_usage_signing_secret", name = "ENGINE_USAGE_SIGNING_SECRET" },

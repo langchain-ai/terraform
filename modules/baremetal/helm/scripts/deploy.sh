@@ -22,6 +22,9 @@
 #      langsmith-values-smithdb.yaml           SmithDB sizing + wiring (Terraform output)
 #      langsmith-values-local.yaml             optional local experiments (gitignored)
 # 3. helm upgrade --install langsmith langchain/langsmith --version $CHART_VERSION
+#    With sandbox_runtime_source = external: first the runtime's Secret in sandbox_namespace, copied from
+#    langsmith-config; then, after the release, helm upgrade --install langsmith-sandbox
+#    langchain/langsmith-sandbox at the version whose appVersion is the langsmith chart's.
 # 4. Waits for SmithDB (cluster-manager first, when it is on) and the core Deployments.
 
 if [[ "${BASH_SOURCE[0]}" != "${0}" ]]; then
@@ -42,8 +45,11 @@ source "$INFRA_DIR/scripts/_common.sh"
 RELEASE_NAME="langsmith"
 NAMESPACE="langsmith"
 # Line pin, like the other providers: Helm resolves ~0.18.0 to the newest 0.18
-# patch. Override with CHART_VERSION for an exact patch.
+# patch. langsmith_helm_chart_version in terraform.tfvars pins an exact patch, as on the cloud modules;
+# CHART_VERSION in the environment overrides it.
+CHART_VERSION="${CHART_VERSION:-$(_parse_tfvar langsmith_helm_chart_version)}"
 CHART_VERSION="${CHART_VERSION:-~0.18.0}"
+SANDBOX_RELEASE_NAME="langsmith-sandbox"
 
 # These values use the chart 0.18 schema (SmithDB per-component sizing, the
 # gateway HTTPRoute, standalone Insights/Polly wiring). Like the other providers,
@@ -113,6 +119,36 @@ sys.exit(0 if on else 1)
 ' "$features_json" "$1"
 }
 
+# The separate sandbox runtime (sandbox_runtime_source = external): its namespace and Secret, or null.
+sandbox_json="$(terraform -chdir="$INFRA_DIR" output -json sandbox_runtime)" || {
+  fail "terraform output sandbox_runtime is missing — run make apply"
+  exit 1
+}
+_sandbox_external() { [[ "$sandbox_json" != "null" ]]; }
+# _sandbox_field NAME: namespace, secret_name or secret_keys (space-separated) of the runtime.
+_sandbox_field() {
+  python3 -I -c '
+import json, sys
+v = json.loads(sys.argv[1]); f = sys.argv[2]
+print({"namespace": v["namespace"], "secret_name": v["secret"]["name"], "secret_keys": " ".join(v["secret"]["keys"])}[f])
+' "$sandbox_json" "$1"
+}
+if _sandbox_external; then
+  sandbox_ns="$(_sandbox_field namespace)"
+  # The langsmith-sandbox chart is paired with this chart by appVersion, so the version is one exact release,
+  # the rule modules/aws applies. CHART_VERSION in the environment can override the tfvar the plan checked.
+  if [[ ! "$CHART_VERSION" =~ ^(0\.(1[89]|[2-9][0-9])|[1-9][0-9]*\.[0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    fail "sandbox_runtime_source = external needs one exact langsmith chart version, not '$CHART_VERSION'"
+    action "langsmith_helm_chart_version = \"0.18.5\" in terraform.tfvars, or CHART_VERSION=0.18.5 make deploy"
+    exit 1
+  fi
+  if ! _kubectl get namespace "$sandbox_ns" >/dev/null 2>&1; then
+    fail "namespace $sandbox_ns is missing — run make apply"
+    exit 1
+  fi
+  pass "sandbox runtime: namespace $sandbox_ns"
+fi
+
 # ── 1. langsmith-config Secret ───────────────────────────────────────────────
 header "langsmith-config Secret (from infra/.secrets.env)"
 
@@ -176,6 +212,28 @@ printf '%s\n' "$config_env" | _kubectl create secret generic langsmith-config \
   --dry-run=client -o yaml | _kubectl apply -f - >/dev/null
 unset config_env
 pass "langsmith-config (${#config_pairs[@]} keys; values not printed)"
+
+# The runtime's Secret: the keys output sandbox_runtime names, copied from the Secret just written. Never the
+# whole of langsmith-config, whose API key salt the runtime must not hold. Held in shell variables only.
+if _sandbox_external; then
+  sandbox_secret="$(_sandbox_field secret_name)"
+  sandbox_env=""
+  for key in $(_sandbox_field secret_keys); do
+    value="$(_kubectl get secret langsmith-config -n "$NAMESPACE" -o "jsonpath={.data.$key}" | base64 -d)" || value=""
+    if [[ -z "$value" ]]; then
+      fail "langsmith-config has no $key — run make setup-env, then rerun. $sandbox_ns/$sandbox_secret was not changed."
+      exit 1
+    fi
+    sandbox_env+="${sandbox_env:+$'\n'}$key=$value"
+    unset value
+  done
+  printf '%s\n' "$sandbox_env" | _kubectl create secret generic "$sandbox_secret" \
+    --namespace "$sandbox_ns" \
+    --from-env-file=/dev/stdin \
+    --dry-run=client -o yaml | _kubectl apply -f - >/dev/null
+  unset sandbox_env
+  pass "$sandbox_ns/$sandbox_secret ($(_sandbox_field secret_keys | wc -w | tr -d ' ') keys; values not printed)"
+fi
 
 # Engine's gateway key, the file ENGINE_GATEWAY_API_KEY_FILE names (infra/sandboxes.tf).
 if _feature_on engine_gateway; then
@@ -250,6 +308,48 @@ for attempt in 1 2 3 4 5; do
   sleep $((attempt * 5))
 done
 
+# The runtime chart, resolved before either release changes: the newest langsmith-sandbox whose appVersion is the
+# langsmith chart's, which is the LangSmith release both run. With none, the control plane would be upgraded
+# without a runtime to match, so the deploy stops here.
+sandbox_chart_version=""
+if _sandbox_external; then
+  app_version="$(_helm show chart langchain/langsmith --version "$CHART_VERSION" | awk '/^appVersion:/{print $2}' | tr -d "\"'")" || app_version=""
+  if [[ -z "$app_version" ]]; then
+    fail "chart langchain/langsmith $CHART_VERSION declares no appVersion to pair the sandbox runtime with"
+    exit 1
+  fi
+  # --devel: a release candidate pairs with a prerelease runtime chart.
+  sandbox_chart_version="$(_helm search repo langchain/langsmith-sandbox --versions --devel -o json | python3 -I -c '
+import json, sys
+rows = [r for r in json.load(sys.stdin) if r["name"] == "langchain/langsmith-sandbox" and r["app_version"] == sys.argv[1]]
+print(rows[0]["version"] if rows else "")
+' "$app_version")" || sandbox_chart_version=""
+  if [[ -z "$sandbox_chart_version" ]]; then
+    fail "no langchain/langsmith-sandbox chart has appVersion $app_version, the appVersion of langchain/langsmith $CHART_VERSION. Neither release was changed."
+    action "helm search repo langchain/langsmith-sandbox --versions --devel"
+    exit 1
+  fi
+  pass "langchain/langsmith-sandbox $sandbox_chart_version (appVersion $app_version)"
+fi
+
+# Moving from the in-cluster runtime: a sandbox that resumes from saved memory keeps trusting the egress
+# proxy CA it started with, so the runtime must keep the CA the langsmith release generated. Copied into
+# its namespace before the upgrade below removes it; the Secret goes from one namespace to the other and
+# is never printed.
+proxy_ca="smithbox-proxy-ca"
+if _sandbox_external \
+  && _kubectl get secret "$proxy_ca" -n "$NAMESPACE" >/dev/null 2>&1 \
+  && ! _kubectl get secret "$proxy_ca" -n "$sandbox_ns" >/dev/null 2>&1; then
+  _kubectl get secret "$proxy_ca" -n "$NAMESPACE" -o json | python3 -I -c '
+import json, sys
+s = json.load(sys.stdin)
+json.dump({"apiVersion": "v1", "kind": "Secret", "type": s["type"],
+           "metadata": {"name": s["metadata"]["name"], "namespace": sys.argv[1]},
+           "data": {k: s["data"][k] for k in ("tls.crt", "tls.key")}}, sys.stdout)
+' "$sandbox_ns" | _kubectl apply -f - >/dev/null
+  pass "copied the in-cluster runtime's $proxy_ca into $sandbox_ns"
+fi
+
 # A release stuck in pending-* (an interrupted run) blocks upgrades. Don't
 # guess the fix: print it. Only "not found" means a first install; any other
 # failure (an unreachable cluster) stops here instead of reading as one.
@@ -310,6 +410,31 @@ if ! _helm upgrade --install "$RELEASE_NAME" langchain/langsmith \
   exit 1
 fi
 pass "helm release applied"
+
+# ── The separate sandbox runtime ──────────────────────────────────────────────
+# After the control plane, which trusts it through the same service-auth key. No --wait: hosts roll one at a
+# time, and the rollout check below reports them. The namespace is Terraform's (privileged), so no --create-namespace.
+if _sandbox_external; then
+  header "Helm: $SANDBOX_RELEASE_NAME (chart langchain/langsmith-sandbox $sandbox_chart_version)"
+  sandbox_ca_args=()
+  # A proxy CA this release does not own was copied in above: run on it, since the default generatedSecret
+  # mode would try to adopt it and Helm refuses a Secret it does not own.
+  if proxy_ca_owner="$(_kubectl get secret "$proxy_ca" -n "$sandbox_ns" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null)" \
+    && [[ "$proxy_ca_owner" != "$SANDBOX_RELEASE_NAME" ]]; then
+    sandbox_ca_args=(--set proxyCa.mode=existingSecret --set-string "proxyCa.existingSecretName=$proxy_ca")
+  fi
+  if ! _helm upgrade --install "$SANDBOX_RELEASE_NAME" langchain/langsmith-sandbox \
+    --namespace "$sandbox_ns" \
+    --version "$sandbox_chart_version" \
+    ${ssa_args[@]+"${ssa_args[@]}"} \
+    -f "$VALUES_DIR/langsmith-sandbox-values-overrides.yaml" \
+    ${sandbox_ca_args[@]+"${sandbox_ca_args[@]}"} \
+    --timeout 20m; then
+    fail "helm upgrade $SANDBOX_RELEASE_NAME failed"
+    exit 1
+  fi
+  pass "helm release $SANDBOX_RELEASE_NAME applied in $sandbox_ns"
+fi
 
 # ── Long-running streams: no request timeout ─────────────────────────────────
 # Fleet run streams and the Deployments proxy (/api-host/v2) stream for longer
@@ -423,6 +548,16 @@ for dep in "${deployments[@]}"; do
     all_ready=false
   fi
 done
+# The runtime is a release of its own, in its own namespace: its hosts register with LangSmith, which
+# accepts them a few minutes after the in-cluster ones stop reporting.
+if _sandbox_external; then
+  if _kubectl rollout status deployment -n "$sandbox_ns" -l "app.kubernetes.io/instance=$SANDBOX_RELEASE_NAME,app=sandbox-host" --timeout=15m >/dev/null 2>&1; then
+    pass "sandbox-host ($sandbox_ns)"
+  else
+    warn "sandbox-host in $sandbox_ns not ready within 15m"
+    all_ready=false
+  fi
+fi
 
 header "Done"
 if [[ "$all_ready" == true ]]; then

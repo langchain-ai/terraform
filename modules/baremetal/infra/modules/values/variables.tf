@@ -211,6 +211,11 @@ variable "langsmith_domain" {
   default = ""
 }
 
+variable "langsmith_helm_chart_version" {
+  type    = string
+  default = ""
+}
+
 variable "langsmith_url_scheme" {
   type    = string
   default = "http"
@@ -337,6 +342,16 @@ variable "rustfs_image" {
   default = "docker.io/rustfs/rustfs:1.0.1"
 }
 
+variable "sandbox_host_memory_gi" {
+  type    = number
+  default = null
+}
+
+variable "sandbox_host_taint" {
+  type    = bool
+  default = true
+}
+
 variable "sandbox_hosts" {
   type    = list(string)
   default = []
@@ -345,6 +360,21 @@ variable "sandbox_hosts" {
 variable "sandbox_juicefs_cache_gi" {
   type    = number
   default = 50
+}
+
+variable "sandbox_namespace" {
+  type    = string
+  default = "langsmith-sandbox"
+}
+
+variable "sandbox_runtime_secret_name" {
+  type    = string
+  default = "langsmith-sandbox-runtime"
+}
+
+variable "sandbox_runtime_source" {
+  type    = string
+  default = "in-cluster"
 }
 
 variable "sandbox_source_cidrs" {

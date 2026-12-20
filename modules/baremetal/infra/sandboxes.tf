@@ -8,8 +8,10 @@
 # "Node requirements for bare-metal and on-premises clusters"). Their shared
 # filesystem is JuiceFS: metadata in a Redis of its own (AOF, noeviction:
 # durable, unlike the queue Redis) and data in a bucket on the same RustFS.
-# The module labels and taints the sandbox nodes itself, so the same inputs work
-# on any cluster, whether or not the module installed its add-ons.
+# The module labels and taints the sandbox nodes itself (sandbox_host_taint = false: labels only), so the
+# same inputs work on any cluster, whether or not the module installed its add-ons. The runtime is part of
+# the langsmith release (sandbox_runtime_source = in-cluster) or its own langsmith-sandbox release in
+# a namespace of this cluster (external), as modules/aws and modules/azure run theirs in a second cluster.
 #
 # Engine runs its analysis in those sandboxes, on the deployment it shares with
 # Insights, and needs a TLS hostname the sandboxes can reach (the chart rejects
@@ -27,6 +29,51 @@ variable "sandbox_hosts" {
   type        = list(string)
   default     = []
   description = "cluster_nodes that run sandboxes: amd64 with KVM, TUN and FUSE. Each is labelled and tainted sandbox.langsmith.com/host=true and runs one sandbox-host pod."
+}
+
+variable "sandbox_runtime_source" {
+  type        = string
+  default     = "in-cluster"
+  description = "Where the sandbox runtime runs, named as modules/aws and modules/azure name it. in-cluster: sandbox-host is part of the langsmith release, in its namespace. external: the separate langsmith-sandbox chart, a release of its own in sandbox_namespace of this same cluster, with its own Secrets and Pod Security level; needs langsmith_helm_chart_version, an exact version."
+
+  validation {
+    condition     = contains(["in-cluster", "external"], var.sandbox_runtime_source)
+    error_message = "sandbox_runtime_source must be in-cluster or external."
+  }
+}
+
+variable "sandbox_namespace" {
+  type        = string
+  default     = "langsmith-sandbox"
+  description = "The namespace of the langsmith-sandbox release when sandbox_runtime_source is external. It must differ from LangSmith's."
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,62}$", var.sandbox_namespace))
+    error_message = "sandbox_namespace must be a valid Kubernetes namespace name."
+  }
+}
+
+variable "sandbox_runtime_secret_name" {
+  type        = string
+  default     = "langsmith-sandbox-runtime"
+  description = "The Secret deploy.sh makes in sandbox_namespace for the external runtime: sandbox_service_auth_secret and sandbox_callback_signing_jwk, copied from langsmith-config. Never a copy of it: the runtime must not hold the API key salt."
+}
+
+variable "sandbox_host_taint" {
+  type        = bool
+  default     = true
+  description = "Taint each sandbox host sandbox.langsmith.com/host=true:NoSchedule so only the runtime lands there. false labels the node and leaves it untainted, so a node that also runs LangSmith's stateful pods can host sandboxes: a taint would strand those pods on their next restart. The sandbox-host pod then shares the node and the budget counts it with the workers. Changing it later makes the next apply set or clear the taint."
+}
+
+variable "sandbox_host_memory_gi" {
+  type        = number
+  default     = null
+  description = "Memory request and limit of each sandbox-host pod in GiB, so Kubernetes accounts for the microVMs that run inside it (docs: the host pod's request does not otherwise reserve their memory). null: the chart's 2Gi request, no limit. The budget counts this number."
+
+  validation {
+    condition     = var.sandbox_host_memory_gi == null || try(var.sandbox_host_memory_gi >= 1, false)
+    error_message = "sandbox_host_memory_gi must be at least 1 (GiB), or null for the chart's default."
+  }
 }
 
 variable "sandbox_source_cidrs" {
@@ -80,7 +127,7 @@ variable "engine_gateway_auth_header" {
 }
 
 resource "terraform_data" "sandboxes" {
-  input = { sandboxes = var.enable_sandboxes, hosts = var.sandbox_hosts, engine = var.enable_engine }
+  input = { sandboxes = var.enable_sandboxes, hosts = var.sandbox_hosts, engine = var.enable_engine, runtime = var.sandbox_runtime_source }
 
   lifecycle {
     precondition {
@@ -90,13 +137,26 @@ resource "terraform_data" "sandboxes" {
   }
 }
 
+# The separate runtime's namespace, privileged for sandbox-host as the langsmith namespace is with the
+# runtime in-cluster. deploy.sh installs the langsmith-sandbox release here and makes its runtime Secret.
+resource "kubernetes_namespace_v1" "sandbox" {
+  count = module.values.sandbox_runtime != null ? 1 : 0
+  metadata {
+    name   = var.sandbox_namespace
+    labels = { "pod-security.kubernetes.io/enforce" = "privileged" }
+  }
+
+  depends_on = [terraform_data.sandboxes, kubernetes_node_taint.sandbox_host]
+}
+
 # The JuiceFS configuration the chart's format Job and sandbox-host read
-# (docs: "Use S3-compatible object storage"; static keys, app 0.17.35+).
+# (docs: "Use S3-compatible object storage"; static keys, app 0.17.35+). In the runtime's namespace when it
+# is separate: a Secret is read from the pod's own.
 resource "kubernetes_secret_v1" "sandbox_juicefs" {
   count = var.enable_sandboxes ? 1 : 0
   metadata {
     name      = module.values.secret_names.juicefs
-    namespace = kubernetes_namespace_v1.langsmith.metadata[0].name
+    namespace = module.values.sandbox_runtime != null ? kubernetes_namespace_v1.sandbox[0].metadata[0].name : kubernetes_namespace_v1.langsmith.metadata[0].name
   }
   data = {
     name         = module.values.juicefs_bucket
@@ -124,7 +184,7 @@ resource "kubernetes_labels" "sandbox_host" {
 }
 
 data "kubernetes_nodes" "sandbox_host" {
-  count = var.enable_sandboxes ? 1 : 0
+  count = var.enable_sandboxes && var.sandbox_host_taint ? 1 : 0
 }
 
 locals {
@@ -139,7 +199,7 @@ locals {
 }
 
 resource "kubernetes_node_taint" "sandbox_host" {
-  for_each = var.enable_sandboxes ? toset(var.sandbox_hosts) : toset([])
+  for_each = var.enable_sandboxes && var.sandbox_host_taint ? toset(var.sandbox_hosts) : toset([])
   # A Node's taints are one atomic list, owned by whoever wrote it last: the kubelet registering the
   # node (field manager k3s on k3s). Without force the apply stops on that conflict (reed-lab, 2026-10-29).
   force         = true

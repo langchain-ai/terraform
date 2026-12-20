@@ -137,6 +137,10 @@ if _tfvar_is_true enable_standalone_polly; then
 fi
 if _tfvar_is_true enable_sandboxes; then
   _ensure_secret SANDBOX_CALLBACK_SIGNING_JWK "" false "" _ed25519_private_jwk_gen
+  # The separate runtime verifies calls with a key of its own: it must never hold the API key salt.
+  if [[ "$(_parse_tfvar sandbox_runtime_source)" == "external" ]]; then
+    _ensure_secret SANDBOX_SERVICE_AUTH_SECRET "" false "" _secret_gen_hex32
+  fi
 fi
 # Engine's own two keys: the 0.17 chart rejects Engine without the usage signing secret.
 if _tfvar_is_true enable_engine; then
