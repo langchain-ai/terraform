@@ -37,36 +37,24 @@ _SETUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 # caller's interactive shell.
 _parse_tfvar() {
   local key="$1"
-  local raw val result="" tfvars_file env_name
-  local tfvars_files=("${2:-}")
-  if [[ -z "${2:-}" ]]; then
-    env_name="TF_VAR_${key}"
-    result="${!env_name:-}"
-    tfvars_files=("${_SETUP_DIR}/terraform.tfvars")
-    # Terraform loads *.auto.tfvars in byte order of the names, which LC_ALL=C gives.
-    while IFS= read -r tfvars_file; do
-      tfvars_files+=("${_SETUP_DIR}/$tfvars_file")
-    done < <(cd "${_SETUP_DIR}" 2>/dev/null && LC_ALL=C ls -1 -- *.auto.tfvars 2>/dev/null)
+  local tfvars_file="$_SETUP_DIR/terraform.tfvars"
+  local raw val
+  raw=$(grep -E "^\s*${key}\s*=" "$tfvars_file" 2>/dev/null | head -1) || return 1
+  [[ -n "$raw" ]] || return 1
+  # Quoted string: key = "value"
+  val=$(echo "$raw" | sed -n 's/.*=[[:space:]]*"\([^"]*\)".*/\1/p' | tr -d '[:space:]')
+  if [[ -z "$val" ]]; then
+    # Unquoted value: key = true / key = 42 / key = {} / key = ["m5.2xlarge"]
+    # Strip any trailing `# comment` BEFORE collapsing whitespace, otherwise
+    # `enable_fleet = true # note` parses to `true#note` and breaks _tfvar_is_true
+    # (migration issue #1).
+    val=$(echo "$raw" | sed 's/.*=[[:space:]]*//; s/#.*//' | tr -d '[:space:]"[]')
   fi
-  for tfvars_file in "${tfvars_files[@]}"; do
-    raw=$(grep -E "^\s*${key}\s*=" "$tfvars_file" 2>/dev/null | head -1) || continue
-    [[ -n "$raw" ]] || continue
-    # Quoted string: key = "value"
-    val=$(echo "$raw" | sed -n 's/^[^=]*=[[:space:]]*"\([^"]*\)".*/\1/p' | tr -d '[:space:]')
-    if [[ -z "$val" ]]; then
-      # Unquoted value: key = true / key = 42 / key = {} / key = ["m5.2xlarge"]
-      # Strip any trailing `# comment` BEFORE collapsing whitespace, otherwise
-      # `enable_fleet = true # note` parses to `true#note` and breaks _tfvar_is_true
-      # (migration issue #1).
-      val=$(echo "$raw" | sed 's/^[^=]*=[[:space:]]*//; s/#.*//' | tr -d '[:space:]"[]')
-    fi
-    [[ -z "$val" ]] || result="$val"
-  done
-  [[ -n "$result" ]] || return 1
-  echo "$result"
+  [[ -n "$val" ]] || return 1
+  echo "$val"
 }
 
-# Returns 0 if KEY is true or "true", read as _parse_tfvar reads it.
+# Returns 0 if KEY = true or "true" in terraform.tfvars.
 _tfvar_is_true() {
   local val
   val=$(_parse_tfvar "$1") || return 1

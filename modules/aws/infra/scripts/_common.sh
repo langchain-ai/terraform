@@ -30,41 +30,27 @@ INFRA_DIR="${INFRA_DIR:-$_COMMON_DIR/..}"
 
 # ── terraform.tfvars parser ──────────────────────────────────────────────────
 # Handles both quoted strings (key = "value") and unquoted values (key = true / key = 42).
-# Reads KEY in Terraform's order: TF_VAR_<key>, then terraform.tfvars, then *.auto.tfvars by name, and the last one set wins.
-# A second argument reads only that file, for a script that rewrites it.
 # Returns non-zero if the key is not found.
 _parse_tfvar() {
   local key="$1"
-  local raw val result="" tfvars_file env_name
-  local tfvars_files=("${2:-}")
-  if [[ -z "${2:-}" ]]; then
-    env_name="TF_VAR_${key}"
-    result="${!env_name:-}"
-    tfvars_files=("${INFRA_DIR}/terraform.tfvars")
-    # Terraform loads *.auto.tfvars in byte order of the names, which LC_ALL=C gives.
-    while IFS= read -r tfvars_file; do
-      tfvars_files+=("${INFRA_DIR}/$tfvars_file")
-    done < <(cd "${INFRA_DIR}" 2>/dev/null && LC_ALL=C ls -1 -- *.auto.tfvars 2>/dev/null)
+  local tfvars_file="${INFRA_DIR}/terraform.tfvars"
+  local raw val
+  raw=$(grep -E "^\s*${key}\s*=" "$tfvars_file" 2>/dev/null | head -1) || return 1
+  [[ -n "$raw" ]] || return 1
+  # Quoted string: key = "value"
+  val=$(echo "$raw" | sed -n 's/.*=[[:space:]]*"\([^"]*\)".*/\1/p' | tr -d '[:space:]')
+  if [[ -z "$val" ]]; then
+    # Unquoted value: key = true / key = 42 / key = {} / key = ["m5.2xlarge"]
+    # Strip any trailing `# comment` BEFORE collapsing whitespace, otherwise
+    # `enable_fleet = true # note` parses to `true#note` and breaks _tfvar_is_true
+    # (migration issue #1).
+    val=$(echo "$raw" | sed 's/.*=[[:space:]]*//; s/#.*//' | tr -d '[:space:]"[]')
   fi
-  for tfvars_file in "${tfvars_files[@]}"; do
-    raw=$(grep -E "^\s*${key}\s*=" "$tfvars_file" 2>/dev/null | head -1) || continue
-    [[ -n "$raw" ]] || continue
-    # Quoted string: key = "value"
-    val=$(echo "$raw" | sed -n 's/^[^=]*=[[:space:]]*"\([^"]*\)".*/\1/p' | tr -d '[:space:]')
-    if [[ -z "$val" ]]; then
-      # Unquoted value: key = true / key = 42 / key = {} / key = ["m5.2xlarge"]
-      # Strip any trailing `# comment` BEFORE collapsing whitespace, otherwise
-      # `enable_fleet = true # note` parses to `true#note` and breaks _tfvar_is_true
-      # (migration issue #1).
-      val=$(echo "$raw" | sed 's/^[^=]*=[[:space:]]*//; s/#.*//' | tr -d '[:space:]"[]')
-    fi
-    [[ -z "$val" ]] || result="$val"
-  done
-  [[ -n "$result" ]] || return 1
-  echo "$result"
+  [[ -n "$val" ]] || return 1
+  echo "$val"
 }
 
-# Returns 0 if KEY is true or "true", read as _parse_tfvar reads it.
+# Returns 0 if KEY = true or "true" in terraform.tfvars.
 _tfvar_is_true() {
   local val
   val=$(_parse_tfvar "$1") || return 1
@@ -114,9 +100,15 @@ _confirm() {
   [[ "$_answer" =~ ^[Yy] ]]
 }
 
-# Resolve a boolean flag as applied, for post-apply scripts: the gateway controllers (enable_envoy_gateway / enable_istio_gateway) and the SmithDB feature enablement gate (enable_smithdb).
-# enable_envoy_gateway is derived in Terraform (unset means "on unless Istio was chosen").
-# Read the Terraform output; fall back to tfvars, then to <default>, only when no state exists yet (pre-apply callers such as preflight).
+# Resolve a boolean flag as applied, for post-apply scripts: the gateway
+# controllers (enable_envoy_gateway / enable_istio_gateway)
+# and the SmithDB gates.
+#
+# Neither is readable from terraform.tfvars text alone. enable_envoy_gateway is
+# derived in Terraform (unset means "on unless Istio was chosen"), and a
+# SmithDB gate left out of tfvars takes a variable default of true. Read the
+# Terraform output instead; fall back to tfvars, then to <default>, only when no
+# state exists yet (pre-apply callers such as preflight).
 _read_applied_flag() {
   local key="$1" default="$2" val
   val=$(terraform -chdir="$INFRA_DIR" output -raw "$key" 2>/dev/null) || val=""
@@ -124,6 +116,26 @@ _read_applied_flag() {
     val=$(_parse_tfvar "$key") || val="$default"
   fi
   echo "$val"
+}
+
+# Prints the SmithDB ingest and query enablement gates as "<ingestion> <query>", each true or false, as Terraform resolves them for make plan.
+# Terraform reads TF_VAR_*, terraform.tfvars, and the *.auto.tfvars and .json files in its own order, so no script parses them.
+# A gate left out takes its variable default.
+# Prints Terraform's error and returns 1 when Terraform cannot read them, such as for a value that is not true or false.
+_smithdb_gates() {
+  local out
+  if ! out=$(echo 'format("%t %t", var.smithdb_ingestion_enabled, var.smithdb_query_enabled)' |
+    terraform -chdir="$INFRA_DIR" console -no-color 2>&1); then
+    echo "$out" >&2
+    return 1
+  fi
+  # Warnings come before the value, so only the last line is the answer.
+  out=$(tail -n 1 <<< "$out" | tr -d '"')
+  if [[ ! "$out" =~ ^(true|false)\ (true|false)$ ]]; then
+    echo "ERROR: terraform console answered \"$out\" for the SmithDB ingest and query enablement gates." >&2
+    return 1
+  fi
+  echo "$out"
 }
 
 # 0.18 removed NGINX ingress. An enable_nginx_ingress output of true, left in

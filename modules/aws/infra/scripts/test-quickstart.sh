@@ -404,8 +404,8 @@ sed 's/^enable_nginx_ingress = true$/enable_nginx_ingress = false/' "$TMP/nginx.
 run_wizard "a false written by an earlier QuickStart does not stop the update" "$NGINX_INFRA" \
   "$TMP/update.answers" "$TMP/nginx-false.log"
 
-echo "11. Update mode keeps the ingest/query enablement gates set in the file when the outputs differ"
-# The stub answers terraform output -raw from $TF_OUTPUTS_DIR and passes the rest to Terraform.
+echo "11. Update mode keeps the ingest/query enablement gates Terraform resolves when the outputs differ"
+# The stub answers terraform output -raw from $TF_OUTPUTS_DIR, terraform console with the line in $TF_OUTPUTS_DIR/console, and passes the rest to Terraform.
 STUB_BIN="$TMP/bin"
 mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/terraform" <<STUB
@@ -414,6 +414,11 @@ args=("\$@")
 [[ "\${args[0]}" != -chdir=* ]] || args=("\${args[@]:1}")
 if [[ "\${args[0]}" == output && "\${args[1]}" == -raw ]]; then
   cat "\$TF_OUTPUTS_DIR/\${args[2]}" 2>/dev/null
+  exit
+fi
+if [[ "\${args[0]}" == console ]]; then
+  [[ -f "\$TF_OUTPUTS_DIR/console" ]] || exit 1
+  printf '"%s"\\n' "\$(cat "\$TF_OUTPUTS_DIR/console")"
   exit
 fi
 exec "$(command -v terraform)" "\$@"
@@ -429,6 +434,7 @@ rm -rf "$TF_OUTPUTS_DIR" && mkdir -p "$TF_OUTPUTS_DIR"
 printf true > "$TF_OUTPUTS_DIR/enable_smithdb"
 printf true > "$TF_OUTPUTS_DIR/smithdb_ingestion_enabled"
 printf true > "$TF_OUTPUTS_DIR/smithdb_query_enabled"
+echo "true false" > "$TF_OUTPUTS_DIR/console"
 sed -e 's/^smithdb_ingestion_enabled[[:space:]]*=.*/smithdb_ingestion_enabled = true/' \
   -e 's/^smithdb_query_enabled[[:space:]]*=.*/smithdb_query_enabled = false/' \
   "$GATES_INFRA/terraform.tfvars" > "$TMP/gates.tfvars"
@@ -439,6 +445,7 @@ has_line "a query rollback survives QuickStart" "$GATES_INFRA/terraform.tfvars" 
 
 printf false > "$TF_OUTPUTS_DIR/smithdb_ingestion_enabled"
 printf false > "$TF_OUTPUTS_DIR/smithdb_query_enabled"
+echo "true false" > "$TF_OUTPUTS_DIR/console"
 sed -e 's/^smithdb_ingestion_enabled[[:space:]]*=.*/smithdb_ingestion_enabled = true/' \
   -e 's/^smithdb_query_enabled[[:space:]]*=.*/smithdb_query_enabled = false/' \
   "$GATES_INFRA/terraform.tfvars" > "$TMP/gates.tfvars"
@@ -448,6 +455,8 @@ PATH="$STUB_BIN:$PATH" run_wizard "update after staging ingestion completes" "$G
 has_line "staged ingestion survives QuickStart" "$GATES_INFRA/terraform.tfvars" 'smithdb_ingestion_enabled             = true'
 
 rm -f "$TF_OUTPUTS_DIR/smithdb_ingestion_enabled" "$TF_OUTPUTS_DIR/smithdb_query_enabled"
+# Terraform resolves an unset gate to its default, true, which a 0.17 file must not get.
+echo "true true" > "$TF_OUTPUTS_DIR/console"
 sed '/^smithdb_ingestion_enabled[[:space:]]*=/d; /^smithdb_query_enabled[[:space:]]*=/d' \
   "$GATES_INFRA/terraform.tfvars" > "$TMP/gates-017.tfvars"
 mv "$TMP/gates-017.tfvars" "$GATES_INFRA/terraform.tfvars"

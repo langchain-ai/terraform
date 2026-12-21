@@ -159,7 +159,7 @@ _choice_arg() {
   local key
   if [[ "${UPDATE_MODE:-false}" == "true" ]]; then
     for key in "$@"; do
-      if _parse_tfvar "$key" "$INFRA_DIR/terraform.tfvars" >/dev/null 2>&1; then
+      if _parse_tfvar "$key" >/dev/null 2>&1; then
         printf '%s' "--current"
         return
       fi
@@ -230,7 +230,7 @@ _existing() {
     echo "$fallback"
     return
   fi
-  val=$(_parse_tfvar "$key" "$INFRA_DIR/terraform.tfvars" 2>/dev/null) || val="$fallback"
+  val=$(_parse_tfvar "$key" 2>/dev/null) || val="$fallback"
   echo "$val"
 }
 
@@ -660,12 +660,12 @@ if [[ "$UPDATE_MODE" == "true" ]]; then
   _ex_smithdb=$(_read_applied_flag "enable_smithdb" false)
   _ex_smithdb_ingestion=$(_read_applied_flag "smithdb_ingestion_enabled" false)
   _ex_smithdb_query=$(_read_applied_flag "smithdb_query_enabled" false)
-  # An ingest/query enablement gate is turned on or off in terraform.tfvars without an apply, so one set there wins over its output.
-  if [[ "$_ex_smithdb" == "true" ]]; then
-    _tfvars_gate=$(_existing "smithdb_ingestion_enabled" "")
-    [[ "$_tfvars_gate" != "true" && "$_tfvars_gate" != "false" ]] || _ex_smithdb_ingestion="$_tfvars_gate"
-    _tfvars_gate=$(_existing "smithdb_query_enabled" "")
-    [[ "$_tfvars_gate" != "true" && "$_tfvars_gate" != "false" ]] || _ex_smithdb_query="$_tfvars_gate"
+  # An ingest/query enablement gate changes without an apply, so the value Terraform resolves now wins over its output.
+  # A state without the gate outputs is from 0.17, where a gate left out means off, so the outputs' false fallback stays.
+  if [[ "$_ex_smithdb" == "true" ]] &&
+    terraform -chdir="$INFRA_DIR" output -raw smithdb_query_enabled >/dev/null 2>&1 &&
+    _gates=$(_smithdb_gates 2>/dev/null); then
+    read -r _ex_smithdb_ingestion _ex_smithdb_query <<< "$_gates"
   fi
 fi
 ENABLE_SMITHDB="false"

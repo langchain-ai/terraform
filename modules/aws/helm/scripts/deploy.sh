@@ -36,10 +36,14 @@ _stop_if_nginx_applied || exit 1
 # Stop before anything touches the cluster: the 0.17 layout, a missing or
 # hand-edited values file, or one that make init-values wrote for other inputs.
 _values_check "$MODULE_DIR" "$VALUES_DIR" || exit 1
+_smithdb_gates=$(_smithdb_gates) || exit 1
+read -r _smithdb_ingestion_resolved _smithdb_query_resolved <<< "$_smithdb_gates"
 _values_stale=$(_values_resolved_drift "$ENV_FILE" \
   "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
   "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-  "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+  "enable_smithdb=$(_read_applied_flag enable_smithdb true)" \
+  "smithdb_ingestion_enabled=$_smithdb_ingestion_resolved" \
+  "smithdb_query_enabled=$_smithdb_query_resolved")
 if [[ -n "$_values_stale" ]]; then
   echo "ERROR: $_VALUES_OVERRIDES is out of date:" >&2
   sed 's/^/         /' <<< "$_values_stale" >&2
