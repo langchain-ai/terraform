@@ -308,10 +308,25 @@ resource "terraform_data" "letsencrypt_cluster_issuer" {
   # The pull Secret joins the triggers only when set, so an install without one plans no change.
   triggers_replace = concat([var.letsencrypt_email], local.http01_pod_template == "" ? [] : [local.http01_pod_template])
 
+  # The cluster this issuer belongs to. Destroy-time provisioners cannot read
+  # var.*, and both provisioners use it to pick the cluster rather than the
+  # caller's current kubectl context (see scripts/letsencrypt-issuer.sh).
+  input = {
+    cluster_name = var.cluster_name
+    region       = var.region
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.cluster_name != ""
+      error_message = "cluster_name must be set so the HTTP-01 issuer is applied to the cluster Terraform manages, not the current kubectl context."
+    }
+  }
+
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     command     = <<-EOT
-      cat <<'MANIFEST' | kubectl apply -f -
+      cat <<'MANIFEST' | bash "${path.module}/scripts/letsencrypt-issuer.sh" apply '${var.cluster_name}' '${var.region}'
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -333,7 +348,8 @@ MANIFEST
   provisioner "local-exec" {
     when        = destroy
     interpreter = ["bash", "-c"]
-    command     = "kubectl delete clusterissuer letsencrypt-prod --ignore-not-found=true 2>/dev/null || true"
+    # try(): state written before this resource recorded its cluster has a null input.
+    command = "bash \"${path.module}/scripts/letsencrypt-issuer.sh\" delete '${try(self.input.cluster_name, "")}' '${try(self.input.region, "")}'"
   }
 
   depends_on = [helm_release.cert_manager]

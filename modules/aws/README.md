@@ -504,6 +504,16 @@ cert-manager is installed only with `tls_certificate_source = "letsencrypt"` or 
 
 A mirror that needs a pull Secret has a chicken-and-egg problem on a fresh install: the first apply creates EKS and installs the add-ons in one run (KEDA and External Secrets Operator are always installed), and the Secrets live in namespaces on a cluster that does not exist yet. Split the apply:
 
+Before step 1, if you copied `terraform.tfvars.example` rather than running QuickStart, set the SmithDB switches explicitly in `infra/terraform.tfvars`. The targeted apply does not produce the `smithdb_query_enabled` output, and the upgrade guard reads state without it as a 0.17 install and stops the second apply. QuickStart already writes these:
+
+```hcl
+enable_smithdb            = true
+smithdb_ingestion_enabled = true
+smithdb_query_enabled     = true
+```
+
+Or set `enable_smithdb = false` to opt out of SmithDB.
+
 1. Create the cluster first: `make init`, then `make apply ARGS="-target=module.eks"`. Terraform warns about a targeted apply; that is expected here.
 2. Point `kubectl` at the new cluster (`source infra/scripts/set-kubeconfig.sh`), then create the namespaces and the Secret for each add-on you enabled. The Secret goes in the namespace of every add-on that has `<add-on>_image_pull_secret_name` set:
 

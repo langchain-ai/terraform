@@ -20,6 +20,7 @@ variables {
   postgres_connection_url = "postgresql://fixture:fixture@db.example.internal:5432/langsmith"
   redis_connection_url    = "redis://fixture@cache.example.internal:6379"
   eso_irsa_role_arn       = "arn:aws:iam::123456789012:role/fixture-eso"
+  cluster_name            = "fixture-cluster"
   # ... and for the root.
   name_prefix         = "plantest"
   postgres_password   = "fixture-not-a-real-secret-Aa1"
@@ -204,6 +205,13 @@ run "mirror_keeping_the_source_host" {
   assert {
     condition     = length(terraform_data.letsencrypt_cluster_issuer[0].triggers_replace) == 2 && yamldecode(terraform_data.letsencrypt_cluster_issuer[0].triggers_replace[1]).podTemplate.spec.imagePullSecrets[0].name == "regcred"
     error_message = "The HTTP-01 issuer does not give the solver pod the pull Secret"
+  }
+
+  # Both the apply and the delete select the cluster Terraform manages (the script checks the
+  # selection), so the issuer has to record which cluster that is.
+  assert {
+    condition     = terraform_data.letsencrypt_cluster_issuer[0].input.cluster_name == "fixture-cluster" && terraform_data.letsencrypt_cluster_issuer[0].input.region == var.region
+    error_message = "The HTTP-01 issuer does not record its cluster, so its delete cannot select it"
   }
 
   # Envoy Gateway: the registry for the controller, a full reference for the proxy.
@@ -652,4 +660,22 @@ run "crd_url_over_plain_http_is_rejected" {
   }
 
   expect_failures = [var.gateway_api_crds_url]
+}
+
+# ── The HTTP-01 issuer needs to know its cluster ──
+
+run "http01_issuer_without_a_cluster_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/k8s-bootstrap"
+  }
+
+  variables {
+    cluster_name           = ""
+    tls_certificate_source = "letsencrypt"
+    letsencrypt_email      = "ops@example.com"
+  }
+
+  expect_failures = [terraform_data.letsencrypt_cluster_issuer]
 }
