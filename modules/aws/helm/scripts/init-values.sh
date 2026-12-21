@@ -734,8 +734,7 @@ polly:
   enabled: false"
 fi
 
-# Chart 0.16 moved the Insights workload settings, the service accounts included,
-# to `engineInsightsAgent` (below).
+# The Insights workload settings, the service accounts included, live in `engineInsightsAgent` (below).
 if [[ "$_enable_insights" != "true" ]]; then
   _standalone_block+="
 insights:

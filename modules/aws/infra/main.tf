@@ -1269,9 +1269,9 @@ resource "kubernetes_secret" "standalone_insights_redis" {
 }
 
 #------------------------------------------------------------------------------
-# SmithDB (chart 0.16+) — dedicated metastore, object store, IRSA, and the
-# Kubernetes secrets the chart consumes. Node groups are wired into module.eks
-# above. The Helm release (smithdb.enabled) is deployed in Pass 2.
+# SmithDB: dedicated metastore, object store, IRSA, and the Kubernetes secrets the chart consumes.
+# Node groups are wired into module.eks above.
+# The Helm release (smithdb.enabled) is deployed in Pass 2.
 #------------------------------------------------------------------------------
 
 locals {
