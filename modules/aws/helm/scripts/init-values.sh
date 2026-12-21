@@ -669,7 +669,7 @@ ingress:
   fi
 fi
 
-# ── Standalone agent feature overrides (chart v0.15+) ────────────────────────
+# ── Standalone agent feature overrides ────────────────────────────────────────
 # Each enabled standalone feature needs IRSA annotations on the service accounts
 # the chart creates. Its Fernet encryption key comes from the langsmith-config
 # Secret, which ESO syncs from SSM, so no key goes into a values file. Features

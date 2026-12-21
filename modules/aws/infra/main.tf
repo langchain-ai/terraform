@@ -1039,7 +1039,7 @@ resource "kubernetes_secret_v1" "sandbox_juicefs_config" {
 }
 
 #------------------------------------------------------------------------------
-# Standalone Agent Features (chart v0.15+) — Fleet / Polly / Insights
+# Standalone Agent Features: Fleet / Polly / Insights
 #------------------------------------------------------------------------------
 # Each standalone feature runs its own api-server + queue against a dedicated
 # logical database on the shared RDS instance and a dedicated logical DB index
