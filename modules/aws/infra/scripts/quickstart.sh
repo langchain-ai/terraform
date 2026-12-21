@@ -1154,6 +1154,15 @@ if [[ "$ENABLE_ENGINE" == "true" && "$ENABLE_SANDBOXES" != "true" ]]; then
   ENABLE_ENGINE="false"
 fi
 
+# QuickStart does not ask for these settings either, so update mode keeps the ones the file sets.
+KEPT_SETTINGS_HCL=""
+_ex_bedrock_access=$(_existing "enable_bedrock_access" "")
+[[ -n "$_ex_bedrock_access" ]] && KEPT_SETTINGS_HCL+="enable_bedrock_access = ${_ex_bedrock_access}"$'\n'
+for _key in engine_bedrock_policy_arn engine_sandbox_tenant_id engine_intelligence_base_url; do
+  _val=$(_existing "$_key" "")
+  [[ -n "$_val" ]] && KEPT_SETTINGS_HCL+="${_key} = \"${_val}\""$'\n'
+done
+
 _ex_llm_gateway=$(_existing "enable_llm_gateway" "false")
 _ex_gateway_pii=$(_existing "enable_gateway_pii_redaction" "false")
 ENABLE_LLM_GATEWAY="false"; ENABLE_GATEWAY_PII="false"
@@ -1499,7 +1508,7 @@ enable_insights      = ${ENABLE_INSIGHTS}
 enable_polly         = ${ENABLE_POLLY}
 ${ADDON_STORAGE_HCL}enable_sandboxes = ${ENABLE_SANDBOXES}
 enable_engine    = ${ENABLE_ENGINE}
-
+${KEPT_SETTINGS_HCL}
 # LLM Gateway (beta).
 # PII redaction requires the gateway.
 enable_llm_gateway           = ${ENABLE_LLM_GATEWAY}

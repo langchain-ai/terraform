@@ -249,6 +249,33 @@ run "bedrock_access_also_reaches_the_engine_role" {
     )
     error_message = "With enable_bedrock_access, the Engine role should get the same Bedrock policy as the shared role"
   }
+
+  assert {
+    condition     = length(aws_iam_role_policy.langsmith_llm_gateway_bedrock) == 0
+    error_message = "Without enable_llm_gateway, no role should get the gateway's Bedrock API key and Mantle access"
+  }
+}
+
+# The gateway's Bedrock access goes on the shared role only, so a narrower Engine policy stays narrower.
+run "llm_gateway_bedrock_access_skips_the_engine_role" {
+  command = plan
+
+  variables {
+    enable_sandboxes      = true
+    enable_engine         = true
+    enable_bedrock_access = true
+    enable_llm_gateway    = true
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.langsmith_llm_gateway_bedrock[0].role == aws_iam_role_policy.langsmith_bedrock[0].role
+    error_message = "With enable_llm_gateway, the shared role should get the gateway's Bedrock access"
+  }
+
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.engine_bedrock_invoke[0].policy, "CallWithBearerToken")
+    error_message = "The Engine role should not get the gateway's Bedrock API key access"
+  }
 }
 
 run "engine_irsa_role_arn_output" {

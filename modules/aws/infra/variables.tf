@@ -744,7 +744,7 @@ variable "create_langsmith_irsa_role" {
 
 variable "enable_bedrock_access" {
   type        = bool
-  description = "Attach a Bedrock InvokeModel policy to the shared LangSmith IRSA role (module.eks.langsmith_irsa_role_name), so backend/platformBackend/queue/etc. pods can call Bedrock models directly via workload identity instead of static AWS keys. Requires create_langsmith_irsa_role = true. With enable_engine = true, the Engine IRSA role also gets this policy, because Insights runs under that role. Engine itself uses Bedrock Mantle (engine_bedrock_policy_arn), not this policy. The policy also allows short-term Bedrock API keys and Bedrock Mantle inference, which the LLM Gateway needs to call Bedrock for workspaces that store no Bedrock credentials, billed to this AWS account."
+  description = "Attach a Bedrock InvokeModel policy to the shared LangSmith IRSA role (module.eks.langsmith_irsa_role_name), so backend/platformBackend/queue/etc. pods can call Bedrock models directly via workload identity instead of static AWS keys. Requires create_langsmith_irsa_role = true. With enable_engine = true, the Engine IRSA role also gets this policy, because Insights runs under that role. Engine itself uses Bedrock Mantle (engine_bedrock_policy_arn), not this policy. With enable_llm_gateway = true, the shared role also gets short-term Bedrock API keys and Bedrock Mantle inference, which the gateway needs to call Bedrock for workspaces that store no Bedrock credentials, billed to this AWS account. The Engine role does not get them."
   default     = false
 }
 

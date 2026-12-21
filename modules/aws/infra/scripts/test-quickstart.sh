@@ -430,16 +430,28 @@ write_fresh_answers "$TMP/gw.answers" "" "langsmith.example.com" 2 "" Z1ABCDEF12
 ADDON_TAIL="$DEFAULT_ADDON_TAIL"
 run_wizard "a new setup can turn on the gateway and PII redaction" "$GW_INFRA" "$TMP/gw.answers" "$TMP/gw.log"
 
-# Engine is not asked, so only the file carries it.
-sed -e 's/^enable_sandboxes[[:space:]]*=.*/enable_sandboxes = true/' \
-  -e 's/^enable_engine[[:space:]]*=.*/enable_engine = true/' \
-  "$GW_INFRA/terraform.tfvars" > "$TMP/gw.tfvars"
+# Engine and these settings are not asked, so only the file carries them.
+GW_KEPT=(
+  'enable_bedrock_access true'
+  'engine_bedrock_policy_arn "arn:aws:iam::123456789012:policy/engine-narrow"'
+  'engine_sandbox_tenant_id "00000000-0000-0000-0000-000000000001"'
+  'engine_intelligence_base_url "https://beacon.aws.langchain.com/intelligence"'
+)
+{
+  sed -e 's/^enable_sandboxes[[:space:]]*=.*/enable_sandboxes = true/' \
+    -e 's/^enable_engine[[:space:]]*=.*/enable_engine = true/' \
+    "$GW_INFRA/terraform.tfvars"
+  for _kv in "${GW_KEPT[@]}"; do printf '%s = %s\n' "${_kv%% *}" "${_kv#* }"; done
+} > "$TMP/gw.tfvars"
 mv "$TMP/gw.tfvars" "$GW_INFRA/terraform.tfvars"
 # Accept the current Sandboxes, gateway and PII answers.
 ADDON_TAIL=$'\n\n\n'
 write_update_defaults "$TMP/gw-keep.answers" true
 run_wizard "update mode accepts the gateway, PII and Engine settings" "$GW_INFRA" "$TMP/gw-keep.answers" "$TMP/gw-keep.log"
 has_value "update mode keeps enable_engine" "$GW_INFRA/terraform.tfvars" enable_engine true
+for _kv in "${GW_KEPT[@]}"; do
+  has_value "update mode keeps ${_kv%% *}" "$GW_INFRA/terraform.tfvars" "${_kv%% *}" "${_kv#* }"
+done
 has_value "update mode keeps enable_llm_gateway" "$GW_INFRA/terraform.tfvars" enable_llm_gateway true
 has_value "update mode keeps enable_gateway_pii_redaction" "$GW_INFRA/terraform.tfvars" enable_gateway_pii_redaction true
 log_has "update mode warns that PII redaction can roll the nodes" "$TMP/gw-keep.log" "replaces them one at a time"
