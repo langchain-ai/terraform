@@ -21,6 +21,7 @@ Verify defaults and deployment behavior in the relevant Terraform module and, wh
 
 - Use the current branch’s [CI workflows](.github/workflows), check scripts, and Makefiles to find and run the checks for your change.
   Report what passed, failed, or didn’t run.
+  `modules/ocp` has no `versions.tf`, so CI only runs `terraform fmt -check` on its HCL; validate it by hand.
 - Test the result a user depends on, not the steps the code takes to produce it.
   Use mock Terraform providers to cover both outcomes of a changed flag or condition and show that changed validation rejects invalid input.
   If you change a Helm default, update the test to check the rendered values.
