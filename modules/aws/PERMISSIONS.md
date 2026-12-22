@@ -27,9 +27,6 @@ A custom policy needs these services. The **Required when** column is the config
 | ElastiCache | `elasticache:*` | Redis replication group | Always |
 | ACM | `acm:*` | The LangSmith certificate and its validation | `langsmith_domain` is set and `acm_certificate_arn` is not |
 | Route 53 | `route53:*` | Hosted zone and records | `langsmith_domain` is set and `acm_certificate_arn` is not |
-| WAF | `wafv2:*` | Web ACL and its ALB association | `create_waf = true` |
-| Network Firewall | `network-firewall:*` | Egress firewall, policy, rule group | `create_firewall = true` |
-| CloudTrail | `cloudtrail:*` | Trail | `create_cloudtrail = true` |
 | CloudWatch | `cloudwatch:PutMetricAlarm`, `cloudwatch:DescribeAlarms`, `cloudwatch:DeleteAlarms`, `cloudwatch:ListTagsForResource`, `cloudwatch:TagResource`, `cloudwatch:UntagResource` on the `<base_name>-*` alarms | Alarms on Redis and the PostgreSQL instances | `create_monitoring = true` |
 | KMS | `kms:Decrypt`, `kms:GenerateDataKey` on the key | Bucket encryption with a customer-managed key | `s3_kms_key_arn` is set |
 
@@ -113,7 +110,6 @@ Run `make preflight`. It confirms credentials with `aws sts get-caller-identity`
 | SSM | `ssm:DescribeParameters` | Yes |
 | ACM | `acm:ListCertificates` | Yes |
 | Route 53 | `route53:ListHostedZones` | Yes |
-| WAF | `wafv2:ListWebACLs` | No, warns only |
 | IAM | `iam:GetPolicy` on the Engine policy | Only when `enable_engine = true`. A missing policy stops the script. A denial warns only |
 
 A read-only call that succeeds does not prove the create action behind it is allowed. The read-only pass never tests `iam:PassRole`, KMS, CloudWatch Logs, SQS, or EventBridge, and never checks service quotas.

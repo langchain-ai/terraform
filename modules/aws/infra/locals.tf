@@ -28,7 +28,6 @@ locals {
   bucket_name                            = "${local.base_name}-traces-${random_id.bucket_suffix.hex}"
   postgres_name                          = "${local.base_name}-pg"
   alb_name                               = "${local.base_name}-alb"
-  firewall_name                          = "${local.base_name}-fw"
 
   common_tags = merge(
     {
@@ -231,12 +230,4 @@ locals {
     && var.sandbox_alb_allow_nat_egress
     && var.create_vpc
   ) ? [for ip in module.vpc[0].nat_public_ips : "${ip}/32"] : []
-
-  # Egress filtering is FQDN-based and applies to the shared private route tables,
-  # so the sandbox cluster's callback is dropped unless the LangSmith hostname is
-  # allowed explicitly.
-  firewall_allowed_fqdns = distinct(concat(
-    var.firewall_allowed_fqdns,
-    local.external_sandbox_runtime && var.langsmith_domain != "" ? [var.langsmith_domain] : [],
-  ))
 }
