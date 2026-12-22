@@ -20,7 +20,7 @@ _smithdb_pool_scheduling() {
 # with the reason, otherwise. A failed lookup returns 1.
 _smithdb_query_cutover_check() {
   local release="$1" namespace="$2" found live
-  found=$(helm list -a -n "$namespace" --filter "^${release}\$" -q) || {
+  found=$(_helm_release_listed "$release" "$namespace") || {
     echo "ERROR: could not list the Helm releases in $namespace, so the SmithDB query check cannot run." >&2
     echo "       Check cluster access (make kubeconfig), or set smithdb_query_enabled = true in terraform.tfvars for a new install." >&2
     return 1
