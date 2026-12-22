@@ -22,7 +22,11 @@ check: ## every gate CI runs: ruff, then the offline tests
 	uv run --group dev ruff check src tests
 	uv run --group dev pytest -q
 
+screenshots: ## redraw the README's screenshots from the made-up clusters (docs/screenshots)
+	SMITHTOP_THEME=dark uv run python scripts/screenshots.py docs/screenshots
+	SMITHTOP_THEME=light uv run python scripts/screenshots.py docs/screenshots
+
 run: ## the dashboard from this checkout; ARGS="-C prod --check" passes flags
 	uv run smithtop $(ARGS)
 
-.PHONY: help install uninstall setup check run
+.PHONY: help install uninstall setup check screenshots run

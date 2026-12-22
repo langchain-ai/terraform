@@ -1,10 +1,17 @@
 # smithtop
 
-> **Status:** read-only dashboard. The panels ran against live GKE, EKS and OKD installs; reaching clusters through a kubeconfig context, and the generic adapter for bare metal and AKS, are tested against fake clusters only so far.
+> **Status:** read-only dashboard. Run against live GKE, EKS and OKD installs, and, through a kubeconfig context with the generic adapter, a bare-metal k3s install. EKS, GKE and OpenShift through a kubeconfig context, and AKS, are tested against fake clusters so far.
 
 A read-only terminal dashboard for a running self-hosted LangSmith install, in the spirit of btop and k9s: pods, rollouts, events, data stores, cloud metrics and LangSmith's own run health on one screen, and a fleet page across installs. It changes nothing anywhere.
 
 Author: Matthew Turner.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glance-light.svg">
+  <img alt="smithtop's Glance tab on a made-up cluster with two failing pods and a growing ingest queue" src="docs/screenshots/glance-dark.svg">
+</picture>
+
+The screenshots are drawn from the made-up clusters of `smithtop fleet --test` by `make screenshots`.
 
 ## Install
 
@@ -52,6 +59,10 @@ smithtop --context other     # another context in the same kubeconfig
 smithtop -C prod             # a saved connection (below)
 ```
 
+The fleet page, one card per saved connection:
+
+![smithtop fleet: six made-up installs, one card each, coloured by their worst state](docs/screenshots/fleet-dark.svg)
+
 `--help` lists every flag. `--check` exits 0 when no panel says **no access** or **error**; **unavailable** and **not configured** do not fail it. Before drawing anything smithtop checks the login, that the API server answers and the CA bundle, and stops with the reason and a fix.
 
 Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `K` adds the LangSmith API key (shown in the hints only while there is none), `q` quits.
@@ -72,6 +83,11 @@ The adapter is detected from the cluster; `--cloud kubernetes|aws|gcp|openshift`
 Pods, workloads, events, rollouts, install discovery and pod logs come from the Kubernetes API on every platform. A missing permission shows **no access** in that panel and the rest keep working.
 
 ### Core tab
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/core-light.svg">
+  <img alt="The Core tab: the chart's alert rules by group, a firing backlog first" src="docs/screenshots/core-dark.svg">
+</picture>
 
 Whether LangSmith and SmithDB themselves are healthy, not just the cluster under them. smithtop finds the cluster's own Prometheus (the Service the Prometheus Operator or kube-prometheus-stack labels, read through the API server's `services/proxy`, nothing to configure) and shows the alert rules the LangSmith chart installs, grouped as the chart groups them: what is firing, what is pending, the current value and the chart's own advice. Thresholds and waits come from the chart's rules, never from smithtop, so they stay current with the chart you run.
 

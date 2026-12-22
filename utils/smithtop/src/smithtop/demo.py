@@ -180,6 +180,7 @@ def _panels(s: dict[str, Any]) -> list[Panel]:
         _Panel("k8s_pods", pods), _Panel("k8s_workloads", workloads),
         _Panel("k8s_scaling", scaling), _Panel("k8s_events", events),
         _Panel("datastores", datastores, 30.0), _Panel("ls_health", health),
+        _Panel("core", lambda now: _core(s, now), 30.0, optional=True),
     ]
     key = s.get("key")
     if key is None:
@@ -193,6 +194,46 @@ def _panels(s: dict[str, Any]) -> list[Panel]:
     if key == "admin":
         panels.append(_Panel("ls_instance", lambda now: _instance(s, now), 60.0, optional=True))
     return panels
+
+
+def _core(s: dict[str, Any], now: float) -> Any:
+    """Made-up alert rules in the shape the chart's PrometheusRule gives the Core tab:
+    the staging scenario's growing backlog fires, the rest of the install is quiet."""
+    from .core import CoreData, Group, Row
+
+    growing, crashing = s.get("queue_growing"), s.get("crashing", 0)
+
+    def ok(name: str) -> Row:
+        return Row(name, "ok")
+
+    write = [
+        Row("ingest backlog age", "crit", "31m", "the oldest ingest task waits past 30m: ingest "
+            "workers are down or behind; check ingest-queue pods and their autoscaler",
+            "critical", [60 * i for i in range(1, 32, 2)]) if growing else ok("ingest backlog age"),
+        Row("ingest retries", "warn", "412", "ingest tasks are retrying: read the ingest-queue "
+            "logs for the error they retry on", "warning",
+            [20.0 * i for i in range(1, 22)]) if growing else ok("ingest retries"),
+        ok("runs lost"), ok("redis evictions"), ok("smithdb write failures"),
+        ok("smithdb write latency"),
+    ]
+    platform = [
+        Row("pods restarting", "warn", f"{crashing * 12}", "containers restart in a loop: "
+            "read the last logs of the restarting pods", "warning") if crashing
+        else ok("pods restarting"),
+        ok("pods out of memory"), ok("no pod available"), ok("autoscaler at max"),
+    ]
+    groups = [
+        Group("langsmith-write-path", write),
+        Group("langsmith-smithdb-drain", [ok("segments not draining"), ok("compaction backlog"),
+                                          ok("compaction stopped")]),
+        Group("langsmith-read-path", [ok("query failures"), ok("query latency p95"),
+                                      ok("reads refused")]),
+        Group("langsmith-stores", [ok("redis memory"), ok("metastore connections"),
+                                   ok("fullest volume")]),
+        Group("langsmith-platform", platform),
+    ]
+    return CoreData("prometheus", "made-up rules in the shape of the chart's langsmith-observability "
+                    "PrometheusRule", groups)
 
 
 def _workspace(s: dict[str, Any]) -> list[Panel]:
