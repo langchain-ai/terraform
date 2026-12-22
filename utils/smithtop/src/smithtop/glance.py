@@ -1,0 +1,1685 @@
+"""The glance page: the whole install on one screen.
+
+  ┌ CPU chart ───────────┐┌ memory chart ─────────┐┌ summary ───────┐
+  │ usage over time, with requests and limits     ││ nodes, pods,   │
+  │ marked, against what the nodes can give       ││ LangSmith, ... │
+  └──────────────────────┘└───────────────────────┘└────────────────┘
+  every pod: state, CPU trend, CPU and memory used / requested / limit,
+  network, restarts, age, and what it is doing (from its logs)
+  the latest warning events
+
+Everything shrinks to fit: columns drop out on narrow terminals, pods go into
+two columns on wide ones, and what still doesn't fit is counted, not scrolled.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.segment import Segment
+from rich.style import Style
+from rich.text import Text
+
+from . import fmt, health
+from .activity import Activity
+from .charts import TimeChart, level_style, resource_bar, sample_step, spark
+from .cloud.base import ClusterResources, NodeInfo, PodHistory, PodInfo, ResourceHistory, Scaling, starting, unhealthy
+from .panel import PanelResult, retry_note
+from .rollout import Rollout, describe, pod_roles, rollouts
+
+RANGES = (3600, 1800, 900, 300)  # seconds the glance page's charts can span (t cycles them)
+SUMMARY_WIDTH = 42
+
+
+def epoch_series(series: Sequence[tuple[str, float]]) -> list[tuple[float, float]]:
+    out = []
+    for t, v in series:
+        dt = fmt.parse_time(t)
+        if dt:
+            out.append((dt.timestamp(), v))
+    return out
+
+
+# ------------------------------------------------------------------ cluster
+
+
+def span_text(seconds: float) -> str:
+    m = round(seconds / 60)
+    return f"{m // 60}h" if m >= 60 and m % 60 == 0 else f"{m}m"
+
+
+WINDOWS = (60, 360, 1440, 10080)  # minutes the LangSmith panels can read: 1h, 6h, 24h, 7d
+
+
+@dataclass
+class WindowPick:
+    """The window the LangSmith panels read (runs, errors, instance health).
+
+    A wide window is a big query, so changing it takes two keys: T chooses
+    (and steps on; ←/→ too), which reads nothing, and Enter applies; Esc keeps
+    the one applied."""
+    applied: int = WINDOWS[0]
+    pending: int | None = None
+
+    def _step(self, by: int) -> int:
+        at = self.pending if self.pending is not None else self.applied
+        if at in WINDOWS:
+            return WINDOWS[(WINDOWS.index(at) + by) % len(WINDOWS)]
+        wider = [w for w in WINDOWS if w > at]
+        return (wider[0] if wider else WINDOWS[0]) if by > 0 else (
+            [w for w in WINDOWS if w < at] or [WINDOWS[-1]])[-1]
+
+    def act(self, action: str) -> str:
+        """"" when the action isn't the picker's, "held" when it only changed
+        the choice, "apply" when Enter set a different window."""
+        if action == "window:pick":
+            self.pending = self._step(1)
+            return "held"
+        if self.pending is None:
+            return ""
+        if action in ("next", "right", "prev", "left"):
+            self.pending = self._step(1 if action in ("next", "right") else -1)
+            return "held"
+        if action == "enter":
+            changed, self.applied, self.pending = self.pending != self.applied, self.pending, None
+            return "apply" if changed else "held"
+        if action == "esc":
+            self.pending = None
+            return "held"
+        return ""
+
+    def chip(self, words: bool = True) -> Text:
+        """The window as the header shows it; while choosing, what Enter would do."""
+        t = Text(no_wrap=True)
+        t.append("  LangSmith " if words else "  ", style="grey50")
+        if self.pending is None:
+            t.append(f" {fmt.window(self.applied)} ", style="bold black on cyan")
+            t.append(" T", style="grey42")
+            return t
+        t.append(f" {fmt.window(self.applied)} → {fmt.window(self.pending)} ",
+                 style="bold black on yellow")
+        t.append(" Enter apply · Esc cancel" if words else " ⏎/Esc", style="bold yellow")
+        return t
+
+
+def range_action(span: float, action: str) -> float:
+    """range:next steps to the next shorter range (wrapping), range:prev back."""
+    i = RANGES.index(span) if span in RANGES else 0
+    if action == "range:next":
+        return RANGES[(i + 1) % len(RANGES)]
+    if action == "range:prev":
+        return RANGES[(i - 1) % len(RANGES)]
+    return span
+
+
+def _chart(name: str, h: ResourceHistory, full: float | None, show: Callable, now: float,
+           span: float, height: int,
+           marks: Sequence[float | tuple[float, str]] = ()) -> RenderableType:
+    usage = epoch_series(h.usage)
+    req = h.requests[-1][1] if h.requests else None
+    lim = h.limits[-1][1] if h.limits else None
+    used = usage[-1][1] if usage else None
+    full = full or h.allocatable or lim or 0
+    title = Text(no_wrap=True, overflow="ellipsis")
+    title.append(f"{name} ", style="bold")
+    if used is not None and full:
+        pct = used / full * 100
+        title.append(f"{pct:.0f}%", style="bold " + level_style(pct))
+        title.append(f" {show(used)}/{show(full)}")
+    else:
+        title.append("no data", style="dim")
+    if req is not None and full:
+        title.append(f"  req {show(req)} {req / full * 100:.0f}%", style="cyan")
+    if lim is not None and full:
+        title.append(f"  lim {show(lim)} {lim / full * 100:.0f}%",
+                     style="magenta" if lim <= full else "bold magenta")
+    refs = [(v, s) for v, s in ((req, "cyan"), (lim, "magenta")) if v]
+    chart = TimeChart(usage, now=now, span=span, full=full, height=max(2, height - 1),
+                      refs=refs, marks=marks)
+    return Group(title, chart)
+
+
+def cluster_charts(res: ClusterResources, nodes: list[NodeInfo] | None, now: float,
+                   span: float = RANGES[0], height: int = 8) -> RenderableType:
+    """CPU above memory, for a detail view; the glance page puts them side by side."""
+    cpu_full, mem_full = _allocatable(nodes)
+    return Group(_chart("CPU", res.cpu, cpu_full, fmt.cpu_short, now, span, height),
+                 _chart("MEM", res.memory, mem_full, fmt.bytes_short, now, span, height))
+
+
+def _allocatable(nodes: list[NodeInfo] | None) -> tuple[float | None, float | None]:
+    if not nodes:
+        return None, None
+    cpu = sum(n.cpu_allocatable or 0 for n in nodes if n.ready) or None
+    mem = sum(n.mem_allocatable or 0 for n in nodes if n.ready) or None
+    return cpu, mem
+
+
+# --------------------------------------------------------------------- pods
+
+
+def _glyph(p: PodInfo, role: str = "") -> Text:
+    if role == "old":
+        return Text("↻", style="grey50")
+    if role in ("new", "starting") and unhealthy(p) and p.phase != "Failed":
+        return Text("◌" if p.phase == "Pending" else "◐", style="cyan")
+    if p.phase == "Succeeded":
+        return Text("○", style="grey50")
+    if p.reason or p.phase == "Failed":
+        return Text("✖", style="bold red")
+    if p.phase == "Pending":
+        return Text("◌", style="yellow")
+    if p.ready < p.containers:
+        return Text("◐", style="yellow")
+    return Text("●", style="green")
+
+
+POD_HASH = re.compile(r"^(.*?)-(?:[a-z0-9]{6,10}-)?([a-z0-9]{5})$")
+
+
+def short_name(p: PodInfo, multi_ns: bool) -> tuple[str, str]:
+    """(base, suffix): the namespace prefix dropped and the generated hash split off."""
+    name = p.name
+    if name.startswith(p.namespace + "-") and len(name) > len(p.namespace) + 4:
+        name = name[len(p.namespace) + 1:]
+    m = POD_HASH.match(name)
+    base, suffix = (m.group(1), m.group(2)) if m else (name, "")
+    if multi_ns:
+        base = f"{p.namespace}/{base}"
+    return base, suffix
+
+
+def _fit(base: str, suffix: str, width: int) -> Text:
+    room = width - (len(suffix) + 1 if suffix else 0)
+    if len(base) > room:
+        base = base[: max(1, room - 1)] + "…"
+    t = Text(base)
+    if suffix:
+        t.append(" " + suffix, style="grey50")
+    t.pad_right(width - len(t))
+    t.truncate(width)
+    return t
+
+
+@dataclass
+class Column:
+    key: str
+    title: str
+    width: int
+    justify: str = "left"
+
+
+NAME_MAX = 64  # widest pod name column; longer names are cut
+
+
+def _columns(width: int, name_w: int) -> tuple[list[Column], int]:
+    """Columns that fit, and the width left for "doing".
+
+    When short of room the sparklines, network and age go first, then names
+    shorten (they are worth more than the exact numbers), then the numbers go;
+    the bars stay."""
+    cols = [Column("st", "", 1), Column("name", "pod", name_w),
+            Column("spark", "cpu", 10), Column("cpu_bar", "cpu", 10),
+            Column("cpu_use", "used", 5, "right"), Column("cpu_req", "req", 5, "right"),
+            Column("cpu_lim", "lim", 5, "right"), Column("mspark", "mem", 10),
+            Column("mem_bar", "memory", 10), Column("mem_use", "used", 6, "right"),
+            Column("mem_req", "req", 6, "right"), Column("mem_lim", "lim", 6, "right"),
+            Column("net", "net ↓ ↑", 11, "right"),
+            Column("rst", "rst", 3, "right"), Column("age", "age", 4, "right")]
+    min_doing = 20 if width < 140 else 30
+
+    def spare() -> int:
+        return width - sum(c.width + 1 for c in cols)
+    for drop in ("mspark", "spark", "net", "age"):
+        if spare() >= min_doing:
+            break
+        cols = [c for c in cols if c.key != drop]
+    if spare() < min_doing:
+        cols[1].width = max(14, cols[1].width - (min_doing - spare()))
+    for drop in ("cpu_lim", "mem_lim", "cpu_req", "mem_req", "rst", "cpu_use", "mem_use"):
+        if spare() >= min_doing:
+            break
+        cols = [c for c in cols if c.key != drop]
+    return cols, max(0, spare())
+
+
+def pod_widths(name_w: int) -> tuple[int, int]:
+    """(narrowest, widest) a pod column is worth drawing with names name_w wide:
+    narrowest keeps whole names, bars and numbers; past widest the room is
+    better spent on another column."""
+    cols, _ = _columns(10_000, name_w)
+    full = sum(c.width + 1 for c in cols)
+    keep = sum(c.width + 1 for c in cols if c.key not in ("mspark", "spark", "net", "age"))
+    return keep + 30, full + 120
+
+
+def _labels(rows: list[_Row]) -> list[tuple[str, str]]:
+    return [(r.base, f"×{len(r.pods)}" if len(r.pods) > 1 else r.suffix) for r in rows]
+
+
+def name_width(rows: list[_Row]) -> int:
+    """Wide enough for every name (base, a space, the suffix), up to NAME_MAX."""
+    longest = max((len(b) + (len(x) + 1 if x else 0) for b, x in _labels(rows)), default=10)
+    return max(12, min(NAME_MAX, longest))
+
+
+def _cell(text: Text | str, width: int, justify: str = "left") -> Text:
+    t = text if isinstance(text, Text) else Text(text)
+    t = t.copy()
+    t.truncate(width, overflow="ellipsis")
+    pad = width - t.cell_len
+    if pad > 0:
+        if justify == "right":
+            t = Text(" " * pad) + t
+        else:
+            t.pad_right(pad)
+    return t
+
+
+def _metrics_activity(cpu: float | None, rx: float | None, tx: float | None,
+                      request: float | None) -> Activity:
+    if cpu is None:
+        return Activity("-", "grey42")
+    net = (rx or 0) + (tx or 0)
+    # Idle: under 5% of its request (at least 10m) and under 20 KB/s on the network.
+    if cpu < max(0.01, 0.05 * (request or 0)) and net < 20_000:
+        return Activity("idle", "grey50", idle=True)
+    parts = [f"busy: cpu {fmt.cpu_short(cpu)}"]
+    if request:
+        parts[0] += f" ({cpu / request * 100:.0f}% of request)"
+    if net >= 20_000:
+        parts.append(f"net {fmt.bytes_short(net)}/s")
+    return Activity(" · ".join(parts), "grey62")
+
+
+@dataclass
+class _Row:
+    """One line of the pod stack: a pod, or healthy replicas of one workload folded together."""
+
+    pods: list[PodInfo]
+    base: str
+    suffix: str
+    cpu_hist: list[tuple[float, float]]
+    mem_hist: list[tuple[float, float]]
+    cpu: float | None
+    mem: float | None
+    rx: float | None
+    tx: float | None
+
+    @property
+    def first(self) -> PodInfo:
+        return self.pods[0]
+
+    def total(self, attr: str, limit: bool = False) -> float | None:
+        values = [getattr(p, attr) for p in self.pods]
+        if limit and any(v is None for v in values):
+            return None
+        known = [v for v in values if v is not None]
+        return sum(known) if known else None
+
+
+def _sum_series(series: list[list[tuple[float, float]]]) -> list[tuple[float, float]]:
+    """Parts of one whole (replicas, in and out) added up per sample interval.
+
+    Parts are sampled at slightly different moments (a second or so apart), so
+    samples are matched by the interval they fall in, not by exact time. The
+    newest intervals that not every part has reported yet are left off, so a
+    late part reads as "not yet", not as a dip."""
+    series = [s for s in series if s]
+    if len(series) <= 1:
+        return list(series[0]) if series else []
+    step = min(sample_step(s) for s in series)
+    per: list[dict[float, float]] = []
+    for one in series:
+        slots: dict[float, float] = {}
+        for t, v in one:
+            slots[math.floor(t / step) * step] = v  # one per interval, the latest
+        per.append(slots)
+    lasts = [max(p) for p in per]
+    # A part far behind the rest (a pod that stopped reporting) doesn't hold them back.
+    cutoff = min((x for x in lasts if max(lasts) - x <= 5 * step), default=max(lasts))
+    total: dict[float, float] = {}
+    for slots in per:
+        for t, v in slots.items():
+            if t <= cutoff:
+                total[t] = total.get(t, 0.0) + v
+    return sorted(total.items())
+
+
+def _rows(pods: list[PodInfo], metrics: PodHistory | None, group: bool) -> list[_Row]:
+    multi = len({p.namespace for p in pods}) > 1
+    groups: dict[tuple[str, str], list[PodInfo]] = {}
+    singles: list[tuple[PodInfo, str, str]] = []
+    for p in pods:
+        base, suffix = short_name(p, multi)
+        if group and not unhealthy(p) and suffix:
+            groups.setdefault((p.namespace, base), []).append(p)
+        else:
+            singles.append((p, base, suffix))
+    members = [(ps, base, "" if len(ps) > 1 else short_name(ps[0], multi)[1])
+               for (_, base), ps in groups.items()]
+    members += [([p], base, suffix) for p, base, suffix in singles]
+
+    def m(attr: str, p: PodInfo) -> Any:
+        return getattr(metrics, attr).get((p.namespace, p.name)) if metrics else None
+
+    rows = []
+    for ps, base, suffix in members:
+        hists = [epoch_series(m("cpu", p) or []) for p in ps]
+        mhists = [epoch_series(m("memory", p) or []) for p in ps]
+        mems = [h[-1][1] if h else None for h in mhists]
+        cpus = [h[-1][1] for h in hists if h]
+        rxs = [v for p in ps if (v := m("rx", p)) is not None]
+        txs = [v for p in ps if (v := m("tx", p)) is not None]
+        rows.append(_Row(
+            pods=ps, base=base, suffix=suffix or "",
+            cpu_hist=_sum_series([h for h in hists if h]) if any(hists) else [],
+            mem_hist=_sum_series([h for h in mhists if h]) if any(mhists) else [],
+            cpu=sum(cpus) if cpus else None,
+            mem=sum(v for v in mems if v is not None) if any(v is not None for v in mems)
+            else None,
+            rx=sum(rxs) if rxs else None, tx=sum(txs) if txs else None))
+    return sorted(rows, key=lambda r: (not any(unhealthy(p) for p in r.pods), r.base, r.suffix))
+
+
+SORTS = ("auto", "cpu", "mem", "net", "restarts", "age", "name")
+_SORT_COLUMN = {"cpu": "cpu_use", "mem": "mem_use", "net": "net", "restarts": "rst",
+                "age": "age", "name": "name"}
+_SORT_SAYS = {"auto": ("problems first, then name", "reversed"),
+              "cpu": ("highest first", "lowest first"),
+              "mem": ("highest first", "lowest first"),
+              "net": ("busiest first", "quietest first"),
+              "restarts": ("most first", "fewest first"),
+              "age": ("newest first", "oldest first"),
+              "name": ("A→Z", "Z→A")}
+
+
+@dataclass(frozen=True)
+class Sort:
+    """How the pod stack is ordered: a key from SORTS, and whether it is flipped."""
+
+    key: str = "auto"
+    reverse: bool = False
+
+    def says(self) -> str:
+        return f"{self.key}, {_SORT_SAYS[self.key][self.reverse]}"
+
+
+def sort_action(sort: Sort, action: str) -> Sort:
+    """sort:next cycles keys, sort:reverse flips, sort:<key> picks one (flips if current)."""
+    if action == "sort:next":
+        return Sort(SORTS[(SORTS.index(sort.key) + 1) % len(SORTS)])
+    if action == "sort:reverse":
+        return Sort(sort.key, not sort.reverse)
+    if action.startswith("sort:") and action[5:] in SORTS:
+        key = action[5:]
+        return Sort(key, not sort.reverse) if key == sort.key else Sort(key)
+    return sort
+
+
+def _sort_value(r: _Row, key: str) -> Any:
+    if key == "cpu":
+        return r.cpu
+    if key == "mem":
+        return r.mem
+    if key == "net":
+        return None if r.rx is None else (r.rx or 0) + (r.tx or 0)
+    if key == "restarts":
+        return sum(p.restarts for p in r.pods)
+    if key == "age":
+        return max((p.created or "" for p in r.pods), default="") or None
+    return (r.base, r.suffix)
+
+
+def sort_rows(rows: list[_Row], sort: Sort) -> list[_Row]:
+    """Rows in the order asked for; rows with no value for the key go last either way."""
+    if sort.key == "auto":
+        return list(reversed(rows)) if sort.reverse else list(rows)
+    have = [r for r in rows if _sort_value(r, sort.key) is not None]
+    rest = [r for r in rows if _sort_value(r, sort.key) is None]
+    ascending = sort.key == "name"
+    have.sort(key=lambda r: _sort_value(r, sort.key), reverse=ascending == sort.reverse)
+    return have + rest
+
+
+def _use_style(used: float | None, request: float | None, limit: float | None) -> str:
+    """The color of a used figure: as its bar (red at 90% of the limit, yellow
+    over the request), plain otherwise."""
+    if used is None:
+        return "grey42"
+    if limit and used >= 0.9 * limit:
+        return "bold red"
+    if request and used > request:
+        return "yellow"
+    return ""
+
+
+def _row_activity(row: _Row, activity: dict[tuple[str, str], Activity] | None,
+                  roles: dict[tuple[str, str], str] | None = None) -> Activity:
+    p = row.first
+    role = (roles or {}).get((p.namespace, p.name), "") if len(row.pods) == 1 else ""
+    if role == "old":
+        return Activity("old revision, being replaced by the rollout", "grey50")
+    if role in ("new", "starting") and unhealthy(p):
+        why = f" ({p.reason})" if p.reason else ""
+        return Activity(f"{'new revision ' if role == 'new' else ''}starting{why}", "cyan")
+    if len(row.pods) == 1 and unhealthy(p) and p.reason:
+        a = (activity or {}).get((p.namespace, p.name))
+        return Activity(f"{p.reason} · {a.text}" if a and not a.idle else p.reason, "bold red")
+    if activity is None:
+        return _metrics_activity(row.cpu, row.rx, row.tx, row.total("cpu_request"))
+    acts = [activity.get((q.namespace, q.name)) for q in row.pods]
+    acts = [a for a in acts if a]
+    if not acts:
+        return Activity("quiet", "grey42", idle=True)
+    errors = [a for a in acts if a.errors]
+    if errors:
+        return max(errors, key=lambda a: a.errors)
+    return max(acts, key=lambda a: (not a.idle, a.per_minute))
+
+
+def pod_lines(pods: list[PodInfo], metrics: PodHistory | None,
+              activity: dict[tuple[str, str], Activity] | None, now: float,
+              width: int, group: bool = False, sort: Sort = Sort(),
+              span: float = RANGES[0],
+              roles: dict[tuple[str, str], str] | None = None) -> tuple[Text, list[Text]]:
+    """A header and one line per pod (or per workload when grouped), `width` cells each."""
+    rows = sort_rows(_rows(pods, metrics, group), sort)
+    labels = _labels(rows)
+    cols, doing_w = _columns(width, name_width(rows))
+    for c in cols:
+        if c.key in ("spark", "mspark"):
+            c.title = f"{c.title} {span_text(span)}"
+    name_w = next(c.width for c in cols if c.key == "name")
+    header = Text(no_wrap=True)
+    sorted_col = _SORT_COLUMN.get(sort.key)
+    if sorted_col and not any(c.key == sorted_col for c in cols):
+        sorted_col = {"cpu_use": "cpu_bar", "mem_use": "mem_bar"}.get(sorted_col)
+    for c in cols:
+        title = c.title
+        if c.key == sorted_col:
+            title = f"{title}{'▲' if sort.reverse else '▼'}"
+        cell = _cell(title, c.width, c.justify)
+        cell.stylize("bold reverse magenta" if c.key == sorted_col else "bold magenta")
+        header.append_text(cell)
+        header.append(" ")
+    header.append_text(_cell("doing" + ("" if activity is not None else " (from metrics)"),
+                             doing_w))
+    header.stylize("bold magenta", len(header.plain) - doing_w)
+
+    lines = []
+    for r, (base, suffix) in zip(rows, labels, strict=False):
+        p = r.first
+        cpu_req, cpu_lim = r.total("cpu_request"), r.total("cpu_limit", limit=True)
+        mem_req, mem_lim = r.total("mem_request"), r.total("mem_limit", limit=True)
+        restarts = sum(q.restarts for q in r.pods)
+        youngest = max((q.created or "" for q in r.pods), default="") or None
+        name = _fit(base, suffix, name_w)
+        if len(r.pods) > 1:
+            name.stylize("cyan", len(name.plain.rstrip()) - len(suffix), len(name.plain.rstrip()))
+        cells: dict[str, Text | str] = {
+            "st": _glyph(p, (roles or {}).get((p.namespace, p.name), "")
+                         if len(r.pods) == 1 else ""),
+            "name": name,
+            "cpu_bar": resource_bar(r.cpu, cpu_req, cpu_lim, 10),
+            "cpu_use": Text(fmt.cpu_short(r.cpu), style=_use_style(r.cpu, cpu_req, cpu_lim)),
+            "cpu_req": Text(fmt.cpu_short(cpu_req) if cpu_req else "-", style="grey62"),
+            "cpu_lim": Text(fmt.cpu_short(cpu_lim) if cpu_lim else "∞", style="grey62"),
+            "mem_bar": resource_bar(r.mem, mem_req, mem_lim, 10),
+            "mem_use": Text(fmt.bytes_short(r.mem), style=_use_style(r.mem, mem_req, mem_lim)),
+            "mem_req": Text(fmt.bytes_short(mem_req) if mem_req else "-", style="grey62"),
+            "mem_lim": Text(fmt.bytes_short(mem_lim) if mem_lim else "∞", style="grey62"),
+            "net": "-" if r.rx is None else f"{fmt.bytes_short(r.rx)} {fmt.bytes_short(r.tx)}",
+            "rst": Text(str(restarts), style="yellow" if restarts else "grey42"),
+            "age": Text(fmt.ago(youngest, datetime.fromtimestamp(now, UTC)),
+                        style="grey62"),
+        }
+        if any(c.key == "spark" for c in cols):
+            full = cpu_lim or (cpu_req or 0) * 2 or 1.0  # no request or limit: one core
+            cells["spark"] = spark(r.cpu_hist, now=now, span=span, width=10, full=full)
+        if any(c.key == "mspark" for c in cols):
+            full = mem_lim or (mem_req or 0) * 2 or max((v for _, v in r.mem_hist), default=1)
+            cells["mspark"] = spark(r.mem_hist, now=now, span=span, width=10,
+                                    full=full)
+        line = Text(no_wrap=True)
+        for c in cols:
+            line.append_text(_cell(cells[c.key], c.width, c.justify))
+            line.append(" ")
+        act = _row_activity(r, activity, roles)
+        line.append_text(_cell(Text(act.text, style=act.style), doing_w))
+        lines.append(line)
+    return header, lines
+
+
+@dataclass
+class Plan:
+    top: int        # lines for the charts and summary
+    group: bool     # fold healthy replicas
+    two: bool       # pods in two columns
+    events: int     # warning event lines
+    rows: int       # pod lines per column
+
+
+def plan(height: int, width: int, pods: int, grouped: int, events: int,
+         top_max: int = 14, top_min: int = 6) -> Plan:
+    """How the glance page fits: charts give way first, then two columns (wide
+    terminals), then folded replicas, then events; pods that still don't fit
+    are counted on the last line."""
+    events = min(events, 3)
+
+    def fit(n: int, cols: int, ev: int) -> int | None:
+        rows = -(-n // cols)
+        top = height - 1 - ev - rows
+        return min(top, top_max) if top >= top_min else None
+
+    options = [(pods, 1, False, events)]
+    if width >= 230:
+        options.append((pods, 2, False, events))
+    options += [(grouped, 1, True, events)]
+    if width >= 230:
+        options.append((grouped, 2, True, events))
+    options += [(grouped, 2 if width >= 230 else 1, True, min(events, 1)),
+                (grouped, 2 if width >= 230 else 1, True, 0)]
+    for n, cols, group, ev in options:
+        top = fit(n, cols, ev)
+        if top is not None:
+            return Plan(top, group, cols == 2, ev, height - 1 - ev - top)
+    cols = 2 if width >= 230 else 1
+    return Plan(top_min, True, cols == 2, 0, max(0, height - 1 - top_min))
+
+
+# ------------------------------------------------------------------ summary
+
+
+def _ok(results: dict[str, PanelResult], key: str) -> Any:
+    r = results.get(key)
+    return r.data if r and r.ok else None
+
+
+def _status(results: dict[str, PanelResult], key: str) -> str:
+    r = results.get(key)
+    return "loading" if r is None else r.status
+
+
+SCALE_COLOR = "yellow"
+SCALE_RECENT = 1800.0  # seconds a scaling stays in the summary
+
+
+def _scalings(results: dict[str, PanelResult], now: float, within: float) -> list[Scaling]:
+    """Replica changes by an autoscaler in the last `within` seconds, newest first."""
+    data = _ok(results, "k8s_scaling") or {}
+    return [s for s in data.get("scalings") or [] if now - s.time <= within]
+
+
+def _short_name(name: str) -> str:
+    """A workload name without the release prefix every LangSmith one shares."""
+    return name.removeprefix("langsmith-") or name
+
+
+def _rollouts(results: dict[str, PanelResult], now: float) -> list[Rollout]:
+    wl = _ok(results, "k8s_workloads")
+    return rollouts(wl, now) if wl else []
+
+
+def _roles(results: dict[str, PanelResult], now: float | None = None) -> dict[tuple[str, str], str]:
+    """old / new for pods in a rollout; starting for other young pods not ready yet."""
+    wl = _ok(results, "k8s_workloads")
+    pods = (_ok(results, "k8s_pods") or {}).get("pods") or []
+    roles = pod_roles(pods, wl) if wl and pods else {}
+    now = time.time() if now is None else now
+    for p in pods:
+        if (p.namespace, p.name) not in roles and starting(p, now):
+            roles[(p.namespace, p.name)] = "starting"
+    return roles
+
+
+def summary_lines(results: dict[str, PanelResult], now: float,
+                  logs: bool = True, langsmith: bool = True) -> list[Text]:
+    """The status rows. logs False leaves out the pod-activity row (the fleet
+    view doesn't read logs); langsmith False leaves out the ls, runs and limits
+    rows (the fleet card has a LangSmith part of its own)."""
+    out: list[Text] = []
+    ros = _rollouts(results, now)
+    roles = _roles(results, now)
+
+    def row(label: str, *parts: tuple[str, str]) -> None:
+        t = Text(no_wrap=True, overflow="ellipsis")
+        t.append(f"{label:<8}", style="bold cyan")
+        for text, style in parts:
+            t.append(text, style=style)
+        out.append(t)
+
+    def missing(key: str) -> tuple[str, str]:
+        s = _status(results, key)
+        return (s, "dim" if s in ("loading", "not configured") else "yellow")
+
+    nodes = _ok(results, "nodes")
+    if nodes is not None:
+        ready = sum(1 for n in nodes if n.ready)
+        cpu, mem = _allocatable(nodes)
+        row("nodes", (f"{ready}/{len(nodes)} ready", "green" if ready == len(nodes) else "red"),
+            (f" · {fmt.cpu_short(cpu)} cpu · {fmt.bytes_short(mem)}", ""))
+    else:
+        row("nodes", missing("nodes"))
+
+    pods = (_ok(results, "k8s_pods") or {}).get("pods")
+    if pods is not None:
+        # Pods a rollout is replacing or starting aren't failing; they're counted apart.
+        moving = sum(1 for p in pods if roles.get((p.namespace, p.name)) in ("old", "new")
+                     and (unhealthy(p) or roles[(p.namespace, p.name)] == "old"))
+        rising = sum(1 for p in pods if roles.get((p.namespace, p.name)) == "starting")
+        bad = sum(1 for p in pods if unhealthy(p) and (p.namespace, p.name) not in roles)
+        restarts = sum(p.restarts for p in pods)
+        row("pods", (f"{len(pods)}", "bold"), (" · ", ""),
+            (f"{bad} failing", "bold red" if bad else "green"),
+            (f" · {rising} starting", "cyan") if rising else ("", ""),
+            (f" · {moving} in rollout", "cyan") if moving else ("", ""),
+            (f" · {restarts} restarts", "yellow" if restarts else "grey50"))
+    else:
+        row("pods", missing("k8s_pods"))
+
+    for i, ro in enumerate(ros[:2]):
+        label = "rollout" if i == 0 else ""
+        total, left = len(ro.workloads), len(ro.rolling)
+        ago = fmt.ago_seconds(now - ro.started)
+        if left:
+            row(label, (describe(ro), "bold cyan"),
+                (f" · {total - left}/{total} updated · {ago} ago", "cyan"), (" ┊", "magenta"))
+        else:
+            row(label, (describe(ro), ""),
+                (f" · {total} workloads done · {ago} ago", "grey50"), (" ┊", "magenta"))
+
+    for i, s in enumerate(_scalings(results, now, SCALE_RECENT)[:2]):
+        size = f"{s.before}→{s.to}" if s.before is not None else f"→{s.to}"
+        row("scaled" if i == 0 else "", (_short_name(s.target), ""),
+            (f" {size}", "cyan" if s.up else "blue"),
+            (f" · {s.reason}" if s.reason else "", "grey62"),
+            (f" · {fmt.ago_seconds(now - s.time)} ago", "grey50"), (" ┊", SCALE_COLOR))
+
+    if langsmith:
+        h = _ok(results, "ls_health")
+        if h is not None:
+            version = (h.get("info") or {}).get("version") or "?"
+            up = bool(h.get("ok"))
+            inst = _ok(results, "ls_instance")
+            ingest = inst.last("langsmith.ingest_requests.rate") if inst else None
+            queued = inst.last("langsmith.ingest_queue.pending") if inst else None
+            row("ls", ("● up" if up else "● DOWN", "bold green" if up else "bold red"),
+                (f" {h.get('ms', 0):.0f}ms", ""), (f" v{version}", "grey62"),
+                (f" · ingest {health.per_second(ingest)}" if ingest is not None else "", ""),
+                (f" · queue {fmt.num(queued)}" if queued is not None else "", ""))
+            if h.get("tls") is False:
+                row("", ("TLS not verified: the connection needs a CA bundle", "yellow"))
+        else:
+            row("ls", missing("ls_health"))
+
+        # Live only, like every row here: runs and failures this minute.
+        rate = _ok(results, "ls_rate")
+        act = _ok(results, "ls_activity") or {}
+        if rate is not None or act:
+            total = rate.get("total") if rate else None
+            failing = (rate or {}).get("errors") or 0
+            parts = [("warming up" if total is None else f"{total:.1f}/min", "")]
+            if total is not None:
+                parts.append((f" · {failing:.1f}/min failing", "red" if failing else "green"))
+            if not total and act.get("last_run_start_time"):
+                # Quiet now: how long it's been quiet says more than "0 failing".
+                parts[1:] = [(f" · last run {fmt.ago(act['last_run_start_time'])} ago", "grey62")]
+            row("runs", *parts)
+        else:
+            row("runs", missing("ls_rate"))
+        limits = _ok(results, "ls_limits")
+        if limits and limits.get("in_reject_set"):
+            row("limits", ("INGEST REJECTED", "bold red"),
+                (f" · {limits.get('usage_limit_type') or 'limit'} hit", "red"))
+
+    ds = _ok(results, "datastores")
+    if ds is not None:
+        rows = ds.get("rows") or []
+        good = sum(1 for r in rows if re.match(r"(\d+)/\1 ready|ok", str(r.get("state"))))
+        hidden = sum(1 for r in rows if r.get("where") == "hidden")
+        blind = sum(1 for r in rows if r.get("state") == "no metrics")
+        denied = sum(1 for r in rows if r.get("state") == "no access")
+        bad = len(rows) - good - hidden - blind - denied
+        row("stores", (f"{good} ok", "green"), (f" · {bad} down", "bold red") if bad else ("", ""),
+            (f" · {denied} no access", "yellow") if denied else ("", ""),
+            (f" · {blind} unmeasured", "grey62") if blind else ("", ""),
+            (f" · {hidden} not visible", "grey50") if hidden else ("", ""))
+    else:
+        row("stores", missing("datastores"))
+
+    events = _ok(results, "k8s_events")
+    if events is not None:
+        def during(e) -> bool:
+            t = fmt.parse_time(e.time)
+            return bool(t) and any(ro.started - 30 <= t.timestamp() <= ro.started + 900
+                                   for ro in ros)
+        in_rollout = sum(1 for e in events if during(e))
+        row("events", (f"{len(events)} warnings", "yellow" if events else "green"),
+            (f" · {in_rollout} during a rollout", "cyan") if in_rollout else ("", ""),
+            (" · kept ~1h", "grey50"))
+
+    act = results.get("pod_activity")
+    if not logs:
+        pass
+    elif act is None:
+        row("logs", ("loading", "dim"))
+    elif act.ok:
+        busy = sum(1 for a in act.data.pods.values() if not a.idle)
+        rate_lines = sum(a.per_minute for a in act.data.pods.values())
+        row("logs", (f"live · {busy} busy · {rate_lines:.0f} lines/min", "green"))
+    else:
+        row("logs", (f"needs {act.needs}" if act.needs else act.status, "yellow"))
+
+    res = _ok(results, "cluster_resources")
+    if res is not None and res.cpu.usage:
+        newest = fmt.parse_time(res.cpu.usage[-1][0])
+        if newest:
+            row("metrics", (f"{fmt.ago_seconds(now - newest.timestamp())} behind", "grey50"))
+    return out
+
+
+# ------------------------------------------------------------------- blocks
+
+SIDE_W = 64        # width of a sidebar column
+POD_MIN_W = 120    # narrowest pod column worth drawing
+POD_MAX_W = 200    # widest pod column worth drawing; more width goes to the sidebar
+FOCUS_STYLE = "bold black on yellow"  # the section the scroll keys move
+PODS_MIN = 8  # lines the pods keep (header, a few rows, legend) when the blocks under them need room
+FEW = 5       # warning events and run errors shown at once; the rest scroll
+PAIR_W = 130  # width under the pods from which LANGSMITH sits beside events and run errors
+PAIR_LEFT = 86  # the most LANGSMITH takes then
+AGO = Callable[[str | None], str]
+
+
+@dataclass
+class View:
+    """Which section the scroll keys move, and how far each is scrolled.
+
+    The live loop keeps one View across frames. Each frame records the sections
+    that overflow (in screen order) and how far each can scroll, so the keys
+    act on what is actually on screen.
+    """
+
+    focus: str = ""
+    offsets: dict[str, int] = field(default_factory=dict)
+    sections: list[str] = field(default_factory=list)   # scrollable, last frame
+    limits: dict[str, int] = field(default_factory=dict)
+    pages: dict[str, int] = field(default_factory=dict)
+    titles: dict[str, str] = field(default_factory=dict)
+
+    def where(self) -> tuple[str, int, int] | None:
+        """(title, lines above, lines below) of the section the keys move, if any."""
+        key = self.current()
+        if not key:
+            return None
+        off = min(self.offsets.get(key, 0), self.limits.get(key, 0))
+        return self.titles.get(key, key), off, self.limits.get(key, 0) - off
+
+    def current(self) -> str:
+        """The section the keys move: the chosen one, else the pods, else the first."""
+        if self.focus in self.sections:
+            return self.focus
+        return "pods" if "pods" in self.sections else (self.sections[0] if self.sections else "")
+
+    def act(self, action: str) -> bool:
+        """Applies a focus or scroll action; False when it isn't one."""
+        if action in ("focus:next", "focus:prev"):
+            if self.sections:
+                cur = self.current()
+                i = self.sections.index(cur) if cur in self.sections else -1
+                step = 1 if action == "focus:next" else -1
+                self.focus = self.sections[(i + step) % len(self.sections)]
+            return True
+        if not action.startswith("scroll:"):
+            return False
+        key = self.current()
+        if not key:
+            return True
+        page = max(1, self.pages.get(key, 10) - 1)
+        moves = {"scroll:down": 1, "scroll:up": -1, "scroll:pgdn": page, "scroll:pgup": -page,
+                 "scroll:home": -10**9, "scroll:end": 10**9}
+        top = self.limits.get(key, 0)
+        self.focus = key
+        self.offsets[key] = max(0, min(top, self.offsets.get(key, 0) + moves[action]))
+        return True
+
+    def record(self, key: str, scroll_max: int, page: int, title: str = "") -> None:
+        if scroll_max > 0 and key not in self.sections:
+            self.sections.append(key)
+            self.limits[key], self.pages[key] = scroll_max, page
+            self.titles[key] = title or key
+            self.offsets[key] = min(self.offsets.get(key, 0), scroll_max)
+
+
+@dataclass
+class Block:
+    """A titled box of the sidebar or the space under the pods, drawn at any size."""
+
+    key: str
+    draw: Callable[[int, int], RenderableType]  # (width, height) -> renderable, title included
+    natural: int        # lines it wants, title included
+    min: int = 2
+    max: int = 0        # 0: natural is the most it can use
+    optional: bool = False
+    # Scrolling, for blocks whose lines can outnumber their room: the page sets
+    # offset and focused before drawing, and draw sets scroll_max (0: it all fits).
+    offset: int = 0
+    focused: bool = False
+    scroll_max: int = 0
+    title: str = ""     # its heading, set by draw, for the tab bar to name it
+    parts: list[Block] = field(default_factory=list)  # a pair: [left, *stacked right]
+    want_w: int = 0     # columns its lines need, when it can say (0: as many as it gets)
+
+    @property
+    def most(self) -> int:
+        return self.max or self.natural
+
+
+def _heading(name: str, extra: Text | str = "") -> Text:
+    t = Text(no_wrap=True, overflow="ellipsis")
+    t.append(name, style="bold cyan")
+    if extra:
+        t.append(" ")
+        t.append_text(extra if isinstance(extra, Text) else Text(extra, style="grey62"))
+    return t
+
+
+def _scrolled(blk: Block, name: str, extra: Text | str, body: list[Text],
+              h: int) -> RenderableType:
+    """A heading and as much of body as fits h lines, from blk.offset; sets blk.scroll_max.
+
+    The heading gives its own counts (extra), then, when not everything fits,
+    which lines are showing and how many are above and below; it is drawn
+    inverted while the block has the scroll keys.
+    """
+    room = max(0, h - 1)
+    blk.scroll_max = max(0, len(body) - room) if room else 0
+    off = min(blk.offset, blk.scroll_max)
+    head = Text(no_wrap=True, overflow="ellipsis")
+    blk.title = name
+    head.append(f"▶ {name} " if blk.focused else name,
+                style=FOCUS_STYLE if blk.focused else "bold cyan")
+    if extra:
+        head.append(" ")
+        head.append_text(extra if isinstance(extra, Text) else Text(extra, style="grey62"))
+    if blk.scroll_max:
+        below = len(body) - off - room
+        head.append(f" · showing {off + 1}–{off + room}", style="bold yellow")
+        arrows = " ".join(a for a in (f"↑{off}" if off else "", f"↓{below}" if below else "") if a)
+        head.append(f" {arrows}", style="bold yellow")
+        head.append("  ↑/↓ scroll" if blk.focused else "  Tab to scroll", style="grey50")
+    return Group(head, *body[off: off + room])
+
+
+def _text_block(key: str, name: str, lines: list[Text], extra: Text | str = "",
+                optional: bool = False, wrap: bool = False, most: int = 0) -> Block:
+    """most: the lines it shows at once, if capped; the rest scroll."""
+    for t in lines:
+        if not wrap:
+            t.no_wrap, t.overflow = True, "ellipsis"
+    shown = min(len(lines), most) if most else len(lines)
+    blk = Block(key, lambda w, h: Text(""), shown + 1, min=min(shown + 1, 3),
+                optional=optional)
+    blk.draw = lambda w, h: _scrolled(blk, name, extra, lines, h)
+    return blk
+
+
+def _status_line(results: dict[str, PanelResult], key: str) -> Text:
+    r = results.get(key)
+    s = "loading" if r is None else r.status
+    t = Text(s, style="dim" if s in ("loading", "not configured") else "yellow")
+    if r is not None and r.message and s not in ("loading",):
+        t.append(f" {fmt.short(r.message, 120)}", style="grey50")
+    if note := retry_note(r):
+        t.append(f" · {note}", style="grey50")
+    return t
+
+
+def _chart_block(key: str, title: Callable[[int], Text],
+                 chart: Callable[[int], RenderableType], optional: bool = False) -> Block:
+    def draw(w: int, h: int) -> RenderableType:
+        return Group(title(w), chart(max(2, h - 1)))
+    return Block(key, draw, natural=9, min=5, max=14, optional=optional)
+
+
+def blocks(results: dict[str, PanelResult], now: float,
+           span: float = RANGES[0]) -> tuple[list[Block], list[Block]]:
+    """(sidebar blocks in priority order, wide blocks for under the pods)."""
+    r = results
+    side: list[Block] = [_text_block("status", "STATUS", summary_lines(r, now))]
+    nodes = _ok(r, "nodes")
+    if nodes:
+        side.append(_node_block(nodes, now, span))
+    cpu_full, mem_full = _allocatable(nodes)
+    res = _ok(r, "cluster_resources")
+    when = datetime.fromtimestamp(now, UTC)
+    # ┊ where each rollout began (magenta) and each autoscaler changed size (yellow)
+    marks = ([ro.started for ro in _rollouts(r, now)]
+             + [(s.time, SCALE_COLOR) for s in _scalings(r, now, span)])
+
+    if res is not None:
+        for name, hist, full, show in (("CPU", res.cpu, cpu_full, fmt.cpu_short),
+                                       ("MEM", res.memory, mem_full, fmt.bytes_short)):
+            def draw(w: int, h: int, name=name, hist=hist, full=full, show=show):
+                return _chart(name, hist, full, show, now, span, h, marks)
+            side.append(Block(name.lower(), draw, natural=9, min=5, max=14))
+        if res.net_rx or res.net_tx:
+            rx, tx = epoch_series(res.net_rx), epoch_series(res.net_tx)
+            total = _sum_series([s for s in (rx, tx) if s]) if rx or tx else []
+
+            def net_title(w: int) -> Text:
+                t = _heading("NET")
+                t.append(f" ↓{fmt.bytes_short(rx[-1][1] if rx else None)}/s", style="bold")
+                t.append(f" ↑{fmt.bytes_short(tx[-1][1] if tx else None)}/s", style="bold")
+                t.append("  in+out, all nodes", style="grey50")
+                return t
+            side.append(_chart_block("net", net_title, lambda h: TimeChart(
+                total, now=now, span=span, full=None, height=h,
+                unit=fmt.bytes_short, color="blue", binary=True, marks=marks)))
+    else:
+        side.append(_text_block("cpu", "CPU & MEM", [_status_line(r, "cluster_resources")]))
+
+
+    act = _ok(r, "pod_activity")
+    rate = _ok(r, "log_rate")
+    if rate is not None and rate.lines:
+        # The cloud's own counts cover the whole hour; every line, probes included.
+        log_lines, log_errs, note = epoch_series(rate.lines), epoch_series(rate.errors), \
+            "all lines, error = severity ≥ ERROR"
+    elif act is not None and (act.events or act.errors):
+        log_lines, log_errs, note = act.events, act.errors, "since start, probes excluded"
+    else:
+        log_lines = log_errs = []
+        note = ""
+    if log_lines:
+        def logs_title(w: int) -> Text:
+            t = _heading("LOGS")
+            last = log_lines[-1][1]
+            err = log_errs[-1][1] if log_errs else 0
+            t.append(f" {last:.0f}/min", style="bold")
+            t.append(f" · {err:.0f} errors/min", style="bold red" if err else "green")
+            t.append(f"  {note}", style="grey50")
+            return t
+        side.append(_chart_block("logs", logs_title, lambda h: TimeChart(
+            log_lines, now=now, span=span, full=None, height=h,
+            unit=lambda v: f"{v:.0f}", overlay=log_errs, color="cyan", marks=marks)))
+
+    side.append(_langsmith_block(r))
+    ds = _ok(r, "datastores")
+    if ds is not None:
+        side.append(_text_block("datastores", "DATASTORES", _datastore_lines(ds)))
+    else:
+        side.append(_text_block("datastores", "DATASTORES", [_status_line(r, "datastores")]))
+    st = _ok(r, "storage")
+    if st is not None:
+        side.append(_text_block("storage", "BUCKETS", _bucket_lines(st), optional=True))
+    wl = _ok(r, "k8s_workloads")
+    if wl is not None:
+        side.append(_text_block("workloads", "WORKLOADS",
+                                _workload_lines(wl, _scalings(r, now, SCALE_RECENT), now),
+                                optional=True))
+
+    # LangSmith first under the pods, then the cluster's warnings and the runs that
+    # failed, each a few lines at a time (they scroll), so all three keep a place.
+    wide: list[Block] = [_instance_block(r, now, span)]
+    events = _ok(r, "k8s_events")
+    if events:
+        lines = []
+        for e in events:
+            t = Text()
+            t.append(f"{fmt.ago(e.time, when):>4} ", style="grey62")
+            t.append(f"{e.reason} ", style="bold yellow")
+            t.append(f"{e.object}: ", style="cyan")
+            t.append(" ".join(e.message.split()))
+            if e.count > 1:
+                t.append(f" ×{e.count}", style="grey50")
+            lines.append(t)
+        wide.append(_text_block("events", "WARNING EVENTS", lines,
+                                f"{len(events)} total · kept ~1h",  # Kubernetes' event TTL
+                                most=FEW))
+    errors = _ok(r, "ls_errors")
+    if errors:
+        lines = [Text.assemble((f"{fmt.ago(e.get('start_time'), when):>4} ", "grey62"),
+                               (f"{e.get('name', '?')} ", "bold"),
+                               (" ".join(str(e.get("error_preview") or e.get("error") or "")
+                                         .split()), "red"))
+                 for e in errors]
+        m = (_ok(r, "ls_activity") or {}).get("minutes")
+        wide.append(_text_block("run_errors", "RUN ERRORS", lines,
+                                f"{len(errors)} in the last {fmt.window(m)}" if m
+                                else f"{len(errors)} in the window", most=FEW))
+    return side, wide
+
+
+def _node_block(nodes: list[NodeInfo], now: float, span: float) -> Block:
+    # A DNS domain every name shares (EKS: .us-west-2.compute.internal) says nothing.
+    domains = {n.name.partition(".")[2] for n in nodes}
+    domain = next(iter(domains)) if len(domains) == 1 else ""
+    names = [n.name.removesuffix(f".{domain}") if domain else n.name for n in nodes]
+    prefix = names[0] if len(names) > 1 else ""
+    for n in names[1:]:  # the start every name shares, dropped only when names are long
+        while not n.startswith(prefix):
+            prefix = prefix[:-1]
+    prefix = prefix[: prefix.rfind("-") + 1] if "-" in prefix else ""
+    if max(len(n) for n in names) <= 22:
+        prefix = ""
+    name_w = min(22, max(len(n) - len(prefix) for n in names))
+    lines = []
+    for n, short in sorted(zip(nodes, names, strict=False), key=lambda p: p[0].name):
+        t = Text(no_wrap=True, overflow="ellipsis")
+        t.append("● " if n.ready else "✖ ", style="green" if n.ready else "bold red")
+        t.append(f"{short[len(prefix):][-name_w:]:<{name_w}} ")
+        joined = fmt.parse_time(n.created) if n.created else None
+        if joined and now - joined.timestamp() < 3600:  # a node that just joined: its
+            # image pulls show up as a burst of network traffic
+            t.append(f"new {fmt.ago_seconds(now - joined.timestamp()):>3} ", style="bold yellow")
+        for hist, full, _show in ((n.cpu_hist, n.cpu_allocatable, fmt.cpu_short),
+                                  (n.mem_hist, n.mem_allocatable, fmt.bytes_short)):
+            series = epoch_series(hist)
+            used = series[-1][1] if series else None
+            t.append_text(spark(series, now=now, span=span, width=12, full=full or 1))
+            pct = f"{used / full * 100:3.0f}%" if used is not None and full else "  - "
+            t.append(f" {pct} ", style=level_style(used / full * 100) if used and full else "")
+        lines.append(t)
+    m = span_text(span)
+    head = Text(f"{len(nodes)} · cpu {m} · mem {m}, % of allocatable", style="grey50")
+    return _text_block("nodes", "NODES", lines, head)
+
+
+RATE_HISTORY = 2 * 3600  # seconds of per-minute run rates kept (langsmith.RunRatePanel.HISTORY)
+
+
+LIVE_STYLE, WINDOW_STYLE = "bold green", "bold cyan"
+
+
+def live_head(span: float | None = None) -> Text:
+    """The heading over what's happening now: the values are now, and the
+    trends beside them (when span is given) cover the span before it."""
+    t = Text.assemble(("LIVE", LIVE_STYLE), ("  now", "grey62"), no_wrap=True,
+                      overflow="ellipsis")
+    if span:
+        t.append(" · ", style="grey50")
+        t.append("▁▃▆", style="grey62")
+        t.append(f" trends over the last {span_text(span)}", style="grey50")
+    return t
+
+
+def window_head(minutes: int | None, note: str = "") -> Text:
+    """The heading over totals for the window."""
+    return Text.assemble((f"LAST {fmt.window(minutes)}" if minutes else "WINDOW",
+                          WINDOW_STYLE), (f"  {note}" if note else "", "grey50"),
+                         no_wrap=True, overflow="ellipsis")
+
+
+@dataclass
+class LangSmithView:
+    """LangSmith's health as this key sees it, split into what's live and what
+    is totalled over the window, so the two are never mixed on one line.
+
+    live: with an instance admin's key the whole install's ingest, queues,
+    SmithDB, Postgres and Redis (each the latest minute's snapshot), then any
+    workspace key's runs and failures a minute, projects sending and limits.
+    window: the key's projects' root runs over the window, from /runs/stats."""
+    install: list[health.Row]
+    live: list[health.Row]
+    window: list[health.Row]
+    minutes: int | None   # the window those rows cover
+    scope: Text           # what the rows cover
+    why: Text | None      # when there are no rows: what's missing
+    admin: bool           # the instance health API answered
+
+    def live_lines(self, now: float, span: float, width: int) -> list[Text]:
+        """span is the trends' width: the instance rows read the last hour, and
+        the per-minute rates are kept since smithtop started (RATE_HISTORY)."""
+        if self.why is not None:
+            return [self.why]
+        # One draw, so every row's trend starts in the same column and spans the same time.
+        body = health.draw(self.install + self.live, now=now, span=min(span, RATE_HISTORY),
+                           width=width)
+        if self.admin and not self.install:
+            body.insert(0, Text("no snapshots in the last hour: is langsmith-queue running?",
+                                style="yellow"))
+        return body
+
+    def window_lines(self, width: int) -> list[Text]:
+        return health.draw(self.window, now=0.0, span=1.0, width=width)
+
+    def lines(self, now: float, span: float, width: int) -> list[Text]:
+        """Both, each under its heading."""
+        if self.why is not None:
+            return [self.why]
+        out = [live_head(min(span, RATE_HISTORY)), *self.live_lines(now, span, width)]
+        if self.window:
+            out += [window_head(self.minutes, "this key's projects"), *self.window_lines(width)]
+        return out
+
+    def count(self) -> int:
+        if self.why is not None:
+            return 1
+        return (1 + max(len(self.install), 1 if self.admin else 0) + len(self.live)
+                + (1 + len(self.window) if self.window else 0))
+
+
+def langsmith_view(r: dict[str, PanelResult]) -> LangSmithView:
+    inst = _ok(r, "ls_instance")
+    activity, rate, limits = _ok(r, "ls_activity"), _ok(r, "ls_rate"), _ok(r, "ls_limits")
+    install = health.rows(inst) if inst is not None else []
+    live, window = health.workspace_rows(activity, rate, limits)
+    why = None
+    if inst is None and not live and not window:
+        why = _status_line(r, "ls_activity" if "ls_activity" in r else "ls_rate")
+        if "not configured" in why.plain or "ls_activity" not in r and "ls_rate" not in r:
+            why = Text("set an API key (a workspace Viewer's is enough) for runs, errors, "
+                       "latency and usage", style="grey50")
+    scope = []
+    if inst is not None:
+        scope.append("whole install")
+    if live or window:
+        n = (activity or {}).get("projects")
+        scope.append(f"this key's workspace ({n} projects)" if n else "this key's workspace")
+    return LangSmithView(install, live, window, (activity or {}).get("minutes"),
+                         Text(" + ".join(scope), style="grey50"), why, inst is not None)
+
+
+def _instance_block(r: dict[str, PanelResult], now: float, span: float) -> Block:
+    """The LANGSMITH block: see LangSmithView."""
+    view = langsmith_view(r)
+    if view.why is not None:
+        blk = _text_block("instance", "LANGSMITH", [view.why], optional=True)
+        blk.want_w = 60
+        return blk
+
+    def draw(w: int, h_: int) -> RenderableType:
+        return _scrolled(blk, "LANGSMITH", view.scope, view.lines(now, span, w), h_)
+    count = view.count()
+    # Not optional: with no room under the pods it goes into the sidebar, after the charts.
+    blk = Block("instance", draw, natural=max(count, 1) + 1, min=min(count + 1, 3),
+                want_w=max([t.cell_len for t in view.lines(now, span, PAIR_LEFT)]
+                           + [len("LANGSMITH ") + view.scope.cell_len]) + 1)
+    return blk
+
+
+def _langsmith_block(r: dict[str, PanelResult]) -> Block:
+    lines: list[Text] = []
+    rate = _ok(r, "ls_rate")
+    if rate is not None:
+        for name, per_min, count in rate.get("rows", [])[:6]:
+            lines.append(Text.assemble((f"{'-' if per_min is None else f'{per_min:.1f}':>6}/m ",
+                                        "bold"), (f"{fmt.num(count):>7} ", "grey62"), name))
+        extra = ("warming up" if rate.get("total") is None
+                 else Text(f"{rate['total']:.1f} runs/min", style="bold"))
+    else:
+        status = _status_line(r, "ls_rate")
+        if "not configured" in status.plain:
+            status = Text("set LANGSMITH_API_KEY (workspace Viewer) for runs, errors, projects",
+                          style="grey50")
+        lines.append(status)
+        extra = ""
+    return _text_block("langsmith", "LANGSMITH RUNS", lines, extra)
+
+
+def _datastore_lines(ds: dict[str, Any]) -> list[Text]:
+    out = []
+    for row in ds.get("rows") or []:
+        state = str(row.get("state", "-"))
+        ok = bool(re.match(r"(\d+)/\1 ready|ok", state))
+        hidden = row.get("where") == "hidden"
+        blind = state == "no metrics"
+        denied = state == "no access"
+        glyph = ("○ ", "grey50") if hidden else ("◇ ", "grey62") if blind else (
+            ("? ", "yellow") if denied else ("● ", "green") if ok else ("✖ ", "bold red"))
+        t = Text.assemble(glyph, (f"{row.get('kind', '?'):<9}", "grey62"),
+                          (fmt.short(str(row.get("name")), 30), ""))
+        if hidden:
+            t.append("  not visible", style="grey50")
+            if row.get("guess"):
+                t.append(f" · probably {row['guess']}?", style="grey50")
+        elif blind:
+            t.append(f"  at {row.get('at') or '?'} · no metrics", style="grey62")
+        elif denied:
+            t.append(f"  at {row.get('at') or '?'} · no access"
+                     + (f", needs {row['needs']}" if row.get("needs") else ""), style="yellow")
+        else:
+            t.append(f"  {state}", style="green" if ok else "red")
+            for k in ("cpu", "mem", "disk", "conns"):
+                if row.get(k) not in (None, "-"):
+                    t.append(f" {k} {row[k]}", style="grey62")
+        out.append(t)
+    return out or [Text("none found", style="grey50")]
+
+
+def _bucket_lines(st: dict[str, Any]) -> list[Text]:
+    out = []
+    for b in st.get("buckets") or []:
+        name = getattr(b, "name", str(b))
+        m = (st.get("metrics") or {}).get(name) or {}
+        t = Text.assemble(("● ", "green"), (fmt.short(name, 34), ""))
+        for k, v in m.items():
+            if v not in (None, "-", ""):
+                t.append(f" {k} {v}", style="grey62")
+        out.append(t)
+    if st.get("note"):
+        out.append(Text(st["note"], style="yellow"))
+    return out or [Text("none configured", style="grey50")]
+
+
+def _workload_lines(items: list, scalings: Sequence[Scaling] = (),
+                    now: float = 0.0) -> list[Text]:
+    rolling = [w for w in items if w.rolling]
+    # Short of replicas because an autoscaler just added some: on the way up, not failing.
+    growing = {s.target for s in scalings if s.up}
+    short = [w for w in items if w.ready < w.desired and not w.rolling]
+    bad = [w for w in short if w.name not in growing]
+    lines = [Text.assemble(("✖ ", "bold red"), (w.name, ""), (f" {w.ready}/{w.desired}", "red"))
+             for w in bad]
+    lines += [Text.assemble(("⇡ ", "cyan"), (w.name, ""),
+                            (f" {w.ready}/{w.desired} scaling up", "cyan"))
+              for w in short if w.name in growing]
+    lines += [Text.assemble(("↻ ", "cyan"), (w.name, ""),
+                            (f" {w.updated}/{w.desired} updated", "cyan")) for w in rolling]
+    ok = [w for w in items if w.ready >= w.desired and not w.rolling]
+    if ok:
+        lines.append(Text(f"{len(ok)} of {len(items)} fully ready", style="green"))
+    return lines or [Text("none", style="grey50")]
+
+
+def pack(side: list[Block], cols: int, height: int) -> list[list[tuple[Block, int]]]:
+    """Blocks into columns, top to bottom. Charts grow into spare room and shrink
+    when it's short; optional blocks go before anything is cut."""
+    blocks = list(side)
+    capacity = cols * height
+    sizes = {id(b): b.natural for b in blocks}
+
+    def total() -> int:
+        return sum(sizes[id(b)] for b in blocks)
+    while total() > capacity:  # shrink the biggest charts, then drop optional blocks
+        growable = [b for b in blocks if b.max and sizes[id(b)] > b.min]
+        if growable:
+            b = max(growable, key=lambda b: sizes[id(b)])
+            sizes[id(b)] -= 1
+            continue
+        optional = [b for b in blocks if b.optional]
+        if not optional:
+            break
+        blocks.remove(optional[-1])
+    grew = True
+    while total() < capacity and grew:  # spare room: charts grow, one line at a time
+        grew = False
+        for b in blocks:
+            if b.max and sizes[id(b)] < b.max and total() < capacity:
+                sizes[id(b)] += 1
+                grew = True
+    out: list[list[tuple[Block, int]]] = [[] for _ in range(cols)]
+    col, used = 0, 0
+    for b in blocks:
+        h = sizes[id(b)]
+        if used + h > height and used and col + 1 < cols:
+            col, used = col + 1, 0
+        room = height - used
+        if room < b.min:
+            continue
+        out[col].append((b, min(h, room)))
+        used += min(h, room)
+    # Whatever room is left in a column goes to its last block that can use it.
+    for column in out:
+        if column:
+            spare = height - sum(h for _, h in column)
+            b, h = column[-1]
+            if spare > 0 and h < b.most:
+                column[-1] = (b, min(b.most, h + spare))
+    return out
+
+
+@dataclass
+class Layout:
+    side_cols: int
+    pod_cols: int
+    group: bool
+    pod_rows: int     # pod lines per column, not counting the header
+
+
+def choose_layout(width: int, height: int, pods: int, grouped: int, side_lines: int,
+                  side_min: int, pod_min: int = POD_MIN_W,
+                  pod_max: int = POD_MAX_W) -> Layout | None:
+    """Sidebar columns and pod columns for a wide screen, or None for the narrow page.
+
+    The sidebar gets as many columns as its blocks fill (side_lines, charts at
+    full height). Pods take the rest: whole if they fit, else with replicas
+    folded; in one column, or more when one would be wider than pod_max
+    (pod_widths gives pod_min and pod_max for the names at hand). Only when
+    pods can't use more columns does the sidebar take extra width."""
+    if width < SIDE_W + 1 + pod_min:
+        return None
+    want = max(1, -(-side_lines // height))
+    for group, n in ((False, pods), (True, grouped)):
+        for k in (1, 2, 3):
+            rows = -(-n // k)
+            if rows + 2 > height:  # header and legend
+                continue
+            room = (width - (k * pod_min + k - 1)) // (SIDE_W + 1)
+            if room < 1:
+                break
+            side = min(room, want)
+            pods_w = width - side * (SIDE_W + 1)
+            more_cols = k < 3 and pods_w >= (k + 1) * (pod_min + 1) and n > 8 * (k + 1)
+            if pods_w > k * (pod_max + 1) and more_cols:
+                continue  # use the width for another pod column
+            if pods_w > k * (pod_max + 1):  # pods can't use it: more sidebar
+                side = min(room, -(-(width - k * (pod_max + 1)) // (SIDE_W + 1)))
+            return Layout(max(1, side), k, group, rows)
+    k = max(1, min(3, (width - SIDE_W - 1) // (pod_min + 1)))
+    return Layout(1, k, True, height - 2)
+
+
+# --------------------------------------------------------------------- page
+
+
+def _hstack(console: Console, options: ConsoleOptions,
+            parts: list[tuple[RenderableType, int]], height: int) -> list[list[Segment]]:
+    rendered = [console.render_lines(r, options.update(width=w, height=height), pad=True)
+                for r, w in parts]
+    lines = []
+    for i in range(height):
+        line: list[Segment] = []
+        for (_, w), block in zip(parts, rendered, strict=False):
+            line.extend(block[i] if i < len(block) else [Segment(" " * w)])
+        lines.append(line)
+    return lines
+
+
+def _render(console: Console, options: ConsoleOptions, thing: RenderableType, w: int,
+            h: int) -> list[list[Segment]]:
+    if h <= 0:
+        return []
+    return console.render_lines(thing, options.update(width=w, height=h), pad=True)[:h]
+
+
+class GlancePage:
+    """The glance page body, fitted to the height and width it is given."""
+
+    def __init__(self, results: dict[str, PanelResult], now: float, sort: Sort = Sort(),
+                 span: float = RANGES[0], view: View | None = None):
+        self.results, self.now, self.sort, self.span = results, now, sort, span
+        self.view = view or View()
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        W = options.max_width
+        H = options.height or console.height
+        r, now = self.results, self.now
+        pods_data = _ok(r, "k8s_pods")
+        metrics = _ok(r, "pod_metrics")
+        act = _ok(r, "pod_activity")
+        activity = act.pods if act is not None else None
+        pods = pods_data["pods"] if pods_data else []
+        side, wide = blocks(r, now, self.span)
+        view = self.view
+        focus = self.focus = view.current()  # fixed for the frame, before sections are re-recorded
+        view.sections, view.limits, view.pages, view.titles = [], {}, {}, {}
+        for b in side + wide:
+            b.offset, b.focused = view.offsets.get(b.key, 0), b.key == focus
+        grouped = len(_rows(pods, metrics, True)) if pods else 1
+        side_lines = sum(b.natural for b in side)
+        side_min = sum(b.natural for b in side if not b.optional)
+        pod_min, pod_max = pod_widths(name_width(_rows(pods, metrics, False)) if pods else 32)
+        lay = choose_layout(W, H, max(1, len(pods)), max(1, grouped), side_lines, side_min,
+                            pod_min, pod_max)
+        if lay is None:
+            lines = self._narrow(console, options, W, H, side, wide, pods, metrics, activity)
+        else:
+            lines = self._wide(console, options, W, H, lay, side, wide, pods_data, pods,
+                               metrics, activity)
+        for segs in lines[:H]:
+            yield from segs
+            yield Segment.line()
+        for _ in range(H - len(lines)):
+            yield Segment(" " * W)
+            yield Segment.line()
+
+    def _pods(self, console, options, w: int, h: int, cols: int, group: bool, pods_data,
+              pods, metrics, activity) -> list[list[Segment]]:
+        """The pod list in h lines. When it doesn't fit, a window onto it that the
+        scroll keys move, with a line saying which rows are showing."""
+        if pods_data is None:
+            return _render(console, options, Group(_heading("PODS"),
+                                                   _status_line(self.results, "k8s_pods")), w, 2)
+        col_w = (w - (cols - 1)) // cols
+        header, rows = pod_lines(pods, metrics, activity, self.now, col_w, group=group,
+                                 sort=self.sort, span=self.span, roles=_roles(self.results, self.now))
+        per = max(1, h - 2)  # less the header and the legend
+        capacity = per * cols
+        if len(rows) > capacity:
+            page = max(1, capacity - 1)
+            top = len(rows) - page
+            self.view.record("pods", top, page, "PODS")
+            off = min(self.view.offsets.get("pods", 0), top)
+            focused = getattr(self, "focus", "") == "pods"
+            where = Text(no_wrap=True, overflow="ellipsis")
+            where.append(f"▶ PODS {off + 1}–{off + page} of {len(rows)} " if focused
+                         else f"pods {off + 1}–{off + page} of {len(rows)}",
+                         style=FOCUS_STYLE if focused else "bold yellow")
+            if off == 0 and self.sort == Sort():
+                where.append(" · problems first", style="grey50")
+            where.append("  ↑/↓ PgUp/PgDn scroll" if focused else "  Tab, then ↑/↓ to scroll",
+                         style="grey50")
+            rows = rows[off: off + page] + [where]
+        used = -(-len(rows) // cols) if rows else 0
+        out = []
+        for i in range(used + 1):
+            line: list[Segment] = []
+            for c in range(cols):
+                text = header if i == 0 else (rows[c * per + i - 1]
+                                              if c * per + i - 1 < len(rows) and i - 1 < per
+                                              else Text(""))
+                if c:
+                    line.append(Segment(" "))
+                cw = col_w if c < cols - 1 else w - (cols - 1) * (col_w + 1)
+                line.extend(_render(console, options, text, cw, 1)[0])
+            out.append(line)
+        out += _render(console, options, self._legend(group), w, 1)
+        return out
+
+    def _legend(self, group: bool) -> Text:
+        """One line under the pods, most important first, since narrow screens cut
+        its end: the sort in force, folding, then what the bars and units mean.
+        The keys themselves are on the tab bar, which always fits."""
+        t = Text(no_wrap=True, overflow="ellipsis")
+        t.append("sort ", style="grey50")
+        t.append(self.sort.says(), style="bold magenta")
+        if group:
+            t.append("  │  ", style="grey23")
+            t.append("×N", style="cyan")
+            t.append(" healthy replicas folded", style="grey50")
+        kinds = set(_roles(self.results, self.now).values())
+        if kinds & {"old", "new"}:
+            t.append("  │  ", style="grey23")
+            t.append("↻", style="grey50")
+            t.append(" old revision going  ", style="grey50")
+            t.append("◐", style="cyan")
+            t.append(" new revision starting", style="grey50")
+        elif "starting" in kinds:
+            t.append("  │  ", style="grey23")
+            t.append("◐", style="cyan")
+            t.append(" starting", style="grey50")
+        t.append("  │  ", style="grey23")
+        t.append("█", style="green")
+        t.append(" used (", style="grey62")
+        t.append("green", style="green")
+        t.append(" ≤ request, ", style="grey50")
+        t.append("yellow", style="yellow")
+        t.append(" over, ", style="grey50")
+        t.append("red", style="red")
+        t.append(" ≥90% of limit) ", style="grey50")
+        t.append("░", style="cyan")
+        t.append(" requested ", style="grey62")
+        t.append("·", style="grey50")
+        t.append(" room to limit ", style="grey62")
+        t.append("›", style="grey50")
+        t.append(" no limit", style="grey62")
+        t.append("  │  ", style="grey23")
+        t.append("cpu in cores, m = millicores (1000m = 1 core) · memory K/M/G = 1024ⁿ bytes",
+                 style="grey50")
+        return t
+
+    def _split(self, H: int, lay: Layout, wide: list[Block], pods_data, pods,
+               metrics) -> tuple[int, dict[str, int]]:
+        """Lines for the pods, and for each block placed under them.
+
+        When everything fits, the pods take what they need and the blocks the
+        rest. When it doesn't, the blocks come first: the pods shrink to as
+        little as PODS_MIN lines and scroll, the blocks get each at least a few
+        lines and then the rest they want, earlier ones first, and a block with
+        no room goes to the sidebar.
+        """
+        rows = len(_rows(pods, metrics, lay.group)) if pods_data else 1
+        pods_need = -(-rows // lay.pod_cols) + 2  # the header and the legend
+        want = sum(b.natural + 1 for b in wide)   # each with a blank line above
+        room = H - pods_need
+        if want > room:
+            room = max(room, min(want, H - PODS_MIN))
+        sizes: dict[str, int] = {}
+        left = room
+        for b in wide:  # first everyone's minimum, in order
+            if left >= b.min + 1:
+                sizes[b.key] = b.min
+                left -= b.min + 1
+        for b in wide:  # then the rest of what each wants, in order
+            if b.key in sizes:
+                more = min(b.natural - sizes[b.key], left)
+                sizes[b.key] += more
+                left -= more
+        used = sum(h + 1 for h in sizes.values())
+        return max(3, H - used), sizes
+
+    @staticmethod
+    def _paired(wide: list[Block], w: int) -> list[Block]:
+        """With room, LANGSMITH on the left and the other blocks stacked on its
+        right, as one block, so they take the height of the taller side and
+        leave the pods the rest."""
+        left = next((b for b in wide if b.key == "instance"), None)
+        right = [b for b in wide if b is not left]
+        if w < PAIR_W or left is None or not right:
+            return wide
+        r_nat = sum(b.natural for b in right) + len(right) - 1
+        r_min = sum(b.min for b in right) + len(right) - 1
+        return [Block("pair", lambda w_, h_: Text(""), max(left.natural, r_nat),
+                      min=max(left.min, r_min), parts=[left, *right])]
+
+    def _pair_lines(self, console, options, pair: Block, w: int, h: int
+                    ) -> list[list[Segment]]:
+        """The pair's two columns, h lines; the right column's blocks share h as
+        _split shares the space under the pods: each its minimum, then the rest
+        in order, a blank line between them."""
+        left, *right = pair.parts
+        lw = min(left.want_w or PAIR_LEFT, PAIR_LEFT, w * 3 // 5)
+        rw = w - lw - 3
+        lines_l = _render(console, options, left.draw(lw, h), lw, h)
+        self.view.record(left.key, left.scroll_max, h - 1, left.title)
+        sizes: dict[str, int] = {}
+        room = h
+        for b in right:
+            if room >= b.min + (1 if sizes else 0):
+                room -= b.min + (1 if sizes else 0)
+                sizes[b.key] = b.min
+        for b in right:
+            if b.key in sizes:
+                more = min(b.natural - sizes[b.key], room)
+                sizes[b.key] += more
+                room -= more
+        lines_r: list[list[Segment]] = []
+        for b in right:
+            if b.key not in sizes:
+                continue
+            if lines_r:
+                lines_r.append([Segment(" " * rw)])
+            lines_r += _render(console, options, b.draw(rw, sizes[b.key]), rw, sizes[b.key])
+            self.view.record(b.key, b.scroll_max, sizes[b.key] - 1, b.title)
+        blank_r = [Segment(" " * rw)]
+        return [lines_l[i] + [Segment(" │ ", style=_RULE)]
+                + (lines_r[i] if i < len(lines_r) else blank_r) for i in range(h)]
+
+    def _wide(self, console, options, W, H, lay: Layout, side, wide, pods_data, pods, metrics,
+              activity) -> list[list[Segment]]:
+        side_w = lay.side_cols * (SIDE_W + 1)
+        pods_w = W - side_w
+        wide = self._paired(wide, pods_w)
+        pods_h, sizes = self._split(H, lay, wide, pods_data, pods, metrics)
+        # The sidebar is drawn first, so its sections come first for Tab.
+        for b in wide:
+            for part in (b.parts or [b]) if b.key not in sizes else []:
+                if part.optional:
+                    continue  # no room under the pods: after the charts
+                at = max((i for i, s in enumerate(side) if s.key in ("cpu", "mem", "net")),
+                         default=len(side) - 1) + 1
+                side.insert(at, part)
+        columns = pack(side, lay.side_cols, H)
+        side_cols = []
+        for column in columns:
+            lines: list[list[Segment]] = []
+            for b, h in column:
+                lines += _render(console, options, b.draw(SIDE_W, h), SIDE_W, h)
+                self.view.record(b.key, b.scroll_max, h - 1, b.title)
+            side_cols.append(lines)
+        pod_lines_ = self._pods(console, options, pods_w, pods_h, lay.pod_cols, lay.group,
+                                pods_data, pods, metrics, activity)
+        placed: list[list[Segment]] = []
+        for b in wide:
+            if b.key in sizes:
+                h = sizes[b.key]
+                placed.append([Segment(" " * pods_w)])
+                if b.parts:
+                    placed += self._pair_lines(console, options, b, pods_w, h)
+                    continue
+                placed += _render(console, options, b.draw(pods_w, h), pods_w, h)
+                self.view.record(b.key, b.scroll_max, h - 1, b.title)
+        left = pod_lines_ + placed
+        out = []
+        blank_side = [Segment(" " * SIDE_W)]
+        for i in range(H):
+            line: list[Segment] = []
+            for c in side_cols:
+                line.extend(c[i] if i < len(c) else blank_side)
+                line.append(Segment("│", style=_RULE))
+            line.extend(left[i] if i < len(left) else [Segment(" " * pods_w)])
+            out.append(line)
+        return out
+
+    def _narrow(self, console, options, W, H, side, wide, pods, metrics, activity):
+        grouped = len(_rows(pods, metrics, True)) if pods else 1
+        fit = plan(H - 1, W, max(1, len(pods)), max(1, grouped), 0, top_max=12)  # 1: legend
+        top = fit.top
+        parts: list[tuple[RenderableType, int]] = []
+        x = 0
+        for b in side:  # a band across the top, in sidebar order, as many as fit
+            w = min(SIDE_W, W - x - 1)
+            if w < 36:
+                break
+            parts += [(b.draw(w, top), w), (Text(" "), 1)]
+            self.view.record(b.key, b.scroll_max, top - 1, b.title)
+            x += w + 1
+        out = _hstack(console, options, parts, top) if parts else []
+        pods_data = _ok(self.results, "k8s_pods")
+        lay = Layout(side_cols=0, pod_cols=1, group=fit.group, pod_rows=0)
+        wide = self._paired(wide, W)
+        pods_h, sizes = self._split(H - top, lay, wide, pods_data, pods, metrics)
+        out += self._pods(console, options, W, pods_h, 1, fit.group, pods_data, pods, metrics,
+                          activity)
+        for b in wide:  # under the pods; here there's no sidebar to fall back to
+            if b.key in sizes:
+                out.append([Segment(" " * W)])
+                if b.parts:
+                    out += self._pair_lines(console, options, b, W, sizes[b.key])
+                    continue
+                out += _render(console, options, b.draw(W, sizes[b.key]), W, sizes[b.key])
+                self.view.record(b.key, b.scroll_max, sizes[b.key] - 1, b.title)
+        return out
+
+
+_RULE = Style(color="grey23")

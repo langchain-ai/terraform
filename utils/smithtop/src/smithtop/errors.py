@@ -1,0 +1,111 @@
+"""Panel failure types and the HTTP helper that maps responses onto them.
+
+Each panel fetches on its own. A fetch raises one of these errors and the
+dashboard shows it in that panel only, so one missing permission never takes
+the whole screen down.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from typing import Any
+
+import requests
+
+
+class PanelError(Exception):
+    """A panel could not fetch its data. `status` is shown in the panel."""
+
+    status = "error"
+
+
+class NoAccess(PanelError):
+    """The credentials were refused (HTTP 401 or 403)."""
+
+    status = "no access"
+
+
+class NotAvailable(PanelError):
+    """The endpoint or API is not there: 404, 501, or a disabled Google API."""
+
+    status = "unavailable"
+
+
+class NotConfigured(PanelError):
+    """The config leaves out something this panel needs."""
+
+    status = "not configured"
+
+
+class PanelFailed(PanelError):
+    """Anything else: 5xx, timeouts, TLS and connection errors, bad payloads."""
+
+    status = "error"
+
+
+class TlsError(PanelFailed):
+    """The server's certificate could not be verified."""
+
+
+def redact(text: str, secrets: Iterable[str | None]) -> str:
+    for s in secrets:
+        if s and len(s) >= 4:
+            text = text.replace(s, "***")
+    return text
+
+
+def _snippet(resp: Any) -> str:
+    """A short, single-line excerpt of an error body."""
+    try:
+        body = resp.json()
+    except Exception:
+        body = None
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])
+        for key in ("detail", "message", "error"):
+            if body.get(key):
+                return body[key] if isinstance(body[key], str) else json.dumps(body[key])
+    text = getattr(resp, "text", "") or ""
+    return text
+
+
+def check_status(resp: Any, what: str, secrets: Iterable[str | None] = ()) -> None:
+    code = resp.status_code
+    if code < 400:
+        return
+    note = redact(_snippet(resp), secrets).replace("\n", " ").strip()[:160]
+    msg = f"{what}: HTTP {code}" + (f" {note}" if note else "")
+    if code == 403 and ("SERVICE_DISABLED" in note or "has not been used" in note
+                        or "is disabled" in note):
+        raise NotAvailable(f"{what}: Google API not enabled in this project")
+    if code in (401, 403):
+        raise NoAccess(msg)
+    if code in (404, 501):
+        raise NotAvailable(msg)
+    raise PanelFailed(msg)
+
+
+def request_json(session: Any, method: str, url: str, *, what: str,
+                 secrets: Iterable[str | None] = (), **kwargs: Any) -> Any:
+    """Sends one request and returns parsed JSON, raising a PanelError on failure."""
+    secrets = list(secrets)
+    try:
+        resp = session.request(method, url, **kwargs)
+    except requests.exceptions.SSLError:
+        raise TlsError(f"{what}: TLS certificate could not be verified") from None
+    except requests.exceptions.Timeout:
+        raise PanelFailed(f"{what}: timed out") from None
+    except requests.exceptions.ConnectionError:
+        raise PanelFailed(f"{what}: connection failed") from None
+    except requests.RequestException as e:
+        raise PanelFailed(redact(f"{what}: {type(e).__name__}", secrets)) from None
+    check_status(resp, what, secrets)
+    if not getattr(resp, "content", b""):
+        return None
+    try:
+        return resp.json()
+    except ValueError:
+        raise PanelFailed(f"{what}: response was not JSON") from None

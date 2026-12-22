@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from smithtop.config import Config, LangSmithConfig, Secret
+
+API_KEY = "lsv2_test_key_do_not_print_1234"
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: Any = None):
+        self.status_code = status
+        self._body = body
+        self.content = b"" if body is None else json.dumps(body).encode()
+        self.text = self.content.decode()
+
+    def json(self) -> Any:
+        if self._body is None:
+            raise ValueError("no body")
+        return self._body
+
+
+Handler = Callable[[str, str, dict], FakeResponse] | FakeResponse | tuple[int, Any]
+
+
+class FakeSession:
+    """Routes (method, URL substring) to canned responses and records calls."""
+
+    def __init__(self) -> None:
+        self.routes: list[tuple[str, str, Handler]] = []
+        self.calls: list[tuple[str, str, dict]] = []
+
+    def add(self, method: str, fragment: str, handler: Handler) -> FakeSession:
+        self.routes.insert(0, (method, fragment, handler))  # later routes win
+        return self
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+        self.calls.append((method, url, kwargs))
+        for m, frag, handler in self.routes:
+            if m == method and frag in url:
+                if callable(handler):
+                    return handler(method, url, kwargs)
+                if isinstance(handler, tuple):
+                    return FakeResponse(*handler)
+                return handler
+        return FakeResponse(404, {"detail": f"no fake route for {method} {url}"})
+
+    def bodies(self, fragment: str) -> list[Any]:
+        return [kw.get("json") for _, url, kw in self.calls if fragment in url]
+
+
+@pytest.fixture
+def ls_cfg() -> LangSmithConfig:
+    return LangSmithConfig(api_key=Secret(API_KEY), window_minutes=60, max_projects=5)
+
+
+@pytest.fixture
+def cfg(ls_cfg: LangSmithConfig) -> Config:
+    return Config(cloud="gcp", cluster_endpoint="10.0.0.1",
+                  service_account="dash@proj.iam.gserviceaccount.com", langsmith=ls_cfg)
