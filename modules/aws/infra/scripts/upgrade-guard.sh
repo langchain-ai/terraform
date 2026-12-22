@@ -14,6 +14,8 @@
 #   0.19 removed them, so the apply could interrupt private-subnet egress or remove its filtering.
 # - any apply while the state still holds the AWS WAF web ACL or its ALB association.
 #   0.19 removed them, so the apply would remove WAF protection from the ALB.
+# - any apply while the state still holds the AWS bastion.
+#   0.19 removed it, so the apply would delete an instance operators may still use for access.
 # - any apply while the state still holds the NGINX ingress controller.
 #   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
 #   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
@@ -80,6 +82,13 @@ if grep -qE '(^|\.)module\.firewall\[0\]\.' <<< "$_state"; then
   _refuse "this state still has AWS Network Firewall resources or routes, which 0.19 removed.
        This apply could interrupt private-subnet egress or remove its filtering.
        Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading." \
+    'README.md, "Upgrading from 0.18"'
+fi
+
+if grep -qE '(^|\.)module\.bastion\[0\]\.aws_instance\.bastion$' <<< "$_state"; then
+  _refuse "this install still manages the AWS bastion, which 0.19 removed.
+       This apply would delete it.
+       On 0.18, establish and verify another access path, set create_bastion = false and apply, then remove the bastion settings before upgrading." \
     'README.md, "Upgrading from 0.18"'
 fi
 

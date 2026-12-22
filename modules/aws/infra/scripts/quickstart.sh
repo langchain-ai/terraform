@@ -528,21 +528,16 @@ EKS_VERSION="$_REPLY"
 
 _existing_eks_public=$(_existing "enable_public_eks_cluster" "true")
 _existing_eks_public_cidrs=$(_existing "eks_public_access_cidrs" "0.0.0.0/0")
-EKS_PUBLIC="$_existing_eks_public"; EKS_PUBLIC_CIDRS="$_existing_eks_public_cidrs"; CREATE_BASTION="false"
+EKS_PUBLIC="$_existing_eks_public"; EKS_PUBLIC_CIDRS="$_existing_eks_public_cidrs"
 
 if [[ "$PROFILE" == "prod" ]]; then
   _eks_access_default=1; [[ "$_existing_eks_public" == "false" ]] && _eks_access_default=2
   _ask_choice "$(_choice_arg "enable_public_eks_cluster")" "$_eks_access_default" "$(_numbered_prompt "4.2" "EKS API endpoint access:")" \
     "Public — accessible from the internet (restrict with CIDRs)" \
-    "Private — accessible only from within the VPC (bastion recommended)"
+    "Private: requires network access to the VPC"
   if [[ "$_CHOICE" == "2" ]]; then
     EKS_PUBLIC="false"
-    if [[ "$UPDATE_MODE" == "true" && "$_existing_eks_public" == "false" ]]; then
-      CREATE_BASTION="$(_existing "create_bastion" "false")"
-    else
-      CREATE_BASTION="true"
-      printf "\n  $(_dim "Bastion will be created for private cluster access via SSM.")\n"
-    fi
+    printf "\n  $(_dim "Run Terraform, Helm, and kubectl from a machine that can reach the private EKS endpoint.")\n"
   else
     EKS_PUBLIC="true"
     echo ""
@@ -991,14 +986,7 @@ if [[ "$PROFILE" == "prod" ]]; then
   echo ""
   _ask_yn "$(_choice_arg "alb_access_logs_enabled")" "$(_numbered_prompt "10.2" "Enable ALB access logs?")" "$([[ "$(_existing "alb_access_logs_enabled" "false")" == "true" ]] && echo "y" || echo "n")" && ALB_LOGS="true" || ALB_LOGS="false"
   echo ""
-  echo ""
-  if [[ "${CREATE_BASTION:-false}" != "true" ]]; then
-    _ask_yn "$(_choice_arg "create_bastion")" "$(_numbered_prompt "10.6" "Create a bastion host?")" "$([[ "$(_existing "create_bastion" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_BASTION="true" || CREATE_BASTION="${CREATE_BASTION:-false}"
-  else
-    printf "  %s ${DIM}(selected: yes)${RESET} — used for private EKS access\n" "$(_numbered_prompt "10.6" "Create a bastion host?")"
-  fi
 else
-  CREATE_BASTION="$(_existing "create_bastion" "false")"
   printf "  $(_dim "Dev profile: security add-ons skipped. Edit terraform.tfvars to enable.")\n"
 fi
 
@@ -1167,7 +1155,6 @@ _show_summary() {
   local eks_api_summary="public"
   if [[ "$EKS_PUBLIC" != "true" ]]; then
     eks_api_summary="private"
-    [[ "$CREATE_BASTION" == "true" ]] && eks_api_summary="private + bastion"
   fi
   _summary_row "EKS API:" "$eks_api_summary"
   [[ "$EKS_PUBLIC" == "true" && -n "$EKS_PUBLIC_CIDRS" ]] && _summary_row "EKS public CIDRs:" "$EKS_PUBLIC_CIDRS"
@@ -1213,7 +1200,6 @@ _show_summary() {
   _summary_section "10. Security & Access"
   _summary_row "ALB scheme:" "$ALB_SCHEME"
   _summary_bool_row "ALB access logs:" "$ALB_LOGS"
-  _summary_bool_row "Bastion:" "$CREATE_BASTION"
   _summary_bool_row "SSO login:" "$ENABLE_SSO_OIDC"
 
   _summary_section "11. S3 Data Retention"
@@ -1408,7 +1394,6 @@ cat >> "$OUTPUT" << TFVARS
 #------------------------------------------------------------------------------
 alb_scheme              = "${ALB_SCHEME}"
 alb_access_logs_enabled = ${ALB_LOGS}
-create_bastion          = ${CREATE_BASTION}
 enable_sso_oidc         = ${ENABLE_SSO_OIDC}
 
 #------------------------------------------------------------------------------

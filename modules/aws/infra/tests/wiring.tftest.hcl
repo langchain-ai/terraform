@@ -28,7 +28,6 @@ run "optional_modules_absent_when_flags_are_false" {
 
   variables {
     create_monitoring        = false
-    create_bastion           = false
     create_cert_manager_irsa = false
     enable_sandboxes         = false
     enable_smithdb           = false
@@ -37,10 +36,6 @@ run "optional_modules_absent_when_flags_are_false" {
   assert {
     condition     = length(module.monitoring) == 0
     error_message = "create_monitoring = false still planned the CloudWatch alarms"
-  }
-  assert {
-    condition     = length(module.bastion) == 0
-    error_message = "create_bastion = false still planned the bastion"
   }
   assert {
     condition     = length(module.cert_manager) == 0
@@ -82,19 +77,6 @@ run "keda_is_planned_with_every_feature_flag_off" {
 # ── Optional modules, one flag at a time ─────────────────────────────────────
 # Every run flips exactly one flag, so a run that also plans a sibling module
 # means two gates read the same variable.
-
-run "create_bastion_adds_only_the_bastion" {
-  command = plan
-
-  variables {
-    create_bastion = true
-  }
-
-  assert {
-    condition     = length(module.bastion) == 1
-    error_message = "create_bastion = true did not plan the bastion"
-  }
-}
 
 # The DNS-01 Let's Encrypt path. The hosted zone and the contact address are
 # required alongside the flag, so all three move together.
@@ -317,10 +299,6 @@ run "default_install_smithdb_state" {
   assert {
     condition     = length(module.smithdb) == 1 && output.enable_smithdb
     error_message = "a default install did not plan SmithDB"
-  }
-  assert {
-    condition     = length(module.bastion) == 0
-    error_message = "a default install with SmithDB also planned the bastion"
   }
   assert {
     condition     = length(kubernetes_storage_class_v1.smithdb_cache) == 1 && module.eks.eks_managed_node_group_inputs["smithdb"].min_size == 2

@@ -80,6 +80,9 @@ run "0.18 state with settings left to their defaults passes" 0 "" "$R" 'module.e
 run "0.18 state that still uses Network Firewall refuses without a tfvar" 1 "still has AWS Network Firewall" "$R" 'module.firewall[0].aws_networkfirewall_firewall.this' "$V018"
 run "a leftover Network Firewall route under a wrapper module refuses even with the flag off" 1 "still has AWS Network Firewall" "${R}create_firewall = false\n" 'module.langsmith.module.firewall[0].aws_route.private_to_firewall["rtb-00000000000000001"]' "$V018"
 run "ordinary NAT routing does not trip the Network Firewall guard" 0 "" "$R" 'module.vpc[0].module.vpc.aws_route.private_nat_gateway[0]' "$V018"
+run "0.18 state with the bastion still in use refuses" 1 "still manages the AWS bastion" "${R}create_bastion = true\n" 'module.bastion[0].aws_instance.bastion' "$V018"
+run "removing the bastion setting does not bypass the state check" 1 "still manages the AWS bastion" "$R" 'module.langsmith["prod"].module.bastion[0].aws_instance.bastion' "$V018"
+run "unrelated EC2 access hosts do not trip the bastion check" 0 "" "$R" 'module.access.aws_instance.bastion\nmodule.bastion_other[0].aws_instance.bastion' "$V018"
 # A state that still runs NGINX refuses whatever terraform.tfvars says: before
 # the SmithDB checks (they would pass here), and before the early exit a state
 # with the 0.18 outputs takes.

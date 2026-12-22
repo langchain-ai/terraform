@@ -276,29 +276,6 @@ output "langsmith_url" {
 }
 
 #------------------------------------------------------------------------------
-# Bastion
-#------------------------------------------------------------------------------
-output "bastion_instance_id" {
-  description = "EC2 instance ID of the bastion host (null if bastion not created)"
-  value       = var.create_bastion ? module.bastion[0].instance_id : null
-}
-
-output "bastion_public_ip" {
-  description = "Public IP of the bastion host (null if bastion not created)"
-  value       = var.create_bastion ? module.bastion[0].public_ip : null
-}
-
-output "bastion_ssm_command" {
-  description = "AWS CLI command to start an SSM session to the bastion"
-  value       = var.create_bastion ? module.bastion[0].ssm_start_session_command : null
-}
-
-output "bastion_security_group_id" {
-  description = "Security group ID attached to the bastion (null if bastion not created)"
-  value       = var.create_bastion ? module.bastion[0].security_group_id : null
-}
-
-#------------------------------------------------------------------------------
 # Monitoring
 #------------------------------------------------------------------------------
 output "monitoring_alarm_names" {
@@ -403,7 +380,6 @@ output "resource_summary" {
     namespace       = var.langsmith_namespace
     tls             = var.tls_certificate_source
     alb             = module.alb.alb_dns_name
-    bastion         = var.create_bastion ? module.bastion[0].instance_id : "not created"
     deployments     = var.enable_deployments
     fleet           = var.enable_fleet
     insights        = var.enable_insights
@@ -431,7 +407,7 @@ output "next_steps" {
     - Redis:        external (ElastiCache)
     - S3 Bucket:    ${local.bucket_name}
     - ALB:          ${module.alb.alb_dns_name}
-    - TLS:          ${var.tls_certificate_source}${local.dns_enabled ? "\n    - Domain:       ${var.langsmith_domain} (${var.dns_create_zone ? "new" : "existing"} Route 53 zone + ACM)" : ""}${var.create_bastion ? "\n    - Bastion:      ${module.bastion[0].instance_id} (SSM: aws ssm start-session --target ${module.bastion[0].instance_id} --region ${var.region})" : ""}
+    - TLS:          ${var.tls_certificate_source}${local.dns_enabled ? "\n    - Domain:       ${var.langsmith_domain} (${var.dns_create_zone ? "new" : "existing"} Route 53 zone + ACM)" : ""}
 
     Next Steps:
 
