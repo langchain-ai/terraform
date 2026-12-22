@@ -133,30 +133,6 @@ if [[ "$_chart_line" != "0.18" ]]; then
   exit 1
 fi
 
-# Preflight: reject values still carrying the chart 0.15 schema. They can reach the
-# overrides file only from langsmith-values-local.yaml. The chart does reject them,
-# but its error names the key, not the file that carries it.
-_legacy_files=""
-for _vf in "$VALUES_DIR"/*.yaml; do
-  [[ -f "$_vf" ]] || continue
-  if awk '
-      /^[A-Za-z_]/ { top = $1; sub(":", "", top) }
-      top == "config"  && /^  (insights|polly):/ { found = 1 }
-      top == "backend" && /^  agentBootstrap:/   { found = 1 }
-      END { exit !found }
-    ' "$_vf"; then
-    _legacy_files+="         $(basename "$_vf")
-"
-  fi
-done
-if [[ -n "$_legacy_files" ]]; then
-  echo "ERROR: these values files use the chart 0.15 schema, which chart 0.16 rejects:" >&2
-  printf '%s' "$_legacy_files" >&2
-  echo "       config.insights, config.polly and backend.agentBootstrap were removed." >&2
-  echo "       Remove them from $_VALUES_LOCAL, then run 'make init-values'." >&2
-  exit 1
-fi
-
 # ── Resolve environment from terraform.tfvars ─────────────────────────────────
 _environment=$(_parse_tfvar "environment") || _environment="${LANGSMITH_ENV:-}"
 _name_prefix=$(_parse_tfvar "name_prefix") || _name_prefix=""
@@ -636,14 +612,8 @@ if [[ -n "$_irsa_arn_pre" ]]; then
     eks.amazonaws.com/role-arn="$_irsa_arn_pre" --overwrite
 fi
 
-# Chart 0.16 removed the bundled agent-bootstrap Job. Helm no longer owns it, so an
-# upgrade from 0.15 strands the old Completed job in the namespace. Deleting it here
-# clears that orphan on the first 0.16 deploy and is a no-op on a fresh install.
-kubectl delete job "${RELEASE_NAME}-agent-bootstrap" -n "$NAMESPACE" \
-  --ignore-not-found=true 2>/dev/null || true
-
-# --devel is required for pre-release chart versions (e.g. 0.15.0-rc.14). Helm
-# silently skips any version tagged -rc./-alpha./-beta. without it.
+# --devel is required for pre-release chart versions (e.g. 0.18.0-rc.1).
+# Helm silently skips any version tagged -rc./-alpha./-beta. without it.
 _devel_flag=""
 if [[ -n "$CHART_VERSION" ]] && echo "$CHART_VERSION" | grep -qE '\-(rc|alpha|beta)\.'; then
   _devel_flag="--devel"
@@ -811,8 +781,7 @@ fi
 if [[ "$_enable_fleet" == "true" && "$_enable_deployments" != "true" ]]; then
   _core_deployments+=("${RELEASE_NAME}-host-backend")
 fi
-# Standalone agent features (chart v0.15+). Deployment names derive from
-# <release>-<namePrefix>-<component>; namePrefix is standalone-{fleet,polly,insights}.
+# Standalone agent features: Deployment names derive from <release>-<namePrefix>-<component>; namePrefix is standalone-{fleet,polly,insights}.
 [[ "$_enable_fleet" == "true" ]]               && _core_deployments+=("${RELEASE_NAME}-standalone-fleet-api-server")
 [[ "$_enable_polly" == "true" ]]               && _core_deployments+=("${RELEASE_NAME}-standalone-polly-api-server")
 [[ "$_enable_insights" == "true" || "$_enable_engine" == "true" ]] && _core_deployments+=("${RELEASE_NAME}-standalone-insights-api-server")
