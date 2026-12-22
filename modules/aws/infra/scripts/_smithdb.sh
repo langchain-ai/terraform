@@ -20,7 +20,7 @@ _smithdb_pool_scheduling() {
 # with the reason, otherwise. A failed lookup returns 1.
 _smithdb_query_cutover_check() {
   local release="$1" namespace="$2" found live
-  found=$(helm list -a -n "$namespace" --filter "^${release}\$" -q) || {
+  found=$(_helm_release_listed "$release" "$namespace") || {
     echo "ERROR: could not list the Helm releases in $namespace, so the SmithDB query check cannot run." >&2
     echo "       Check cluster access (make kubeconfig), or set smithdb_query_enabled = true in terraform.tfvars for a new install." >&2
     return 1
@@ -32,7 +32,7 @@ _smithdb_query_cutover_check() {
   echo "ERROR: release $release serves reads from ClickHouse, and these values would switch them to SmithDB." >&2
   echo "       The UI would stop showing its existing traces until they are migrated." >&2
   echo "       Set smithdb_query_enabled = false in terraform.tfvars (enable_smithdb = false keeps SmithDB off)," >&2
-  echo "       or set it to true to confirm, then run make apply and make init-values." >&2
+  echo "       or set it to true to confirm, then run make init-values." >&2
   echo "       See SMITHDB.md, \"Upgrading from 0.17\"." >&2
   return 1
 }
