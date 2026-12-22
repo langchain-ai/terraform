@@ -8,6 +8,8 @@
 # make apply and make quickdeploy run it before terraform apply.
 # It refuses:
 #
+# - any apply while the state still holds the managed CloudTrail trail or its log bucket.
+#   0.19 removed them, so the apply would delete the trail and its audit logs.
 # - any apply while the state still holds AWS Network Firewall resources or routes.
 #   0.19 removed them, so the apply could interrupt private-subnet egress or remove its filtering.
 # - any apply while the state still holds the NGINX ingress controller.
@@ -44,6 +46,14 @@ if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
   grep -q "No state file was found" <<< "$_state" && exit 0
   _refuse "could not read the Terraform state, so the upgrade checks cannot run: $_state"
 fi
+
+if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(_[[:alnum:]_]+)?\.cloudtrail)(\[[0-9]+\])?$' <<< "$_state"; then
+  _refuse "this state still manages CloudTrail resources, which 0.19 removed.
+       Applying could delete the trail and its audit logs.
+       Stay on 0.18 until you have moved management of the trail and log bucket out of this Terraform state or retired them and preserved any required logs." \
+    'README.md, "Upgrading from 0.18"'
+fi
+
 [[ -n "$_state" ]] || exit 0
 
 # Any one of the three: a failed apply can leave part of the set behind.

@@ -807,18 +807,6 @@ resource "aws_vpc_security_group_ingress_rule" "alb_to_istio" {
   tags = local.common_tags
 }
 
-module "cloudtrail" {
-  source = "./modules/cloudtrail"
-  count  = var.create_cloudtrail ? 1 : 0
-
-  trail_name            = "${local.base_name}-trail"
-  bucket_name           = "${local.base_name}-cloudtrail-logs-${random_id.bucket_suffix.hex}"
-  is_multi_region_trail = var.cloudtrail_multi_region
-  log_retention_days    = var.cloudtrail_log_retention_days
-  force_destroy         = true
-  tags                  = local.common_tags
-}
-
 module "monitoring" {
   source = "./modules/monitoring"
   count  = var.create_monitoring ? 1 : 0

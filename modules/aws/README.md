@@ -142,7 +142,6 @@ aws/
 │       ├── alb/            ← Application Load Balancer, security group, ACM integration
 │       ├── k8s-bootstrap/  ← Namespace, KEDA, cert-manager, ESO Helm release
 │       ├── bastion/        ← EC2 bastion host for private cluster access (optional)
-│       ├── cloudtrail/     ← CloudTrail trail to S3 (optional)
 │       └── waf/            ← WAFv2 Web ACL attached to ALB (optional)
 └── helm/                   ← Pass 2: script-driven Helm deploy
     ├── scripts/
@@ -1764,9 +1763,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `bastion_ssh_allowed_cidrs` | `[]` | no | CIDRs allowed to SSH to bastion |
 | `bastion_root_volume_size_gb` | `20` | no | Root EBS volume size for bastion |
 | `bastion_existing_security_group_id` | `null` | no | Attach an existing SG to the bastion instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
-| `create_cloudtrail` | `false` | no | Create CloudTrail trail for AWS API audit |
-| `cloudtrail_multi_region` | `true` | no | Record API calls across all regions |
-| `cloudtrail_log_retention_days` | `365` | no | Days to retain CloudTrail logs |
 | `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
 | `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
 | `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
@@ -1810,12 +1806,25 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 
 0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
 
+### Managed CloudTrail
+
+0.19 removes the `cloudtrail` module, its log bucket, and the `create_cloudtrail`, `cloudtrail_multi_region`, and `cloudtrail_log_retention_days` inputs.
+The upgrade guard checks the Terraform state for the managed trail and its log bucket.
+While the state still manages either one, `make apply` and `make quickdeploy` refuse, because applying could delete the trail and its audit logs.
+
+On 0.18, before you upgrade:
+
+1. Keep any logs you need.
+2. Move management of the trail and log bucket out of this Terraform state, or retire them.
+
 ### Network Firewall
 
 0.19 removes the managed AWS Network Firewall: the `create_firewall`, `firewall_allowed_fqdns`, and `firewall_subnet_cidr` inputs and the routes that sent private-subnet traffic through it.
 The upgrade guard checks the Terraform state for any firewall resource or route, including a partial deployment.
 If it finds one, `make apply` and `make quickdeploy` refuse, because the apply could interrupt private-subnet egress or remove its filtering.
 Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading.
+
+---
 
 ## Teardown
 

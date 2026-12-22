@@ -190,19 +190,17 @@ vpc
 │     └──►  alb_access_logs  (S3 bucket for ALB access logs — opt-in)
 ├──►  dns         (Route 53 zone + ACM cert, optional)
 ├──►  bastion     (jump host for private EKS access, optional)
-├──►  cloudtrail  (audit logging, optional)
 └──►  waf         (WAF ACL on ALB, optional)
           all ──►  langsmith (root module)
 ```
 
 ### Opt-In Security Modules
 
-These options are disabled by default and can be enabled in `terraform.tfvars`:
+These add-ons are disabled by default and can be enabled in `terraform.tfvars`:
 
 | Module | Variable | Default | Purpose |
 |--------|----------|---------|---------|
 | ALB access logs | `alb_access_logs_enabled` | `false` | Traffic analysis and compliance |
-| CloudTrail | `create_cloudtrail` | `false` | API call logging (skip if org trail exists) |
 | WAF | `create_waf` | `false` | WAFv2 Web ACL — OWASP Top 10, IP reputation, known bad inputs |
 
 ### cert-manager Module

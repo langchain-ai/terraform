@@ -576,27 +576,6 @@ variable "sandbox_alb_allow_nat_egress" {
 }
 
 #------------------------------------------------------------------------------
-# CloudTrail
-#------------------------------------------------------------------------------
-variable "create_cloudtrail" {
-  type        = bool
-  description = "Create a CloudTrail trail logging all AWS API calls to S3. Skip if your organization already has an account-level or org-level trail."
-  default     = false
-}
-
-variable "cloudtrail_multi_region" {
-  type        = bool
-  description = "Record API calls across all regions. Recommended — single-region trails miss global service events."
-  default     = true
-}
-
-variable "cloudtrail_log_retention_days" {
-  type        = number
-  description = "Days to retain CloudTrail logs in S3. Set 0 to keep indefinitely."
-  default     = 365
-}
-
-#------------------------------------------------------------------------------
 # Monitoring — CloudWatch alarms on the data stores
 #------------------------------------------------------------------------------
 variable "create_monitoring" {

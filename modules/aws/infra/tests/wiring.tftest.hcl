@@ -27,7 +27,6 @@ run "optional_modules_absent_when_flags_are_false" {
   command = plan
 
   variables {
-    create_cloudtrail        = false
     create_monitoring        = false
     create_waf               = false
     create_bastion           = false
@@ -36,10 +35,6 @@ run "optional_modules_absent_when_flags_are_false" {
     enable_smithdb           = false
   }
 
-  assert {
-    condition     = length(module.cloudtrail) == 0
-    error_message = "create_cloudtrail = false still planned CloudTrail"
-  }
   assert {
     condition     = length(module.monitoring) == 0
     error_message = "create_monitoring = false still planned the CloudWatch alarms"
@@ -93,24 +88,7 @@ run "keda_is_planned_with_every_feature_flag_off" {
 # Every run flips exactly one flag, so a run that also plans a sibling module
 # means two gates read the same variable.
 
-run "create_cloudtrail_adds_only_cloudtrail" {
-  command = plan
-
-  variables {
-    create_cloudtrail = true
-  }
-
-  assert {
-    condition     = length(module.cloudtrail) == 1
-    error_message = "create_cloudtrail = true did not plan CloudTrail"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_cloudtrail = true also planned the WAF"
-  }
-}
-
-run "create_waf_adds_only_the_waf" {
+run "create_waf_adds_the_waf" {
   command = plan
 
   variables {
@@ -120,10 +98,6 @@ run "create_waf_adds_only_the_waf" {
   assert {
     condition     = length(module.waf) == 1
     error_message = "create_waf = true did not plan the WAF"
-  }
-  assert {
-    condition     = length(module.cloudtrail) == 0
-    error_message = "create_waf = true also planned CloudTrail"
   }
 }
 
