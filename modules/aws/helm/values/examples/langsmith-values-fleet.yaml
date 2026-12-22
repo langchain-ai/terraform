@@ -1,4 +1,4 @@
-# Fleet (chart v0.15+).
+# Fleet.
 #
 # Uses the top-level fleet.enabled (standalone) path.
 # Fleet uses host-backend for provider and token connections. The chart can
@@ -6,10 +6,8 @@
 # CRDs, or other LangSmith Deployments behavior.
 #
 # Prerequisites:
-#   - chart >= 0.15.0
 #   - Fleet entitlement in your LangSmith license
-#   - the SSM parameter agent-builder-encryption-key (infra/scripts/setup-env.sh
-#     creates it). The historical name is retained for compatibility.
+#   - the SSM parameter agent-builder-encryption-key, which infra/scripts/setup-env.sh creates. The historical name is retained for compatibility.
 #
 # Enable via: enable_fleet = true in terraform.tfvars. init-values.sh then merges
 # this file into langsmith-values-overrides.yaml.
@@ -58,26 +56,6 @@ fleet:
 # init-values.sh into langsmith-values-overrides.yaml.
 fleetToolServer:
   enabled: true
-  # Migration issue #13: the 0.15.x fleet-tool-server image CPU-pegs on startup
-  # (LANGGRAPH_DEPLOYMENT_URL sync/poll loop) and CrashLoopBackOffs on a 1-CPU
-  # limit because uvicorn can't bind port 1989 within the default probe window.
-  # Give it >= 2 CPU and relax the startup probe; CPU settles to < 20m afterward.
-  # Memory stays at the chart's default.
-  deployment:
-    resources:
-      requests:
-        cpu: "1"
-        memory: 2Gi
-      limits:
-        cpu: "2500m"
-        memory: 4Gi
-    startupProbe:
-      httpGet:
-        path: /health
-        port: 1989
-      failureThreshold: 30
-      periodSeconds: 5
-      timeoutSeconds: 5
 
 fleetTriggerServer:
   # Currently only supports a single replica (chart-enforced) to prevent duplicate

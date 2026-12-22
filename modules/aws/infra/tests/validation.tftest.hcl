@@ -125,7 +125,7 @@ run "names_and_ids_reject_a_malformed_value" {
     acm_certificate_arn          = "arn:aws:acm:us-east-2:123456789012:certificate"
     cert_manager_hosted_zone_id  = "hostedzone/Z00000000000000000001"
     dns_existing_zone_id         = "hostedzone/Z00000000000000000001"
-    langsmith_helm_chart_version = "0.15.0"
+    langsmith_helm_chart_version = "0.17.0"
   }
 
   expect_failures = [

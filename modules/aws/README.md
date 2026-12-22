@@ -458,6 +458,87 @@ in-cluster queue are not run, so stop using the feature until the move is done.
 
 ---
 
+## Mirror the add-on images and charts
+
+For a cluster that cannot reach the public registries, KEDA, cert-manager, External Secrets Operator and Envoy Gateway can pull their images and their charts from a registry you control. Everything is off by default: with the inputs empty, nothing changes. The names and behavior match the [Azure module](../azure/README.md).
+
+Each add-on has the same six inputs, named after it (`keda_`, `cert_manager_`, `external_secrets_`, `envoy_gateway_`):
+
+| Input | What it does |
+|---|---|
+| `<add-on>_image_registry` | The registry that mirrors the add-on's images, as a host with an optional port and path and no scheme: `nexus.example.com` or `nexus.example.com:8443/mirror`. Empty pulls from the project's own registry. |
+| `<add-on>_image_registry_keeps_source_host` | `true` (default): the mirror keeps the source registry as the first path segment, so KEDA's operator is `<registry>/ghcr.io/kedacore/keda`. `false`: the mirror serves the source registry's paths directly, as a proxy repository in Nexus or Artifactory does, and it is `<registry>/kedacore/keda`. |
+| `<add-on>_image_pull_secret_name` | A `kubernetes.io/dockerconfigjson` Secret that the add-on's pods pull with, in the add-on's namespace (`keda`, `cert-manager`, `external-secrets`, `envoy-gateway-system`). Needs the registry input. On a fresh install the Secret cannot exist before the cluster does: see [A fresh install with a pull Secret](#a-fresh-install-with-a-pull-secret). A mirror that the node role can pull from, such as an ECR registry in the same account, needs no Secret. |
+| `<add-on>_chart_repository` | Where the chart is fetched from, by the machine that runs Terraform: `https://<host>/<path>` for a hosted Helm repository, or `oci://<host>/<path>`, which serves the chart as `<path>/<chart name>`. The default is the project's own. |
+| `<add-on>_chart_repository_username` and `_password` | A login for a mirror that needs one. Set both or neither. Put the password in `secrets.auto.tfvars`: it is sensitive. `sensitive = true` keeps it out of normal CLI output, not out of the Terraform state or a saved plan file, so protect those as you would the state of any other credential. |
+
+Two more inputs, `gateway_api_crds_url` and `envoy_gateway_crds_url`, move the two CRD files that Envoy Gateway needs off github.com. The module checks each file against a pinned sha256 before it applies it, so the mirrored file has to be byte-identical to the release asset.
+
+```hcl
+keda_image_registry                   = "nexus.example.com"
+cert_manager_image_registry           = "nexus.example.com"
+external_secrets_image_registry       = "nexus.example.com"
+envoy_gateway_image_registry          = "nexus.example.com"
+keda_chart_repository                 = "oci://nexus.example.com/charts"
+cert_manager_chart_repository         = "oci://nexus.example.com/charts"
+external_secrets_chart_repository     = "oci://nexus.example.com/charts"
+envoy_gateway_chart_repository        = "oci://nexus.example.com/charts"
+```
+
+After you set a mirror, `terraform plan` shows the new `addon_images` value under `Changes to Outputs`: the images the nodes will pull, per add-on that is installed (an add-on that is not installed has an empty list). Check it against your mirror before you apply. `terraform output addon_images` reads the state of the last apply, so it shows the planned list only after that apply.
+
+### What to mirror
+
+The versions are the ones this module pins. `terraform output addon_images` prints the images for the version you run.
+
+| Add-on | Chart (default repository) | Images |
+|---|---|---|
+| KEDA | `keda` 2.19.0 (`https://kedacore.github.io/charts`) | `ghcr.io/kedacore/keda`, `keda-metrics-apiserver` and `keda-admission-webhooks`, tag `2.19.0` |
+| cert-manager | `cert-manager` v1.20.0 (`https://charts.jetstack.io`) | `quay.io/jetstack/cert-manager-controller`, `-webhook`, `-cainjector`, `-startupapicheck` and `-acmesolver`, tag `v1.20.0` |
+| External Secrets Operator | `external-secrets` 2.1.0 (`https://charts.external-secrets.io`) | `ghcr.io/external-secrets/external-secrets`, tag `v2.1.0` |
+| Envoy Gateway | `gateway-helm` v1.9.4 (`oci://docker.io/envoyproxy`, an OCI artifact: there is no `index.yaml`) | `docker.io/envoyproxy/gateway:v1.9.4` and `docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994` |
+
+cert-manager is installed only with `tls_certificate_source = "letsencrypt"` or a cert-manager IRSA role, and Envoy Gateway only with `enable_envoy_gateway`. For Envoy Gateway the proxy image is the controller's default for the pinned version, which the module knows, so a mirrored proxy needs no extra input. The module keeps the digest the controller pins that image by, so copy the image to the mirror with its digest intact (`skopeo copy --all`, or a proxy repository) and the pods pull the same manifest as without a mirror. The module sets the proxy image and its pull Secret on the `EnvoyProxy` that it applies, because that `EnvoyProxy` replaces the chart's proxy defaults: a chart value would never reach the proxy pods. **Set the Envoy Gateway mirror and its pull Secret at install time.** The `EnvoyProxy` is applied together with the Gateway, so adding or changing them on a running install replaces that resource, and the plan shows it. Its destroy step deletes the Gateway first, which is a short outage. The two Envoy Gateway CRD files come from the `kubernetes-sigs/gateway-api` v1.6.1 release (`standard-install.yaml`) and the `envoyproxy/gateway` v1.9.4 release (`envoy-gateway-crds.yaml`).
+
+### A fresh install with a pull Secret
+
+A mirror that needs a pull Secret has a chicken-and-egg problem on a fresh install: the first apply creates EKS and installs the add-ons in one run (KEDA and External Secrets Operator are always installed), and the Secrets live in namespaces on a cluster that does not exist yet. Split the apply:
+
+Before step 1, if you copied `terraform.tfvars.example` rather than running QuickStart, set the SmithDB switches explicitly in `infra/terraform.tfvars`. The targeted apply does not produce the `smithdb_query_enabled` output, and the upgrade guard reads state without it as a 0.17 install and stops the second apply. QuickStart already writes these:
+
+```hcl
+enable_smithdb            = true
+smithdb_ingestion_enabled = true
+smithdb_query_enabled     = true
+```
+
+Or set `enable_smithdb = false` to opt out of SmithDB.
+
+1. Create the cluster first: `make init`, then `make apply ARGS="-target=module.eks"`. Terraform warns about a targeted apply; that is expected here.
+2. Point `kubectl` at the new cluster (`source infra/scripts/set-kubeconfig.sh`), then create the namespaces and the Secret for each add-on you enabled. The Secret goes in the namespace of every add-on that has `<add-on>_image_pull_secret_name` set:
+
+   ```bash
+   for ns in keda external-secrets cert-manager envoy-gateway-system; do   # drop the add-ons you did not enable
+     kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f -
+     kubectl create secret docker-registry regcred -n "$ns" \
+       --docker-server=nexus.example.com --docker-username=puller --docker-password="$MIRROR_PASSWORD"
+   done
+   ```
+
+3. Review the whole plan, then apply it: `make plan`, `make apply`. The releases accept the namespaces you created.
+
+A mirror the nodes can pull from without a Secret needs none of this.
+
+With `tls_certificate_source = "letsencrypt"` and a cert-manager pull Secret, cert-manager also starts its HTTP-01 solver pod in the namespace of each Certificate, and takes the pull Secret for it from the issuer, which this module sets. Create a Secret of the same name in every namespace that requests a certificate this way (for LangSmith, the `langsmith` namespace, once `make apply` has created it and before `make deploy`). DNS-01 starts no solver pod.
+
+### What this does not cover
+
+- **The LangSmith images and chart.** `deploy.sh` still fetches the LangSmith chart from `https://langchain-ai.github.io/helm`, and the LangSmith images come from Docker Hub.
+- **The add-ons that the EKS module installs through Blueprints:** the AWS Load Balancer Controller, metrics-server and cluster-autoscaler, which pull public charts and images, and the Istio charts when Istio is on.
+- **The EKS-managed add-ons** (vpc-cni, kube-proxy, coredns, the EBS CSI driver), which EKS installs from Amazon's regional registries.
+
+An install that blocks public egress needs those mirrored too, so this is not yet the whole list.
+
 ## Pod networking
 
 By default each pod gets an IP address from its node's subnet, so the private
@@ -1756,6 +1837,12 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `langsmith_domain` | `""` | no | Custom hostname; activates managed DNS/ACM when no certificate ARN is supplied |
 | `langsmith_custom_ca_secret_name` | `""` | no | A Secret in the LangSmith namespace holding a CA bundle, for endpoints a private CA signed (the chart's `config.customCa`). See [Custom CA bundle](#custom-ca-bundle-private-ca) |
 | `langsmith_custom_ca_secret_key` | `ca.crt` | no | The key in that Secret that holds the PEM bundle |
+| `keda_image_registry`, `cert_manager_image_registry`, `external_secrets_image_registry`, `envoy_gateway_image_registry` | `""` | no | Registry that mirrors each add-on's images (host, optional port and path, no scheme). Empty pulls from the project's own registry. See [Mirror the add-on images and charts](#mirror-the-add-on-images-and-charts) |
+| `<add-on>_image_registry_keeps_source_host` | `true` | no | Whether the mirror keeps the source registry as the first path segment. `false` for a proxy repository that serves the source paths directly. Same four add-ons |
+| `<add-on>_image_pull_secret_name` | `""` | no | A `dockerconfigjson` Secret in the add-on's namespace that its pods pull with. Needs the registry input. Same four add-ons |
+| `<add-on>_chart_repository` | The project's own | no | Where the add-on's chart is fetched from: `https://<host>/<path>` or `oci://<host>/<path>`, no trailing slash. Same four add-ons |
+| `<add-on>_chart_repository_username`, `<add-on>_chart_repository_password` | `""` | no | A login for a chart mirror that needs one; set both or neither. The password is sensitive. Same four add-ons |
+| `gateway_api_crds_url`, `envoy_gateway_crds_url` | `""` | no | Where the two Envoy Gateway CRD files are downloaded from instead of github.com. The sha256 check still applies |
 | `dns_create_zone` | `true` | no | Create a dedicated public Route 53 zone exactly matching `langsmith_domain` |
 | `dns_existing_zone_id` | `""` | when reusing DNS | Existing public parent or same-name Route 53 zone ID |
 | `dns_include_wildcard_san` | `false` | no | Add `*.langsmith_domain` to the managed ACM certificate |

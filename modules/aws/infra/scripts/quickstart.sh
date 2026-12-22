@@ -662,6 +662,13 @@ if [[ "$UPDATE_MODE" == "true" ]]; then
   _ex_smithdb=$(_read_applied_flag "enable_smithdb" false)
   _ex_smithdb_ingestion=$(_read_applied_flag "smithdb_ingestion_enabled" false)
   _ex_smithdb_query=$(_read_applied_flag "smithdb_query_enabled" false)
+  # An ingest/query enablement gate changes without an apply, so the value Terraform resolves now wins over its output.
+  # A state without the gate outputs is from 0.17, where a gate left out means off, so the outputs' false fallback stays.
+  if [[ "$_ex_smithdb" == "true" ]] &&
+    terraform -chdir="$INFRA_DIR" output -raw smithdb_query_enabled >/dev/null 2>&1 &&
+    _gates=$(_smithdb_gates 2>/dev/null); then
+    read -r _ex_smithdb_ingestion _ex_smithdb_query <<< "$_gates"
+  fi
 fi
 ENABLE_SMITHDB="false"
 SMITHDB_INGESTION="false"; SMITHDB_QUERY="false"
