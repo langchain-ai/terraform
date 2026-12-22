@@ -214,7 +214,6 @@ vpc  ──►  firewall  (AWS Network Firewall, optional — create_firewall = 
 │     └──►  alb_access_logs  (S3 bucket for ALB access logs — opt-in)
 ├──►  dns         (Route 53 zone + ACM cert, optional)
 ├──►  bastion     (jump host for private EKS access, optional)
-├──►  cloudtrail  (audit logging, optional)
 ├──►  waf         (WAF ACL on ALB, optional)
 └──►  firewall    (Network Firewall egress filter, optional)
           all ──►  langsmith (root module)
@@ -222,13 +221,12 @@ vpc  ──►  firewall  (AWS Network Firewall, optional — create_firewall = 
 
 ### Opt-In Security Modules
 
-Four modules are disabled by default and can be enabled in `terraform.tfvars`:
+These add-ons are disabled by default and can be enabled in `terraform.tfvars`:
 
 | Module | Variable | Default | Purpose |
 |--------|----------|---------|---------|
 | Network Firewall | `create_firewall` | `false` | FQDN-based egress filtering — drops all outbound traffic not in `firewall_allowed_fqdns`. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB processed. |
 | ALB access logs | `alb_access_logs_enabled` | `false` | Traffic analysis and compliance |
-| CloudTrail | `create_cloudtrail` | `false` | API call logging (skip if org trail exists) |
 | WAF | `create_waf` | `false` | WAFv2 Web ACL — OWASP Top 10, IP reputation, known bad inputs |
 | Network Firewall | `create_firewall` | `false` | AWS Network Firewall — FQDN-based egress filtering for private subnets. Intercepts outbound traffic between the private subnet route tables and the NAT gateway; allows only domains in `firewall_allowed_fqdns` (TLS SNI + HTTP Host). Requires `create_vpc = true`. Cost: ~$0.40/hr per endpoint + $0.065/GB processed. |
 
