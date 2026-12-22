@@ -88,8 +88,3 @@ s3_ttl_long_days  = 400    # ~13 months
 #------------------------------------------------------------------------------
 alb_access_logs_enabled = true
 
-# Enable CloudTrail ONLY if your org doesn't already have an account-level trail.
-# Check: aws cloudtrail describe-trails --query 'trailList[*].Name'
-create_cloudtrail             = false
-cloudtrail_multi_region       = true
-cloudtrail_log_retention_days = 365

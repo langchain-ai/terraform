@@ -8,6 +8,10 @@
 # make apply and make quickdeploy run it before terraform apply.
 # It refuses:
 #
+# - any apply while the state still holds the managed CloudTrail trail or its log bucket.
+#   0.19 removed them, so the apply would delete the trail and its audit logs.
+# - any apply while the state still holds AWS Network Firewall resources or routes.
+#   0.19 removed them, so the apply could interrupt private-subnet egress or remove its filtering.
 # - any apply while the state still holds the AWS WAF web ACL or its ALB association.
 #   0.19 removed them, so the apply would remove WAF protection from the ALB.
 # - any apply while the state still holds the NGINX ingress controller.
@@ -44,6 +48,14 @@ if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
   grep -q "No state file was found" <<< "$_state" && exit 0
   _refuse "could not read the Terraform state, so the upgrade checks cannot run: $_state"
 fi
+
+if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(_[[:alnum:]_]+)?\.cloudtrail)(\[[0-9]+\])?$' <<< "$_state"; then
+  _refuse "this state still manages CloudTrail resources, which 0.19 removed.
+       Applying could delete the trail and its audit logs.
+       Stay on 0.18 until you have moved management of the trail and log bucket out of this Terraform state or retired them and preserved any required logs." \
+    'README.md, "Upgrading from 0.18"'
+fi
+
 [[ -n "$_state" ]] || exit 0
 
 if grep -qE '(^|\.)module\.waf\[0\]\.aws_wafv2_web_acl(_association)?\.this$' <<< "$_state"; then
@@ -62,6 +74,13 @@ fi
 
 if grep -qE 'karpenter|(^|\.)kubectl_manifest\.smithdb_' <<< "$_state"; then
   _refuse "this state still has the Karpenter SmithDB node pools, and 0.18 has no Karpenter. This apply would delete them under the running SmithDB pods. Contact LangChain Support before you upgrade this install, or build a new 0.18 install."
+fi
+
+if grep -qE '(^|\.)module\.firewall\[0\]\.' <<< "$_state"; then
+  _refuse "this state still has AWS Network Firewall resources or routes, which 0.19 removed.
+       This apply could interrupt private-subnet egress or remove its filtering.
+       Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading." \
+    'README.md, "Upgrading from 0.18"'
 fi
 
 _outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \

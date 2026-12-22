@@ -136,14 +136,6 @@ resource "terraform_data" "validate_inputs" {
       error_message = "sandbox_alb_allow_nat_egress = true requires create_vpc = true, because the NAT gateway Elastic IPs are only known when Terraform manages the VPC. For bring-your-own-VPC, add your NAT egress address to alb_allowed_cidr_blocks explicitly."
     }
 
-    # Egress filtering is FQDN-based, so the sandbox callback needs the LangSmith
-    # hostname allowed. locals.firewall_allowed_fqdns appends it automatically,
-    # which is only possible when the hostname is known.
-    precondition {
-      condition     = !local.external_sandbox_runtime || !var.create_firewall || var.langsmith_domain != ""
-      error_message = "sandbox_runtime_source = \"external\" with create_firewall = true require langsmith_domain, so the sandbox cluster's callback to the LangSmith API can be added to the Network Firewall allowlist. Without it the callback is dropped as unmatched egress."
-    }
-
     precondition {
       condition     = var.tls_certificate_source != "acm" || var.acm_certificate_arn != "" || var.langsmith_domain != ""
       error_message = "When tls_certificate_source = 'acm', either acm_certificate_arn (existing cert) or langsmith_domain (auto-provision via Route 53) is required."
@@ -192,11 +184,6 @@ resource "terraform_data" "validate_inputs" {
         [for s in data.aws_subnet.pod : s.availability_zone],
       )) == 0
       error_message = "eks_pod_subnet_ids must include a subnet in every AZ that private_subnets and public_subnets are in."
-    }
-
-    precondition {
-      condition     = !var.create_firewall || var.create_vpc
-      error_message = "create_firewall = true requires create_vpc = true. Bring-your-own-VPC deployments must configure firewall routing manually."
     }
 
     precondition {
@@ -266,31 +253,14 @@ check "envoy_gateway_kubernetes_range" {
 module "vpc" {
   source = "./modules/vpc"
 
-  count            = var.create_vpc ? 1 : 0
-  vpc_name         = local.vpc_name
-  cluster_name     = local.cluster_name
-  firewall_enabled = var.create_firewall
+  count        = var.create_vpc ? 1 : 0
+  vpc_name     = local.vpc_name
+  cluster_name = local.cluster_name
 
   private_subnets = length(var.vpc_private_subnets) > 0 ? var.vpc_private_subnets : ["10.0.0.0/21", "10.0.8.0/21", "10.0.16.0/21"]
   public_subnets  = length(var.vpc_public_subnets) > 0 ? var.vpc_public_subnets : ["10.0.40.0/21", "10.0.48.0/21", "10.0.56.0/21"]
 
   pod_cidr = local.custom_networking ? var.eks_pod_cidr : null
-}
-
-module "firewall" {
-  source = "./modules/firewall"
-  count  = var.create_firewall ? 1 : 0
-
-  name                    = local.firewall_name
-  vpc_id                  = local.vpc_id
-  nat_gateway_id          = module.vpc[0].nat_gateway_id
-  nat_gateway_az          = module.vpc[0].nat_gateway_az
-  firewall_subnet_cidr    = var.firewall_subnet_cidr
-  private_route_table_ids = module.vpc[0].private_route_table_ids
-  allowed_fqdns           = local.firewall_allowed_fqdns
-  tags                    = local.common_tags
-
-  depends_on = [module.vpc]
 }
 
 # BYO VPC with custom networking: the pod subnets' AZs and CIDRs, and the AZs of
@@ -835,18 +805,6 @@ resource "aws_vpc_security_group_ingress_rule" "alb_to_istio" {
   description                  = "Allow ALB to reach Istio ingress gateway pods on HTTP (target-type: ip)"
 
   tags = local.common_tags
-}
-
-module "cloudtrail" {
-  source = "./modules/cloudtrail"
-  count  = var.create_cloudtrail ? 1 : 0
-
-  trail_name            = "${local.base_name}-trail"
-  bucket_name           = "${local.base_name}-cloudtrail-logs-${random_id.bucket_suffix.hex}"
-  is_multi_region_trail = var.cloudtrail_multi_region
-  log_retention_days    = var.cloudtrail_log_retention_days
-  force_destroy         = true
-  tags                  = local.common_tags
 }
 
 module "monitoring" {

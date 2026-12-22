@@ -576,27 +576,6 @@ variable "sandbox_alb_allow_nat_egress" {
 }
 
 #------------------------------------------------------------------------------
-# CloudTrail
-#------------------------------------------------------------------------------
-variable "create_cloudtrail" {
-  type        = bool
-  description = "Create a CloudTrail trail logging all AWS API calls to S3. Skip if your organization already has an account-level or org-level trail."
-  default     = false
-}
-
-variable "cloudtrail_multi_region" {
-  type        = bool
-  description = "Record API calls across all regions. Recommended — single-region trails miss global service events."
-  default     = true
-}
-
-variable "cloudtrail_log_retention_days" {
-  type        = number
-  description = "Days to retain CloudTrail logs in S3. Set 0 to keep indefinitely."
-  default     = 365
-}
-
-#------------------------------------------------------------------------------
 # Monitoring — CloudWatch alarms on the data stores
 #------------------------------------------------------------------------------
 variable "create_monitoring" {
@@ -619,32 +598,6 @@ variable "monitoring_alarm_topic_arn" {
   validation {
     condition     = var.monitoring_alarm_topic_arn == "" || try(split(":", var.monitoring_alarm_topic_arn)[3] == var.region, false)
     error_message = "monitoring_alarm_topic_arn must be a topic in ${var.region}, the region of the alarms: CloudWatch alarms publish only to SNS topics in their own region."
-  }
-}
-
-#------------------------------------------------------------------------------
-# Network Firewall — egress filtering
-#------------------------------------------------------------------------------
-variable "create_firewall" {
-  type        = bool
-  description = "Deploy AWS Network Firewall with FQDN-based egress filtering. Intercepts all outbound internet traffic from private subnets and drops everything not in firewall_allowed_fqdns. Requires create_vpc = true. Cost: ~$0.395/hr per endpoint + $0.065/GB processed."
-  default     = false
-}
-
-variable "firewall_allowed_fqdns" {
-  type        = list(string)
-  description = "Domains allowed for outbound internet traffic when create_firewall = true. Matched against TLS SNI (HTTPS) and HTTP Host headers. All other destinations are dropped."
-  default     = ["beacon.langchain.com"]
-}
-
-variable "firewall_subnet_cidr" {
-  type        = string
-  description = "CIDR block for the firewall subnet. Must be within the VPC CIDR (default 10.0.0.0/16) and must not overlap with the default VPC subnets: private 10.0.0.0/21, 10.0.8.0/21, 10.0.16.0/21 and public 10.0.40.0/21, 10.0.48.0/21, 10.0.56.0/21."
-  default     = "10.0.64.0/21"
-
-  validation {
-    condition     = can(cidrhost(var.firewall_subnet_cidr, 0))
-    error_message = "firewall_subnet_cidr must be a valid CIDR block (e.g. 10.0.64.0/21)."
   }
 }
 

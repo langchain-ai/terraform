@@ -84,4 +84,3 @@ s3_ttl_long_days  = 90
 # Security add-ons — all off for dev
 #------------------------------------------------------------------------------
 # alb_access_logs_enabled = false
-# create_cloudtrail       = false
