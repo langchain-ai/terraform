@@ -464,7 +464,7 @@ run "each_cluster_keeps_its_own_eni_tags_and_the_cni_settings" {
     branch = "sandbox-test"
     eks_addons = {
       vpc-cni = {
-        configuration_values = jsonencode({
+        configuration_values = yamlencode({
           env = {
             WARM_ENI_TARGET     = "2"
             ADDITIONAL_ENI_TAGS = jsonencode({ network = "pods", branch = "stale" })

@@ -42,10 +42,10 @@ locals {
     )
   }
 
-  # The CNI creates pod ENIs outside default_tags. ADDITIONAL_ENI_TAGS is
-  # itself a JSON string inside the add-on configuration. Keep ENI-only tags
-  # and other settings, but let invalid JSON fail rather than dropping them.
-  vpc_cni_config = jsondecode(coalesce(try(var.eks_addons["vpc-cni"].configuration_values, null), "{}"))
+  # The CNI creates pod ENIs outside default_tags. EKS accepts YAML or JSON
+  # for the add-on configuration, but ADDITIONAL_ENI_TAGS must be a JSON string
+  # in either format. Let malformed input fail rather than dropping settings.
+  vpc_cni_config = yamldecode(coalesce(try(var.eks_addons["vpc-cni"].configuration_values, null), "{}"))
   eni_tags       = jsondecode(coalesce(try(local.vpc_cni_config.env.ADDITIONAL_ENI_TAGS, null), "{}"))
   vpc_cni_env = merge(
     try(local.vpc_cni_config.env, {}),

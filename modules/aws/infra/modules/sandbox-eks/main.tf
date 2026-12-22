@@ -42,7 +42,7 @@ locals {
 
   # As in ../eks, keep the operator's CNI and ENI-specific settings. The
   # sandbox cluster uses the node subnets even with custom networking on the main cluster.
-  vpc_cni_config = jsondecode(coalesce(try(var.cluster_addons["vpc-cni"].configuration_values, null), "{}"))
+  vpc_cni_config = yamldecode(coalesce(try(var.cluster_addons["vpc-cni"].configuration_values, null), "{}"))
   eni_tags       = jsondecode(coalesce(try(local.vpc_cni_config.env.ADDITIONAL_ENI_TAGS, null), "{}"))
   vpc_cni_configuration_values = jsonencode(merge(local.vpc_cni_config, {
     env = merge(try(local.vpc_cni_config.env, {}), {
