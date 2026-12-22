@@ -31,7 +31,7 @@ Implementation is how it keeps that promise today.
 |---|---|
 | A value the user set is never overwritten | The name of the internal variable that holds it |
 | Re-running the tool keeps every earlier choice | The order of statements that write the file |
-| Turning a feature off deletes nothing | That a flag maps to `count = 1` |
+| An opt-in flag adds only the intended resource to the plan, and leaving it off omits that resource | The name of the local that computes the resource count |
 | An invalid combination is refused with a clear message | That a specific helper function is called |
 | Two features that interact still work together | A default number repeated back from its declaration |
 | A security property holds (no credentials exposed, no open port) | The exact shape of an intermediate data structure |
@@ -56,6 +56,7 @@ Don't write them:
 - **Refusal.** An invalid or dangerous input stops early with a message, and leaves state unchanged.
 - **Regression.** A bug that happened once, written as the user saw it, so it can't come back silently.
 - **Safety.** Turning something off deletes no data, and a default doesn't open access.
+- **Terraform flag wiring.** Keep tests for both flag values when they check which resources the plan adds or omits.
 - **Cross-boundary contracts.** One component writes what another reads, such as a generated config file another tool parses.
 
 ## How to add a test with care
@@ -75,7 +76,7 @@ Don't write them:
 
 ## How to remove a test with care
 
-Remove a test only when you can give a specific reason from the list above (echo, toggle, default, always-true, mocked-away, or duplicate).
+Remove a test only when you can give a specific reason from the list above (echo, internal toggle, default, always-true, mocked-away, or duplicate).
 If you can't name the reason, keep the test.
 
 Before deleting, check:
@@ -99,10 +100,14 @@ Report every removal with its reason in one line, so a reviewer can disagree.
 Weak:
 
 ```hcl
-# Restates `count = var.create_waf ? 1 : 0`.
-run "waf_on" {
-  variables { create_waf = true }
-  assert { condition = length(module.waf) == 1 }
+# Repeats the input declaration without checking anything the plan does.
+run "check_declared_default" {
+  command = plan
+
+  assert {
+    condition     = var.max_nodes == 5
+    error_message = "Expected the declared max_nodes default to be 5"
+  }
 }
 ```
 
