@@ -222,28 +222,6 @@ aws elbv2 describe-load-balancer-attributes --load-balancer-arn "$ALB_ARN" \
 
 ---
 
-### WAF
-
-Requires the ALB module to be enabled (`create_alb = true`) — WAF attaches to the ALB ARN.
-
-```hcl
-# terraform.tfvars
-create_waf = true
-```
-
-**Expected plan**: +2 resources — `aws_wafv2_web_acl.this`, `aws_wafv2_web_acl_association.this`.
-
-**Verify**:
-```bash
-REGION=$(grep '^region' infra/terraform.tfvars | sed 's/.*= *"\(.*\)".*/\1/')
-ALB_ARN=$(terraform -chdir=infra output -raw alb_arn)
-aws wafv2 get-web-acl-for-resource --region "$REGION" \
-  --resource-arn "$ALB_ARN" \
-  --query 'WebACL.Name'   # "{name_prefix}-{environment}-waf"
-```
-
----
-
 ## Pass 2 Quick Start
 
 After Pass 1 completes and `make preflight-post` is green, use `make quickdeploy` as a shortcut to run the full Pass 2 sequence in one command:

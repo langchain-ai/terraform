@@ -28,7 +28,6 @@ run "optional_modules_absent_when_flags_are_false" {
 
   variables {
     create_monitoring        = false
-    create_waf               = false
     create_bastion           = false
     create_cert_manager_irsa = false
     enable_sandboxes         = false
@@ -38,10 +37,6 @@ run "optional_modules_absent_when_flags_are_false" {
   assert {
     condition     = length(module.monitoring) == 0
     error_message = "create_monitoring = false still planned the CloudWatch alarms"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_waf = false still planned the WAF"
   }
   assert {
     condition     = length(module.bastion) == 0
@@ -88,19 +83,6 @@ run "keda_is_planned_with_every_feature_flag_off" {
 # Every run flips exactly one flag, so a run that also plans a sibling module
 # means two gates read the same variable.
 
-run "create_waf_adds_the_waf" {
-  command = plan
-
-  variables {
-    create_waf = true
-  }
-
-  assert {
-    condition     = length(module.waf) == 1
-    error_message = "create_waf = true did not plan the WAF"
-  }
-}
-
 run "create_bastion_adds_only_the_bastion" {
   command = plan
 
@@ -111,10 +93,6 @@ run "create_bastion_adds_only_the_bastion" {
   assert {
     condition     = length(module.bastion) == 1
     error_message = "create_bastion = true did not plan the bastion"
-  }
-  assert {
-    condition     = length(module.waf) == 0
-    error_message = "create_bastion = true also planned the WAF"
   }
 }
 

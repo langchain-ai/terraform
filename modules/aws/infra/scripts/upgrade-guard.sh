@@ -12,6 +12,8 @@
 #   0.19 removed them, so the apply would delete the trail and its audit logs.
 # - any apply while the state still holds AWS Network Firewall resources or routes.
 #   0.19 removed them, so the apply could interrupt private-subnet egress or remove its filtering.
+# - any apply while the state still holds the AWS WAF web ACL or its ALB association.
+#   0.19 removed them, so the apply would remove WAF protection from the ALB.
 # - any apply while the state still holds the NGINX ingress controller.
 #   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
 #   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
@@ -55,6 +57,14 @@ if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(
 fi
 
 [[ -n "$_state" ]] || exit 0
+
+if grep -qE '(^|\.)module\.waf\[0\]\.aws_wafv2_web_acl(_association)?\.this$' <<< "$_state"; then
+  echo "ERROR: this install still manages AWS WAF, which 0.19 removes." >&2
+  echo "       Applying 0.19 would remove WAF protection from the ALB." >&2
+  echo "       Stay on 0.18 until you move WAF management outside this Terraform root, or explicitly remove it on 0.18 if you no longer need it." >&2
+  echo '       See README.md, "Upgrading from 0.18".' >&2
+  exit 1
+fi
 
 # Any one of the three: a failed apply can leave part of the set behind.
 if grep -qE '(^|\.)(helm_release\.nginx_ingress|terraform_data\.nginx_target_group_binding|aws_vpc_security_group_ingress_rule\.alb_to_nginx)\[' <<< "$_state"; then

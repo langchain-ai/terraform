@@ -1765,7 +1765,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `bastion_existing_security_group_id` | `null` | no | Attach an existing SG to the bastion instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
 | `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
 | `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
-| `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
 | `enable_deployments` | `false` | no | Enable LangSmith Deployments (listener, operator, host-backend) |
 | `enable_fleet` | `false` | no | Enable Fleet and its required host-backend; full LangSmith Deployments is optional |
 | `enable_insights` | `false` | no | Enable AI-powered trace analysis |
@@ -1823,6 +1822,12 @@ On 0.18, before you upgrade:
 The upgrade guard checks the Terraform state for any firewall resource or route, including a partial deployment.
 If it finds one, `make apply` and `make quickdeploy` refuse, because the apply could interrupt private-subnet egress or remove its filtering.
 Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading.
+
+### Managed WAF
+
+0.19 removes the `create_waf` input and the `waf` module that managed the web ACL and its ALB association.
+The upgrade guard refuses when the Terraform state still manages the web ACL or its association, because applying 0.19 would remove WAF protection from the ALB.
+On 0.18, move WAF management outside this Terraform root, or remove it if you no longer need it, before upgrading.
 
 ---
 

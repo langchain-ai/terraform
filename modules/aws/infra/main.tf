@@ -822,17 +822,6 @@ module "monitoring" {
   tags = local.common_tags
 }
 
-module "waf" {
-  source = "./modules/waf"
-  count  = var.create_waf ? 1 : 0
-
-  name    = "${local.base_name}-waf"
-  alb_arn = module.alb.alb_arn
-  tags    = local.common_tags
-
-  depends_on = [module.alb]
-}
-
 module "bastion" {
   source = "./modules/bastion"
   count  = var.create_bastion ? 1 : 0
