@@ -20,7 +20,7 @@ Use US spelling, no em dashes, and no emojis.
 
 ## Workflow
 
-1. Confirm the target branch and read its `AGENTS.md`. In this repository, start new work on `main`. For a maintenance backport, follow the target branch's backport rules.
+1. Confirm the target branch and read its `AGENTS.md`. Start current Helm chart line work on `main` and stage next-line work on `cutover/<line>`. For a maintenance backport, follow the target branch's backport rules.
 2. Run checks for the files you changed. On `main`, use `bash scripts/check.sh modules/<provider>` for Terraform roots, `bash scripts/plan-tests.sh modules/<provider>` for root changes covered by plan tests, and `bash scripts/check.sh --scripts` for shell edits. Check the target branch's CI for other checks and maintainer instructions. These commands are not Markdown linters.
 3. Follow the requester's confirmation and draft preferences and the tools' authorization rules. Use the agreed remote and explicit branch refs, and do not force-push by default.
 4. Use the PR tool available in your environment. Verify the PR's base, head, and changed files before sharing its URL.
