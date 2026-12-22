@@ -972,7 +972,6 @@ if [[ -z "${ALB_SCHEME:-}" ]]; then
   ALB_SCHEME="internet-facing"
   [[ "$PROFILE" == "dev" ]] && ALB_SCHEME="$(_existing "alb_scheme" "internet-facing")"
 fi
-ALB_LOGS="$(_existing "alb_access_logs_enabled" "false")"
 # No SSO question: `make sso` turns it on after checking its prerequisites, so keep the existing value instead of dropping it.
 ENABLE_SSO_OIDC="$(_existing "enable_sso_oidc" "false")"
 
@@ -983,8 +982,6 @@ if [[ "$PROFILE" == "prod" ]]; then
     ALB_SCHEME="internal"
   fi
 
-  echo ""
-  _ask_yn "$(_choice_arg "alb_access_logs_enabled")" "$(_numbered_prompt "10.2" "Enable ALB access logs?")" "$([[ "$(_existing "alb_access_logs_enabled" "false")" == "true" ]] && echo "y" || echo "n")" && ALB_LOGS="true" || ALB_LOGS="false"
   echo ""
 else
   printf "  $(_dim "Dev profile: security add-ons skipped. Edit terraform.tfvars to enable.")\n"
@@ -1199,7 +1196,6 @@ _show_summary() {
 
   _summary_section "10. Security & Access"
   _summary_row "ALB scheme:" "$ALB_SCHEME"
-  _summary_bool_row "ALB access logs:" "$ALB_LOGS"
   _summary_bool_row "SSO login:" "$ENABLE_SSO_OIDC"
 
   _summary_section "11. S3 Data Retention"
@@ -1393,7 +1389,6 @@ cat >> "$OUTPUT" << TFVARS
 # Security & Access
 #------------------------------------------------------------------------------
 alb_scheme              = "${ALB_SCHEME}"
-alb_access_logs_enabled = ${ALB_LOGS}
 enable_sso_oidc         = ${ENABLE_SSO_OIDC}
 
 #------------------------------------------------------------------------------

@@ -1699,7 +1699,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `langsmith_namespace` | `langsmith` | no | Kubernetes namespace for LangSmith |
 | `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
 | `alb_scheme` | `internet-facing` | no | ALB scheme: `internet-facing` or `internal` |
-| `alb_access_logs_enabled` | `false` | no | Enable ALB access logging to S3 |
 | `alb_existing_security_group_id` | `null` | no | Attach an existing SG to the ALB instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
 | `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
 | `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
@@ -1776,6 +1775,16 @@ On 0.18:
 1. Set up and verify another way to reach the private network.
 2. Set `create_bastion = false` and run `make apply`.
 3. Remove the bastion settings from `terraform.tfvars`.
+
+### ALB access logs
+
+0.19 removes the `alb_access_logs_enabled` input and the managed ALB access log bucket, its policy, and its public access block.
+The upgrade guard checks the state for those resources, and `make apply` and `make quickdeploy` refuse while it still holds them.
+Destroying the bucket deletes its logs, so before upgrading, on 0.18:
+
+1. Back up any logs you need.
+2. Set `alb_access_logs_enabled = false` and apply.
+3. Remove the `alb_access_logs_enabled` setting.
 
 ---
 

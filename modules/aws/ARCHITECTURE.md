@@ -187,18 +187,9 @@ vpc
 ├──►  redis       (ElastiCache, private subnets from VPC)
 ├──►  storage     (S3 bucket + VPC Gateway Endpoint)
 ├──►  alb         (pre-provisioned ALB, public subnets)
-│     └──►  alb_access_logs  (S3 bucket for ALB access logs — opt-in)
 └──►  dns         (Route 53 zone + ACM cert, optional)
           all ──►  langsmith (root module)
 ```
-
-### Opt-In Security Modules
-
-These add-ons are disabled by default and can be enabled in `terraform.tfvars`:
-
-| Module | Variable | Default | Purpose |
-|--------|----------|---------|---------|
-| ALB access logs | `alb_access_logs_enabled` | `false` | Traffic analysis and compliance |
 
 ### cert-manager Module
 

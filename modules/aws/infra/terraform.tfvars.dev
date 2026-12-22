@@ -79,8 +79,3 @@ tls_certificate_source = "none"
 s3_ttl_enabled    = true
 s3_ttl_short_days = 7      # shorter retention for dev
 s3_ttl_long_days  = 90
-
-#------------------------------------------------------------------------------
-# Security add-ons — all off for dev
-#------------------------------------------------------------------------------
-# alb_access_logs_enabled = false

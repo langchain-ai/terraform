@@ -82,9 +82,3 @@ langsmith_domain       = "langsmith.example.com"   # ← change to your domain
 s3_ttl_enabled    = true
 s3_ttl_short_days = 14
 s3_ttl_long_days  = 400    # ~13 months
-
-#------------------------------------------------------------------------------
-# Security add-ons — recommended for production
-#------------------------------------------------------------------------------
-alb_access_logs_enabled = true
-

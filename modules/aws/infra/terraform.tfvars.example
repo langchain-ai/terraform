@@ -657,14 +657,6 @@ langsmith_namespace = "langsmith"
 #
 # sandbox_alb_allow_nat_egress = false
 
-# ALB Access Logs — captures every request that hits the ALB:
-#   client IP, request URI, response latency, HTTP status code.
-#   Docs: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html
-#   Creates a dedicated S3 bucket with the required ELB delivery policy.
-#   Useful for: traffic analysis, security forensics, compliance audits.
-#   Cost: S3 storage only (~$0.023/GB/month in us-east-1).
-# alb_access_logs_enabled = false
-
 # CloudWatch alarms on the data stores, at LangSmith's recommended thresholds:
 #   Redis memory above 80% (warning) and 90% (critical) of maxmemory, Redis
 #   evictions, and for each RDS PostgreSQL instance a 15-minute CPU above 60% and

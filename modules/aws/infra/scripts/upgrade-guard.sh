@@ -16,6 +16,8 @@
 #   0.19 removed them, so the apply would remove WAF protection from the ALB.
 # - any apply while the state still holds the AWS bastion.
 #   0.19 removed it, so the apply would delete an instance operators may still use for access.
+# - any apply while the state still holds the ALB access log bucket.
+#   0.19 removed it, and destroying the bucket deletes its logs.
 # - any apply while the state still holds the NGINX ingress controller.
 #   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
 #   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
@@ -72,6 +74,14 @@ fi
 if grep -qE '(^|\.)(helm_release\.nginx_ingress|terraform_data\.nginx_target_group_binding|aws_vpc_security_group_ingress_rule\.alb_to_nginx)\[' <<< "$_state"; then
   _refuse "this install still runs the NGINX ingress controller, which 0.18 removed. This apply would delete it and leave the ALB with nothing behind it. Keep the previous release until the install has moved to Envoy Gateway, Istio, or ALB." \
     'README.md, "Moving off NGINX ingress"'
+fi
+
+if grep -qE '(^|\.)module\.alb\.aws_s3_bucket(_policy|_public_access_block)?\.access_logs\[0\]$' <<< "$_state"; then
+  echo 'ERROR: this state still has Terraform-managed ALB access logs, which 0.19 removed.' >&2
+  echo '       Before upgrading, back up any logs you need: the 0.18 logging bucket is configured to delete its contents when destroyed.' >&2
+  echo '       On 0.18, set alb_access_logs_enabled to false and apply; then remove that setting before upgrading.' >&2
+  echo '       See README.md, "Upgrading from 0.18".' >&2
+  exit 1
 fi
 
 if grep -qE 'karpenter|(^|\.)kubectl_manifest\.smithdb_' <<< "$_state"; then

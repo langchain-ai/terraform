@@ -759,8 +759,6 @@ module "alb" {
   allowed_security_group_ids = local.alb_allowed_security_group_ids
   tls_certificate_source     = var.tls_certificate_source
   acm_certificate_arn        = var.acm_certificate_arn != "" ? var.acm_certificate_arn : (local.dns_enabled && var.tls_certificate_source == "acm" ? module.dns[0].certificate_arn : "")
-  access_logs_enabled        = var.alb_access_logs_enabled
-  bucket_suffix              = random_id.bucket_suffix.hex
   enable_envoy_gateway       = local.enable_envoy_gateway
   enable_istio_gateway       = var.enable_istio_gateway
   tags                       = local.common_tags
