@@ -126,7 +126,7 @@ def test_test_clusters_show_every_state_a_card_can_be_in():
     out = render(FleetPage(rts, 0, 10.0, 0, __import__("time").time()), width=200)
     for want in ("whole install", "rollout helm langsmith 0.18.30", "2 failing",
                  "ingest queue", "INGEST REJECTED", "scaled  ingest-queue 4→6",
-                 "set an API key", "can't reach the cluster", "latest error"):
+                 "add a workspace API key", "can't reach the cluster", "latest error"):
         assert want in out, want
 
     # One color per card, from the worst thing it shows; a rollout alone isn't a warning.

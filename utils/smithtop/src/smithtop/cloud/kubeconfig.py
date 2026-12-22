@@ -8,6 +8,11 @@ explicit name (--context, or a connection's CONTEXT), else the merged
 current-context. So `source set-kubeconfig.sh` from an install's module, then
 `smithtop`, reads the cluster kubectl now points at.
 
+When kubectl itself has nothing to point at (no --kubeconfig, no $KUBECONFIG, and
+~/.kube/config missing or with no current-context), stray() finds the files the
+install modules write in ~/.kube, one per cluster, so a person who never ran the
+`source` step still gets their cluster.
+
 Credentials, as kubectl takes them: a bearer token (inline, or a tokenFile read
 again whenever it changes), a client certificate (inline or files; what k3s and
 kubeadm write), or an exec plugin (aws eks get-token, gke-gcloud-auth-plugin,
@@ -84,6 +89,68 @@ def paths(explicit: str = "", env: dict[str, str] | None = None) -> list[Path]:
     if env.get("KUBECONFIG"):
         return [Path(p).expanduser() for p in env["KUBECONFIG"].split(os.pathsep) if p]
     return [Path(DEFAULT).expanduser()]
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A kubeconfig file the install modules wrote: what a person needs to tell
+    them apart, never what is in it."""
+    path: Path
+    context: str
+    host: str
+
+
+def _doc(path: Path) -> dict[str, Any]:
+    import yaml
+
+    try:
+        if path.stat().st_size > 1_000_000:
+            return {}
+        doc = yaml.safe_load(path.read_text())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _server_host(doc: dict[str, Any], context: str) -> str:
+    ctx = next((c.get("context") or {} for c in doc.get("contexts") or []
+                if isinstance(c, dict) and c.get("name") == context), {})
+    cluster = next((c.get("cluster") or {} for c in doc.get("clusters") or []
+                    if isinstance(c, dict) and c.get("name") == ctx.get("cluster")), {})
+    return urlsplit(str(cluster.get("server") or "")).hostname or ""
+
+
+def stray(explicit: str = "", env: dict[str, str] | None = None, home: Path | None = None,
+          context: str = "") -> list[Candidate]:
+    """The kubeconfigs in ~/.kube that kubectl doesn't read, when it has none to use.
+
+    The modules write one file a cluster (~/.kube/langsmith-<cluster>), and the
+    bare-metal repo writes ~/.kube/<cluster>.yaml; neither makes itself kubectl's
+    current context until set-kubeconfig.sh is sourced, so smithtop reported
+    "no kubeconfig" about a cluster that was installed and running. Empty when
+    the person chose a file (explicit, $KUBECONFIG) or ~/.kube/config works (it
+    has a current-context, or holds the context named). Never ~/.kube/config
+    itself, which is the customer's own file, nor a folder such as cache/.
+    """
+    env = os.environ if env is None else env
+    if explicit or env.get("KUBECONFIG"):
+        return []
+    kube = (home or Path.home()) / ".kube"
+    main = _doc(kube / "config")
+    named = any(isinstance(c, dict) and c.get("name") == context
+                for c in main.get("contexts") or [])
+    if main.get("current-context") or (context and named):
+        return []
+    found = []
+    for p in sorted(kube.iterdir()) if kube.is_dir() else []:
+        if p.name == "config" or not p.is_file():
+            continue
+        if not (p.name.startswith("langsmith-") or p.suffix in (".yaml", ".yml")):
+            continue
+        doc = _doc(p)
+        if current := doc.get("current-context"):
+            found.append(Candidate(p, str(current), _server_host(doc, str(current))))
+    return found
 
 
 def _private_file(data: bytes, suffix: str) -> str:

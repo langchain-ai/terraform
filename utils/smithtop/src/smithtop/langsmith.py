@@ -20,6 +20,7 @@ import time
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,7 +31,7 @@ from rich.text import Text
 from urllib3.exceptions import InsecureRequestWarning
 
 from . import fmt, theme
-from .config import LangSmithConfig
+from .config import LangSmithConfig, Secret
 from .errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed, TlsError, request_json
 from .health import InstanceHealth
 from .panel import Panel, table
@@ -60,9 +61,30 @@ class LangSmithClient:
         self.cfg = cfg
         self._base_url = base_url
         self.session = session or requests.Session()
-        self._key = cfg.api_key.get()
         # None until the first call; False when only unverified TLS worked.
         self.tls_verified: bool | None = None
+
+    @property
+    def _key(self) -> str | None:
+        # Read each call: pressing k in the dashboard puts a key in cfg while panels run.
+        return self.cfg.api_key.get()
+
+    def url(self) -> str:
+        """The install's URL as the cluster shows it; raises PanelError when it doesn't yet."""
+        return (self._base_url() or "").rstrip("/")
+
+    def check_key(self, key: str) -> str | None:
+        """Why this install won't take the key, or None: one authenticated read through
+        the same call as every panel, so the https and no-redirect rules still hold."""
+        probe = LangSmithClient(replace(self.cfg, api_key=Secret(key)), self._base_url,
+                                session=self.session)
+        try:
+            probe.get("/api/v1/sessions", params={"limit": 1})
+        except NoAccess:
+            return "LangSmith refused that key: is it a workspace key from this install?"
+        except PanelError as e:
+            return str(e)  # request_json already took the key out of it
+        return None
 
     def call(self, method: str, path: str, *, auth: bool = True, **kwargs: Any) -> Any:
         base = (self._base_url() or "").rstrip("/")
@@ -71,8 +93,8 @@ class LangSmithClient:
         headers = {"accept": "application/json"}
         if auth:
             if not self._key:
-                raise NotConfigured(f"optional: set {self.cfg.key_hint()} to a workspace "
-                                    "Viewer key to see this panel")
+                raise NotConfigured(f"optional: add a workspace API key (k in the dashboard, "
+                                    f"or {self.cfg.key_hint()}) to see this panel")
             if not base.startswith("https://") and not _loopback(base):
                 raise PanelFailed(f"{method} {path.split('?')[0]}: the LangSmith URL is not "
                                   "https, so the API key was not sent")
@@ -94,7 +116,8 @@ class LangSmithClient:
             if auth:
                 # The handshake failed before any header was sent; never retry with the key.
                 raise TlsError(f"{what}: TLS certificate not trusted, so the API key was not "
-                               "sent; give the connection the install's CA bundle") from None
+                               "sent; trust the install's CA on this machine (the browser's store), "
+                               "or give the connection a CA_BUNDLE") from None
         # Unauthenticated health reads only: fall back to an unverified connection.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", InsecureRequestWarning)
@@ -225,7 +248,7 @@ class HealthPanel(Panel):
         if exp:
             t.append(f"  license until {exp[:10]}")
         if data.get("tls") is False:
-            t.append("\nTLS not verified: give the connection the install's CA bundle",
+            t.append("\nTLS not verified: trust the install's CA on this machine (the browser's store), or set CA_BUNDLE",
                      style=theme.WARN)
         flags = info.get("instance_flags") or {}
         on = sorted(k for k, v in flags.items() if v is True)

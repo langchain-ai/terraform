@@ -841,7 +841,7 @@ def summary_lines(results: dict[str, PanelResult], now: float,
                 (f" · queue {fmt.num(queued)}" if queued is not None else "", ""),
                 (" growing" if queued is not None and queue_growing(inst) else "", WARN))
             if h.get("tls") is False:
-                row("", ("TLS not verified: the connection needs a CA bundle", WARN))
+                row("", ("TLS not verified: trust the install's CA on this machine (the browser's store), or set CA_BUNDLE", WARN))
         else:
             row("ls", missing("ls_health"))
 
@@ -858,7 +858,7 @@ def summary_lines(results: dict[str, PanelResult], now: float,
                 # Quiet now: how long it's been quiet says more than "0 failing".
                 parts[1:] = [(f" · last run {fmt.ago(act['last_run_start_time'])} ago", LABEL)]
             row("runs", *parts)
-        else:
+        elif _status(results, "ls_rate") != "not configured":  # no key: the LANGSMITH block says so
             row("runs", missing("ls_rate"))
         limits = _ok(results, "ls_limits")
         if limits and limits.get("in_reject_set"):
@@ -1143,7 +1143,8 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
             log_lines, now=now, span=span, full=None, height=h,
             unit=lambda v: f"{v:.0f}", overlay=log_errs, color=ACCENT, marks=marks)))
 
-    side.append(_langsmith_block(r))
+    if (ls_runs := _langsmith_block(r)) is not None:
+        side.append(ls_runs)
     ds = _ok(r, "datastores")
     if ds is not None:
         side.append(_text_block("datastores", "DATASTORES", _datastore_lines(ds)))
@@ -1300,7 +1301,8 @@ class LangSmithView:
                 + (1 + len(self.window) if self.window else 0))
 
 
-def langsmith_view(r: dict[str, PanelResult]) -> LangSmithView:
+def langsmith_view(r: dict[str, PanelResult], keyboard: bool = True) -> LangSmithView:
+    """keyboard: the page has the K key; the fleet cards don't, and say where to find it."""
     inst = _ok(r, "ls_instance")
     activity, rate, limits = _ok(r, "ls_activity"), _ok(r, "ls_rate"), _ok(r, "ls_limits")
     install = health.rows(inst) if inst is not None else []
@@ -1309,8 +1311,9 @@ def langsmith_view(r: dict[str, PanelResult]) -> LangSmithView:
     if inst is None and not live and not window:
         why = _status_line(r, "ls_activity" if "ls_activity" in r else "ls_rate")
         if "not configured" in why.plain or "ls_activity" not in r and "ls_rate" not in r:
-            why = Text("set an API key (a workspace Viewer's is enough) for runs, errors, "
-                       "latency and usage", style=LABEL)
+            # Information, not a fault: the cluster side needs no key.
+            why = Text("add a workspace API key: press K" if keyboard else
+                       "add a workspace API key: Enter to open it, then k", style=LABEL)
     scope = []
     if inst is not None:
         scope.append("whole install")
@@ -1339,7 +1342,8 @@ def _instance_block(r: dict[str, PanelResult], now: float, span: float) -> Block
     return blk
 
 
-def _langsmith_block(r: dict[str, PanelResult]) -> Block:
+def _langsmith_block(r: dict[str, PanelResult]) -> Block | None:
+    """None without a key: the LANGSMITH block under the pods already says so, once."""
     lines: list[Text] = []
     rate = _ok(r, "ls_rate")
     if rate is not None:
@@ -1351,8 +1355,7 @@ def _langsmith_block(r: dict[str, PanelResult]) -> Block:
     else:
         status = _status_line(r, "ls_rate")
         if "not configured" in status.plain:
-            status = Text("set LANGSMITH_API_KEY (workspace Viewer) for runs, errors, projects",
-                          style=LABEL)
+            return None
         lines.append(status)
         extra = ""
     return _text_block("langsmith", "LANGSMITH RUNS", lines, extra)

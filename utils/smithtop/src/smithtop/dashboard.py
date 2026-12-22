@@ -197,9 +197,9 @@ class _TabBar:
     then the keys alone, so the controls are never cut off."""
 
     def __init__(self, tab: int, span: float, rate: float, view: View | None = None,
-                 many: bool = False, back: bool = False):
+                 many: bool = False, back: bool = False, ask_key: bool = False):
         self.tab, self.span, self.rate, self.view, self.many = tab, span, rate, view, many
-        self.back = back
+        self.back, self.ask_key = back, ask_key
 
     def form(self, level: int) -> Text:
         bar = Text(no_wrap=True, overflow="ellipsis")
@@ -235,8 +235,11 @@ class _TabBar:
                 bar.append(key, style=KEY)
                 bar.append(word, style=LABEL)
         q = "q menu" if self.back else "q quit"
-        bar.append(f"   ←/→ tabs · r refresh · {q}" if level < 2 else "  ←/→ r q",
-                   style=LABEL)
+        bar.append("   ←/→ tabs · r refresh · " if level < 2 else "  ←/→ r ", style=LABEL)
+        if self.ask_key:  # only while there is no key to add
+            bar.append("K", style=KEY)
+            bar.append(" key · " if level < 2 else " ", style=LABEL)
+        bar.append(q if level < 2 else "q", style=LABEL)
         if self.many:
             bar.append(" · [/] connection" if level < 2 else " [ ]", style=LABEL)
         return bar
@@ -250,8 +253,9 @@ class _TabBar:
 
 
 def _tab_bar(tab: int, span: float = RANGES[0], rate: float = BASE_RATE,
-             view: View | None = None, many: bool = False, back: bool = False) -> _TabBar:
-    return _TabBar(tab, span, rate, view, many, back)
+             view: View | None = None, many: bool = False, back: bool = False,
+             ask_key: bool = False) -> _TabBar:
+    return _TabBar(tab, span, rate, view, many, back, ask_key)
 
 
 # Feeds whose age the header shows, by panel key.
@@ -344,7 +348,7 @@ def _ls_version(cfg: Config, results: dict[str, PanelResult]) -> str:
 
 def _tall_header(cfg: Config, adapter: CloudAdapter, results: dict[str, PanelResult],
                  by_key: dict[str, Panel], now: float, rate: float, name: Text,
-                 many: bool) -> RenderableType:
+                 many: bool, ask_key: bool = False) -> RenderableType:
     """The k9s-style header: the facts about what is being watched on the left, the
     keys in the middle, the mark on the right. One row shorter than the mark would
     cut it, so it is exactly len(MARK) rows."""
@@ -367,6 +371,8 @@ def _tall_header(cfg: Config, adapter: CloudAdapter, results: dict[str, PanelRes
              ("q", "quit")]
     if many:
         hints.insert(-1, ("[/]", "connection"))
+    if ask_key:
+        hints.insert(-1, ("K", "add the API key"))
     keys = Table.grid(padding=(0, 1))
     keys.add_column(style=ACCENT, no_wrap=True)
     keys.add_column(style=LABEL, no_wrap=True)
@@ -388,11 +394,12 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
                   adapter: CloudAdapter, last_refresh: float | None = None,
                   tab: int = 0, sort: Sort = Sort(), span: float = RANGES[0],
                   rate: float | None = None, view: View | None = None,
-                  switcher: list[tuple[str, str]] | None = None, back: bool = False) -> _Screen:
+                  switcher: list[tuple[str, str]] | None = None, back: bool = False,
+                  ask_key: bool = False) -> _Screen:
     """One tab, filling the screen: a header, the tab bar, then the tab's panels.
 
     switcher, when several connections run, is each one's (name, style); the
-    shown one is cfg.connection.
+    shown one is cfg.connection. ask_key: k adds the API key, which is missing.
     """
     rate = cfg.refresh_seconds if rate is None else rate
     by_key = {p.key: p for p in panels}
@@ -406,13 +413,14 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
 
     def tall() -> RenderableType:
         return _tall_header(cfg, adapter, results, by_key, now, rate,
-                            _header(cfg.connection, switcher), bool(switcher))
+                            _header(cfg.connection, switcher), bool(switcher), ask_key)
     _, spec = TABS[tab]
     if spec == "glance":
         optional = frozenset(p.key for p in panels if p.optional)
-        return _Screen(header, tall, _tab_bar(tab, span, rate, view, bool(switcher), back),
+        return _Screen(header, tall,
+                       _tab_bar(tab, span, rate, view, bool(switcher), back, ask_key),
                        GlancePage(results, now, sort, span, view, optional))
-    bar = _tab_bar(tab, rate=rate, many=bool(switcher), back=back)
+    bar = _tab_bar(tab, rate=rate, many=bool(switcher), back=back, ask_key=ask_key)
     if spec == "core":
         return _Screen(header, tall, bar, _Core(results))
     # The Detail page: its own panels, then any panel no page names.
@@ -479,7 +487,8 @@ def render_failed(rt: Runtime, switcher: list[tuple[str, str]] | None = None,
 # Key bytes to actions. Arrow keys and Shift-Tab arrive as escape sequences.
 _SEQUENCES = {b"\x1b[C": "next", b"\x1b[D": "prev", b"\x1b[Z": "focus:prev", b"\x1bOC": "next",
               b"\x1bOD": "prev", b"\t": "focus:next", b"l": "next", b"h": "prev",
-              b"\x1b[A": "scroll:up", b"\x1bOA": "scroll:up", b"k": "scroll:up",
+              # K, not k: k is scroll-up beside j, as in vim, k9s and the menus.
+              b"\x1b[A": "scroll:up", b"\x1bOA": "scroll:up", b"k": "scroll:up", b"K": "key",
               b"\x1b[B": "scroll:down", b"\x1bOB": "scroll:down", b"j": "scroll:down",
               b"\x1b[5~": "scroll:pgup", b"\x1b[6~": "scroll:pgdn", b" ": "scroll:pgdn",
               b"\x1b[H": "scroll:home", b"\x1b[1~": "scroll:home", b"\x1bOH": "scroll:home",
@@ -541,8 +550,12 @@ def _raw_keys():
 
 
 def run_dashboard(runtimes: list[Runtime], *, once: bool = False, tab: int | None = None,
-                  console: Console | None = None, back: bool = False) -> str:
+                  console: Console | None = None, back: bool = False,
+                  on_key: Callable[[Runtime], bool] | None = None) -> str:
     """Draws one or more connections; several share the screen, [ and ] switch.
+
+    on_key, when given, is what k does on the shown connection (ask for its API key);
+    it runs with the screen released and says whether a key was saved.
 
     Returns "back" when q left it (back: a menu opened it, and q returns there)
     and "quit" on q without a menu, Ctrl-C, or after --once.
@@ -567,7 +580,7 @@ def run_dashboard(runtimes: list[Runtime], *, once: bool = False, tab: int | Non
                                                 time.time(), t,
                                                 switcher=_switcher(runtimes)), height=height)
             return "quit"
-        _live(runtimes, console, pool, tab or 0, back)
+        _live(runtimes, console, pool, tab or 0, back, on_key)
         return "back" if back else "quit"
     except KeyboardInterrupt:
         return "quit"
@@ -579,8 +592,12 @@ def _switcher(runtimes: list[Runtime]) -> list[tuple[str, str]] | None:
     return [(rt.name, rt.health()) for rt in runtimes] if len(runtimes) > 1 else None
 
 
+def key_missing(rt: Runtime) -> bool:
+    return rt.cfg is not None and not rt.cfg.langsmith.api_key
+
+
 def frame(rt: Runtime, switcher: list[tuple[str, str]] | None, tab: int, sort: Sort,
-          span: float, rate: float, back: bool) -> RenderableType:
+          span: float, rate: float, back: bool, ask_key: bool = False) -> RenderableType:
     """What the live loop draws for the shown connection: why it isn't running, the
     splash until its first panel has answered, else the dashboard."""
     if rt.error:
@@ -588,11 +605,11 @@ def frame(rt: Runtime, switcher: list[tuple[str, str]] | None, tab: int, sort: S
     if not rt.results:
         return splash(rt)
     return render_screen(rt.cfg, rt.panels, rt.results, rt.adapter, time.time(), tab, sort,
-                         span, rate, rt.view, switcher, back)
+                         span, rate, rt.view, switcher, back, ask_key and key_missing(rt))
 
 
 def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
-          tab: int, back: bool = False) -> None:
+          tab: int, back: bool = False, on_key: Callable[[Runtime], bool] | None = None) -> None:
     shown = 0
     first = next((rt.cfg for rt in runtimes if rt.cfg), None)
     sort, span = Sort(), RANGES[0]
@@ -623,7 +640,35 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
                     rt.running[p.key] = pool.submit(run_panel, p)
 
     def draw() -> RenderableType:
-        return frame(runtimes[shown], _switcher(runtimes), tab, sort, span, rate, back)
+        return frame(runtimes[shown], _switcher(runtimes), tab, sort, span, rate, back,
+                     on_key is not None)
+
+    def add_key(live: Live, fd: int | None) -> None:
+        """Gives the terminal to on_key (a hidden prompt needs a normal line), then takes
+        it back; the LangSmith panels are read again at once when a key was saved."""
+        rt = runtimes[shown]
+        if on_key is None or rt.error or rt.cfg is None:
+            return
+        live.stop()
+        if fd is not None:
+            import termios
+            cooked = termios.tcgetattr(fd)
+            cooked[3] |= termios.ICANON | termios.ECHO
+            termios.tcsetattr(fd, termios.TCSADRAIN, cooked)
+        try:
+            saved = on_key(rt)
+            if saved:
+                time.sleep(1.5)  # long enough to read where it went before the screen returns
+        finally:
+            if fd is not None:
+                import tty
+                tty.setcbreak(fd)
+            live.start(refresh=True)
+        if saved:
+            for p in rt.panels:
+                if p.key.startswith("ls_"):
+                    rt.due[p.key] = 0.0
+            fetch_due()
 
     with _raw_keys() as fd, Live(draw(), console=console, screen=True,
                                  auto_refresh=False) as live:
@@ -641,6 +686,9 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
             if "refresh" in actions:
                 fetch_due(force=True)
             for a in actions:
+                if a == "key":
+                    add_key(live, fd)
+                    continue
                 if a in ("conn:next", "conn:prev"):
                     shown = (shown + (1 if a == "conn:next" else -1)) % len(runtimes)
                     # Bring the newly shown connection up to the full rate now.
@@ -695,7 +743,7 @@ def run_check(cfg: Config, panels: list[Panel], adapter: CloudAdapter,
                   f"{_identity(cfg)}  version={cfg.langsmith_version or '(detect)'}  "
                   f"[{theme.LABEL}]{cfg.source or 'flags'}[/]")
     console.print(f"[bold]extras[/]       LangSmith API key "
-                  f"{'from ' + cfg.langsmith.api_key_source if cfg.langsmith.api_key else 'not set (workspace panels off)'}, "
+                  f"{'from ' + cfg.langsmith.api_key_source if cfg.langsmith.api_key else 'not set (press K in the dashboard to add one)'}, "
                   f"CA bundle {cfg.langsmith.ca_bundle or 'not set'}")
     results = run_panels(panels, timeout=60)
     console.print(f"[bold]resolved[/]     {adapter.describe()}")

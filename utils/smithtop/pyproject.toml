@@ -10,6 +10,7 @@ dependencies = [
   "google-auth>=2.30",
   "boto3>=1.34",
   "pyyaml>=6",
+  "truststore>=0.10",
 ]
 
 [project.optional-dependencies]

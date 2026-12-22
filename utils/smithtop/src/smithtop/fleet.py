@@ -103,7 +103,7 @@ class _LangSmith:
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         r = self.rt.results
-        view = langsmith_view(r)
+        view = langsmith_view(r, keyboard=False)
         if self.part == "window":
             yield from view.window_lines(options.max_width)
             errors = _ok(r, "ls_errors")
@@ -136,7 +136,7 @@ class _LangSmith:
             head.append_text(view.scope)
         yield head
         if h.get("tls") is False:
-            yield Text("TLS not verified: the connection needs a CA bundle", style=WARN)
+            yield Text("TLS not verified: trust the install's CA on this machine (the browser's store), or set CA_BUNDLE", style=WARN)
         yield from view.live_lines(self.now, RANGES[0], options.max_width)
 
 
@@ -195,7 +195,7 @@ def card(rt: Runtime, now: float, selected: bool) -> Box:
         # What's happening now, then what was totalled over the window, so a
         # number is never read as the other kind.
         top = [attn] if attn.plain else []
-        view = langsmith_view(rt.results)
+        view = langsmith_view(rt.results, keyboard=False)
         later = ([_section(window_head(view.minutes, "LangSmith runs · T to change")),
                   _LangSmith(rt, now, "window")]
                  if view.window or _ok(rt.results, "ls_errors") else [])

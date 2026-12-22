@@ -80,3 +80,9 @@ def write_kubeconfig(path, server: str = "https://192.0.2.10:6443", context: str
     }))
     path.chmod(0o600)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _no_real_home(tmp_path, monkeypatch):
+    """Discovery reads ~/.kube: no test may reach the real one."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home-guard"))

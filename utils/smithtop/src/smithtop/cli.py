@@ -13,10 +13,12 @@ import getpass
 import os
 import re
 import sys
+import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import truststore
 from rich import box
 from rich.console import Console
 from rich.table import Table
@@ -24,10 +26,22 @@ from rich.table import Table
 from . import __version__, menu, preflight, reach, theme
 from .cloud import KubeAPI, detect, known_cloud, make_adapter
 from .cloud import kubeconfig as kc
-from .config import CLOUDS, Config, ConfigError, LangSmithConfig, load_config
-from .connections import LOCAL, NAME, SETTINGS, Connection, Store, StoreError, find_dir, line_key, trusted_folder
+from .config import CLOUDS, Config, ConfigError, LangSmithConfig, Secret, load_config
+from .connections import (
+    LOCAL,
+    NAME,
+    SETTINGS,
+    Connection,
+    Store,
+    StoreError,
+    config_dir,
+    find_dir,
+    line_key,
+    trusted_folder,
+)
 from .dashboard import TABS, Runtime, build_panels, run_check, run_dashboard, tab_index
 from .errors import PanelError
+from .langsmith import LangSmithClient
 
 Ask = Callable[[str], str]
 # The clouds whose metrics need an identity to act as, and the question that asks for it.
@@ -137,7 +151,9 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--once", action="store_true",
                       help="draw the dashboard once and exit (no full-screen mode)")
     ap.add_argument("--kubeconfig", metavar="FILE",
-                    help="the kubeconfig to read (default: $KUBECONFIG, then ~/.kube/config)")
+                    help="the kubeconfig to read (default: $KUBECONFIG, then ~/.kube/config, "
+                         "then the files in ~/.kube the install modules write, if kubectl has "
+                         "no current context)")
     ap.add_argument("--context", metavar="NAME",
                     help="the kubeconfig context to read (default: its current-context)")
     ap.add_argument("--cloud", choices=CLOUDS,
@@ -146,7 +162,8 @@ def _parser() -> argparse.ArgumentParser:
                     help="the cloud identity for cloud metrics: a GCP service account "
                          "email, or an AWS profile name or role ARN")
     ap.add_argument("--ca", dest="ca_bundle", metavar="PEM",
-                    help="CA bundle for an install whose certificate is from a private CA")
+                    help="CA bundle to trust instead of this machine's own store, for an install "
+                         "whose certificate that store doesn't know")
     ap.add_argument("--langsmith-version", help="LangSmith version (default: detected)")
     ap.add_argument("--postgres", metavar="WHERE",
                     help="LangSmith's Postgres: namespace/name in the cluster, or a host")
@@ -195,6 +212,9 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
     """secret asks for an API key without echoing it (default: getpass in a terminal);
     screen draws the bigger menus (default: in place in the terminal, when there is one)."""
     args = _parser().parse_args(argv)
+    # requests trusts certifi's bundle alone, so an install behind the company's own CA
+    # failed TLS on a machine whose browser trusted it: use the operating system's store.
+    truststore.inject_into_ssl()
     console = console or Console(highlight=False)
     if interactive is None:
         interactive = sys.stdin.isatty()
@@ -208,7 +228,7 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
                     else menu.numbered_pick(ask, console.print))
         secret = secret or (getpass.getpass if ask is input else ask)
         if not args.command:
-            return _run(args, store, console, net)
+            return _run(args, store, console, net, pick if interactive else None, secret)
         if args.command == "fleet":
             _fleet(args, store, console, net, screen)
             return 0
@@ -327,9 +347,35 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
     return Runtime(label, cfg, panels, adapter)
 
 
-def _run(args: argparse.Namespace, store: Store, console: Console, net: Net) -> int:
+def _discover(args: argparse.Namespace, console: Console, pick: menu.Pick | None) -> None:
+    """Points args.kubeconfig at the file an install module wrote, when kubectl has none
+    to use. One is used and named; several are picked from in a terminal, and listed
+    with the export line to choose one without."""
+    found = kc.stray(args.kubeconfig or "", context=args.context or "")
+    if not found:
+        return
+    if len(found) == 1:
+        chosen = found[0]
+    elif pick is not None:
+        chosen = found[pick("kubectl has no current context: which cluster?",
+                            [f"{_home_path(c.path)}  context {c.context}  {c.host}" for c in found],
+                            0)]
+    else:
+        listing = "\n".join(f"  {_home_path(c.path)}  (context {c.context}, {c.host})" for c in found)
+        raise ConfigError("kubectl has no current context and several kubeconfigs are in ~/.kube:\n"
+                          f"{listing}\npick one: export KUBECONFIG={_home_path(found[0].path)} "
+                          "(or pass --kubeconfig)")
+    args.kubeconfig = str(chosen.path)
+    console.print(f"[{theme.LABEL}]using {_home_path(chosen.path)} "
+                  "(no current context in $KUBECONFIG or ~/.kube/config)[/]")
+
+
+def _run(args: argparse.Namespace, store: Store, console: Console, net: Net,
+         pick: menu.Pick | None = None, secret: Ask | None = None) -> int:
     names = _names(args, store)
     many = len(names) > 1
+    if names == [""]:
+        _discover(args, console, pick)
     try:
         tab = tab_index(args.tab) if args.tab else None
     except ValueError as e:
@@ -353,7 +399,8 @@ def _run(args: argparse.Namespace, store: Store, console: Console, net: Net) -> 
                 continue
             worst = max(worst, run_check(rt.cfg, rt.panels, rt.adapter, console))
         return worst
-    run_dashboard(runtimes, once=args.once, tab=tab, console=console)
+    run_dashboard(runtimes, once=args.once, tab=tab, console=console,
+                  on_key=lambda rt: enter_key(rt, store, console, secret or getpass.getpass))
     return 0
 
 
@@ -380,7 +427,7 @@ def _ls(args, store: Store, console: Console, ask) -> int:
         t.add_row(f"[{theme.OK}]●[/]" if name == here else "", name,
                   c.context or f"[{theme.LABEL}]current[/]", c.kubeconfig or f"[{theme.LABEL}]$KUBECONFIG[/]",
                   c.cloud or f"[{theme.LABEL}]detect[/]", c.service_account or f"[{theme.LABEL}]own credentials[/]",
-                  c.ca_bundle or f"[{theme.LABEL}]public CA[/]", c.langsmith_version or f"[{theme.LABEL}]detected[/]",
+                  c.ca_bundle or f"[{theme.LABEL}]system store[/]", c.langsmith_version or f"[{theme.LABEL}]detected[/]",
                   c.key_source())
     console.print(t)
     console.print(f"[{theme.LABEL}]{store.path}[/]")
@@ -509,6 +556,8 @@ def _trust(conn: Connection, url: str, q, console: Console, net: Net) -> None:
             console.print(f"  [{theme.OK}]{url}: TLS verified[/]")
             return
         console.print(f"  [{theme.WARN}]the install at {url}: {why}[/]")
+        console.print(f"  [{theme.LABEL}]trust its CA on this machine (the browser's store), "
+                      "or give smithtop its CA bundle[/]")
         answer = q("CA bundle (PEM) that signs it", "", _ca_problem,
                    blank="keep it; the LangSmith panels won't work")
         if not answer:
@@ -609,8 +658,6 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
          pick: menu.Pick, secret: Ask, path: str = "") -> None:
     """Explains the choices, asks where this install's API key comes from, and sets
     it on conn (whose own key settings start empty): one source, never several."""
-    from .config import Secret
-
     has = bool(was.api_key or was.api_key_cmd or was.api_key_env)
     console.print(KEY_HELP.format(file=_home_path(Path(path)) if path else f"{name}.env",
                                   name=name, hint=theme.LABEL))
@@ -621,12 +668,8 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
         conn.api_key, conn.api_key_cmd, conn.api_key_env = (
             was.api_key, was.api_key_cmd, was.api_key_env)
     elif choice == FILE_KEY:
-        while True:
-            hint = "blank keeps the saved one" if was.api_key else "blank for none"
-            value = secret(f"API key (not shown as you type; {hint}): ").strip()
-            if not value or " " not in value:
-                break
-            console.print(f"  [{theme.WARN}]a key has no spaces[/]")
+        hint = "blank keeps the saved one" if was.api_key else "blank for none"
+        value = ask_key(secret, console, prompt=f"API key (not shown as you type; {hint}): ")
         conn.api_key = Secret(value) if value else was.api_key
     elif choice == CMD_KEY:
         conn.api_key_cmd = q("Command that prints the key", was.api_key_cmd,
@@ -641,6 +684,91 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
         if conn.api_key_env == "LANGSMITH_API_KEY":
             console.print(f"  [{theme.LABEL}]LANGSMITH_API_KEY is shared by every connection, so it's "
                           "only read when one connection runs[/]")
+
+
+KEY_PROMPT = "Paste a workspace API key (hidden, Enter to cancel): "
+
+
+def ask_key(secret: Ask, console: Console, verify: Callable[[str], str | None] | None = None,
+            prompt: str = KEY_PROMPT) -> str | None:
+    """Asks for a key without echo until verify accepts it (no verify: any key). None
+    when the answer is blank. The key is never printed: a refusal says why, not what."""
+    while True:
+        value = secret(prompt).strip()
+        if not value:
+            return None
+        if " " in value:
+            console.print(f"  [{theme.WARN}]a key has no spaces[/]")
+        elif problem := verify(value) if verify else None:
+            console.print(f"  [{theme.WARN}]{problem}[/]")
+        else:
+            return value
+
+
+def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
+    """Writes key into the saved connection for cfg's context, making one (named for the
+    context, in a folder trusted to hold its KUBECONFIG) when there is none. It replaces
+    any other key source: a connection has one."""
+    if cfg.connection in store.connections:
+        name, target = cfg.connection, store
+        conn = replace(store.connections[name], api_key=Secret(key), api_key_cmd="",
+                       api_key_env="")
+    else:
+        # A .smithtop/ found from the working directory may not name a kubeconfig to
+        # run (connections.command_refusal), so the root folder holds the new one.
+        target = store if store.trusted else Store(config_dir())
+        creds = kc.load(cfg.kubeconfig, cfg.context)
+        base = _name_for(creds.context) or "langsmith"
+        name, n = base, 1
+        while name in target.connections:
+            n += 1
+            name = f"{base}-{n}"
+        conn = Connection(kubeconfig=str(creds.file), context=creds.context,
+                          ca_bundle=cfg.langsmith.ca_bundle, api_key=Secret(key))
+    target.add(name, conn, replace=True)
+    target.save()
+    return name, target.file(name)
+
+
+def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
+              open_url: Callable[[str], object] = webbrowser.open) -> bool:
+    """The dashboard's k: opens the install's settings page, asks for a workspace API key,
+    checks it with one call to the install, and saves it for this context. False when
+    nothing was saved (canceled, or no LangSmith to ask). Called with the screen released."""
+    client = next((p.client for p in rt.panels
+                   if isinstance(getattr(p, "client", None), LangSmithClient)), None)
+    if client is None or rt.cfg is None:
+        console.print(f"[{theme.WARN}]this connection has no LangSmith to give a key to[/]")
+        return False
+    try:
+        url = client.url()
+    except PanelError:
+        url = ""
+    if url:
+        console.print(f"opening {url}/settings: make or copy a workspace API key there")
+        open_url(f"{url}/settings")
+    else:
+        console.print(f"[{theme.WARN}]smithtop hasn't found the install's URL yet, so no page "
+                      "was opened: make a key in LangSmith under Settings > API Keys[/]")
+    try:
+        key = ask_key(secret, console, client.check_key)
+    except (EOFError, KeyboardInterrupt):
+        key = None
+    if key is None:
+        console.print("canceled; nothing changed")
+        return False
+    try:
+        name, path = _save_key(rt.cfg, store, key)
+    except (StoreError, PanelError, OSError) as e:
+        console.print(f"[{theme.FAIL}]the key works but couldn't be saved: "
+                      f"{type(e).__name__}[/]")
+        return False
+    ls = rt.cfg.langsmith
+    ls.api_key, ls.api_key_source, ls.key_file = Secret(key), path.name, str(path)
+    rt.cfg.connection = name
+    console.print(f"[{theme.OK}]key accepted and saved to {_home_path(path)} "
+                  f"(connection {name}, readable by you only)[/]")
+    return True
 
 
 def _key_need(needs: list[preflight.Need], variable: str) -> preflight.Need:
@@ -721,7 +849,7 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
         service_account=q(identity[0], was.service_account, blank=identity[1]) if identity
         else "" if cloud else was.service_account,
         ca_bundle=q("CA bundle (PEM) that signs the install's certificate", was.ca_bundle,
-                    _ca_problem, blank="a publicly trusted certificate"),
+                    _ca_problem, blank="this machine's trust store"),
         langsmith_version=q("LangSmith version", was.langsmith_version, blank="detect it"),
         refresh_seconds=was.refresh_seconds)
     _key(name, conn, was, q, console, net, pick, secret or ask, str(store.file(name)))
@@ -1121,7 +1249,9 @@ class ConfigMenu:
             self._pause()
             return "menu"
         tab = tab_index(self.args.tab) if self.args.tab else None
-        result = run_dashboard(runtimes, tab=tab, console=self.console, back=True)
+        result = run_dashboard(runtimes, tab=tab, console=self.console, back=True,
+                               on_key=lambda rt: enter_key(rt, self.store, self.console,
+                                                           self.secret))
         self.health.update({rt.name: rt.health() for rt in runtimes})
         return "quit" if result == "quit" else "menu"
 

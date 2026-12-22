@@ -38,6 +38,8 @@ smithtop
 
 A new terminal needs the `export` again, which keeps it plain which cluster smithtop and `kubectl` are looking at.
 
+**Nothing to export?** When kubectl has nothing to point at (no `--kubeconfig`, no `$KUBECONFIG`, and `~/.kube/config` missing or with no current context), smithtop looks in `~/.kube` for the files the install modules write: `langsmith-*`, and `*.yaml` files that are kubeconfigs with a current context (the bare-metal repo writes `~/.kube/<cluster>.yaml`). With one it uses that file and says so (`using ~/.kube/langsmith-lab (no current context in $KUBECONFIG or ~/.kube/config)`). With several it shows a picker (file, context, server host) in a terminal, and elsewhere lists them with the `export KUBECONFIG=...` line that picks one. It never reads `~/.kube/config` this way, only lists what is beside it, and never prints a file's contents.
+
 ## Run
 
 ```bash
@@ -52,7 +54,9 @@ smithtop -C prod             # a saved connection (below)
 
 `--help` lists every flag. `--check` exits 0 when no panel says **no access** or **error**; **unavailable** and **not configured** do not fail it. Before drawing anything smithtop checks the login, that the API server answers and the CA bundle, and stops with the reason and a fix.
 
-Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `q` quits.
+Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `K` adds the LangSmith API key (shown in the hints only while there is none), `q` quits.
+
+Light or dark: smithtop matches the background it is drawn on. It asks the terminal for its background colour (most terminals answer, on macOS, Linux and Windows, and tmux answers for the terminal it runs in), so a terminal that follows the system's appearance is followed too. When the terminal doesn't say, it reads `COLORFGBG`, then the desktop's setting (macOS appearance; the freedesktop portal, GNOME or KDE on Linux; the Windows app theme), skipping the desktop over SSH, and otherwise draws dark. `SMITHTOP_THEME=light` or `dark` chooses for you; `NO_COLOR=1` turns colour off.
 
 ### What it adds for each platform
 
@@ -90,14 +94,16 @@ POSTGRES=prod-db.example.com
 | `KUBECONFIG`, `CONTEXT` | which cluster, as above |
 | `CLOUD` | force the adapter |
 | `SERVICE_ACCOUNT` | cloud identity for cloud metrics only, never for Kubernetes: a GCP service account to impersonate, or an AWS profile or role ARN |
-| `CA_BUNDLE` | PEM file, when LangSmith's URL or the OpenShift ingress uses a private CA |
+| `CA_BUNDLE` | PEM file to trust instead of this machine's own store: only for a CA the operating system does not know (see the CA paragraph below) |
 | `LANGSMITH_VERSION` | when it cannot be detected from the images |
 | `POSTGRES`, `REDIS`, `SMITHDB_POSTGRES` | where the data stores are when they are outside the cluster: a host, or `namespace/name` of a workload or Service (LangSmith keeps them in Secrets, which smithtop never reads) |
 | `TUNNEL` | command run in a terminal when the API server does not answer, for a private cluster; a tunnel left in the background outlives smithtop |
 | `REFRESH_SECONDS` | starting refresh rate |
 | `LANGSMITH_API_KEY`, `LANGSMITH_API_KEY_CMD`, `LANGSMITH_API_KEY_ENV` | the key itself, a command that prints it, or the environment variable that holds it |
 
-**The API key** is optional: without it the cluster panels work and the LangSmith block says a key is needed. A workspace **Viewer** key is enough; an instance admin's key adds install-wide health. It is sent only to https URLs (or plain http on this machine, for a port-forward), never across a redirect, and is never printed. Add it in `smithtop config`, or use `LANGSMITH_API_KEY_CMD` or `_ENV` so nothing secret is saved.
+**The CA.** smithtop trusts what this machine trusts: the macOS keychain, the Windows certificate store, or the Linux system CAs (through [truststore](https://truststore.readthedocs.io)), as your browser does. An install behind your company's or the bare-metal lab's own CA works once that CA is trusted on this machine, with no setting. `CA_BUNDLE` (or `--ca`) is the override: a PEM file trusted instead of the system store. The kubeconfig's own certificate authority is unchanged and always comes from the kubeconfig.
+
+**The API key** is optional: without it the cluster panels work, and the LANGSMITH block says `add a workspace API key: press K` in a muted line, not a warning (the verdict never mentions it). Press `K` in the dashboard: smithtop opens the install's settings page in your browser (`<LangSmith URL>/settings`; it prints a note instead when it has not found the URL), asks you to paste a key (hidden, Enter cancels), checks it with one read of the install, and saves it in the saved connection for this context, creating `~/.config/smithtop/<context>.env` (owner-only, with `KUBECONFIG` and `CONTEXT`) when there is none. A refused key says why and asks again. A workspace **Viewer** key is enough; an instance admin's key adds install-wide health. It is sent only to https URLs (or plain http on this machine, for a port-forward), never across a redirect, and is never printed. `smithtop config` also takes a key, and `LANGSMITH_API_KEY_CMD` or `_ENV` keep nothing secret on disk.
 
 **Trust.** Files must be owned by you and not writable by group or others, and a file holding a key must not be readable by them. `LANGSMITH_API_KEY_CMD`, `TUNNEL` and `KUBECONFIG` (its exec plugin runs a program) are honoured only from the root folder or one named with `--dir`; a `.smithtop/` found by walking up from the working directory is refused for them.
 
@@ -167,7 +173,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster>
 smithtop
 ```
 
-The token is read once at start and not renewed: when it expires, run the script again. A client-certificate kubeconfig reads the cluster but gets **no access** on Prometheus charts. Set `CA_BUNDLE` to the ingress CA when the apps ingress uses a private CA.
+The token is read once at start and not renewed: when it expires, run the script again. A client-certificate kubeconfig reads the cluster but gets **no access** on Prometheus charts. Trust the ingress CA on this machine (as for a browser), or set `CA_BUNDLE` to it, when the apps ingress uses a private CA.
 
 ### LangSmith API key
 
@@ -179,11 +185,12 @@ Run `smithtop --check`; read its first lines, which name the failing check. `SMI
 
 | It says | Do |
 | --- | --- |
-| no kubeconfig or context found | `export KUBECONFIG=...` (see [Point it at a cluster](#point-it-at-a-cluster)), or pass `--kubeconfig` and `--context` |
+| no kubeconfig or context found | `export KUBECONFIG=...` (see [Point it at a cluster](#point-it-at-a-cluster)), or pass `--kubeconfig` and `--context`; smithtop already looks in `~/.kube` for the install modules' files |
+| LangSmith TLS certificate not trusted | trust the install's CA on this machine (the browser's store), or set `CA_BUNDLE` |
 | credentials expired (exec plugin failed) | log in again as for `kubectl`: `aws sso login`, `gcloud auth login`, `oc login` |
 | cannot reach the API server | wrong `server:` in the kubeconfig, or a private cluster: open your VPN or tunnel, or set `TUNNEL` |
 | **no access**, naming a permission | the identity lacks it: see [Minimum access](#minimum-access) |
-| `API key checksum does not match` or 403 from LangSmith | the key is for another install: set it again |
+| `API key checksum does not match` or 403 from LangSmith | the key is for another install: press `K` to set it again |
 | datastore **not visible** | the address is in a Secret: set `POSTGRES`, `REDIS` or `SMITHDB_POSTGRES` |
 | the wrong adapter | `--cloud kubernetes` (or `CLOUD`) overrides detection |
 
