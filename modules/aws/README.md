@@ -142,8 +142,7 @@ aws/
 │       ├── alb/            ← Application Load Balancer, security group, ACM integration
 │       ├── k8s-bootstrap/  ← Namespace, KEDA, cert-manager, ESO Helm release
 │       ├── bastion/        ← EC2 bastion host for private cluster access (optional)
-│       ├── waf/            ← WAFv2 Web ACL attached to ALB (optional)
-│       └── firewall/       ← AWS Network Firewall, FQDN-based egress filtering (optional)
+│       └── waf/            ← WAFv2 Web ACL attached to ALB (optional)
 └── helm/                   ← Pass 2: script-driven Helm deploy
     ├── scripts/
     │   ├── deploy.sh               ← Helm deploy orchestrator (ESO wiring, values layering)
@@ -643,7 +642,7 @@ The S3 bucket and the dedicated `noeviction` ElastiCache metadata store remain s
 
 - **TCP 19190 into the sandbox nodes** comes from two sources only, both named by security group: the LangSmith cluster's node security group (where `platform-backend` and `ingest-queue` run; pod ENIs carry the same group, with custom networking too) and the sandbox nodes themselves, which forward ingress requests, dial sandbox links and send live-migration streams to each other on that port. Nothing else opens 19190.
 - **That hop is plain HTTP** and carries sandbox commands, files and credentials. This example keeps it inside the VPC. If the two clusters are in different networks, or the traffic would leave a network you trust, enable the runtime chart's host ingress with TLS (`sandboxHost.ingress` in `langsmith-sandbox`) and set its `https://` origin as `sandboxes.external.hostIngressEndpoint` in the LangSmith values instead of widening 19190.
-- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address (see `sandbox_alb_allow_nat_egress` in `terraform.tfvars.example`); `terraform plan` fails otherwise. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself. With `create_firewall = true`, `langsmith_domain` is added to the allowed FQDNs.
+- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address (see `sandbox_alb_allow_nat_egress` in `terraform.tfvars.example`); `terraform plan` fails otherwise. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself.
 - **Sandbox nodes reach Redis and S3** inside the VPC: the JuiceFS Redis admits the VPC CIDR, and S3 goes through the VPC gateway endpoint.
 - **Sandbox nodes cannot reach the LangSmith Postgres or Redis.** The sandbox nodes share the private subnets, so in this mode the RDS and ElastiCache security groups admit the LangSmith node security group (which pod ENIs carry, with custom networking too) and the bastion's, not the VPC CIDR. Other clients in the VPC lose access to those databases in this mode. If one needs them, supply your own groups with `postgres_existing_security_group_id` and `redis_existing_security_group_id`; Terraform writes no rules on those, so keep the sandbox nodes out of them.
 
@@ -1767,9 +1766,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
 | `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
 | `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
-| `create_firewall` | `false` | no | Deploy AWS Network Firewall for FQDN-based egress filtering. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB. |
-| `firewall_allowed_fqdns` | `["beacon.langchain.com"]` | no | Domains allowed for outbound internet traffic when `create_firewall = true`. Matched against TLS SNI (HTTPS) and HTTP Host header. All other destinations are dropped. |
-| `firewall_subnet_cidr` | `"10.0.64.0/21"` | no | CIDR for the firewall subnet. Must not overlap with private (10.0.0.0/21–10.0.32.0/21) or public (10.0.40.0/21–10.0.56.0/21) subnets. |
 | `enable_deployments` | `false` | no | Enable LangSmith Deployments (listener, operator, host-backend) |
 | `enable_fleet` | `false` | no | Enable Fleet and its required host-backend; full LangSmith Deployments is optional |
 | `enable_insights` | `false` | no | Enable AI-powered trace analysis |
@@ -1820,6 +1816,13 @@ On 0.18, before you upgrade:
 
 1. Keep any logs you need.
 2. Move management of the trail and log bucket out of this Terraform state, or retire them.
+
+### Network Firewall
+
+0.19 removes the managed AWS Network Firewall: the `create_firewall`, `firewall_allowed_fqdns`, and `firewall_subnet_cidr` inputs and the routes that sent private-subnet traffic through it.
+The upgrade guard checks the Terraform state for any firewall resource or route, including a partial deployment.
+If it finds one, `make apply` and `make quickdeploy` refuse, because the apply could interrupt private-subnet egress or remove its filtering.
+Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading.
 
 ---
 

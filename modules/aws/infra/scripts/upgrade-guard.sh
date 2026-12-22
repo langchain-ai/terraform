@@ -10,6 +10,8 @@
 #
 # - any apply while the state still holds the managed CloudTrail trail or its log bucket.
 #   0.19 removed them, so the apply would delete the trail and its audit logs.
+# - any apply while the state still holds AWS Network Firewall resources or routes.
+#   0.19 removed them, so the apply could interrupt private-subnet egress or remove its filtering.
 # - any apply while the state still holds the NGINX ingress controller.
 #   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
 #   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
@@ -62,6 +64,13 @@ fi
 
 if grep -qE 'karpenter|(^|\.)kubectl_manifest\.smithdb_' <<< "$_state"; then
   _refuse "this state still has the Karpenter SmithDB node pools, and 0.18 has no Karpenter. This apply would delete them under the running SmithDB pods. Contact LangChain Support before you upgrade this install, or build a new 0.18 install."
+fi
+
+if grep -qE '(^|\.)module\.firewall\[0\]\.' <<< "$_state"; then
+  _refuse "this state still has AWS Network Firewall resources or routes, which 0.19 removed.
+       This apply could interrupt private-subnet egress or remove its filtering.
+       Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading." \
+    'README.md, "Upgrading from 0.18"'
 fi
 
 _outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \
