@@ -8,15 +8,33 @@ from smithtop.config import load_config
 from smithtop.connections import Connection, Store, StoreError
 from smithtop.preflight import Need
 
+from .conftest import write_kubeconfig
+
 PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    """Nothing here may read or write the real home folder or kubeconfig."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SMITHTOP_HOME", str(tmp_path / "root"))
+    monkeypatch.delenv("KUBECONFIG", raising=False)
+
+
+def kube(tmp_path, context="lab", server="https://192.0.2.10:6443", name="config"):
+    """A kubeconfig in the fake home's ~/.kube; kubectl's default file when named config."""
+    return write_kubeconfig(tmp_path / "home" / ".kube" / name, server=server, context=context)
 
 
 def quiet_net(**kw):
     """A network where the cluster answers and hides nothing, unless told otherwise."""
+    def needs(key):
+        return [Need("a kubeconfig", True, "source it"), Need(f"{key} set", True, "export it",
+                                                              required=False)]
     return Net(probe=kw.get("probe", lambda host, port: None),
                tunnels=kw.get("tunnels", lambda: []), look=kw.get("look", lambda conn: Found()),
                checks=kw.get("checks", lambda cfg: []), tls=kw.get("tls", lambda url, ca: None),
-               needs=kw.get("needs", lambda key: [Need(key, True, "export it")]))
+               needs=kw.get("needs", needs), detect=kw.get("detect", lambda conn: "kubernetes"))
 
 
 def run(tmp_path, *argv, answers=None, net=None):
@@ -36,155 +54,295 @@ def run(tmp_path, *argv, answers=None, net=None):
     return code, out.getvalue(), asked
 
 
-def add(tmp_path, name, cluster, *more, ca=""):
-    # name, cloud, cluster, service account, CA, version, where the key is (the file),
+def add(tmp_path, name, *more, ca="", context=""):
+    # kubeconfig (the default), context, name, CA, version, where the key is (the file),
     # the key (none), then any more
-    return run(tmp_path, "add", answers=[name, "", cluster, "", ca, "", "", "", *more])
+    return run(tmp_path, "add", answers=["", context, name, ca, "", "", "", *more])
 
 
-def test_add_asks_each_setting_and_the_first_becomes_active(tmp_path):
+def conn_env(tmp_path, name, body, folder=None):
+    """A connection file for the kubeconfig the tests share, readable by its owner only."""
+    folder = folder or tmp_path
+    folder.mkdir(parents=True, exist_ok=True)
+    f = folder / f"{name}.env"
+    f.write_text(body)
+    f.chmod(0o600)
+    return f
+
+
+def test_add_asks_the_kubeconfig_then_the_context_then_each_setting(tmp_path):
+    kube(tmp_path)
     ca = tmp_path / "ca.pem"
     ca.write_text(PEM)
-    code, out, asked = add(tmp_path, "dev", "https://203.0.113.23/", ca=str(ca))
-    assert code == 0 and "(active)" in out
+    code, out, asked = add(tmp_path, "dev", ca=str(ca))
+    assert code == 0 and "cloud: kubernetes" in out
     assert [q.split(" [")[0].split(" (")[0] for q in asked] == [
-        "Name for this connection: ", "Cloud", "Cluster control-plane IP or DNS name: ",
-        "Service account to act as", "CA bundle", "LangSmith version",
-        "The LangSmith API key for dev", "API key"]
+        "Kubeconfig file", "Context", "Name for this connection", "CA bundle",
+        "LangSmith version", "The LangSmith API key for dev", "API key"]
     c = Store(tmp_path).get("dev")
-    assert (c.cloud, c.cluster_endpoint, c.ca_bundle, c.api_key_env) == \
-        ("gcp", "203.0.113.23", str(ca), "")
+    # The file is saved so a second k3s context named `default` stays distinguishable;
+    # the detected cloud is not, since it is a fact the cluster states.
+    assert (c.kubeconfig, c.context, c.cloud) == (
+        str((tmp_path / "home" / ".kube" / "config").resolve()), "lab", "")
+    assert (c.ca_bundle, c.api_key_env) == (str(ca), "")
+    assert "KUBECONFIG=" in (tmp_path / "dev.env").read_text()
+    assert "CONTEXT=lab" in (tmp_path / "dev.env").read_text()
+
+
+def test_the_name_defaults_to_the_context_made_valid(tmp_path):
+    kube(tmp_path, context="gke/proj:prod")
+    code, _, asked = run(tmp_path, "add", answers=["", "", "", "", "", "", ""])
+    assert code == 0 and "[gke-proj-prod]" in asked[2]
+    assert list(Store(tmp_path).connections) == ["gke-proj-prod"]
+
+
+def test_add_offers_the_kubeconfigs_the_install_modules_write(tmp_path):
+    kube(tmp_path)
+    kube(tmp_path, context="prod", name="langsmith-prod")
+    _, out, _ = add(tmp_path, "dev")
+    assert "~/.kube/langsmith-prod" in out
+    code, _, asked = run(tmp_path, "add", answers=[
+        str(tmp_path / "home" / ".kube" / "langsmith-prod"), "", "", "", "", "", ""])
+    assert code == 0 and "[prod]" in asked[2]
+    assert Store(tmp_path).get("prod").context == "prod"
+
+
+def test_add_picks_the_context_kubectl_uses_unless_told_otherwise(tmp_path):
+    import yaml
+    f = kube(tmp_path)
+    doc = yaml.safe_load(f.read_text())
+    doc["contexts"].append({"name": "other", "context": doc["contexts"][0]["context"]})
+    f.write_text(yaml.safe_dump(doc))
+    _, out, asked = add(tmp_path, "dev")
+    assert "Context (1-2) [1]" in asked[1] and Store(tmp_path).get("dev").context == "lab"
+    add(tmp_path, "dev2", context="2")
+    assert Store(tmp_path).get("dev2").context == "other"
 
 
 def test_bad_answers_are_asked_again(tmp_path):
+    kube(tmp_path)
     code, out, _ = run(tmp_path, "add", answers=[
-        "bad name", "dev", "ibm", "gcp", "", "203.0.113.23", "", "/no/such.pem",
-        str(tmp_path), "", "", "3", "MY_KEY"])
+        "/no/kubeconfig", "", "9", "", "bad name", "dev", "/no/such.pem", "", "",
+        "7", "3", "MY_KEY"])
     assert code == 0
-    assert "a name is letters" in out and "a number from 1 to 3" in out and "required" in out
-    assert "no file at /no/such.pem" in out
+    assert "no file at /no/kubeconfig" in out and "a number from 1 to 1" in out
+    assert "a name is letters" in out and "no file at /no/such.pem" in out
+    assert "a number from 1 to 4" in out
     c = Store(tmp_path).get("dev")
     assert c.ca_bundle == "" and c.api_key_env == "MY_KEY"
 
 
 def test_changing_a_connection_starts_from_its_settings(tmp_path):
-    add(tmp_path, "dev", "203.0.113.23")
-    code, _, asked = run(tmp_path, "add", "dev",
-                         answers=["y", "", "", "reader@p.iam.gserviceaccount.com", "", "", "", ""])
-    assert code == 0 and "[203.0.113.23]" in asked[2]
-    c = Store(tmp_path).get("dev")
-    assert (c.cluster_endpoint, c.service_account) == ("203.0.113.23", "reader@p.iam.gserviceaccount.com")
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    code, _, asked = run(tmp_path, "add", "dev", answers=["y", "", "", "", "9.9", "", ""])
+    assert code == 0 and "[" + str((tmp_path / "home" / ".kube" / "config").resolve()) + "]" in asked[1]
+    assert Store(tmp_path).get("dev").langsmith_version == "9.9"
 
 
-def test_list_use_and_remove(tmp_path):
-    add(tmp_path, "dev", "203.0.113.23")
-    add(tmp_path, "prod", "10.0.0.9", "n")          # not made active
+def test_an_existing_name_is_kept_unless_confirmed(tmp_path):
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    code, out, _ = run(tmp_path, "add", answers=["", "", "dev", "n"])
+    assert code == 1 and "kept" in out
+
+
+def test_a_gcp_or_aws_cluster_asks_who_to_act_as_and_others_do_not(tmp_path):
+    kube(tmp_path)
+    code, out, asked = run(tmp_path, "add", answers=[
+        "", "", "g", "reader@p.iam.gserviceaccount.com", "", "", "", ""],
+        net=quiet_net(detect=lambda conn: "gcp"))
+    assert code == 0 and "cloud: gcp" in out and any(q.startswith("Service account") for q in asked)
+    assert Store(tmp_path).get("g").service_account == "reader@p.iam.gserviceaccount.com"
+    _, _, asked = run(tmp_path, "add", answers=["", "", "a", "prod-profile", "", "", "", ""],
+                      net=quiet_net(detect=lambda conn: "aws"))
+    assert any(q.startswith("AWS profile") for q in asked)
+    assert Store(tmp_path).get("a").service_account == "prod-profile"
+    for cloud in ("kubernetes", "openshift"):
+        _, _, asked = run(tmp_path, "add", answers=["", "", cloud, "", "", "", ""],
+                          net=quiet_net(detect=lambda conn, cloud=cloud: cloud))
+        assert not any("account" in q or "profile" in q for q in asked)
+        assert Store(tmp_path).get(cloud).service_account == ""
+
+
+def test_the_cloud_is_asked_of_the_cluster_only_when_it_answers(tmp_path):
+    kube(tmp_path)
+    net = quiet_net(probe=lambda h, p: "timed out",
+                    detect=lambda conn: pytest.fail("asked an unreachable cluster"))
+    code, out, _ = run(tmp_path, "add", net=net, answers=[
+        "", "", "dev", "", "s", "", "", "", "", ""])
+    assert code == 0 and "not known until the cluster answers" in out
+
+
+def test_a_cloud_the_kubeconfig_names_needs_no_question_to_the_cluster(tmp_path):
+    kube(tmp_path, context="x", server="https://ABC.gr7.us-east-1.eks.amazonaws.com")
+    code, out, _ = run(tmp_path, "add", answers=["", "", "eks", "", "", "", "", ""],
+                       net=quiet_net(detect=lambda conn: pytest.fail("asked the cluster")))
+    assert code == 0 and "cloud: aws" in out
+
+
+def test_list_marks_the_connection_for_the_current_context_and_remove(tmp_path):
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    conn_env(tmp_path, "prod", "CONTEXT=prod\n")
     _, out, _ = run(tmp_path, "ls")
     assert "●" in next(line for line in out.splitlines() if " dev " in line)
-    assert run(tmp_path, "use", "prod")[0] == 0 and Store(tmp_path).active == "prod"
+    assert "●" not in next(line for line in out.splitlines() if " prod " in line)
     assert run(tmp_path, "rm", "prod")[0] == 2           # no terminal, no --yes
     assert run(tmp_path, "rm", "prod", answers=["n"])[0] == 1
     code, out, _ = run(tmp_path, "rm", "prod", answers=["y"])
-    assert code == 0 and "no connection is active" in out
+    assert code == 0 and "removed prod" in out
     assert list(Store(tmp_path).connections) == ["dev"]
 
 
+def test_show_defaults_to_the_connection_for_the_current_context(tmp_path):
+    kube(tmp_path)
+    code, out, _ = run(tmp_path, "show")
+    assert code == 1 and "smithtop add" in out
+    add(tmp_path, "dev")
+    code, out, _ = run(tmp_path, "show")
+    assert code == 0 and "current context" in out and "CONTEXT" in out and "lab" in out
+
+
 def test_add_needs_a_terminal_and_can_be_canceled(tmp_path):
+    kube(tmp_path)
     code, out, _ = run(tmp_path, "add")
     assert code == 2 and "in a terminal" in out
-    code, out, _ = run(tmp_path, "add", answers=["dev"])  # input ends early
+    code, out, _ = run(tmp_path, "add", answers=["", ""])  # input ends early
     assert code == 1 and "nothing changed" in out and not Store(tmp_path).connections
 
 
-def test_a_connection_feeds_the_config(tmp_path):
-    conn = Connection(cloud="gcp", cluster_endpoint="203.0.113.23", ca_bundle="/etc/ca.pem",
-                      api_key_env="PROD_KEY")
+def test_a_connection_feeds_the_config():
+    conn = Connection(context="prod", cloud="gcp", ca_bundle="/etc/ca.pem", api_key_env="PROD_KEY")
     cfg = load_config(env={"PROD_KEY": "k-123", "LANGSMITH_API_KEY": "other"},
                       connection=("prod", conn), overrides={"service_account": "x@y"})
-    assert cfg.connection == "prod" and cfg.cluster_endpoint == "203.0.113.23"
+    assert cfg.connection == "prod" and cfg.context == "prod" and cfg.cloud == "gcp"
     assert cfg.service_account == "x@y"                  # a flag still wins
     assert cfg.langsmith.api_key.get() == "k-123" and cfg.langsmith.verify() == "/etc/ca.pem"
 
 
-def test_the_old_connections_file_moves_to_one_file_each(tmp_path):
-    (tmp_path / "connections.toml").write_text(
-        'active = "dev"\n[connections.dev]\ncloud = "gcp"\ncluster_endpoint = "203.0.113.23"\n'
-        'api_key_env = "DEV_KEY"\n[connections."okd"]\ncloud = "openshift"\n'
-        'cluster_endpoint = "api.okd.test:6443"\ntunnel = "make -C ~/x tunnel"\n')
-    s = Store(tmp_path)
-    assert s.migrated == ["dev", "okd"] and s.active == "dev"
-    assert (tmp_path / "connections.toml.bak").is_file()
-    assert not (tmp_path / "connections.toml").exists()
-    assert "LANGSMITH_API_KEY_ENV=DEV_KEY" in (tmp_path / "dev.env").read_text()
-    assert (tmp_path / "dev.env").stat().st_mode & 0o777 == 0o600
-    again = Store(tmp_path)
-    assert again.migrated == [] and again.get("okd").tunnel == "make -C ~/x tunnel"
-
-
-def test_only_files_naming_a_cluster_are_connections(tmp_path):
+def test_only_files_naming_a_kubeconfig_or_context_are_connections(tmp_path):
     (tmp_path / "notes.env").write_text("FOO=bar\n")
     (tmp_path / "dev.env").write_text(
-        "# mine\nexport CLOUD=gcp\nCLUSTER_ENDPOINT='203.0.113.23'\nCA_BUNDLE=ca.pem\n"
+        "# mine\nexport CONTEXT=lab\nKUBECONFIG='k.yaml'\nCA_BUNDLE=ca.pem\n"
         "EXTRA=1\nTUNNEL=\"ssh -L 443:x:443 bastion\"  \n")
     s = Store(tmp_path)
     assert list(s.connections) == ["dev"] and s.skipped == ["notes.env"]
     c = s.get("dev")
     assert c.ca_bundle == str((tmp_path / "ca.pem").resolve())   # relative to the file
+    assert c.kubeconfig == str((tmp_path / "k.yaml").resolve())
     assert c.tunnel == "ssh -L 443:x:443 bastion" and c.ignored == ["EXTRA"]
     _, out, _ = run(tmp_path, "ls")
-    assert "not connections" in out and "notes.env" in out
+    assert "no KUBECONFIG or CONTEXT" in out and "notes.env" in out
 
 
 def test_edit_keeps_the_files_comments_and_other_lines(tmp_path):
-    (tmp_path / "dev.env").write_text("# my cluster\nCLOUD=gcp\nCLUSTER_ENDPOINT=203.0.113.23\n"
-                                      "OTHER=x\n")
+    conn_env(tmp_path, "dev", "# my cluster\nCONTEXT=lab\nOTHER=x\n")
     assert run(tmp_path, "edit", "dev", "redis=10.0.0.5")[0] == 0
     assert (tmp_path / "dev.env").read_text() == (
-        "# my cluster\nCLOUD=gcp\nCLUSTER_ENDPOINT=203.0.113.23\nOTHER=x\nREDIS=10.0.0.5\n")
+        "# my cluster\nCONTEXT=lab\nOTHER=x\nREDIS=10.0.0.5\n")
 
 
-def test_with_nothing_saved_the_dashboard_says_how_to_start(tmp_path):
+def test_smithtop_with_no_connections_reads_the_current_context(tmp_path, monkeypatch):
+    kube(tmp_path)
+    seen = {}
+    monkeypatch.setattr("smithtop.cli.build_panels", lambda cfg: ([], object()))
+    monkeypatch.setattr("smithtop.cli.run_dashboard",
+                        lambda runtimes, **kw: seen.update({rt.name: rt for rt in runtimes}))
+    assert run(tmp_path, "--once")[0] == 0
+    assert list(seen) == ["lab"] and seen["lab"].cfg.connection == ""
+
+
+def test_smithtop_picks_up_the_saved_connection_for_the_current_context(tmp_path, monkeypatch):
+    kube(tmp_path)
+    kube(tmp_path, context="prod", name="langsmith-prod")
+    conn_env(tmp_path, "lab-conn", "CONTEXT=lab\nREFRESH_SECONDS=5\nREDIS=10.0.0.5\n")
+    conn_env(tmp_path, "prod", "CONTEXT=prod\nREFRESH_SECONDS=7\n")
+    seen = {}
+    monkeypatch.setattr("smithtop.cli.build_panels", lambda cfg: ([], object()))
+    monkeypatch.setattr("smithtop.cli.run_dashboard",
+                        lambda runtimes, **kw: seen.update({rt.name: rt for rt in runtimes}))
+    assert run(tmp_path, "--once")[0] == 0
+    assert list(seen) == ["lab"] and seen["lab"].cfg.connection == "lab-conn"
+    assert (seen["lab"].cfg.refresh_seconds, seen["lab"].cfg.redis) == (5.0, "10.0.0.5")
+    # kubectl moves to the other context and so does smithtop; flags choose it too.
+    seen.clear()
+    assert run(tmp_path, "--once", "--kubeconfig",
+               str(tmp_path / "home" / ".kube" / "langsmith-prod"))[0] == 0
+    assert seen["prod"].cfg.connection == "prod" and seen["prod"].cfg.refresh_seconds == 7.0
+
+
+def test_two_k3s_clusters_with_the_same_context_are_told_apart_by_their_kubeconfig(
+        tmp_path, monkeypatch):
+    a = kube(tmp_path, context="default", server="https://192.0.2.1:6443", name="langsmith-a")
+    b = kube(tmp_path, context="default", server="https://192.0.2.2:6443", name="langsmith-b")
+    conn_env(tmp_path, "k3s-a", f"KUBECONFIG={a}\nCONTEXT=default\n")
+    conn_env(tmp_path, "k3s-b", f"KUBECONFIG={b}\nCONTEXT=default\n")
+    seen = []
+    monkeypatch.setattr("smithtop.cli.build_panels", lambda cfg: ([], object()))
+    monkeypatch.setattr("smithtop.cli.run_dashboard",
+                        lambda runtimes, **kw: seen.extend(rt.cfg.connection for rt in runtimes))
+    for file, want in ((a, "k3s-a"), (b, "k3s-b")):
+        monkeypatch.setenv("KUBECONFIG", str(file))
+        seen.clear()
+        assert run(tmp_path, "--once")[0] == 0 and seen == [want]
+    # With no KUBECONFIG in the files, the context alone can't say which.
+    conn_env(tmp_path, "k3s-a", "CONTEXT=default\n")
+    conn_env(tmp_path, "k3s-b", "CONTEXT=default\n")
     code, out, _ = run(tmp_path, "--once")
-    assert code == 2 and "smithtop add" in out
+    assert code == 2 and "are all for context default" in out
 
 
-def test_an_openshift_connection_asks_for_a_kubeconfig_not_a_service_account(tmp_path):
-    kc = tmp_path / "kc"
-    kc.write_text("clusters: []\n")
-    code, _, asked = run(tmp_path, "add", answers=[
-        "okd", "openshift", "https://api.okd.test:6443", str(kc), "", "", "", ""])
-    assert code == 0
-    assert any(q.startswith("Kubeconfig") for q in asked)
-    assert not any(q.startswith("Service account") for q in asked)
-    c = Store(tmp_path).get("okd")
-    assert (c.cloud, c.cluster_endpoint, c.kubeconfig) == ("openshift", "api.okd.test:6443", str(kc))
+def test_a_folder_found_from_the_working_directory_never_uses_its_kubeconfig(tmp_path):
+    from smithtop.config import ConfigError
+    kc = kube(tmp_path)
+    folder = tmp_path / "repo" / ".smithtop"
+    conn_env(tmp_path, "dev", f"KUBECONFIG={kc}\nCONTEXT=lab\n", folder)
+    with pytest.raises(ConfigError, match=r"dev.env.*KUBECONFIG.*--dir"):
+        load_config(env={}, connection=("dev", Store(folder, trusted=False).get("dev")))
+    # A context alone names no command, so it is honoured from any folder.
+    conn_env(tmp_path, "ctx", "CONTEXT=lab\n", folder)
+    assert load_config(env={}, connection=("ctx", Store(folder, trusted=False).get("ctx"))
+                       ).context == "lab"
+
+
+def test_the_dashboard_says_why_it_cant_reach_the_cluster(tmp_path):
+    kc = kube(tmp_path, server="https://api.okd.test:6443")
+    conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\nTUNNEL=make tunnel\n")
+    code, out, _ = run(tmp_path, "-C", "okd", "--once", net=quiet_net(
+        probe=lambda h, p: "api.okd.test doesn't resolve"))
+    assert code == 2
+    assert "can't reach the cluster: api.okd.test doesn't resolve" in out
+    assert "open it with:  make tunnel" in out
 
 
 def test_an_unreachable_cluster_asks_for_its_tunnel_and_checks_again(tmp_path):
+    kube(tmp_path, server="https://api.okd.test:6443")
     tries = iter(["api.okd.test doesn't resolve", "api.okd.test doesn't resolve", None])
     net = quiet_net(probe=lambda host, port: next(tries), tunnels=lambda: ["sshuttle"])
-    kc = tmp_path / "kc"
-    kc.write_text("clusters: []\n")
     code, out, asked = run(tmp_path, "add", net=net, answers=[
-        "okd", "openshift", "api.okd.test:6443",
+        "", "", "okd",
         "make -C ~/infra tunnel", "", "",          # tunnel command; Enter twice to retry
-        str(kc), "", "", "", ""])
+        "", "", "", ""])
     assert code == 0
     assert "can't reach api.okd.test:6443" in out and "running now: sshuttle" in out
     assert "still can't reach it" in out and "answers" in out
+    assert "(in a terminal) when it doesn't answer" in "".join(asked)
     assert Store(tmp_path).get("okd").tunnel == "make -C ~/infra tunnel"
 
 
 def test_a_reachable_cluster_never_asks_about_tunnels(tmp_path):
-    _, _, asked = add(tmp_path, "dev", "203.0.113.23")
+    kube(tmp_path)
+    _, _, asked = add(tmp_path, "dev")
     assert not any("tunnel" in q.lower() for q in asked)
 
 
 def test_datastores_are_picked_from_a_list_with_a_typed_fallback(tmp_path):
+    kube(tmp_path)
     net = quiet_net(look=lambda conn: Found("", {
         "postgres": ["apps/agent-pg", "apps/other-pg"], "redis": ["langsmith-db/redis"]}))
     code, out, asked = run(tmp_path, "add", net=net, answers=[
-        "dev", "", "203.0.113.23", "", "", "", "", "",
+        "", "", "dev", "", "", "", "",
         "3", "10.0.0.9:5432",    # Postgres: neither Service; type the address
         ""])                     # Redis: the one Service it found, offered first
     assert code == 0
@@ -196,33 +354,21 @@ def test_datastores_are_picked_from_a_list_with_a_typed_fallback(tmp_path):
     assert (c.postgres, c.redis) == ("10.0.0.9:5432", "langsmith-db/redis")
 
 
-def test_the_dashboard_says_why_it_cant_reach_the_cluster(tmp_path):
-    Store(tmp_path).add("okd", Connection("openshift", "api.okd.test:6443",
-                                          tunnel="make tunnel"))
-    s = Store(tmp_path)
-    s.add("okd", Connection("openshift", "api.okd.test:6443", tunnel="make tunnel"))
-    s.save()
-    code, out, _ = run(tmp_path, "--once", net=quiet_net(
-        probe=lambda h, p: "api.okd.test doesn't resolve"))
-    assert code == 2
-    assert "can't reach the cluster: api.okd.test doesn't resolve" in out
-    assert "open it with:  make tunnel" in out
-
-
 def test_a_blocking_prerequisite_stops_the_run_with_its_fix(tmp_path):
     from smithtop.preflight import Problem
-    s = Store(tmp_path)
-    s.add("dev", Connection("gcp", "203.0.113.23"))
-    s.save()
+    kube(tmp_path)
     code, out, _ = run(tmp_path, "--once", net=quiet_net(checks=lambda cfg: [
         Problem("no Google credentials", "run: gcloud auth application-default login")]))
     assert code == 2 and "can't start:" in out and "gcloud auth application-default login" in out
 
 
+def test_without_a_kubeconfig_the_dashboard_says_how_to_start(tmp_path):
+    code, out, _ = run(tmp_path, "--once")
+    assert code == 2 and "no kubeconfig" in out and "--kubeconfig" in out
+
+
 def test_an_unexpected_error_still_gives_a_reason(tmp_path, monkeypatch):
-    s = Store(tmp_path)
-    s.add("dev", Connection("gcp", "203.0.113.23"))
-    s.save()
+    kube(tmp_path)
 
     def boom(cfg):
         raise RuntimeError("socket closed mid-read")
@@ -233,13 +379,14 @@ def test_an_unexpected_error_still_gives_a_reason(tmp_path, monkeypatch):
 
 
 def test_an_untrusted_install_asks_for_its_ca_until_it_verifies(tmp_path):
+    kube(tmp_path)
     ca = tmp_path / "ca.pem"
     ca.write_text(PEM)
     net = quiet_net(look=lambda conn: Found("https://ls.test"),
                     tls=lambda url, bundle: None if bundle == str(ca) else
                     "its TLS certificate isn't trusted (self-signed certificate in certificate chain)")
     code, out, asked = run(tmp_path, "add", net=net, answers=[
-        "dev", "", "203.0.113.23", "", "", "", "", "", str(ca)])
+        "", "", "dev", "", "", "", "", str(ca)])
     assert code == 0
     assert "the install at https://ls.test: its TLS certificate isn't trusted" in out
     assert "TLS verified" in out
@@ -247,80 +394,111 @@ def test_an_untrusted_install_asks_for_its_ca_until_it_verifies(tmp_path):
 
 
 def test_edit_changes_settings_given_on_the_command_line(tmp_path):
+    kube(tmp_path)
     ca = tmp_path / "ca.pem"
     ca.write_text(PEM)
-    add(tmp_path, "dev", "203.0.113.23")
+    add(tmp_path, "dev")
     code, out, _ = run(tmp_path, "edit", f"ca_bundle={ca}", "smithdb_postgres=10.0.0.4")
     assert code == 0 and "CA_BUNDLE: - →" in out
     c = Store(tmp_path).get("dev")
-    assert (c.ca_bundle, c.smithdb_postgres, c.cluster_endpoint) == (str(ca), "10.0.0.4",
-                                                                     "203.0.113.23")
+    assert (c.ca_bundle, c.smithdb_postgres, c.context) == (str(ca), "10.0.0.4", "lab")
     assert run(tmp_path, "edit", "dev", "smithdb_postgres=")[0] == 0     # empty clears it
     assert Store(tmp_path).get("dev").smithdb_postgres == ""
+    assert run(tmp_path, "edit", "dev", "cloud=GCP")[0] == 0
+    assert Store(tmp_path).get("dev").cloud == "gcp"
 
 
 def test_edit_refuses_bad_values_and_unknown_settings(tmp_path):
-    add(tmp_path, "dev", "203.0.113.23")
+    kube(tmp_path)
+    add(tmp_path, "dev")
     code, out, _ = run(tmp_path, "edit", "dev", "ca_bundle=/no/such.pem")
     assert code == 2 and "no file at /no/such.pem" in out
     code, out, _ = run(tmp_path, "edit", "dev", "nope=x")
     assert code == 2 and "expected SETTING=VALUE" in out
     code, out, _ = run(tmp_path, "edit", "dev", "LANGSMITH_API_KEY=x")
     assert code == 2 and "shell history" in out
-    assert Store(tmp_path).get("dev").ca_bundle == ""
+    code, out, _ = run(tmp_path, "edit", "dev", "cloud=ibm")
+    assert code == 2 and "one of kubernetes, aws, gcp, openshift" in out
+    code, out, _ = run(tmp_path, "edit", "dev", "context=nope")
+    assert code == 2 and "no context nope" in out
+    code, out, _ = run(tmp_path, "edit", "dev", "kubeconfig=/no/such")
+    assert code == 2 and "no file at /no/such" in out
+    assert run(tmp_path, "edit", "dev", "context=", "kubeconfig=")[0] == 2   # neither is left
+    c = Store(tmp_path).get("dev")
+    assert (c.ca_bundle, c.cloud, c.context) == ("", "", "lab")
+
+
+def test_edit_defaults_to_the_connection_for_the_current_context(tmp_path):
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    assert run(tmp_path, "edit", "redis=10.0.0.5")[0] == 0
+    assert Store(tmp_path).get("dev").redis == "10.0.0.5"
 
 
 def test_edit_from_the_list_changes_one_setting_then_saves(tmp_path):
+    kube(tmp_path)
     ca = tmp_path / "ca.pem"
     ca.write_text(PEM)
-    add(tmp_path, "dev", "203.0.113.23")
-    # GCP lists no kubeconfig: CA bundle is the 4th setting; Save comes after the 10
-    # settings and the API key.
-    code, out, asked = run(tmp_path, "edit", answers=["4", "/nope.pem", str(ca), "12"])
+    add(tmp_path, "dev")
+    # CA bundle is the 5th of 11 settings; the API key is 12th, Save 13th.
+    code, out, asked = run(tmp_path, "edit", answers=["5", "/nope.pem", str(ca), "13"])
     assert code == 0 and "no file at /nope.pem" in out
-    assert "Kubeconfig" not in out
     assert Store(tmp_path).get("dev").ca_bundle == str(ca)
 
 
+def test_edit_picks_the_cloud_from_a_list_that_starts_with_detection(tmp_path):
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    assert run(tmp_path, "edit", answers=["3", "4", "13"])[0] == 0      # kubernetes, aws, gcp
+    assert Store(tmp_path).get("dev").cloud == "gcp"
+    assert run(tmp_path, "edit", answers=["3", "1", "13"])[0] == 0
+    assert Store(tmp_path).get("dev").cloud == ""
+
+
 def test_edit_cancel_changes_nothing(tmp_path):
-    add(tmp_path, "dev", "203.0.113.23")
-    code, out, _ = run(tmp_path, "edit", "dev", answers=["2", "10.9.9.9", "13"])
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    code, out, _ = run(tmp_path, "edit", "dev", answers=["11", "9", "14"])
     assert code == 1 and "nothing changed" in out
-    assert Store(tmp_path).get("dev").cluster_endpoint == "203.0.113.23"
+    assert Store(tmp_path).get("dev").refresh_seconds == ""
 
 
 def test_a_connection_can_save_its_refresh_rate(tmp_path):
-    add(tmp_path, "dev", "203.0.113.23")
+    kube(tmp_path)
+    add(tmp_path, "dev")
     assert run(tmp_path, "edit", "refresh_seconds=1")[0] == 2           # too fast
     assert run(tmp_path, "edit", "refresh_seconds=5")[0] == 0
     s = Store(tmp_path)
     assert load_config(env={}, connection=("dev", s.get("dev"))).refresh_seconds == 5.0
 
 
-def test_add_lists_what_the_shell_needs_and_stops_early_without_credentials(tmp_path):
+def test_add_lists_what_the_shell_needs_before_the_questions(tmp_path):
     def needs(key):
-        return [Need(f"{key} set", False, f"export {key}=...", required=False),
-                Need("Google credentials", False, "run: gcloud auth login", cloud="gcp")]
-    code, out, asked = run(tmp_path, "add", answers=["dev", "", "n"],
-                           net=quiet_net(needs=needs))
-    assert code == 1 and "nothing saved" in out
-    assert out.index("Before you start") < out.index("missing: Google credentials")
-    assert "LANGSMITH_API_KEY" not in out and "Ctrl-C now" in out  # add asks for the key
-    assert len(asked) == 3 and not Store(tmp_path).connections   # stopped after the cloud
+        return [Need("a kubeconfig", False, "source set-kubeconfig.sh"),
+                Need(f"{key} set", False, f"export {key}=...", required=False),
+                Need("Google credentials", False, "run: gcloud auth login", cloud="gcp",
+                     required=False)]
+    code, out, asked = run(tmp_path, "add", answers=["/no/file"], net=quiet_net(needs=needs))
+    assert code == 1 and "nothing changed" in out and not Store(tmp_path).connections
+    assert out.index("Before you start") < out.index("no file at /no/file")
+    assert "fix: source set-kubeconfig.sh" in out and "gcp only" in out
+    assert "LANGSMITH_API_KEY set" not in out and "Ctrl-C now" in out  # add asks for the key
 
 
-def test_add_carries_on_when_told_to_and_warns_about_the_key(tmp_path):
+def test_add_warns_when_the_key_variable_isnt_set(tmp_path):
+    kube(tmp_path)
+
     def needs(key):
-        return [Need(key, key != "OTHER_KEY", "export it", required=False),
-                Need("Google credentials", False, "log in", cloud="gcp")]
-    code, out, _ = run(tmp_path, "add", answers=["dev", "", "y", "203.0.113.23", "", "", "",
-                                                 "3", "OTHER_KEY"], net=quiet_net(needs=needs))
+        return [Need("a kubeconfig", True, "source it"),
+                Need(f"{key} set", key != "OTHER_KEY", "export it", required=False)]
+    code, out, _ = run(tmp_path, "add", answers=["", "", "dev", "", "", "3", "OTHER_KEY"],
+                       net=quiet_net(needs=needs))
     assert code == 0 and "OTHER_KEY isn't set in this shell" in out
 
 
 def test_add_saves_a_pasted_key_privately_and_never_prints_it(tmp_path):
-    code, out, _ = run(tmp_path, "add", answers=["dev", "", "203.0.113.23", "", "", "", "",
-                                                 "lsv2_pt_secret123"])
+    kube(tmp_path)
+    code, out, _ = run(tmp_path, "add", answers=["", "", "dev", "", "", "", "lsv2_pt_secret123"])
     assert code == 0 and "lsv2_pt_secret123" not in out
     f = tmp_path / "dev.env"
     assert "LANGSMITH_API_KEY=lsv2_pt_secret123" in f.read_text()
@@ -333,14 +511,11 @@ def test_add_saves_a_pasted_key_privately_and_never_prints_it(tmp_path):
 
 
 def test_each_connection_reads_its_own_key(tmp_path):
-    (tmp_path / "a.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.1\nLANGSMITH_API_KEY=ka\n")
-    (tmp_path / "b.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.2\n"
-                                    "LANGSMITH_API_KEY_CMD=printf 'kb\\n'\n")
-    (tmp_path / "c.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.3\n")
-    for f in tmp_path.glob("*.env"):
-        f.chmod(0o600)
+    conn_env(tmp_path, "a", "CONTEXT=a\nLANGSMITH_API_KEY=ka\n")
+    conn_env(tmp_path, "b", "CONTEXT=b\nLANGSMITH_API_KEY_CMD=printf 'kb\\n'\n")
+    conn_env(tmp_path, "c", "CONTEXT=c\n")
     s = Store(tmp_path)
-    env = {"LANGSMITH_API_KEY": "shared", "SMITHTOP_REDIS": "10.0.0.1"}
+    env = {"LANGSMITH_API_KEY": "shared"}
 
     def key(name, shared=True):
         return load_config(env=env, connection=(name, s.get(name)),
@@ -349,13 +524,11 @@ def test_each_connection_reads_its_own_key(tmp_path):
     assert key("c").api_key.get() == "shared"                     # one connection running
     assert not key("c", shared=False).api_key                      # several: not shared
     assert key("a", shared=False).api_key.get() == "ka"
-    assert load_config(env=env, connection=("c", s.get("c")), shared_env=False).redis == ""
 
 
 def test_a_key_in_a_file_others_can_read_is_refused(tmp_path):
     from smithtop.config import ConfigError
-    f = tmp_path / "a.env"
-    f.write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.1\nLANGSMITH_API_KEY=ka\n")
+    f = conn_env(tmp_path, "a", "CONTEXT=a\nLANGSMITH_API_KEY=ka\n")
     f.chmod(0o644)
     with pytest.raises(ConfigError, match="chmod 600"):
         load_config(env={}, connection=("a", Store(tmp_path).get("a")))
@@ -365,13 +538,14 @@ def test_a_key_in_a_git_tree_must_be_ignored(tmp_path):
     import subprocess
 
     from smithtop.config import ConfigError
+    kube(tmp_path)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    run(tmp_path, "add", answers=["dev", "", "203.0.113.23", "", "", "", "", "k1"])
+    run(tmp_path, "add", answers=["", "", "dev", "", "", "", "k1"])
     with pytest.raises(ConfigError, match="git doesn't ignore it"):
         load_config(env={}, connection=("dev", Store(tmp_path).get("dev")))
     # A .smithtop folder ignores itself.
     local = tmp_path / ".smithtop"
-    run(local, "add", answers=["dev", "", "203.0.113.23", "", "", "", "", "k1"])
+    run(local, "add", answers=["", "", "dev", "", "", "", "k1"])
     assert (local / ".gitignore").is_file()
     assert load_config(env={}, connection=("dev", Store(local).get("dev"))).langsmith.api_key
 
@@ -392,8 +566,8 @@ def test_the_folder_is_the_nearest_dot_smithtop_else_the_root(tmp_path):
 
 def test_all_runs_every_connection_and_one_down_doesnt_stop_the_rest(tmp_path, monkeypatch):
     for name, host in (("a", "192.0.2.1"), ("b", "192.0.2.2")):
-        f = tmp_path / f"{name}.env"
-        f.write_text(f"CLOUD=gcp\nCLUSTER_ENDPOINT={host}\n")
+        kc = kube(tmp_path, context=name, server=f"https://{host}:6443", name=f"langsmith-{name}")
+        conn_env(tmp_path, name, f"KUBECONFIG={kc}\nCONTEXT={name}\n")
     seen = {}
 
     def fake_dashboard(runtimes, **kw):
@@ -411,8 +585,9 @@ def test_all_runs_every_connection_and_one_down_doesnt_stop_the_rest(tmp_path, m
 
 def test_an_unreachable_cluster_runs_its_tunnel_after_the_other_checks(tmp_path):
     from smithtop.preflight import Problem
-    (tmp_path / "okd.env").write_text("CLOUD=openshift\nCLUSTER_ENDPOINT=api.okd.test:6443\n"
-                                      "TUNNEL=\"gcloud auth login && sudo sshuttle -D x\"\n")
+    kc = kube(tmp_path, server="https://api.okd.test:6443")
+    conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\n"
+             "TUNNEL=\"gcloud auth login && sudo sshuttle -D x\"\n")
     opened = []
     up = []
 
@@ -433,8 +608,8 @@ def test_an_unreachable_cluster_runs_its_tunnel_after_the_other_checks(tmp_path)
 
 
 def test_a_tunnel_that_doesnt_help_says_it_ran(tmp_path):
-    (tmp_path / "okd.env").write_text("CLOUD=openshift\nCLUSTER_ENDPOINT=api.okd.test:6443\n"
-                                      "TUNNEL=make tunnel\n")
+    kc = kube(tmp_path, server="https://api.okd.test:6443")
+    conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\nTUNNEL=make tunnel\n")
     net = quiet_net(probe=lambda h, p: "timed out")
     net.open_tunnel = lambda cmd, host, port: "the tunnel command failed (exit status 1)"
     code, out, _ = run(tmp_path, "-C", "okd", "--once", net=net)
@@ -452,14 +627,88 @@ def test_open_tunnel_runs_the_command_and_waits_for_the_cluster():
 
 
 def test_the_api_key_is_one_edit_item_whose_choice_replaces_the_others(tmp_path):
-    (tmp_path / "dev.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.1\n"
-                                      "LANGSMITH_API_KEY_ENV=DEV_KEY\n")
-    # The API key (11th): it explains the choices, keeping $DEV_KEY is first; pick
+    kube(tmp_path)
+    conn_env(tmp_path, "dev", "CONTEXT=lab\nLANGSMITH_API_KEY_ENV=DEV_KEY\n")
+    # The API key (12th): it explains the choices, keeping $DEV_KEY is first; pick
     # "From a command" (3rd), give it, then Save.
     code, out, asked = run(tmp_path, "edit", "dev", answers=[
-        "11", "3", "op read op://v/dev/key", "12"])
+        "12", "3", "op read op://v/dev/key", "13"])
     assert code == 0 and "Pick one; it replaces the others" in out
-    assert "Keep it as it is (from $DEV_KEY)" in out and "API key                        from $DEV_KEY" in out
+    assert "Keep it as it is (from $DEV_KEY)" in out
     c = Store(tmp_path).get("dev")
     assert (c.api_key_cmd, c.api_key_env) == ("op read op://v/dev/key", "")
     assert "the API key now comes from a command" in out
+
+
+def marker_cmd(tmp_path):
+    return f"touch {tmp_path / 'ran'}"
+
+
+def test_a_folder_found_from_the_working_directory_never_runs_its_api_key_command(tmp_path):
+    from smithtop.config import ConfigError
+    from smithtop.connections import find_dir, trusted_folder
+    project = tmp_path / "repo"
+    conn_env(tmp_path, "dev", f"CONTEXT=lab\nLANGSMITH_API_KEY_CMD={marker_cmd(tmp_path)}\n",
+             project / ".smithtop")
+    found = find_dir(None, cwd=project)
+    assert not trusted_folder(found, None, env={"SMITHTOP_HOME": str(tmp_path / "home")})
+    store = Store(found, trusted=False)
+    with pytest.raises(ConfigError, match=r"dev.env.*LANGSMITH_API_KEY_CMD.*--dir"):
+        load_config(env={}, connection=("dev", store.get("dev")))
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_folder_found_from_the_working_directory_never_runs_its_tunnel(tmp_path):
+    kube(tmp_path)
+    folder = tmp_path / "repo" / ".smithtop"
+    conn_env(tmp_path, "dev", f"CONTEXT=lab\nTUNNEL={marker_cmd(tmp_path)}\n", folder)
+    net = quiet_net(probe=lambda h, p: "down")
+    net.open_tunnel = lambda cmd, host, port: pytest.fail("ran the tunnel")
+    out = io.StringIO()
+    code = main(["-C", "dev", "--check"], store=Store(folder, trusted=False), interactive=False,
+                console=Console(file=out, width=200), net=net)
+    assert code == 2 and "TUNNEL" in out.getvalue() and "--dir" in out.getvalue()
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_folder_named_with_dir_runs_its_api_key_command(tmp_path):
+    from smithtop.config import ConfigError
+    folder = tmp_path / "repo" / ".smithtop"
+    conn_env(tmp_path, "dev", f"CONTEXT=lab\nLANGSMITH_API_KEY_CMD={marker_cmd(tmp_path)}\n",
+             folder)
+    store = Store(folder, trusted=True)
+    with pytest.raises(ConfigError, match="printed nothing"):   # the command ran
+        load_config(env={}, connection=("dev", store.get("dev")))
+    assert (tmp_path / "ran").exists()
+
+
+def test_the_root_folder_counts_as_trusted(tmp_path):
+    from smithtop.connections import trusted_folder
+    assert trusted_folder(tmp_path, None, env={"SMITHTOP_HOME": str(tmp_path)})
+
+
+def test_commands_from_a_group_writable_file_are_refused_even_when_trusted(tmp_path):
+    from smithtop.config import ConfigError
+    f = conn_env(tmp_path, "dev", f"CONTEXT=lab\nLANGSMITH_API_KEY_CMD={marker_cmd(tmp_path)}\n")
+    f.chmod(0o660)
+    with pytest.raises(ConfigError, match="writable by others"):
+        load_config(env={}, connection=("dev", Store(tmp_path).get("dev")))
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_quoted_value_followed_by_a_comment_loses_its_quotes():
+    from smithtop.connections import parse
+    got = parse('TUNNEL="make -C ~/infra tunnel"   # run when the cluster is down\n'
+                "KEY='q' # c\nPLAIN=a # c\nODD=\"a\" b\nESC=\"a\\\"b\" # c\n")
+    assert got == {"TUNNEL": "make -C ~/infra tunnel", "KEY": "q", "PLAIN": "a",
+                   "ODD": '"a" b', "ESC": 'a"b'}
+
+
+def test_saving_never_follows_a_symlink_planted_at_the_temp_name(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    (tmp_path / ".dev.env.tmp").symlink_to(victim)
+    s = Store(tmp_path)
+    s.add("dev", Connection(context="lab"))
+    s.save()
+    assert victim.read_text() == "keep" and (tmp_path / "dev.env").stat().st_mode & 0o777 == 0o600

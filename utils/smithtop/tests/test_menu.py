@@ -6,7 +6,7 @@ from smithtop import menu
 from smithtop.cli import main
 from smithtop.connections import Store
 
-from .test_connections import quiet_net
+from .test_connections import conn_env, home, kube, quiet_net  # noqa: F401 (home is an autouse fixture)
 
 
 def text(renderable) -> str:
@@ -20,10 +20,15 @@ def screen(keys):
     return menu.Screen(keys=iter(keys), show=frames.append), frames
 
 
-def two(tmp_path, active="b"):
+def two(tmp_path, monkeypatch, current="b"):
+    """Connections a and b, each in its own kubeconfig; kubectl points at current."""
+    files = {}
     for name, host in (("a", "192.0.2.1"), ("b", "192.0.2.2")):
-        (tmp_path / f"{name}.env").write_text(f"CLOUD=gcp\nCLUSTER_ENDPOINT={host}\n")
-    (tmp_path / "active").write_text(active + "\n")
+        files[name] = kube(tmp_path, context=name, server=f"https://{host}:6443",
+                           name=f"langsmith-{name}")
+        conn_env(tmp_path, name, f"KUBECONFIG={files[name]}\nCONTEXT={name}\n")
+    monkeypatch.setenv("KUBECONFIG", str(files[current]))
+    return files
 
 
 def config(tmp_path, keys, monkeypatch, answers=(), dashboard="back", argv=("config",)):
@@ -53,17 +58,17 @@ def config(tmp_path, keys, monkeypatch, answers=(), dashboard="back", argv=("con
 # Choosable items in config with two connections: a, b, Open the fleet view,
 # Add a connection…, Go to the connections folder, Quit.
 # A connection's actions: Open the dashboard, Check, Show its settings, Edit
-# settings (the key is one), [Make it the active connection], Remove, Back.
+# settings (the key is one), Remove, Back.
 
 
-def test_plain_smithtop_opens_the_active_connection_without_a_menu(tmp_path, monkeypatch):
-    two(tmp_path)
+def test_plain_smithtop_opens_the_current_context_without_a_menu(tmp_path, monkeypatch):
+    two(tmp_path, monkeypatch)
     code, frames, _, watched = config(tmp_path, ["q"], monkeypatch, argv=())
     assert code == 0 and frames == [] and watched == [(["b"], False)]
 
 
-def test_config_starts_on_the_active_connection_and_opens_its_actions(tmp_path, monkeypatch):
-    two(tmp_path)
+def test_config_starts_on_the_connection_for_the_current_context_and_opens_its_actions(tmp_path, monkeypatch):
+    two(tmp_path, monkeypatch)
     code, frames, _, watched = config(tmp_path, ["enter", "enter", "q"], monkeypatch)
     assert code == 0 and watched == [(["b"], True)]
     first = text(frames[0])
@@ -73,52 +78,49 @@ def test_config_starts_on_the_active_connection_and_opens_its_actions(tmp_path, 
 
 
 def test_q_in_a_dashboard_comes_back_and_ctrl_c_quits(tmp_path, monkeypatch):
-    two(tmp_path)
+    two(tmp_path, monkeypatch)
     code, _, _, watched = config(tmp_path, ["enter", "enter", "enter"], monkeypatch,
                                  dashboard="quit")
     assert code == 0 and watched == [(["b"], True)]          # the third Enter never ran
 
 
-def test_a_connections_actions_make_it_active_and_remove_it(tmp_path, monkeypatch):
-    two(tmp_path)
-    config(tmp_path, ["1", "enter", "5", "enter", "q"], monkeypatch)
-    assert Store(tmp_path).active == "a"
-    _, frames, _, _ = config(tmp_path, ["2", "enter", "6", "enter", "down", "enter", "q"],
+def test_a_connections_actions_remove_it(tmp_path, monkeypatch):
+    two(tmp_path, monkeypatch)
+    _, frames, _, _ = config(tmp_path, ["2", "enter", "5", "enter", "down", "enter", "q"],
                              monkeypatch)
     assert any("Remove b?" in text(f) for f in frames)
     assert list(Store(tmp_path).connections) == ["a"]
 
 
 def test_removing_can_be_backed_out_of(tmp_path, monkeypatch):
-    two(tmp_path)
-    config(tmp_path, ["1", "enter", "6", "enter", "enter", "esc", "q"], monkeypatch)
+    two(tmp_path, monkeypatch)
+    config(tmp_path, ["1", "enter", "5", "enter", "enter", "esc", "q"], monkeypatch)
     assert set(Store(tmp_path).connections) == {"a", "b"}
 
 
 def test_show_lists_the_settings_without_the_key(tmp_path, monkeypatch):
-    two(tmp_path)
-    (tmp_path / "b.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.2\n"
-                                    "LANGSMITH_API_KEY=lsv2_pt_hidden\n")
-    (tmp_path / "b.env").chmod(0o600)
+    files = two(tmp_path, monkeypatch)
+    conn_env(tmp_path, "b", f"KUBECONFIG={files['b']}\nCONTEXT=b\n"
+             "LANGSMITH_API_KEY=lsv2_pt_hidden\n")
     _, frames, _, _ = config(tmp_path, ["enter", "3", "enter", "esc", "q"], monkeypatch)
-    page = next(text(f) for f in frames if "CLUSTER_ENDPOINT" in text(f))
-    assert "192.0.2.2" in page and "set (lsv2_pt_…)" in page and "hidden" not in page
+    page = next(text(f) for f in frames if "CONTEXT" in text(f))
+    assert "KUBECONFIG" in page and "set (lsv2_pt_…)" in page and "hidden" not in page
 
 
 def test_the_key_is_set_in_edit_settings_on_the_normal_screen(tmp_path, monkeypatch):
-    two(tmp_path)
-    # Enter on b, Edit settings…; in edit's list (GCP: 10 settings, the API key at 11,
-    # Save at 12): the key, in the file (the first choice), typed unseen, then Save,
+    two(tmp_path, monkeypatch)
+    # Enter on b, Edit settings…; in edit's list (11 settings, the API key at 12,
+    # Save at 13): the key, in the file (the first choice), typed unseen, then Save,
     # then Enter for the menu.
     _, _, out, _ = config(tmp_path, ["enter", "4", "enter", "esc", "q"], monkeypatch,
-                          answers=["11", "", "lsv2_pt_abc", "12", ""])
+                          answers=["12", "", "lsv2_pt_abc", "13", ""])
     assert "LANGSMITH_API_KEY: set" in out and "lsv2_pt_abc" not in out
     assert Store(tmp_path).get("b").api_key.get() == "lsv2_pt_abc"
 
 
 def test_a_file_edited_by_hand_while_the_menu_is_open_is_never_overwritten(
         tmp_path, monkeypatch):
-    two(tmp_path)
+    two(tmp_path, monkeypatch)
     f = tmp_path / "b.env"
 
     def hand_edit_on_first_frame(frames=[]):  # noqa: B006 (the list is the call count)
@@ -128,9 +130,9 @@ def test_a_file_edited_by_hand_while_the_menu_is_open_is_never_overwritten(
         frames.append(1)
     monkeypatch.setattr("smithtop.cli.ConfigMenu._title",
                         lambda self, names: (hand_edit_on_first_frame(), "t")[1])
-    # Enter on b, Edit settings…, change REDIS (the 7th), Save, Enter for the menu.
+    # Enter on b, Edit settings…, change REDIS (the 8th), Save, Enter for the menu.
     config(tmp_path, ["enter", "4", "enter", "esc", "q"], monkeypatch,
-           answers=["7", "10.0.0.5", "12", ""])
+           answers=["8", "10.0.0.5", "13", ""])
     c = Store(tmp_path).get("b")
     assert c.redis == "10.0.0.5" and c.api_key.get() == "lsv2_pt_byhand"
 
@@ -138,10 +140,9 @@ def test_a_file_edited_by_hand_while_the_menu_is_open_is_never_overwritten(
 def test_the_home_screen_shows_no_key_and_dots_say_whether_each_answers(
         tmp_path, monkeypatch):
     import time
-    two(tmp_path)
-    (tmp_path / "b.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.2\nTUNNEL=make t\n"
-                                    "LANGSMITH_API_KEY=lsv2_pt_secret\n")
-    (tmp_path / "b.env").chmod(0o600)
+    files = two(tmp_path, monkeypatch)
+    conn_env(tmp_path, "b", f"KUBECONFIG={files['b']}\nCONTEXT=b\nTUNNEL=make t\n"
+             "LANGSMITH_API_KEY=lsv2_pt_secret\n")
     monkeypatch.setattr("smithtop.cli.build_panels", lambda cfg: ([], object()))
 
     def ticks():
@@ -160,7 +161,7 @@ def test_the_home_screen_shows_no_key_and_dots_say_whether_each_answers(
 
 
 def test_a_step_cancelled_with_ctrl_c_returns_to_the_menu(tmp_path, monkeypatch):
-    two(tmp_path)
+    two(tmp_path, monkeypatch)
     code, frames, out, _ = config(tmp_path, ["4", "enter", "q"], monkeypatch)  # Add…
     assert code == 0 and "canceled; nothing changed" in out and len(frames) >= 2
 
@@ -172,20 +173,20 @@ def test_with_no_connections_the_menu_offers_to_add_one(tmp_path, monkeypatch):
     assert "fleet" not in first
 
 
-def test_config_needs_a_terminal_and_commands_skip_the_menu(tmp_path):
-    two(tmp_path)
+def test_config_needs_a_terminal_and_commands_skip_the_menu(tmp_path, monkeypatch):
+    two(tmp_path, monkeypatch)
     out = io.StringIO()
     scr, frames = screen(["q"])
     assert main(["config"], store=Store(tmp_path), interactive=False,
                 console=Console(file=out), net=quiet_net()) == 2
     assert "in a terminal" in out.getvalue()
-    main(["ls"], store=Store(tmp_path), interactive=True, console=Console(file=out),
+    main(["ls"], store=Store(tmp_path), interactive=True, console=Console(file=out, width=200),
          net=quiet_net(), screen=scr)
-    assert frames == [] and "192.0.2.1" in out.getvalue()
+    assert frames == [] and "context" in out.getvalue()
 
 
 def test_the_fleet_view_opens_from_config_and_comes_back(tmp_path, monkeypatch):
-    two(tmp_path)
+    two(tmp_path, monkeypatch)
     calls = []
 
     def fake_fleet(names, build, hidden, save, **kw):
@@ -207,13 +208,27 @@ def test_several_keys_in_one_read_are_each_a_key():
 
 
 def test_the_folder_item_opens_a_shell_there_and_rereads_the_files(tmp_path, monkeypatch):
-    two(tmp_path)
+    two(tmp_path, monkeypatch)
     went = []
 
     def shell(path):
         went.append(path)
-        (path / "c.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=192.0.2.3\n")  # a hand edit
+        conn_env(path, "c", "CONTEXT=c\n")  # a hand edit
     monkeypatch.setattr("smithtop.cli._shell", shell)
     _, frames, _, _ = config(tmp_path, ["5", "enter", "q"], monkeypatch)
     assert went == [tmp_path]
     assert "● c" in text(frames[-1]) and "3 connections" in text(frames[-1])
+
+
+def test_the_menu_marks_the_connection_for_the_current_context(tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from smithtop.cli import ConfigMenu
+    two(tmp_path, monkeypatch)
+    scr, _ = screen([])
+    cm = ConfigMenu(Namespace(kubeconfig="", context=""), Store(tmp_path),
+                    Console(file=io.StringIO()), quiet_net(), input, menu.numbered_pick(
+                        input, print), input, scr)
+    cm.status.found = {"a": ("green", ""), "b": ("green", "")}
+    items = cm._items(["a", "b"], "b")
+    assert [i.hint for i in items[:2]] == ["", "the current context"]

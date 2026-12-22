@@ -1,18 +1,28 @@
-# `make` alone lists the targets. Each one runs a uv command, so the README's commands work without make.
+# The front door: `make` alone lists the targets. Each recipe is a plain command, so the README's
+# commands work without make.
 
 .DEFAULT_GOAL := help
 
 help: ## this screen
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-8s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
 
-setup: ## install smithtop and its dev tools into .venv (needs uv 0.13.4 or later)
+install: ## put `smithtop` on your PATH (uv tool install; pipx install when uv is missing)
+	@if command -v uv >/dev/null 2>&1; then uv tool install --force .; \
+	elif command -v pipx >/dev/null 2>&1; then pipx install --force .; \
+	else echo "install uv (https://docs.astral.sh/uv/) or pipx first" >&2; exit 1; fi
+
+uninstall: ## remove the installed `smithtop`
+	@if command -v uv >/dev/null 2>&1 && uv tool list 2>/dev/null | grep -q '^smithtop '; then uv tool uninstall smithtop; \
+	else pipx uninstall smithtop; fi
+
+setup: ## smithtop and its dev tools in .venv (needs uv 0.13.4 or later)
 	uv sync --group dev
 
 check: ## every gate CI runs: ruff, then the offline tests
 	uv run --group dev ruff check src tests
 	uv run --group dev pytest -q
 
-run: ## the dashboard of the active connection, from this checkout
-	uv run smithtop
+run: ## the dashboard from this checkout; ARGS="-C prod --check" passes flags
+	uv run smithtop $(ARGS)
 
-.PHONY: help setup check run
+.PHONY: help install uninstall setup check run

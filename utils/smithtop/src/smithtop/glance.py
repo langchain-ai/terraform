@@ -30,7 +30,17 @@ from rich.text import Text
 from . import fmt, health
 from .activity import Activity
 from .charts import TimeChart, level_style, resource_bar, sample_step, spark
-from .cloud.base import ClusterResources, NodeInfo, PodHistory, PodInfo, ResourceHistory, Scaling, starting, unhealthy
+from .cloud.base import (
+    STARTING_REASONS,
+    ClusterResources,
+    NodeInfo,
+    PodHistory,
+    PodInfo,
+    ResourceHistory,
+    Scaling,
+    starting,
+    unhealthy,
+)
 from .panel import PanelResult, retry_note
 from .rollout import Rollout, describe, pod_roles, rollouts
 
@@ -165,10 +175,17 @@ def _allocatable(nodes: list[NodeInfo] | None) -> tuple[float | None, float | No
 # --------------------------------------------------------------------- pods
 
 
+def _crashing(p: PodInfo) -> bool:
+    """A restart or a reason beyond starting up. A rollout lasts as long as
+    updated < desired, indefinitely with maxUnavailable=0, so a new pod that
+    crashloops there must not hide among the pods a rollout is replacing."""
+    return bool(p.restarts) or p.reason not in STARTING_REASONS
+
+
 def _glyph(p: PodInfo, role: str = "") -> Text:
     if role == "old":
         return Text("↻", style="grey50")
-    if role in ("new", "starting") and unhealthy(p) and p.phase != "Failed":
+    if role in ("new", "starting") and unhealthy(p) and p.phase != "Failed" and not _crashing(p):
         return Text("◌" if p.phase == "Pending" else "◐", style="cyan")
     if p.phase == "Succeeded":
         return Text("○", style="grey50")
@@ -628,6 +645,10 @@ def _rollouts(results: dict[str, PanelResult], now: float) -> list[Rollout]:
     return rollouts(wl, now) if wl else []
 
 
+def _failing_new(p: PodInfo, roles: dict[tuple[str, str], str]) -> bool:
+    return roles.get((p.namespace, p.name)) == "new" and _crashing(p)
+
+
 def _roles(results: dict[str, PanelResult], now: float | None = None) -> dict[tuple[str, str], str]:
     """old / new for pods in a rollout; starting for other young pods not ready yet."""
     wl = _ok(results, "k8s_workloads")
@@ -673,9 +694,11 @@ def summary_lines(results: dict[str, PanelResult], now: float,
     if pods is not None:
         # Pods a rollout is replacing or starting aren't failing; they're counted apart.
         moving = sum(1 for p in pods if roles.get((p.namespace, p.name)) in ("old", "new")
-                     and (unhealthy(p) or roles[(p.namespace, p.name)] == "old"))
+                     and (unhealthy(p) or roles[(p.namespace, p.name)] == "old")
+                     and not _failing_new(p, roles))
         rising = sum(1 for p in pods if roles.get((p.namespace, p.name)) == "starting")
-        bad = sum(1 for p in pods if unhealthy(p) and (p.namespace, p.name) not in roles)
+        bad = sum(1 for p in pods if unhealthy(p) and ((p.namespace, p.name) not in roles
+                                                       or _failing_new(p, roles)))
         restarts = sum(p.restarts for p in pods)
         row("pods", (f"{len(pods)}", "bold"), (" · ", ""),
             (f"{bad} failing", "bold red" if bad else "green"),
@@ -1054,8 +1077,8 @@ def blocks(results: dict[str, PanelResult], now: float,
                  for e in errors]
         m = (_ok(r, "ls_activity") or {}).get("minutes")
         wide.append(_text_block("run_errors", "RUN ERRORS", lines,
-                                f"{len(errors)} in the last {fmt.window(m)}" if m
-                                else f"{len(errors)} in the window", most=FEW))
+                                f"latest {len(errors)} in the last {fmt.window(m)}" if m
+                                else f"latest {len(errors)} in the window", most=FEW))
     return side, wide
 
 
@@ -1475,8 +1498,8 @@ class GlancePage:
         for i in range(used + 1):
             line: list[Segment] = []
             for c in range(cols):
-                text = header if i == 0 else (rows[c * per + i - 1]
-                                              if c * per + i - 1 < len(rows) and i - 1 < per
+                text = header if i == 0 else (rows[c * used + i - 1]
+                                              if c * used + i - 1 < len(rows)
                                               else Text(""))
                 if c:
                     line.append(Segment(" "))

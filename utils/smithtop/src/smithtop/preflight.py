@@ -61,26 +61,40 @@ def gcp(cfg: Config) -> list[Problem]:
     return []
 
 
-def openshift(cfg: Config) -> list[Problem]:
-    """A kubeconfig with credentials for this API server, and a token that hasn't expired."""
-    from .cloud import kubeconfig
+def kubeconfig(cfg: Config) -> list[Problem]:
+    """The context resolves to credentials, its exec plugin is installed, and a token
+    in it hasn't expired."""
+    from .cloud import kubeconfig as kc
     from .errors import PanelError
 
     try:
-        creds = kubeconfig.load(cfg.cluster_endpoint, cfg.kubeconfig)
+        creds = kc.load(cfg.kubeconfig, cfg.context)
     except PanelError as e:
-        return [Problem(str(e), "point the connection at a kubeconfig for this cluster "
-                        "(smithtop add NAME); examples/openshift-reader.sh writes one")]
-    exp = _jwt_expiry(creds.token or "")
+        return [Problem(str(e), "source your install's set-kubeconfig.sh (or run your "
+                        "cloud's get-credentials), or pass --kubeconfig and --context")]
+    if creds.exec:
+        command = str(creds.exec.get("command") or "")
+        found = shutil.which(command) or (
+            "/" in command and (creds.base / Path(command).expanduser()).is_file())
+        if not found:
+            hint = str(creds.exec.get("installHint") or "").strip().splitlines()
+            return [Problem(f"context {creds.context} signs in with {command}, which isn't "
+                            "installed", hint[0] if hint else f"install {command}")]
+        return []
+    token = creds.token
+    if not token and creds.token_file and creds.token_file.is_file():
+        token = creds.token_file.read_text().strip()
+    exp = _jwt_expiry(token or "")
     if exp is None:
         return []
     left = exp - time.time()
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(exp))
-    fix = "make a new token: rerun examples/openshift-reader.sh (or kubectl create token)"
+    fix = "get a new token: oc login, kubectl create token, or examples/openshift-reader.sh"
     if left <= 0:
-        return [Problem(f"the token in the kubeconfig expired at {when}", fix)]
+        return [Problem(f"the token in context {creds.context} expired at {when}", fix)]
     if left < WARN_DAYS * 86400:
-        return [Problem(f"the token in the kubeconfig expires at {when}", fix, blocking=False)]
+        return [Problem(f"the token in context {creds.context} expires at {when}", fix,
+                        blocking=False)]
     return []
 
 
@@ -147,15 +161,26 @@ def tunnel(cfg: Config) -> list[Problem]:
 
 
 def checks(cfg: Config) -> list[Problem]:
-    """Every check that applies to this configuration."""
-    out = ca_bundle(cfg) + tunnel(cfg)
-    if cfg.cloud == "gcp":
-        out += gcp(cfg)
-    elif cfg.cloud == "openshift":
-        out += openshift(cfg)
-    elif cfg.cloud == "aws":
-        out += aws(cfg)
-    return out
+    """Every check that applies to this configuration. The cloud's own login only
+    feeds the cloud metrics panels, so its problems warn and never block."""
+    out = kubeconfig(cfg) + ca_bundle(cfg) + tunnel(cfg)
+    cloud = cfg.cloud or _cloud_of(cfg)
+    extra = gcp(cfg) if cloud == "gcp" else aws(cfg) if cloud == "aws" else []
+    for p in extra:
+        p.blocking = False
+        p.what += " (only the cloud metrics panels need it)"
+    return out + extra
+
+
+def _cloud_of(cfg: Config) -> str:
+    from .cloud import known_cloud
+    from .cloud import kubeconfig as kc
+    from .errors import PanelError
+
+    try:
+        return known_cloud(kc.load(cfg.kubeconfig, cfg.context))
+    except PanelError:
+        return ""
 
 
 def _first_line(e: BaseException) -> str:
@@ -226,14 +251,14 @@ def environment(api_key_env: str = "LANGSMITH_API_KEY",
                "fix it or unset it" if pointed else _gcloud_login())
     kube = [p for p in kubeconfig.paths(env=env) if p.is_file()]
     return [
+        Need("a kubeconfig for the cluster ($KUBECONFIG or ~/.kube/config)", bool(kube),
+             "source your install's set-kubeconfig.sh, or give its path when add asks"),
         Need(f"{api_key_env} set (the LangSmith panels read it)",
              bool(env.get(api_key_env)), f"export {api_key_env}=<a workspace API key>",
              required=False),
-        Need(f"Google credentials ({named})", bool(adc and adc.is_file()), gcp_fix,
-             cloud="gcp"),
-        Need("AWS credentials (an AWS CLI profile, SSO or environment)",
-             _aws_config(env), "set up a profile: aws configure sso", cloud="aws"),
-        Need("a kubeconfig with a token for the cluster ($KUBECONFIG or ~/.kube/config)",
-             bool(kube), "write one with examples/openshift-reader.sh, "
-             "or pass its path when add asks", cloud="openshift", required=False),
+        Need(f"Google credentials ({named}), for GKE's metrics", bool(adc and adc.is_file()),
+             gcp_fix, cloud="gcp", required=False),
+        Need("AWS credentials (an AWS CLI profile, SSO or environment), for EKS's metrics",
+             _aws_config(env), "set up a profile: aws configure sso", cloud="aws",
+             required=False),
     ]

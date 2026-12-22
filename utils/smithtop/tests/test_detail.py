@@ -57,7 +57,7 @@ def test_idle_projects_share_a_line_and_workspace_counts_fit_on_one():
             {"name": "quiet-1", "stats": {"run_count": 0}},
             {"name": "quiet-2", "stats": {"run_count": 0}}]
     c = Console(record=True, width=100, color_system=None)
-    c.print(ProjectsPanel.render(None, rows))
+    c.print(ProjectsPanel.render(None, {"rows": rows, "more": False}))
     c.print(WorkspacePanel.render(None, {"tracer_session_count": 11, "dataset_count": 0}))
     out = c.export_text()
     assert "busy" in out and "2 idle: quiet-1, quiet-2" in out

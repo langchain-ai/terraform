@@ -42,7 +42,7 @@ def names() -> list[str]:
 def runtime(name: str) -> Runtime:
     """The made-up connection called name."""
     s = SCENARIOS[name]
-    cfg = Config(cloud=s["cloud"], cluster_endpoint=s["endpoint"])
+    cfg = Config(cloud=s["cloud"], context=s["context"])
     cfg.connection = name
     if s.get("unreachable"):
         return Runtime(name, cfg, error=[
@@ -262,30 +262,30 @@ def _instance(s: dict[str, Any], now: float) -> InstanceHealth:
 
 SCENARIOS: dict[str, dict[str, Any]] = {
     f"{PREFIX}prod-us": dict(  # busy, healthy, an admin key: both LangSmith parts
-        cloud="gcp", endpoint="203.0.113.10", node_prefix="gke-prod-us", nodes=6, cpu_each=16,
+        cloud="gcp", context="gke_acme_us-central1_prod-us", endpoint="203.0.113.10", node_prefix="gke-prod-us", nodes=6, cpu_each=16,
         mem_each=64, load=0.45, pods=42, chart="langsmith-0.18.28", version="0.18.2026121400",
         ms=140, key="admin", runs_per_min=320, error_rate=0.012, p50=1.4, p99=11, projects=6),
     f"{PREFIX}prod-eu": dict(  # a Helm upgrade halfway through, a workspace key
-        cloud="gcp", endpoint="203.0.113.20", node_prefix="gke-prod-eu", nodes=4, cpu_each=16,
+        cloud="gcp", context="gke_acme_europe-west1_prod-eu", endpoint="203.0.113.20", node_prefix="gke-prod-eu", nodes=4, cpu_each=16,
         mem_each=64, load=0.35, pods=30, chart="langsmith-0.18.28", version="0.18.2026121400",
         ms=180, key="workspace", runs_per_min=140, error_rate=0.02, p50=1.2, p99=9,
         projects=4, rollout={"chart": "langsmith-0.18.30", "ago": 240, "done": 2}),
     f"{PREFIX}staging": dict(  # crashing ingest queue and a growing backlog, an admin key
-        cloud="openshift", endpoint="api.staging.example.internal:6443",
+        cloud="openshift", context="staging", endpoint="api.staging.example.internal:6443",
         node_prefix="ocp-staging", nodes=3, cpu_each=8, mem_each=32, load=0.25, pods=18,
         crashing=2, chart="langsmith-0.18.30", version="0.18.2026121900", ms=260, key="admin",
         runs_per_min=25, error_rate=0.07, p50=2.1, p99=34, projects=3, queue_growing=True,
         error="ConnectionError: ingest queue unavailable"),
     f"{PREFIX}eu-limits": dict(  # ingest rejected at its usage limit, recently scaled up
-        cloud="gcp", endpoint="203.0.113.30", node_prefix="gke-eu-limits", nodes=3, cpu_each=8,
+        cloud="gcp", context="gke_acme_europe-west4_eu-limits", endpoint="203.0.113.30", node_prefix="gke-eu-limits", nodes=3, cpu_each=8,
         mem_each=32, load=0.7, pods=20, chart="langsmith-0.18.28", version="0.18.2026121400",
         ms=210, key="workspace", runs_per_min=60, error_rate=0.0, p50=0.9, p99=4, projects=2,
         rejected=True, store_down=True,
         scaled={"ago": 300, "target": "langsmith-ingest-queue", "to": 6}),
-    f"{PREFIX}dev": dict(  # no API key: the cluster side only
-        cloud="gcp", endpoint="203.0.113.40", node_prefix="gke-dev", nodes=2, cpu_each=4,
+    f"{PREFIX}dev": dict(  # a bare-metal k3s lab, no API key: the cluster side only
+        cloud="kubernetes", context="k3s-lab", endpoint="203.0.113.40", node_prefix="lab-dev", nodes=2, cpu_each=4,
         mem_each=16, load=0.15, pods=14, chart="langsmith-0.18.30", version="0.18.2026121900",
         ms=90, key=None, down=(1,)),
     f"{PREFIX}edge": dict(  # can't be reached
-        cloud="openshift", endpoint="api.edge.example.internal:6443", unreachable=True),
+        cloud="openshift", context="edge", endpoint="api.edge.example.internal:6443", unreachable=True),
 }

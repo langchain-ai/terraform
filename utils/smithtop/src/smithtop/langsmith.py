@@ -38,6 +38,21 @@ from .panel import Panel, table
 VIEWER = "LangSmith workspace Viewer"
 
 
+def _loopback(url: str) -> bool:
+    """A port-forward or tunnel ends on this machine, so plain http there never
+    crosses a network: the one place the key may go without TLS."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class LangSmithClient:
     """Calls the LangSmith API at the URL discovery found in the cluster."""
 
@@ -58,7 +73,11 @@ class LangSmithClient:
             if not self._key:
                 raise NotConfigured(f"optional: set {self.cfg.key_hint()} to a workspace "
                                     "Viewer key to see this panel")
+            if not base.startswith("https://") and not _loopback(base):
+                raise PanelFailed(f"{method} {path.split('?')[0]}: the LangSmith URL is not "
+                                  "https, so the API key was not sent")
             headers["x-api-key"] = self._key
+            kwargs["allow_redirects"] = False
         what = f"{method} {path.split('?')[0]}"
 
         def send(verify: bool | str) -> Any:
@@ -118,15 +137,21 @@ class ProjectDirectory:
         self._lock = threading.Lock()
         self._cached: list[dict[str, Any]] | None = None
         self._at = 0.0
+        # The API returns no total, so a full page is the only sign of projects left out.
+        self.truncated = False
 
     def list(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._cached is not None and time.monotonic() - self._at < self.ttl:
                 return self._cached
+            limit = max(1, min(self.client.cfg.max_projects, 100))
+            # Sorted explicitly: without sort_by the API's default order decided,
+            # silently, which ten projects were shown.
             found = self.client.get("/api/v1/sessions", params={
-                "limit": max(1, min(self.client.cfg.max_projects, 100)),
-                "reference_free": "true",
+                "limit": limit, "reference_free": "true",
+                "sort_by": "last_run_start_time", "sort_by_desc": "true",
             }) or []
+            self.truncated = len(found) >= limit
             self._cached = [{"id": p["id"], "name": p.get("name") or p["id"],
                              "last_run": p.get("last_run_start_time")}
                             for p in found if p.get("id")]
@@ -210,9 +235,10 @@ class HealthPanel(Panel):
         return t
 
 
-class ProjectsPanel(Panel):
+class ProjectsPanel(Windowed, Panel):
     key, title = "ls_projects", "Projects (root runs in window)"
     needs = f"projects:read + runs:read ({VIEWER})"
+    base_interval = None  # the refresh rate, until a window is set
 
     SELECT = ["run_count", "error_rate", "latency_p50", "latency_p99", "total_tokens",
               "total_cost"]
@@ -220,9 +246,9 @@ class ProjectsPanel(Panel):
     def __init__(self, client: LangSmithClient, projects: ProjectDirectory):
         self.client, self.projects = client, projects
 
-    def fetch(self) -> list[dict[str, Any]]:
+    def fetch(self) -> dict[str, Any]:
         projects = self.projects.list()
-        start = _window_start(self.client.cfg)
+        start = _window_start(self.client.cfg, self.minutes)
 
         def one(p: dict[str, Any]) -> dict[str, Any]:
             try:
@@ -236,10 +262,11 @@ class ProjectsPanel(Panel):
             # Every project failed: show that as the panel's own status.
             raise rows[0]["exc"]
         rows.sort(key=lambda r: -((r.get("stats") or {}).get("run_count") or 0))
-        return rows
+        return {"rows": rows, "more": self.projects.truncated}
 
-    def render(self, rows: list[dict[str, Any]]) -> RenderableType:
+    def render(self, data: dict[str, Any]) -> RenderableType:
         """Projects with runs (or a failed read) get a row; the idle ones share a line."""
+        rows = data["rows"]
         if not rows:
             return Text("no tracing projects", style="dim")
         t = _table(("project", "left"), ("runs", "right"), ("err%", "right"),
@@ -265,6 +292,9 @@ class ProjectsPanel(Panel):
             line = Text(f"{len(idle)} idle: ", style="grey50")
             line.append(", ".join(idle), style="grey62")
             parts.append(line)
+        if data["more"]:
+            parts.append(Text(f"showing the {len(rows)} most recently active projects; "
+                              "there may be more (max_projects)", style="yellow"))
         return Group(*parts)
 
 
@@ -421,9 +451,10 @@ class RecentErrorsPanel(Windowed, Panel):
         return t
 
 
-class SlowestRunsPanel(Panel):
+class SlowestRunsPanel(Windowed, Panel):
     key, title = "ls_slow", "Slowest root runs (latest page in window)"
     needs = f"runs:read ({VIEWER})"
+    base_interval = None  # the refresh rate, until a window is set
 
     def __init__(self, client: LangSmithClient, projects: ProjectDirectory,
                  sample: int = 200, limit: int = 8):
@@ -436,7 +467,7 @@ class SlowestRunsPanel(Panel):
             return []
         # v2 returns runs newest first with no latency sort, so take the latest
         # page and sort it here.
-        items = self.client.query_runs(list(names), _window_start(self.client.cfg),
+        items = self.client.query_runs(list(names), _window_start(self.client.cfg, self.minutes),
                                        selects=SLOW_SELECTS, is_root=True,
                                        page_size=self.sample)
         items = [i for i in items if i.get("latency_seconds") is not None]

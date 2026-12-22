@@ -128,12 +128,14 @@ def status_text(result: PanelResult, needs: str = "") -> Text:
 
 
 class _FlexTable(Table):
-    """A table whose flex column's cells are cut with … rather than wrapped."""
+    """A table whose flex column's cells are cut with … rather than wrapped, and
+    whose strings are literal text: a run named "[/INST] step" raised MarkupError
+    at render time when a plain str cell was parsed as Rich markup."""
 
     flex = 0
 
     def add_row(self, *cells: Any, **kwargs: Any) -> None:
-        cells = list(cells)
+        cells = [Text(c) if isinstance(c, str) else c for c in cells]
         if self.flex < len(cells) and isinstance(cells[self.flex], (str, Text)):
             cell = cells[self.flex]
             cell = cell.copy() if isinstance(cell, Text) else Text(cell)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
@@ -102,6 +103,11 @@ def request_json(session: Any, method: str, url: str, *, what: str,
         raise PanelFailed(f"{what}: connection failed") from None
     except requests.RequestException as e:
         raise PanelFailed(redact(f"{what}: {type(e).__name__}", secrets)) from None
+    if kwargs.get("allow_redirects") is False and 300 <= resp.status_code < 400:
+        # requests drops Authorization on a cross-host redirect but keeps x-api-key.
+        host = urlsplit((getattr(resp, "headers", None) or {}).get("Location", "")).hostname
+        raise PanelFailed(f"{what}: redirected to {host or 'another URL'}; "
+                          "not followed, so the API key stays with the install")
     check_status(resp, what, secrets)
     if not getattr(resp, "content", b""):
         return None

@@ -3,7 +3,7 @@
     smithtop [-C NAME ... | --all] [--check | --once] [-t TAB]   the dashboard
     smithtop fleet                                               every connection, one page
     smithtop config                                              a menu of everything below
-    smithtop [--dir PATH] ls | show | add | edit | use | rm      saved connections
+    smithtop [--dir PATH] ls | show | add | edit | rm            saved connections
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -21,15 +22,19 @@ from rich.console import Console
 from rich.table import Table
 
 from . import __version__, menu, preflight, reach
+from .cloud import KubeAPI, detect, known_cloud, make_adapter
+from .cloud import kubeconfig as kc
 from .config import CLOUDS, Config, ConfigError, LangSmithConfig, load_config
-from .connections import LOCAL, NAME, SETTINGS, Connection, Store, StoreError, find_dir, line_key
+from .connections import LOCAL, NAME, SETTINGS, Connection, Store, StoreError, find_dir, line_key, trusted_folder
 from .dashboard import TABS, Runtime, build_panels, run_check, run_dashboard, tab_index
 from .errors import PanelError
 
 Ask = Callable[[str], str]
-# The clouds with an adapter, as the add menu offers them.
-BUILT = {"gcp": "Google Kubernetes Engine", "openshift": "OpenShift or OKD",
-         "aws": "Amazon EKS"}
+# The clouds whose metrics need an identity to act as, and the question that asks for it.
+IDENTITY = {
+    "gcp": ("Service account to act as", "your own credentials"),
+    "aws": ("AWS profile, or IAM role ARN to assume", "your default AWS credentials ($AWS_PROFILE)"),
+}
 TYPE_IT, LEAVE_IT = "Type an address (namespace/name or host)…", "Leave it not visible"
 # For each of LangSmith's datastores the cluster hides, the Services that might be it.
 @dataclass
@@ -50,6 +55,7 @@ class Net:
                  tunnels: Callable[[], list[str]] | None = None, look: Look | None = None,
                  checks: Callable[[Config], list[preflight.Problem]] | None = None,
                  tls: Callable[[str, str], str | None] | None = None,
+                 detect: Callable[[Connection], str] | None = None,
                  needs: Callable[[str], list[preflight.Need]] | None = None,
                  open_tunnel: Callable[[str, str, int], str | None] | None = None,
                  terminal: bool | None = None):
@@ -60,6 +66,7 @@ class Net:
         self.look = look or _look
         self.checks = checks or preflight.checks
         self.tls = tls or reach.tls_problem
+        self.detect = detect or _detect
         self.needs = needs or preflight.environment
         if terminal is None:
             terminal = sys.stdin.isatty() and sys.stdout.isatty()
@@ -68,12 +75,24 @@ class Net:
             if terminal else None)
 
 
+def _creds(conn: Connection) -> kc.KubeCredentials:
+    try:
+        return kc.load(conn.kubeconfig, conn.context)
+    except PanelError as e:
+        raise StoreError(str(e)) from None
+
+
+def _detect(conn: Connection) -> str:
+    """The adapter that fits the cluster, asking its API server when the kubeconfig
+    doesn't say."""
+    return detect(KubeAPI(_creds(conn)))
+
+
 def _look(conn: Connection) -> Found:
     from . import kube
-    from .cloud import make_adapter
 
-    cfg = Config(cloud=conn.cloud, cluster_endpoint=conn.cluster_endpoint,
-                 service_account=conn.service_account, kubeconfig=conn.kubeconfig,
+    cfg = Config(kubeconfig=conn.kubeconfig, context=conn.context, cloud=conn.cloud,
+                 service_account=conn.service_account,
                  langsmith=LangSmithConfig(ca_bundle=conn.ca_bundle))
     adapter = make_adapter(cfg)
     get = adapter.kube_get
@@ -102,29 +121,30 @@ def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="smithtop",
         description="Read-only terminal dashboard for a self-hosted LangSmith install. "
-                    "With no command it opens the dashboard on the active connection.")
+                    "With no command it opens the dashboard on the kubeconfig context kubectl "
+                    "points at, as k9s does.")
     ap.add_argument("-C", "--connection", metavar="NAME", action="append",
-                    help="use this saved connection instead of the active one; repeat it to "
+                    help="use this saved connection instead of the current context; repeat it to "
                          "watch several at once ([ and ] switch between them)")
     ap.add_argument("--all", action="store_true",
                     help="watch every connection in the folder at once")
     ap.add_argument("--dir", metavar="PATH",
                     help=f"folder of connections (default: the nearest {LOCAL}/ at or above "
                          "this folder, else ~/.config/smithtop)")
-    ap.add_argument("-c", "--config", help="TOML file of settings (default: ./smithtop.toml, "
-                    "then ~/.config/smithtop/config.toml, or $SMITHTOP_CONFIG)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true",
                       help="report which panels the credentials can reach, then exit")
     mode.add_argument("--once", action="store_true",
                       help="draw the dashboard once and exit (no full-screen mode)")
-    ap.add_argument("--cloud", choices=CLOUDS, help="the cluster's cloud")
-    ap.add_argument("--cluster", dest="cluster_endpoint",
-                    help="the cluster's control-plane IP or DNS name")
-    ap.add_argument("--sa", dest="service_account",
-                    help="service account to act as (GCP: its email)")
     ap.add_argument("--kubeconfig", metavar="FILE",
-                    help="OpenShift: kubeconfig with a token for the cluster")
+                    help="the kubeconfig to read (default: $KUBECONFIG, then ~/.kube/config)")
+    ap.add_argument("--context", metavar="NAME",
+                    help="the kubeconfig context to read (default: its current-context)")
+    ap.add_argument("--cloud", choices=CLOUDS,
+                    help="the adapter to use (default: detected from the cluster)")
+    ap.add_argument("--sa", dest="service_account",
+                    help="the cloud identity for cloud metrics: a GCP service account "
+                         "email, or an AWS profile name or role ARN")
     ap.add_argument("--ca", dest="ca_bundle", metavar="PEM",
                     help="CA bundle for an install whose certificate is from a private CA")
     ap.add_argument("--langsmith-version", help="LangSmith version (default: detected)")
@@ -141,7 +161,7 @@ def _parser() -> argparse.ArgumentParser:
                          "the connection's refresh_seconds, else 10)")
     ap.add_argument("--version", action="version", version=__version__)
 
-    # Saved connections: a folder of NAME.env files, one of them active.
+    # Saved connections: a folder of NAME.env files, one per kubeconfig context.
     cs = ap.add_subparsers(dest="command", metavar="COMMAND")
     cs.add_parser("config", help="a full-screen menu: every connection and everything "
                                  "these commands do")
@@ -149,18 +169,19 @@ def _parser() -> argparse.ArgumentParser:
     fl.add_argument("--test", action="store_true",
                     help="add made-up clusters in every state a card can show, to try the "
                          "view; they touch nothing and aren't saved")
-    cs.add_parser("ls", aliases=["list"], help="list connections; ● marks the active one")
-    cs.add_parser("show", help="one connection's settings (default: the active one)") \
+    cs.add_parser("ls", aliases=["list"], help="list connections; ● marks the one for the current context")
+    cs.add_parser("show", help="one connection's settings (default: the one for the "
+                               "current context)") \
         .add_argument("name", nargs="?")
     cs.add_parser("add", help="save a connection, answering a few questions") \
         .add_argument("name", nargs="?")
-    ed = cs.add_parser("edit", help="change a connection's settings (default: the active one)",
+    ed = cs.add_parser("edit", help="change a connection's settings (default: the one for the "
+                            "current context)",
                        description="With no SETTING=VALUE, pick settings from a list and change "
                                    "them one at a time. An empty VALUE clears a setting. "
                                    "Settings: " + ", ".join(FIELDS))
     ed.add_argument("name", nargs="?")
     ed.add_argument("changes", nargs="*", metavar="SETTING=VALUE")
-    cs.add_parser("use", help="make a connection the active one").add_argument("name")
     rm = cs.add_parser("rm", aliases=["remove"], help="delete a saved connection")
     rm.add_argument("name")
     rm.add_argument("-y", "--yes", action="store_true", help="don't ask to confirm")
@@ -180,11 +201,8 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
     net = net or Net()
     try:
         if store is None:
-            store = Store(find_dir(args.dir))
-            if store.migrated:
-                console.print(f"[dim]moved {', '.join(store.migrated)} from connections.toml "
-                              f"to one file each in {store.path} (the old file is kept as "
-                              "connections.toml.bak)[/]")
+            folder = find_dir(args.dir)
+            store = Store(folder, trusted_folder(folder, args.dir))
         if pick is None:
             pick = (menu.terminal_pick if interactive and ask is input and menu.can_draw()
                     else menu.numbered_pick(ask, console.print))
@@ -197,7 +215,7 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
         if args.command == "config":
             if screen is None and not (interactive and ask is input and menu.can_draw()):
                 raise StoreError("config draws a menu in a terminal; elsewhere use "
-                                 "ls, show, add, edit, use and rm")
+                                 "ls, show, add, edit and rm")
             return ConfigMenu(args, store, console, net, ask, pick, secret,
                            screen or menu.Screen(console=console)).run()
         action = {"list": "ls", "remove": "rm"}.get(args.command, args.command)
@@ -224,10 +242,8 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
 # ------------------------------------------------------------------ dashboard
 
 def _names(args: argparse.Namespace, store: Store) -> list[str]:
-    """The connections to run: -C (repeatable), --all, else the active one.
-
-    Flags or a config file that say where to go run without a saved connection.
-    """
+    """The connections to run: -C (repeatable), --all, else "" for the context kubectl
+    points at (with its saved connection's settings, when one is for it)."""
     if args.all:
         if not store.connections:
             raise StoreError(f"no connections in {store.path}: add one with smithtop add")
@@ -237,12 +253,28 @@ def _names(args: argparse.Namespace, store: Store) -> list[str]:
         for n in names:
             store.get(n)
         return names
-    if args.cluster_endpoint or args.config:
-        return [""]
-    return [store.active] if store.active else [""]
+    return [""]
 
 
-OVERRIDES = ("cloud", "cluster_endpoint", "service_account", "kubeconfig", "ca_bundle",
+def _current(args: argparse.Namespace, store: Store) -> tuple[str, str]:
+    """(saved connection, context) for the kubeconfig context the flags or kubectl name."""
+    try:
+        creds = kc.load(args.kubeconfig or "", args.context or "")
+    except PanelError as e:
+        raise ConfigError(str(e)) from None
+    return store.for_context(creds.context, creds.file), creds.context
+
+
+def _current_name(args: argparse.Namespace, store: Store) -> str:
+    """The saved connection for the current context, or "" when none is or kubectl
+    has no context to point at: a mark in a list, never a reason to stop."""
+    try:
+        return _current(args, store)[0]
+    except (ConfigError, StoreError):
+        return ""
+
+
+OVERRIDES = ("kubeconfig", "context", "cloud", "service_account", "ca_bundle",
              "langsmith_version", "postgres", "redis", "smithdb_postgres")
 
 
@@ -250,25 +282,29 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
              many: bool) -> Runtime:
     """One connection, ready to fetch; or, when several run, one that says why it can't.
 
-    A lone connection that can't start prints why and raises SystemExit(2).
+    A lone connection that can't start prints why and raises SystemExit(2). name ""
+    is the context kubectl points at.
     """
+    label = name
     try:
-        cfg = load_config(args.config, connection=(name, store.get(name)) if name else None,
+        if not name:
+            name, label = _current(args, store)
+        cfg = load_config(connection=(name, store.get(name)) if name else None,
                           overrides={} if many else {k: getattr(args, k) for k in OVERRIDES},
                           shared_env=not many)
     except ConfigError as e:
         if not many:
             raise
-        return Runtime(name, None, error=[str(e)])
+        return Runtime(label, None, error=[str(e)])
     if args.interval:
         cfg.refresh_seconds = max(2.0, args.interval)
     problems = net.checks(cfg)
     if not many and not _report(problems, console):
         raise SystemExit(2)
     if many and any(p.blocking for p in problems):
-        return Runtime(name, cfg, error=[f"{p.what} · fix: {p.fix}" for p in problems
+        return Runtime(label, cfg, error=[f"{p.what} · fix: {p.fix}" for p in problems
                                          if p.blocking])
-    host, port = reach.endpoint(cfg.cloud, cfg.cluster_endpoint)
+    host, port = kc.load(cfg.kubeconfig, cfg.context).host_port
     why = net.probe(host, port)
     tried = False
     if why and cfg.tunnel and net.open_tunnel is not None:
@@ -277,7 +313,7 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
     if why:
         lines = reach.advice(why, cfg.tunnel, net.tunnels(), cfg.connection, tried)
         if many:
-            return Runtime(name, cfg, error=lines)
+            return Runtime(label, cfg, error=lines)
         for i, line in enumerate(lines):
             console.print(f"[red]{line}[/]" if i == 0 else line)
         raise SystemExit(2)
@@ -287,8 +323,8 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
         if not many:
             console.print(f"[red]{e}[/]")
             raise SystemExit(2) from None
-        return Runtime(name, cfg, error=[str(e)])
-    return Runtime(name, cfg, panels, adapter)
+        return Runtime(label, cfg, error=[str(e)])
+    return Runtime(label, cfg, panels, adapter)
 
 
 def _run(args: argparse.Namespace, store: Store, console: Console, net: Net) -> int:
@@ -335,33 +371,34 @@ def _ls(args, store: Store, console: Console, ask) -> int:
     if not store.connections:
         console.print("no connections saved: add one with [bold]smithtop add[/]")
         return 0
+    here = _current_name(args, store)
     t = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False)
-    for col in ("", "name", "cloud", "cluster", "identity", "CA bundle", "version",
-                "API key from"):
-        t.add_column(col, no_wrap=col in ("", "name", "cloud", "cluster"))
+    for col in ("", "name", "context", "kubeconfig", "cloud", "identity", "CA bundle",
+                "version", "API key from"):
+        t.add_column(col, no_wrap=col in ("", "name", "context", "cloud"))
     for name, c in sorted(store.connections.items()):
-        t.add_row("[green]●[/]" if name == store.active else "", name, c.cloud,
-                  c.cluster_endpoint,
-                  c.service_account or c.kubeconfig or (
-                      "[dim]default kubeconfig[/]" if c.cloud == "openshift"
-                      else "[dim]own credentials[/]"),
+        t.add_row("[green]●[/]" if name == here else "", name,
+                  c.context or "[dim]current[/]", c.kubeconfig or "[dim]$KUBECONFIG[/]",
+                  c.cloud or "[dim]detect[/]", c.service_account or "[dim]own credentials[/]",
                   c.ca_bundle or "[dim]public CA[/]", c.langsmith_version or "[dim]detected[/]",
                   c.key_source())
     console.print(t)
     console.print(f"[dim]{store.path}[/]")
     if store.skipped:
-        console.print(f"[dim]not connections (no CLOUD and CLUSTER_ENDPOINT): "
+        console.print(f"[dim]not connections (no KUBECONFIG or CONTEXT): "
                       f"{', '.join(store.skipped)}[/]")
     return 0
 
 
 def _show(args, store: Store, console: Console, ask) -> int:
-    name = args.name or store.active
+    here = _current_name(args, store)
+    name = args.name or here
     if not name:
-        console.print("no active connection: pick one with [bold]smithtop use NAME[/]")
+        console.print("no saved connection for the current context: add one with "
+                      "[bold]smithtop add[/]")
         return 1
     c = store.get(name)
-    console.print(f"[bold]{name}[/]" + ("  [green]● active[/]" if name == store.active else "")
+    console.print(f"[bold]{name}[/]" + ("  [green]● current context[/]" if name == here else "")
                   + f"  [dim]{c.path or store.file(name)}[/]")
     for key in SETTINGS:
         value = getattr(c, key)
@@ -382,13 +419,6 @@ def _masked(c: Connection) -> str:
     return f"set ({kind.group(0)}…)" if kind else "set"
 
 
-def _use(args, store: Store, console: Console, ask) -> int:
-    store.use(args.name)
-    store.save()
-    console.print(f"active connection: [bold]{args.name}[/]")
-    return 0
-
-
 def _yes(answer: str) -> bool:
     return answer.strip().lower() in ("y", "yes")
 
@@ -401,10 +431,9 @@ def _rm(args, store: Store, console: Console, ask: Ask | None) -> int:
         if not _yes(ask(f"Remove connection {args.name}? [y/N] ")):
             console.print("kept")
             return 1
-    was_active = store.active == args.name
     store.remove(args.name)
     store.save()
-    console.print(f"removed {args.name}" + (" (no connection is active now)" if was_active else ""))
+    console.print(f"removed {args.name}")
     return 0
 
 
@@ -432,12 +461,22 @@ def _file_problem(path: str) -> str | None:
         f"no file at {Path(path).expanduser()}")
 
 
+def _context_problem(context: str, kubeconfig: str) -> str | None:
+    """Whether the kubeconfig has that context. A kubeconfig that can't be read is
+    unknown, not wrong: the dashboard says why."""
+    try:
+        names, _ = kc.contexts(kubeconfig)
+    except PanelError:
+        return None
+    return None if context in names else f"no context {context} in it (one of {', '.join(names)})"
+
+
 def _reach(conn: Connection, was: Connection, q, ask: Ask, console: Console, net: Net) -> bool:
-    """Checks the endpoint answers; on failure asks for the tunnel that reaches it.
+    """Checks the API server answers; on failure asks for the tunnel that reaches it.
 
     Returns whether the cluster answered, after any retries.
     """
-    host, port = reach.endpoint(conn.cloud, conn.cluster_endpoint)
+    host, port = _creds(conn).host_port
     why = net.probe(host, port)
     if not why:
         conn.tunnel = was.tunnel
@@ -446,8 +485,8 @@ def _reach(conn: Connection, was: Connection, q, ask: Ask, console: Console, net
     running = net.tunnels()
     if running:
         console.print(f"  running now: {', '.join(running)}")
-    conn.tunnel = q("Command that opens a tunnel to it, shown when it's down "
-                    "(e.g. make -C ~/infra tunnel)", was.tunnel, blank="no tunnel")
+    conn.tunnel = q("Command that opens a tunnel to it, run (in a terminal) when it doesn't "
+                    "answer (e.g. make -C ~/infra tunnel)", was.tunnel, blank="no tunnel")
     while True:
         answer = ask("Open the tunnel, then press Enter to check again (s to skip): ")
         if answer.strip().lower() in ("s", "skip"):
@@ -510,7 +549,7 @@ def _before(needs: list[preflight.Need], console: Console) -> None:
     console.print("[bold]Before you start[/], this shell needs:")
     for n in needs:
         mark = "[green]✓[/]" if n.ok else ("[red]✗[/]" if n.required else "[yellow]✗[/]")
-        where = f" [dim]· {BUILT.get(n.cloud, n.cloud)} only[/]" if n.cloud else ""
+        where = f" [dim]· {n.cloud} only[/]" if n.cloud else ""
         console.print(f"  {mark} {n.what}{where}")
         if not n.ok:
             console.print(f"      [dim]fix: {n.fix}[/]")
@@ -593,7 +632,7 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
         conn.api_key_env = q("Environment variable holding the key",
                              was.api_key_env or "LANGSMITH_API_KEY",
                              lambda v: _setting_problem("api_key_env", v))
-        if not net.needs(conn.api_key_env)[0].ok:
+        if not _key_need(net.needs(conn.api_key_env), conn.api_key_env).ok:
             console.print(f"  [yellow]{conn.api_key_env} isn't set in this shell: export it "
                           "before running smithtop, or the LangSmith panels say it's missing[/]")
         if conn.api_key_env == "LANGSMITH_API_KEY":
@@ -601,64 +640,91 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
                           "only read when one connection runs[/]")
 
 
+def _key_need(needs: list[preflight.Need], variable: str) -> preflight.Need:
+    return next(n for n in needs if n.what.startswith(variable))
+
+
+def _name_for(context: str) -> str:
+    """A context's name as a connection name: gke_proj_us_prod stays, a/b becomes a-b."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", context).strip("-_.")[:63]
+
+
+def _kubeconfig_file(was: Connection, q, console: Console) -> str:
+    """Asks which kubeconfig, offering the one kubectl reads and the one-per-cluster
+    files the install modules write at ~/.kube/langsmith-<cluster>."""
+    existing = [p for p in kc.paths() if p.is_file()]
+    default = was.kubeconfig or (str(existing[0]) if existing else "")
+    near = sorted(str(p) for p in Path("~/.kube").expanduser().glob("langsmith-*")
+                  if p.is_file() and str(p) != default)
+    if near:
+        console.print("  [dim]the install modules wrote: "
+                      f"{', '.join(_home_path(Path(p)) for p in near)}[/]")
+    answer = q("Kubeconfig file", default,
+               lambda v: "required" if not v else _file_problem(v))
+    return str(Path(answer).expanduser().resolve())
+
+
+def _context(file: str, was: Connection, pick: menu.Pick) -> str:
+    """Picks the context in a kubeconfig; the one kubectl uses unless one was saved."""
+    try:
+        names, current = kc.contexts(file)
+    except PanelError as e:
+        raise StoreError(str(e)) from None
+    if not names:
+        raise StoreError(f"{file} has no contexts")
+    want = was.context if was.context in names else current
+    return names[pick("Context", names, names.index(want) if want in names else 0)]
+
+
 def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None = None,
          pick: menu.Pick | None = None, secret: Ask | None = None) -> int:
-    """Asks for each setting in turn; blank answers take the default shown."""
+    """Asks for the kubeconfig, the context and then each setting the cluster can't
+    tell; blank answers take the default shown."""
     if ask is None:
         raise StoreError("add asks its questions in a terminal")
     q = _asker(ask, console)
-
     net = net or Net()
-    old_key = store.connections[args.name].api_key_env if args.name in store.connections else ""
-    needs = net.needs(old_key or "LANGSMITH_API_KEY")[1:]  # add asks where the key is
-    _before(needs, console)
-    name = args.name or q("Name for this connection", check=_name_problem)
-    if problem := _name_problem(name):
+    pick = pick or menu.numbered_pick(ask, console.print)
+    name = args.name or ""
+    if name and (problem := _name_problem(name)):
         raise StoreError(problem)
-    old = store.connections.get(name)
-    if old and not _yes(ask(f"{name} exists. Change it? [y/N] ")):
+    was = store.connections.get(name) or Connection()
+    variable = was.api_key_env or "LANGSMITH_API_KEY"
+    # add asks where the key is, so its own line is left out of the list
+    _before([n for n in net.needs(variable) if not n.what.startswith(variable)], console)
+    if name in store.connections and not _yes(ask(f"{name} exists. Change it? [y/N] ")):
         console.print("kept")
         return 1
-    was = old or Connection(cloud="gcp", cluster_endpoint="")
-    pick = pick or menu.numbered_pick(ask, console.print)
-    clouds = list(BUILT)
-    cloud = clouds[pick("Cloud", [f"{c:<10} {BUILT[c]}" for c in clouds],
-                        clouds.index(was.cloud) if was.cloud in clouds else 0)]
-    openshift, aws = cloud == "openshift", cloud == "aws"
-    missing = [n for n in needs if n.cloud == cloud and n.required and not n.ok]
-    for n in missing:
-        console.print(f"[yellow]missing: {n.what}[/]\n  fix: {n.fix}")
-    if missing and not _yes(ask("The cluster checks at the end need it. Continue anyway? [y/N] ")):
-        console.print("nothing saved: fix it, then run smithtop add again")
-        return 1
-    conn = Connection(
-        cloud=cloud,
-        cluster_endpoint=q("API server (host:port)" if openshift
-                           else "EKS API server endpoint (…eks.amazonaws.com)" if aws
-                           else "Cluster control-plane IP or DNS name", was.cluster_endpoint,
-                           lambda v: None if v else "required")
-        .removeprefix("https://").removeprefix("http://").rstrip("/"))
+    file = _kubeconfig_file(was, q, console)
+    context = _context(file, was, pick)
+    if not name:
+        name = q("Name for this connection", _name_for(context), _name_problem)
+        if name in store.connections:
+            if not _yes(ask(f"{name} exists. Change it? [y/N] ")):
+                console.print("kept")
+                return 1
+            was = store.connections[name]
+    conn = Connection(kubeconfig=file, context=context)
     reachable = _reach(conn, was, q, ask, console, net)
+    cloud = known_cloud(_creds(conn)) or (net.detect(conn) if reachable else "")
+    if cloud:
+        console.print(f"  cloud: [bold]{cloud}[/] [dim](from the cluster)[/]")
+    else:
+        console.print("  [dim]cloud: not known until the cluster answers[/]")
+    identity = IDENTITY.get(was.cloud or cloud)
     conn = Connection(
-        cloud=conn.cloud, cluster_endpoint=conn.cluster_endpoint, tunnel=conn.tunnel,
-        service_account="" if openshift else q(
-            "AWS profile, or IAM role ARN to assume" if aws else "Service account to act as",
-            was.service_account,
-            blank="your default AWS credentials ($AWS_PROFILE)" if aws else "your own credentials"),
-        kubeconfig=q("Kubeconfig with a token for it", was.kubeconfig, _file_problem,
-                     blank="$KUBECONFIG or ~/.kube/config") if openshift else "",
+        kubeconfig=file, context=context, cloud=was.cloud, tunnel=conn.tunnel,
+        # An unknown cloud keeps what was saved; a cloud with no identity has none.
+        service_account=q(identity[0], was.service_account, blank=identity[1]) if identity
+        else "" if cloud else was.service_account,
         ca_bundle=q("CA bundle (PEM) that signs the install's certificate", was.ca_bundle,
                     _ca_problem, blank="a publicly trusted certificate"),
         langsmith_version=q("LangSmith version", was.langsmith_version, blank="detect it"),
         refresh_seconds=was.refresh_seconds)
     _key(name, conn, was, q, console, net, pick, secret or ask, str(store.file(name)))
-    for key in ("ca_bundle", "kubeconfig"):
-        if getattr(conn, key):
-            setattr(conn, key, str(Path(getattr(conn, key)).expanduser().resolve()))
-    problems = net.checks(Config(
-        cloud=conn.cloud, cluster_endpoint=conn.cluster_endpoint,
-        service_account=conn.service_account, kubeconfig=conn.kubeconfig, tunnel=conn.tunnel,
-        langsmith=LangSmithConfig(ca_bundle=conn.ca_bundle)))
+    if conn.ca_bundle:
+        conn.ca_bundle = str(Path(conn.ca_bundle).expanduser().resolve())
+    problems = net.checks(_config(conn))
     ready = _report(problems, console)
     for key in ("postgres", "redis", "smithdb_postgres"):
         setattr(conn, key, getattr(was, key))
@@ -674,25 +740,27 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
     if conn.api_key_env == "LANGSMITH_API_KEY":
         conn.api_key_env = ""  # the default; not worth saving
     store.add(name, conn, replace=True)
-    if store.active != name and _yes(ask("Make it the active connection? [y/N] ")):
-        store.use(name)
     store.save()
-    active = store.active == name
-    console.print(f"saved [bold]{name}[/]{' (active)' if active else ''} to "
-                  f"{store.file(name)}")
-    console.print("check what it can reach with [bold]smithtop "
-                  + ("" if active else f"-C {name} ") + "--check[/]")
+    console.print(f"saved [bold]{name}[/] to {store.file(name)}")
+    console.print(f"check what it can reach with [bold]smithtop -C {name} --check[/]")
     return 0
+
+
+def _config(conn: Connection) -> Config:
+    """The Config the preflight checks read."""
+    return Config(kubeconfig=conn.kubeconfig, context=conn.context, cloud=conn.cloud,
+                  service_account=conn.service_account, tunnel=conn.tunnel,
+                  langsmith=LangSmithConfig(ca_bundle=conn.ca_bundle))
 
 
 # ------------------------------------------------------------------- edit
 
 # Every setting of a connection, as edit lists it.
 FIELDS = {
-    "cloud": "Cloud",
-    "cluster_endpoint": "Cluster endpoint",
-    "service_account": "Service account (GCP) / profile (AWS)",
-    "kubeconfig": "Kubeconfig (OpenShift)",
+    "kubeconfig": "Kubeconfig file",
+    "context": "Context",
+    "cloud": "Cloud (blank: detected)",
+    "service_account": "Cloud identity (GCP service account / AWS profile)",
     "ca_bundle": "CA bundle",
     "langsmith_version": "LangSmith version",
     "api_key_env": "API key variable",
@@ -709,11 +777,13 @@ KEY_ITEM = "API key"
 SAVE, CANCEL = "Save", "Cancel"
 
 
-def _setting_problem(key: str, value: str) -> str | None:
+def _setting_problem(key: str, value: str, values: dict[str, str] | None = None) -> str | None:
+    """values: the connection's other settings, for the ones that must agree."""
     if key == "cloud":
-        return None if value in BUILT else f"one of {', '.join(BUILT)}"
-    if key == "cluster_endpoint":
-        return None if value else "required"
+        return None if not value or value.lower() in CLOUDS else (
+            f"one of {', '.join(CLOUDS)}, or blank to detect it")
+    if key == "context" and value:
+        return _context_problem(value, (values or {}).get("kubeconfig", ""))
     if key == "ca_bundle":
         return _ca_problem(value)
     if key == "kubeconfig":
@@ -730,12 +800,12 @@ def _setting_problem(key: str, value: str) -> str | None:
 
 
 def _normal(key: str, value: str) -> str:
-    """A setting as it is saved: paths absolute, no scheme, defaults left out."""
+    """A setting as it is saved: paths absolute, defaults left out."""
     value = value.strip()
-    if key == "cluster_endpoint":
-        return value.removeprefix("https://").removeprefix("http://").rstrip("/")
     if key in ("ca_bundle", "kubeconfig") and value:
         return str(Path(value).expanduser().resolve())
+    if key == "cloud":
+        return value.lower()
     if key == "api_key_env" and value == "LANGSMITH_API_KEY":
         return ""
     return value
@@ -744,13 +814,11 @@ def _normal(key: str, value: str) -> str:
 def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None = None,
           pick: menu.Pick | None = None, secret: Ask | None = None) -> int:
     """Changes settings given as SETTING=VALUE, or picked from a list one at a time."""
-    name = args.name or store.active
+    name = args.name or _current_name(args, store)
+    if name and "=" in name:  # `smithtop edit ca_bundle=...` means the current context's
+        args.changes, name = [name, *args.changes], _current_name(args, store)
     if not name:
-        raise StoreError("no active connection: name the one to edit")
-    if "=" in name:  # `smithtop edit ca_bundle=...` means the active connection
-        args.changes, name = [name, *args.changes], store.active
-        if not name:
-            raise StoreError("no active connection: name the one to edit")
+        raise StoreError("no saved connection for the current context: name the one to edit")
     conn = store.get(name)
     values = {k: getattr(conn, k) for k in FIELDS}
     before = dict(values)
@@ -767,7 +835,7 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
                                  "command line, where shell history keeps it")
             if not sep or setting not in FIELDS:
                 raise StoreError(f"{change!r}: expected SETTING=VALUE, one of {', '.join(FIELDS)}")
-            if problem := _setting_problem(setting, value.strip()):
+            if problem := _setting_problem(setting, value.strip(), values):
                 raise StoreError(f"{setting}: {problem}")
             values[setting] = _normal(setting, value)
     else:
@@ -776,9 +844,7 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
         pick = pick or menu.numbered_pick(ask, console.print)
         current = 0
         while True:
-            keys = [k for k in FIELDS if k not in KEY_SETTINGS and not (
-                (k == "service_account" and values["cloud"] == "openshift")
-                or (k == "kubeconfig" and values["cloud"] in ("gcp", "aws")))]
+            keys = [k for k in FIELDS if k not in KEY_SETTINGS]
             now = Connection(**values, api_key=key)
             options = ([f"{FIELDS[k]:<30} {values[k] or '-'}" for k in keys]
                        + [f"{KEY_ITEM:<30} {key_where(now)}", SAVE, CANCEL])
@@ -801,16 +867,16 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
                 continue
             setting = keys[current]
             if setting == "cloud":
-                clouds = list(BUILT)
-                values[setting] = clouds[pick("Cloud", [f"{c:<10} {BUILT[c]}" for c in clouds],
-                                              clouds.index(values[setting])
-                                              if values[setting] in clouds else 0)]
+                options = ["detect it from the cluster", *CLOUDS]
+                at = pick("Cloud", options,
+                          CLOUDS.index(values[setting]) + 1 if values[setting] in CLOUDS else 0)
+                values[setting] = "" if at == 0 else CLOUDS[at - 1]
                 continue
             while True:
                 old = values[setting]
                 answer = ask(f"{FIELDS[setting]} [{old or '-'}] (Enter keeps it, - clears it): ")
                 answer = old if not answer.strip() else "" if answer.strip() == "-" else answer
-                problem = _setting_problem(setting, answer.strip())
+                problem = _setting_problem(setting, answer.strip(), values)
                 if not problem:
                     values[setting] = _normal(setting, answer)
                     break
@@ -820,6 +886,8 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
     if not changed and not key_changed:
         console.print("nothing changed")
         return 0
+    if not (values["kubeconfig"] or values["context"]):
+        raise StoreError("a connection names a KUBECONFIG or a CONTEXT, and now has neither")
     store.add(name, Connection(**values, api_key=key), replace=True)
     store.save()
     for k, v in changed.items():
@@ -831,16 +899,12 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
                       .replace("comes none", "from nowhere: no key"))
     console.print(f"saved [bold]{name}[/]")
     net = net or Net()
-    cfg = Config(cloud=values["cloud"], cluster_endpoint=values["cluster_endpoint"],
-                 service_account=values["service_account"], kubeconfig=values["kubeconfig"],
-                 tunnel=values["tunnel"], langsmith=LangSmithConfig(ca_bundle=values["ca_bundle"]))
-    _report([p for p in net.checks(cfg)], console)
-    console.print("check what it can reach with [bold]smithtop "
-                  + ("" if store.active == name else f"-C {name} ") + "--check[/]")
+    _report(net.checks(_config(Connection(**values))), console)
+    console.print(f"check what it can reach with [bold]smithtop -C {name} --check[/]")
     return 0
 
 
-ACTIONS = {"ls": _ls, "show": _show, "use": _use, "rm": _rm}
+ACTIONS = {"ls": _ls, "show": _show, "rm": _rm}
 
 
 # ------------------------------------------------------------------ menus
@@ -875,11 +939,12 @@ def _fleet(args: argparse.Namespace, store: Store, console: Console, net: Net,
     test = getattr(args, "test", False)
     if not names and not test:
         raise StoreError(f"no connections in {store.path}: add one with smithtop add")
-    many = len(names) > 1
 
     def build(n: str):
+        # Always as one of several: a lone connection that can't start must be a card,
+        # not a SystemExit that ends the fleet view.
         return demo.runtime(n) if test and demo.is_demo(n) else \
-            _runtime(n, args, store, console, net, many)
+            _runtime(n, args, store, console, net, many=True)
 
     def save_hidden(hidden: set[str]) -> None:
         # Made-up clusters stay out of the folder; v hides them for this run only.
@@ -912,14 +977,11 @@ class Status:
                 self.pending[name] = self.pool.submit(self._one, conn)
 
     def _one(self, conn: Connection) -> tuple[str, str]:
-        cfg = Config(cloud=conn.cloud, cluster_endpoint=conn.cluster_endpoint,
-                     service_account=conn.service_account, kubeconfig=conn.kubeconfig,
-                     tunnel=conn.tunnel, langsmith=LangSmithConfig(ca_bundle=conn.ca_bundle))
         try:
-            blocking = [p for p in self.net.checks(cfg) if p.blocking]
+            blocking = [p for p in self.net.checks(_config(conn)) if p.blocking]
             if blocking:
                 return "red", blocking[0].what
-            why = self.net.probe(*reach.endpoint(conn.cloud, conn.cluster_endpoint))
+            why = self.net.probe(*kc.load(conn.kubeconfig, conn.context).host_port)
         except Exception as e:  # a reason on the dot, never a crash in the menu
             return "red", f"{type(e).__name__}: {e}"
         if why:
@@ -951,19 +1013,22 @@ class ConfigMenu:
         """Reads the folder again, so files edited by hand show up and are never
         overwritten with what smithtop read earlier."""
         try:
-            self.store = Store(self.store.path)
+            self.store = Store(self.store.path, self.store.trusted)
         except StoreError as e:
             self.console.print(f"[red]error:[/] {e}")
 
     def run(self) -> int:
         names = sorted(self.store.connections)
-        current = names.index(self.store.active) if self.store.active in names else 0
+        here = _current_name(self.args, self.store)
+        current = names.index(here) if here in names else 0
         while True:
             self._reload()
             names = sorted(self.store.connections)
+            here = _current_name(self.args, self.store)
             self.status.check(self.store)
             what, key, current = self.screen.choose(
-                self._title(names), lambda names=names: self._items(names), current,
+                self._title(names), lambda names=names, here=here: self._items(names, here),
+                current,
                 footer="↑/↓ move · Enter choose · Esc or q quit")
             if what in ("quit", "back") or key == ("quit",):
                 return 0
@@ -986,7 +1051,7 @@ class ConfigMenu:
         return (f"[bold black on cyan] smithtop config [/] [grey62]{n} connection"
                 f"{'' if n == 1 else 's'} in {_home_path(self.store.path)}[/]")
 
-    def _items(self, names: list[str]) -> list[menu.Item]:
+    def _items(self, names: list[str], here: str = "") -> list[menu.Item]:
         Item = menu.Item
         items = []
         for n in names:
@@ -994,8 +1059,10 @@ class ConfigMenu:
             dot, why = self.status.get(n)
             if dot == "green" and self.health.get(n) == "red":
                 dot, why = "red", "a panel failed in its last dashboard"
-            items.append(Item(n, ("conn", n), f"{c.cloud:<10} {c.cluster_endpoint}",
-                              dot=dot, hint=why, more=True))
+            items.append(Item(n, ("conn", n), f"{c.context or 'current context':<28} "
+                              f"{c.cloud or 'detect'}",
+                              dot=dot, hint=why or ("the current context" if n == here else ""),
+                              more=True))
         if not names:
             items.append(Item(f"no connections saved in {self.store.path}", enabled=False))
         items.append(Item("", enabled=False))
@@ -1016,7 +1083,7 @@ class ConfigMenu:
                            "[bold]exit[/] to come back to smithtop[/]")
         _shell(path)
         try:
-            self.store = Store(path)
+            self.store = Store(path, self.store.trusted)
         except StoreError as e:
             self.console.print(f"[red]error:[/] {e}")
             self._pause()
@@ -1092,11 +1159,9 @@ class ConfigMenu:
                      Item("Check what it can reach", "check"),
                      Item("Show its settings", "show"),
                      Item("Edit settings…", "edit")]
-            if self.store.active != name:
-                items.append(Item("Make it the active connection", "use"))
             items += [Item("Remove…", "rm"), Item("", enabled=False), Item("← Back", "back")]
-            title = (f"[bold]{name}[/]  [grey62]{c.cloud} · {c.cluster_endpoint} · "
-                     f"{c.path or self.store.file(name)}[/]")
+            title = (f"[bold]{name}[/]  [grey62]{c.context or 'current context'} · "
+                     f"{c.cloud or 'detect'} · {c.path or self.store.file(name)}[/]")
             what, key, current = self.screen.choose(title, items, current)
             if what == "quit":
                 return "quit"
@@ -1113,10 +1178,6 @@ class ConfigMenu:
                 self._step(lambda: _edit(argparse.Namespace(name=name, changes=[]), self.store,
                                          self.console, self.ask, self.net, self.pick,
                                          secret=self.secret))
-            elif key == "use":
-                self.store.use(name)
-                self.store.save()
-                return "menu"
             elif key == "rm":
                 if self.screen.confirm(f"[bold]Remove {name}?[/] Its file, "
                                        f"{c.path or self.store.file(name)}, is deleted.",

@@ -9,10 +9,32 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import requests
+
+from ..errors import NotAvailable, PanelFailed, check_status
 from .base import LogBatch, LogEntry
 
 KubeGet = Callable[..., dict[str, Any]]
 KubeText = Callable[[str, str, dict], str]
+
+
+class Skipped(Exception):
+    """One container whose log the API refuses to give (400: not started yet, or no
+    such container; 404: pod gone). Not a failure of the panel."""
+
+
+def body(send: Callable[[], Any], what: str, secrets: list[str | None]) -> str:
+    """One container's log text. 400 and 404 are Skipped, 401 and 403 fail the panel
+    (the identity cannot read logs at all), and a 5xx or a transport error is
+    PanelFailed, which `read` marks as an incomplete batch and not an empty log."""
+    try:
+        resp = send()
+    except requests.RequestException as e:
+        raise PanelFailed(f"{what}: {type(e).__name__}") from None
+    if resp.status_code in (400, 404):
+        raise Skipped
+    check_status(resp, what, secrets)
+    return resp.text or ""
 
 
 def read(get: KubeGet, text: KubeText, namespaces: list[str], since: str,
@@ -29,16 +51,25 @@ def read(get: KubeGet, text: KubeText, namespaces: list[str], since: str,
             for c in (item.get("spec") or {}).get("containers") or []:
                 jobs.append((ns, name, c.get("name", "")))
 
-    def one(job: tuple[str, str, str]) -> tuple[tuple[str, str, str], str]:
+    def one(job: tuple[str, str, str]) -> tuple[tuple[str, str, str], str | None, bool]:
         ns, pod, container = job
-        return job, text(f"/api/v1/namespaces/{ns}/pods/{pod}/log", "Kubernetes pod logs",
-                         {"container": container, "sinceTime": since, "timestamps": "true",
-                          "tailLines": tail})
+        try:
+            return job, text(f"/api/v1/namespaces/{ns}/pods/{pod}/log", "Kubernetes pod logs",
+                             {"container": container, "sinceTime": since, "timestamps": "true",
+                              "tailLines": tail}), False
+        except (Skipped, NotAvailable):
+            return job, None, False
+        except PanelFailed:
+            return job, None, True
 
     out = LogBatch()
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for (ns, pod, container), body in pool.map(one, jobs):
-            lines = body.splitlines()
+        for (ns, pod, container), text_, failed in pool.map(one, jobs):
+            if failed:
+                out.complete = False
+            if text_ is None:
+                continue
+            lines = text_.splitlines()
             if len(lines) >= tail:
                 out.complete = False
             for line in lines:

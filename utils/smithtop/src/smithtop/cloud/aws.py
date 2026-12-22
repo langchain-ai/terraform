@@ -1,59 +1,45 @@
-"""Amazon EKS: the Kubernetes API with an IAM token, CPU and memory from
-metrics-server, and managed datastores and buckets from CloudWatch.
+"""Amazon EKS: the generic Kubernetes adapter (kubeconfig context, metrics-server,
+kubelet, pod logs), plus what only AWS knows: managed datastores and buckets from
+CloudWatch.
 
   cluster             eks:ListClusters and eks:DescribeCluster, for the cluster
-                      whose endpoint this is, and its region and CA
-  Kubernetes reads    a token made the way `aws eks get-token` makes it: a
-                      presigned sts:GetCallerIdentity URL, so no kubeconfig or
-                      exec plugin is needed
-  CPU and memory      metrics-server (metrics.k8s.io), which reports only the
-                      present: charts fill in from the samples taken since
-                      smithtop started
-  volumes             the kubelet's stats summary, through nodes/proxy
-  what pods are doing pods/log, a few lines from each running container
-  log lines a minute  not available: CloudWatch keeps no counts without
-                      Container Insights or a log store
+                      whose endpoint is the kubeconfig context's server (its
+                      region comes from the endpoint's host name), and its VPC
   datastores          RDS and Aurora (AWS/RDS), ElastiCache (AWS/ElastiCache),
                       matched by host name
   buckets             AWS/S3 BucketSizeBytes and NumberOfObjects (daily)
+  log lines a minute  not available: CloudWatch keeps no counts without
+                      Container Insights or a log store
 
-Credentials come from boto3's usual chain: the connection's SERVICE_ACCOUNT is
-an AWS profile name, or an IAM role ARN to assume; blank means the default
-(AWS_PROFILE, SSO, environment, instance role). Nothing is written to AWS.
+Kubernetes access is the kubeconfig's own (usually `aws eks get-token`, which
+`aws eks update-kubeconfig` writes). AWS API calls use boto3's usual chain: the
+connection's SERVICE_ACCOUNT is an AWS profile name, or an IAM role ARN to
+assume; blank means the default (AWS_PROFILE, SSO, environment, instance role).
+Nothing is written to AWS.
 """
 
 from __future__ import annotations
 
-import atexit
-import base64
-import os
 import re
-import tempfile
 import threading
-import time
-from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import requests
-
 from .. import fmt
 from ..config import Config
-from ..errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed, check_status, request_json
-from ..kube import parse_quantity
-from . import podlogs
-from .base import CloudAdapter, ClusterResources, LogBatch, LogHistory, PodHistory, PodUsage, ResourceHistory
+from ..errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed
+from .base import LogHistory
+from .kubeconfig import KubeAPI
+from .kubernetes import KubernetesAdapter
 
 EKS_HOST = re.compile(r"\.([a-z]{2}(?:-gov)?-[a-z]+-\d)\.eks\.amazonaws\.com(?::\d+)?$")
 ROLE_ARN = re.compile(r"^arn:aws[\w-]*:iam::\d{12}:role/")
-TOKEN_LIFE = 10 * 60      # seconds a Kubernetes token is reused; EKS accepts them for 15
-SAMPLE_EVERY = 10.0       # seconds between metrics-server reads, however many panels ask
-KEEP = 2 * 3600           # seconds of samples kept for the charts
 
-VIEW = ("an EKS access entry with AmazonEKSViewPolicy (or a RoleBinding to view), "
-        "and eks:DescribeCluster")
-METRICS = "metrics-server in the cluster (the view policy can read it)"
+VIEW = ("an EKS access entry with AmazonEKSViewPolicy (cluster-wide) and the extra "
+        "ClusterRole in the README (nodes, metrics.k8s.io)")
+METRICS = ("metrics-server in the cluster, and get/list on pods and nodes in metrics.k8s.io "
+           "(the view policy hasn't it: the README's extra ClusterRole)")
 CLOUDWATCH = "cloudwatch:GetMetricData"
 LOGIN_FIX = "sign in again: aws sso login (with --profile, if the connection names one)"
 
@@ -74,12 +60,22 @@ def aws_session(cfg: Config, region: str | None = None) -> Any:
     base = boto3.Session(region_name=region)
     if not who:
         return base
-    creds = _call(lambda: base.client("sts").assume_role(
-        RoleArn=who, RoleSessionName="smithtop", DurationSeconds=3600)["Credentials"],
-        f"sts:AssumeRole {who}")
-    return boto3.Session(aws_access_key_id=creds["AccessKeyId"],
-                         aws_secret_access_key=creds["SecretAccessKey"],
-                         aws_session_token=creds["SessionToken"], region_name=region)
+    from botocore.credentials import RefreshableCredentials
+    from botocore.session import get_session
+
+    def assume() -> dict[str, Any]:
+        c = _call(lambda: base.client("sts").assume_role(
+            RoleArn=who, RoleSessionName="smithtop", DurationSeconds=3600)["Credentials"],
+            f"sts:AssumeRole {who}")
+        return {"access_key": c["AccessKeyId"], "secret_key": c["SecretAccessKey"],
+                "token": c["SessionToken"], "expiry_time": c["Expiration"].isoformat()}
+
+    # Static keys from one AssumeRole died after an hour and every panel said "aws sso
+    # login"; botocore calls `assume` again before they lapse, for cached clients too.
+    bc = get_session()
+    bc._credentials = RefreshableCredentials.create_from_metadata(
+        assume(), refresh_using=assume, method="sts-assume-role")
+    return boto3.Session(botocore_session=bc, region_name=region)
 
 
 def _first_line(e: BaseException) -> str:
@@ -118,77 +114,42 @@ def _call(fn: Callable[[], Any], what: str) -> Any:
         raise PanelFailed(f"{what}: {_first_line(e)}") from None
 
 
-def eks_token(session: Any, cluster: str, region: str) -> str:
-    """A bearer token for an EKS cluster, as `aws eks get-token` makes it."""
-    from botocore.signers import RequestSigner
-
-    sts = session.client("sts", region_name=region)
-    signer = RequestSigner(sts.meta.service_model.service_id, region, "sts", "v4",
-                           session.get_credentials(), session.events)
-    url = signer.generate_presigned_url(
-        {"method": "GET", "body": {}, "context": {}, "headers": {"x-k8s-aws-id": cluster},
-         "url": f"https://sts.{region}.amazonaws.com/?Action=GetCallerIdentity"
-                "&Version=2011-06-15"},
-        region_name=region, expires_in=60, operation_name="")
-    return "k8s-aws-v1." + base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
-
-
-def _ago(minutes: int, now: float) -> float:
-    return now - minutes * 60
-
-
-def _stamp(t: float) -> str:
-    return fmt.rfc3339(datetime.fromtimestamp(t, UTC))
-
-
-class AwsAdapter(CloudAdapter):
+class AwsAdapter(KubernetesAdapter):
     name = "aws"
     needs = {
+        **KubernetesAdapter.needs,
         "kube": VIEW,
         "pod_usage": METRICS,
         "pod_history": METRICS,
         "cluster_resources": METRICS,
         "node_history": METRICS,
-        "volume_usage": "nodes/proxy get, for the kubelet's stats (the view policy hasn't it)",
+        "volume_usage": "nodes/proxy get, for the kubelet's stats (optional; the view policy hasn't it)",
         "recent_logs": "pods/log get (the view policy has it)",
         "log_history": "CloudWatch Container Insights or a log store; not read yet",
-        "managed_datastore": f"{CLOUDWATCH}; rds:Describe* or elasticache:Describe* to match "
-                             "a host",
+        "managed_datastore": f"eks:DescribeCluster, {CLOUDWATCH}; rds:Describe* or "
+                             "elasticache:Describe* to match a host",
         "bucket_metrics": CLOUDWATCH,
         "managed_postgres": "rds:DescribeDBInstances and rds:DescribeDBClusters",
         "managed_redis": "elasticache:DescribeReplicationGroups and "
                          "elasticache:DescribeCacheClusters",
     }
 
-    def __init__(self, cfg: Config, session: Any = None, http: Any = None,
-                 clock: Callable[[], float] = time.time, timeout: float = 15.0,
-                 token_factory: Callable[[Any, str, str], str] = eks_token):
-        self.cfg = cfg
-        self._aws, self._http = session, http
-        self._clock, self._timeout = clock, timeout
-        self._token_factory = token_factory
+    def __init__(self, cfg: Config, api: KubeAPI | None = None, session: Any = None,
+                 clock: Callable[[], float] | None = None):
+        super().__init__(cfg, api, **({"clock": clock} if clock else {}))
+        self._aws = session
         self._lock = threading.Lock()
-        self._sample_lock = threading.Lock()
         self.region = ""
         self.cluster = ""
         self.identity = ""
-        self._server = ""
         self._vpc = ""
-        self._verify: bool | str = True
-        self._token, self._token_at = "", 0.0
+        self._found = False
         self._clients: dict[str, Any] = {}
-        # (epoch, {(ns, pod): (cores, bytes)}), (epoch, {node: (cores, bytes)}),
-        # (epoch, cpu used, mem used, cpu limits, mem limits, cpu requests, mem requests)
-        self._pods: deque = deque()
-        self._nodes: deque = deque()
-        self._totals: deque = deque()
-        self._sampled = 0.0
-        self._allocatable: tuple[float | None, float | None] = (None, None)
 
     # ------------------------------------------------------------- plumbing
 
     def _region_hint(self) -> str | None:
-        m = EKS_HOST.search(self.cfg.cluster_endpoint.lower())
+        m = EKS_HOST.search(urlsplit_host(self.creds.server))
         return m.group(1) if m else None
 
     def _session(self) -> Any:
@@ -204,22 +165,24 @@ class AwsAdapter(CloudAdapter):
             return self._clients[service]
 
     def describe(self) -> str:
-        who = f", as {self.identity}" if self.identity else ""
+        who = f", AWS as {self.identity}" if self.identity else ""
         if self.cluster:
-            return f"EKS {self.region}/{self.cluster}{who}"
-        return f"EKS cluster at {self.cfg.cluster_endpoint}"
+            return f"{super().describe()} · EKS {self.region}/{self.cluster}{who}"
+        return super().describe()
 
     def _resolve(self) -> None:
+        """Finds the EKS cluster behind the kubeconfig's server, for CloudWatch and the
+        datastores in its VPC; Kubernetes reads never wait on it."""
         with self._lock:
-            if self._server:
+            if self._found:
                 return
         session = self._session()
         region = self._region_hint() or session.region_name
         if not region:
-            raise NotConfigured("cannot tell the AWS region: give the cluster's API server "
-                                "endpoint (…eks.amazonaws.com), or set a region in the profile")
+            raise NotConfigured("cannot tell the AWS region: the kubeconfig's server isn't "
+                                "an …eks.amazonaws.com endpoint, and the profile sets none")
         eks = session.client("eks", region_name=region)
-        want = self.cfg.cluster_endpoint.lower().split(":")[0]
+        want = urlsplit_host(self.creds.server).split(":")[0]
         names = []
         for page in _call(lambda: list(eks.get_paginator("list_clusters").paginate()),
                           "eks:ListClusters"):
@@ -227,190 +190,23 @@ class AwsAdapter(CloudAdapter):
         for name in names:
             c = _call(lambda n=name: eks.describe_cluster(name=n)["cluster"],
                       f"eks:DescribeCluster {name}")
-            if (c.get("endpoint") or "").removeprefix("https://").lower() != want:
+            if urlsplit_host(c.get("endpoint") or "") != want:
                 continue
-            ca = (c.get("certificateAuthority") or {}).get("data")
-            if not ca:
-                raise PanelFailed(f"EKS cluster {name} has no CA certificate")
-            fd, path = tempfile.mkstemp(prefix="smithtop-", suffix=".crt")
-            with os.fdopen(fd, "wb") as f:
-                f.write(base64.b64decode(ca))
-            atexit.register(lambda p=path: os.path.exists(p) and os.unlink(p))
             arn = _call(lambda: session.client("sts", region_name=region)
                         .get_caller_identity()["Arn"], "sts:GetCallerIdentity")
             with self._lock:
                 self.region, self.cluster = region, c.get("name", name)
                 self.identity = _short_arn(arn)
-                self._server, self._verify = c["endpoint"].rstrip("/"), path
                 self._vpc = (c.get("resourcesVpcConfig") or {}).get("vpcId", "")
+                self._found = True
             return
-        raise NotAvailable(f"no EKS cluster in {region} has endpoint {self.cfg.cluster_endpoint}"
-                           " (check the region and the AWS account the profile signs in to)")
-
-    def _kube(self) -> tuple[Any, str]:
-        self._resolve()
-        with self._lock:
-            now = self._clock()
-            if not self._token or now - self._token_at > TOKEN_LIFE:
-                self._token = self._token_factory(self._aws, self.cluster, self.region)
-                self._token_at = now
-            if self._http is None:
-                self._http = requests.Session()
-            return self._http, self._token
-
-    def kube_get(self, path: str, what: str, params: dict | None = None) -> dict[str, Any]:
-        http, token = self._kube()
-        return request_json(http, "GET", self._server + path, what=what, params=params,
-                            headers={"Authorization": f"Bearer {token}"}, verify=self._verify,
-                            timeout=self._timeout, secrets=[token]) or {}
-
-    def _kube_text(self, path: str, what: str, params: dict) -> str:
-        http, token = self._kube()
-        try:
-            resp = http.request("GET", self._server + path, params=params,
-                                headers={"Authorization": f"Bearer {token}"},
-                                verify=self._verify, timeout=self._timeout)
-        except requests.RequestException:
-            return ""  # one container's logs; the rest still count
-        check_status(resp, what, [token])
-        return resp.text or ""
-
-    # ------------------------------------------------------- metrics-server
-
-    def _sample(self) -> None:
-        """Reads metrics-server and the pods' requests and limits, at most once every
-        SAMPLE_EVERY seconds, keeping KEEP seconds of samples."""
-        with self._sample_lock:
-            now = self._clock()
-            if self._pods and now - self._sampled < SAMPLE_EVERY:
-                return
-            pods = self.kube_get("/apis/metrics.k8s.io/v1beta1/pods", "metrics-server pods")
-            nodes = self.kube_get("/apis/metrics.k8s.io/v1beta1/nodes", "metrics-server nodes")
-            per_pod: dict[tuple[str, str], tuple[float, float]] = {}
-            for item in pods.get("items") or []:
-                meta = item.get("metadata") or {}
-                cpu = mem = 0.0
-                for c in item.get("containers") or []:
-                    usage = c.get("usage") or {}
-                    cpu += parse_quantity(usage.get("cpu")) or 0.0
-                    mem += parse_quantity(usage.get("memory")) or 0.0
-                per_pod[(meta.get("namespace", ""), meta.get("name", ""))] = (cpu, mem)
-            per_node = {}
-            for item in nodes.get("items") or []:
-                usage = item.get("usage") or {}
-                per_node[(item.get("metadata") or {}).get("name", "")] = (
-                    parse_quantity(usage.get("cpu")) or 0.0,
-                    parse_quantity(usage.get("memory")) or 0.0)
-            totals = self._specs()
-            self._pods.append((now, per_pod))
-            self._nodes.append((now, per_node))
-            self._totals.append((now, sum(v[0] for v in per_pod.values()),
-                                 sum(v[1] for v in per_pod.values()), *totals))
-            self._sampled = now
-            for q in (self._pods, self._nodes, self._totals):
-                while q and now - q[0][0] > KEEP:
-                    q.popleft()
-
-    def _specs(self) -> tuple[float, float, float, float]:
-        """Summed CPU and memory limits and requests of the pods still running, and
-        what the nodes can give (kept for cluster_resources)."""
-        pods = self.kube_get("/api/v1/pods", "Kubernetes pods list (all namespaces)",
-                             params={"fieldSelector": "status.phase!=Succeeded,"
-                                                      "status.phase!=Failed"})
-        sums = {"limits": [0.0, 0.0], "requests": [0.0, 0.0]}
-        for item in pods.get("items") or []:
-            for c in (item.get("spec") or {}).get("containers") or []:
-                res = c.get("resources") or {}
-                for kind in sums:
-                    got = res.get(kind) or {}
-                    sums[kind][0] += parse_quantity(got.get("cpu")) or 0.0
-                    sums[kind][1] += parse_quantity(got.get("memory")) or 0.0
-        nodes = self.kube_get("/api/v1/nodes", "Kubernetes nodes list")
-        cpu = mem = 0.0
-        for n in nodes.get("items") or []:
-            alloc = (n.get("status") or {}).get("allocatable") or {}
-            cpu += parse_quantity(alloc.get("cpu")) or 0.0
-            mem += parse_quantity(alloc.get("memory")) or 0.0
-        self._allocatable = (cpu or None, mem or None)
-        return sums["limits"][0], sums["limits"][1], sums["requests"][0], sums["requests"][1]
-
-    def cluster_resources(self, minutes: int = 60) -> ClusterResources:
-        self._sample()
-        since = _ago(minutes, self._clock())
-        rows = [r for r in self._totals if r[0] >= since]
-
-        def series(i: int) -> list[tuple[str, float]]:
-            return [(_stamp(r[0]), r[i]) for r in rows]
-
-        cpu = ResourceHistory(usage=series(1), limits=series(3), requests=series(5),
-                              allocatable=self._allocatable[0])
-        mem = ResourceHistory(usage=series(2), limits=series(4), requests=series(6),
-                              allocatable=self._allocatable[1])
-        return ClusterResources(cpu, mem, minutes)
-
-    def pod_usage(self, namespaces: list[str]) -> dict[tuple[str, str], PodUsage]:
-        self._sample()
-        latest = self._pods[-1][1] if self._pods else {}
-        return {k: PodUsage(cpu, mem) for k, (cpu, mem) in latest.items() if k[0] in namespaces}
-
-    def pod_history(self, namespaces: list[str], minutes: int = 15) -> PodHistory:
-        self._sample()
-        since = _ago(minutes, self._clock())
-        out = PodHistory()
-        for t, per_pod in self._pods:
-            if t < since:
-                continue
-            stamp = _stamp(t)
-            for k, (cpu, mem) in per_pod.items():
-                if k[0] in namespaces:
-                    out.cpu.setdefault(k, []).append((stamp, cpu))
-                    out.memory.setdefault(k, []).append((stamp, mem))
-        return out
-
-    def node_history(self, minutes: int = 30) -> dict[str, tuple[list, list]]:
-        self._sample()
-        since = _ago(minutes, self._clock())
-        out: dict[str, tuple[list, list]] = {}
-        for t, per_node in self._nodes:
-            if t < since:
-                continue
-            stamp = _stamp(t)
-            for name, (cpu, mem) in per_node.items():
-                cpus, mems = out.setdefault(name, ([], []))
-                cpus.append((stamp, cpu))
-                mems.append((stamp, mem))
-        return out
-
-    def volume_usage(self, namespaces: list[str]) -> dict[tuple[str, str], float]:
-        """The fullest persistent volume of each pod, from each node's kubelet."""
-        out: dict[tuple[str, str], float] = {}
-        nodes = self.kube_get("/api/v1/nodes", "Kubernetes nodes list")
-        for n in nodes.get("items") or []:
-            name = (n.get("metadata") or {}).get("name", "")
-            summary = self.kube_get(f"/api/v1/nodes/{name}/proxy/stats/summary",
-                                    "kubelet stats summary")
-            for pod in summary.get("pods") or []:
-                ref = pod.get("podRef") or {}
-                key = (ref.get("namespace", ""), ref.get("name", ""))
-                if key[0] not in namespaces:
-                    continue
-                for v in pod.get("volume") or []:
-                    if not v.get("pvcRef") or not v.get("capacityBytes"):
-                        continue
-                    used = (v.get("usedBytes") or 0) / v["capacityBytes"]
-                    out[key] = max(out.get(key, 0.0), used)
-        return out
-
-    # ------------------------------------------------------------- logs
+        raise NotAvailable(f"no EKS cluster in {region} has endpoint {want} (check the AWS "
+                           "account the profile signs in to)")
 
     def log_history(self, namespaces: list[str], minutes: int = 60) -> LogHistory:
         raise NotAvailable("EKS keeps no log-line counts without Container Insights or a log "
                            "store; the logs chart counts the pod logs read since smithtop "
                            "started")
-
-    def recent_logs(self, namespaces: list[str], since: str, until: str | None = None,
-                    pages: int = 3) -> LogBatch:
-        return podlogs.read(self.kube_get, self._kube_text, namespaces, since, until, pages)
 
     # ------------------------------------------------------------ CloudWatch
 
@@ -632,3 +428,8 @@ def _short_arn(arn: str) -> str:
     role, _, session = tail.removeprefix("assumed-role/").partition("/")
     m = SSO_ROLE.match(role)
     return f"{m.group(1)} (sso) {session}" if m else f"{role}/{session}"
+
+
+def urlsplit_host(url: str) -> str:
+    """The lower-case host[:port] of a URL or bare endpoint."""
+    return url.lower().removeprefix("https://").removeprefix("http://").rstrip("/")

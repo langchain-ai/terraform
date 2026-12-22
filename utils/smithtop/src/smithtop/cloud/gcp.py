@@ -1,34 +1,31 @@
-"""GCP adapter: GKE plus Cloud Monitoring, read-only.
+"""GKE: the generic Kubernetes adapter (kubeconfig context, pod logs), with
+CPU, memory, network, volumes and log-line counts from Cloud Monitoring, and
+managed datastores and buckets from Google's APIs, read-only.
 
-Inputs: the cluster's control-plane endpoint and a service account. The
-service account's email gives the project; the cluster whose endpoint matches
-is found with clusters.list, which also gives its CA. Credentials are
-Application Default Credentials impersonating that service account, so there
-is no key file and no kubeconfig. The Kubernetes API accepts the same Google
-access token.
+Kubernetes access is the kubeconfig's own (gke-gcloud-auth-plugin, which
+`gcloud container clusters get-credentials` writes). Google API calls use
+Application Default Credentials, impersonating the connection's SERVICE_ACCOUNT
+when it names one. The cluster's project, location and name come from the
+context name gcloud writes (gke_PROJECT_LOCATION_NAME); for any other context
+name, the cluster whose endpoint is the context's server is found with
+clusters.list in the service account's (else ADC's) project.
 
 Datastores are only looked up when the cluster names them: a Cloud SQL Auth
 Proxy sidecar's instance, or a host IP in plain config that matches a Cloud SQL
 or Memorystore instance. Buckets come from the install's settings.
 
-Roles (from the published role definitions):
-  roles/container.viewer    clusters.list, pods/deployments/statefulSets/configMaps/
-                            events. No GKE role grants metrics.k8s.io, so pod CPU and
-                            memory come from Cloud Monitoring instead of `kubectl top`.
-  roles/monitoring.viewer   every metric.
-  roles/logging.viewer      optional: container logs, for what each pod is doing.
+Roles for the Google identity (from the published role definitions):
+  roles/monitoring.viewer   every metric. GKE grants no metrics.k8s.io through
+                            IAM, so pod CPU and memory come from here.
+  roles/container.viewer    only when the context name isn't gcloud's: clusters.list.
   roles/cloudsql.viewer     only to match a Postgres host IP to a Cloud SQL instance.
   roles/redis.viewer        only to match a Redis host IP to a Memorystore instance.
-The caller needs roles/iam.serviceAccountTokenCreator on the service account.
+Impersonating needs roles/iam.serviceAccountTokenCreator on the service account.
 """
 
 from __future__ import annotations
 
-import atexit
-import base64
-import os
 import re
-import tempfile
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -37,7 +34,9 @@ from typing import Any
 from .. import fmt
 from ..config import Config
 from ..errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed, request_json
-from .base import CloudAdapter, ClusterResources, LogBatch, LogEntry, LogHistory, PodHistory, PodUsage, ResourceHistory
+from .base import ClusterResources, LogHistory, PodHistory, PodUsage, ResourceHistory
+from .kubeconfig import KubeAPI
+from .kubernetes import KubernetesAdapter
 
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform",
           "https://www.googleapis.com/auth/userinfo.email"]
@@ -45,11 +44,10 @@ GKE_API = "https://container.googleapis.com/v1"
 MONITORING_API = "https://monitoring.googleapis.com/v3"
 SQLADMIN_API = "https://sqladmin.googleapis.com/v1"
 REDIS_API = "https://redis.googleapis.com/v1"
-LOGGING_API = "https://logging.googleapis.com/v2"
 
 CONTAINER_VIEWER = "roles/container.viewer"
 MONITORING_VIEWER = "roles/monitoring.viewer"
-LOGGING_VIEWER = "roles/logging.viewer"
+GKE_CONTEXT = re.compile(r"^gke_([a-z][a-z0-9-]+)_([a-z0-9-]+)_(.+)$")
 SA_PROJECT = re.compile(r"@([a-z][a-z0-9-]+)\.iam\.gserviceaccount\.com$")
 
 
@@ -106,15 +104,14 @@ def _cluster_endpoints(c: dict[str, Any]) -> dict[str, str]:
     return {k: v for k, v in found.items() if v}
 
 
-class GcpAdapter(CloudAdapter):
+class GcpAdapter(KubernetesAdapter):
     name = "gcp"
     needs = {
-        "resolve": f"{CONTAINER_VIEWER} (container.clusters.list)",
-        "kube": CONTAINER_VIEWER,
+        **KubernetesAdapter.needs,
+        "resolve": f"the context name gcloud writes, or {CONTAINER_VIEWER} (clusters.list)",
         "pod_usage": MONITORING_VIEWER,
         "pod_history": MONITORING_VIEWER,
         "cluster_resources": MONITORING_VIEWER,
-        "recent_logs": LOGGING_VIEWER,
         "log_history": MONITORING_VIEWER,
         "node_history": MONITORING_VIEWER,
         "managed_datastore": f"{MONITORING_VIEWER}; roles/cloudsql.viewer or roles/redis.viewer "
@@ -125,19 +122,19 @@ class GcpAdapter(CloudAdapter):
         "managed_redis": "roles/redis.viewer",
     }
 
-    def __init__(self, cfg: Config, session: Any = None, adc_project: str | None = None,
+    def __init__(self, cfg: Config, api: KubeAPI | None = None, session: Any = None,
+                 adc_project: str | None = None,
                  session_factory: Callable[[Config], tuple[Any, str | None]] = google_session,
                  now: Callable[[], datetime] = lambda: datetime.now(UTC),
                  timeout: float = 15.0):
-        self.cfg = cfg
+        super().__init__(cfg, api)
         self._session, self._adc_project = session, adc_project
         self._session_factory = session_factory
         self._now = now
         self._timeout = timeout
         self._lock = threading.Lock()
         self.project = ""
-        self.cluster: dict[str, str] = {}  # name, location, endpoint_kind
-        self._k8s: tuple[str, bool | str] | None = None
+        self.cluster: dict[str, str] = {}  # name, location
 
     # ------------------------------------------------------------- plumbing
 
@@ -163,54 +160,42 @@ class GcpAdapter(CloudAdapter):
             raise PanelFailed(f"{what}: {type(e).__name__}") from None
 
     def describe(self) -> str:
+        if not self.cluster:
+            return super().describe()
         who = self.cfg.service_account or "own ADC credentials"
-        if self.cluster:
-            return (f"GKE {self.project}/{self.cluster['location']}/{self.cluster['name']} "
-                    f"via {self.cluster['endpoint_kind']} endpoint, as {who}")
-        return f"GKE cluster at {self.cfg.cluster_endpoint}, as {who}"
+        return (f"{super().describe()} · GKE {self.project}/{self.cluster['location']}/"
+                f"{self.cluster['name']}, Google as {who}")
 
-    # ------------------------------------------------------------ Kubernetes
+    # ------------------------------------------------------------ the cluster
 
-    def _resolve(self) -> tuple[str, bool | str]:
+    def _resolve(self) -> None:
+        """Finds the GKE cluster behind the context, for Cloud Monitoring's filters;
+        Kubernetes reads never wait on it."""
         with self._lock:
-            if self._k8s:
-                return self._k8s
+            if self.cluster:
+                return
+        if m := GKE_CONTEXT.match(self.creds.context):
+            with self._lock:
+                self.project = m.group(1)
+                self.cluster = {"location": m.group(2), "name": m.group(3)}
+            return
         _ = self.session  # sets the ADC project
         m = SA_PROJECT.search(self.cfg.service_account or "")
         project = m.group(1) if m else (self._adc_project or "")
         if not project:
-            raise NotConfigured("cannot tell the GCP project: give a service account email "
-                                "(name@PROJECT.iam.gserviceaccount.com)")
+            raise NotConfigured("cannot tell the GCP project: the context name isn't "
+                                "gcloud's (gke_PROJECT_LOCATION_NAME), so give a service "
+                                "account email (name@PROJECT.iam.gserviceaccount.com)")
         data = self._req("GET", f"{GKE_API}/projects/{project}/locations/-/clusters",
                          "GKE clusters.list") or {}
-        want = self.cfg.cluster_endpoint.rsplit(":", 1)[0] \
-            if self.cfg.cluster_endpoint.count(":") == 1 else self.cfg.cluster_endpoint
+        want = self.creds.host_port[0]
         for c in data.get("clusters") or []:
-            for kind, addr in _cluster_endpoints(c).items():
-                if addr != want:
-                    continue
-                verify: bool | str = True
-                if kind != "dns":  # the DNS endpoint uses a public certificate
-                    ca = (c.get("masterAuth") or {}).get("clusterCaCertificate")
-                    if not ca:
-                        raise PanelFailed("GKE cluster description has no CA certificate")
-                    f = tempfile.NamedTemporaryFile("wb", suffix=".crt", delete=False)
-                    f.write(base64.b64decode(ca))
-                    f.close()
-                    atexit.register(lambda p=f.name: os.path.exists(p) and os.unlink(p))
-                    verify = f.name
+            if want in _cluster_endpoints(c).values():
                 with self._lock:
                     self.project = project
-                    self.cluster = {"name": c.get("name", "?"),
-                                    "location": c.get("location", "?"), "endpoint_kind": kind}
-                    self._k8s = (f"https://{addr}", verify)
-                    return self._k8s
-        raise NotAvailable(f"no GKE cluster in project {project} has endpoint "
-                           f"{self.cfg.cluster_endpoint}")
-
-    def kube_get(self, path: str, what: str, params: dict | None = None) -> dict[str, Any]:
-        base, verify = self._resolve()
-        return self._req("GET", base + path, what, params=params, verify=verify) or {}
+                    self.cluster = {"name": c.get("name", "?"), "location": c.get("location", "?")}
+                return
+        raise NotAvailable(f"no GKE cluster in project {project} has endpoint {want}")
 
     # ------------------------------------------------------- Cloud Monitoring
 
@@ -392,36 +377,6 @@ class GcpAdapter(CloudAdapter):
             return sorted(out.items())
         errors = [s for s in per_min if s in ("ERROR", "CRITICAL", "ALERT", "EMERGENCY")]
         return LogHistory(lines=total(list(per_min)), errors=total(errors))
-
-    def recent_logs(self, namespaces: list[str], since: str, until: str | None = None,
-                    pages: int = 3) -> LogBatch:
-        self._resolve()
-        names = " OR ".join(f'"{n}"' for n in namespaces)
-        flt = (f'resource.type="k8s_container" AND '
-               f'resource.labels.cluster_name="{self.cluster["name"]}" AND '
-               f'resource.labels.location="{self.cluster["location"]}" AND '
-               f'resource.labels.namespace_name=({names}) AND timestamp>"{since}"')
-        if until:
-            flt += f' AND timestamp<="{until}"'
-        body: dict[str, Any] = {"resourceNames": [f"projects/{self.project}"], "filter": flt,
-                                "orderBy": "timestamp desc", "pageSize": 1000}
-        out = LogBatch()
-        for _ in range(pages):  # at most 1000 entries a page; the newest come first
-            data = self._req("POST", f"{LOGGING_API}/entries:list", "Cloud Logging entries.list",
-                             json=body) or {}
-            for e in data.get("entries") or []:
-                labels = (e.get("resource") or {}).get("labels") or {}
-                out.append(LogEntry(
-                    time=e.get("timestamp", ""), namespace=labels.get("namespace_name", ""),
-                    pod=labels.get("pod_name", ""), container=labels.get("container_name", ""),
-                    severity=e.get("severity", "DEFAULT"), text=e.get("textPayload"),
-                    json=e.get("jsonPayload"), id=e.get("insertId", "")))
-            token = data.get("nextPageToken")
-            if not token:
-                return out
-            body["pageToken"] = token
-        out.complete = False
-        return out
 
     def volume_usage(self, namespaces: list[str]) -> dict[tuple[str, str], float]:
         self._resolve()

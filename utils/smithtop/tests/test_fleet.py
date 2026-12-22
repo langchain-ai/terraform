@@ -13,7 +13,7 @@ from smithtop.langsmith import Windowed
 from smithtop.panel import Panel, PanelResult, run_panels
 
 from .conftest import API_KEY
-from .fake_cluster import cluster_session
+from .fake_cluster import cluster_session, kube_api
 from .test_dashboard import langsmith_ok
 
 
@@ -23,24 +23,26 @@ def render(page, width=160) -> str:
     return c.export_text()
 
 
-def live_runtime(cfg, name="prod") -> Runtime:
+def live_runtime(cfg, tmp_path, name="prod") -> Runtime:
     cfg.connection = name
-    panels, adapter = build_panels(cfg, ls_session=langsmith_ok(),
-                                   adapter=GcpAdapter(cfg, session=cluster_session()))
+    session = cluster_session()
+    panels, adapter = build_panels(
+        cfg, ls_session=langsmith_ok(),
+        adapter=GcpAdapter(cfg, kube_api(tmp_path, session, context=cfg.context), session=session))
     rt = Runtime(name, cfg, panels, adapter)
     rt.results = run_panels(panels, timeout=10)
     return rt
 
 
-def test_each_connection_is_a_card_with_its_status(cfg):
+def test_each_connection_is_a_card_with_its_status(cfg, tmp_path):
     down = Runtime("staging", None, error=["can't reach the cluster: timed out"])
-    rt = live_runtime(cfg)
+    rt = live_runtime(cfg, tmp_path)
     rt.results["ls_errors"] = PanelResult("ok", data=[{
         "start_time": "1970-01-01T00:00:00Z", "project": "chat", "name": "agent",
         "error_preview": "ValueError:\n  bad tool call"}])
     out = render(FleetPage([rt, down], 0, 10.0, 1, 0.0))
     assert "smithtop fleet" in out and "2 shown · 1 hidden" in out
-    assert "prod" in out and "gcp · 10.0.0.1" in out and "staging" in out
+    assert "prod" in out and "gcp · gke_proj_us-central1_prod · 10.0.0.1" in out and "staging" in out
     assert "can't reach the cluster: timed out" in out
     assert "usage" in out and "nodes" in out and "3 · 1 failing" in out and "● up" in out
     assert "not running" in out
@@ -67,7 +69,7 @@ def test_with_everything_hidden_it_says_how_to_show_some():
 
 def test_v_picks_the_connections_shown_and_saves_them(tmp_path):
     for n in ("a", "b"):
-        (tmp_path / f"{n}.env").write_text(f"CLOUD=gcp\nCLUSTER_ENDPOINT={n}.example\n")
+        (tmp_path / f"{n}.env").write_text(f"CONTEXT={n}\n")
     store = Store(tmp_path)
     built = []
 
@@ -106,7 +108,7 @@ def test_enter_opens_the_full_dashboard_and_q_there_comes_back(monkeypatch):
 
 
 def test_hidden_names_ignore_connections_that_are_gone(tmp_path):
-    (tmp_path / "a.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=x\n")
+    (tmp_path / "a.env").write_text("CONTEXT=x\n")
     (tmp_path / "fleet-hidden").write_text("a\ngone\n")
     s = Store(tmp_path)
     assert s.hidden() == {"a"}
@@ -188,7 +190,7 @@ def test_fleet_test_adds_them_without_saving_them(tmp_path, monkeypatch):
     from smithtop.connections import Connection
 
     store = Store(tmp_path)
-    store.add("real", Connection("gcp", "203.0.113.1"))
+    store.add("real", Connection(context="real"))
     seen = {}
 
     def fake_run_fleet(names, build, hidden, save_hidden, **kw):
@@ -237,3 +239,18 @@ def test_the_header_shows_the_window_and_what_enter_would_do():
     assert "LangSmith  1h" in render(page)
     page.window.act("window:pick")
     assert "1h → 6h  Enter apply · Esc cancel" in render(page)
+
+
+def test_a_lone_connection_that_cant_start_is_a_card_not_the_end_of_the_fleet(
+        tmp_path, monkeypatch):
+    from smithtop import cli
+    from smithtop.connections import Connection
+
+    store = Store(tmp_path)
+    store.add("only", Connection(context="only", tunnel="make t"))
+    store.connections["only"].trusted = False   # load_config refuses it
+    built = {}
+    monkeypatch.setattr("smithtop.fleet.run_fleet", lambda names, build, *a, **kw: (
+        built.update(rt=build("only")), "quit")[1])
+    assert cli.main(["fleet"], store=store) == 0
+    assert built["rt"].cfg is None and "TUNNEL" in built["rt"].error[0]

@@ -1,3 +1,5 @@
+from datetime import UTC, timedelta
+
 from rich.console import Console
 
 from smithtop.langsmith import (
@@ -98,6 +100,7 @@ def test_projects_stats_request_and_render(ls_cfg):
     assert body["session"] in ([P1], [P2]) and body["is_root"] is True
     assert "start_time" in body
     out = text_of(panel.render(r.data))
+    assert "10 most" not in out and "most recently" not in out  # two of two: nothing left out
     assert out.index("chat") < out.index("batch")  # busiest first
     assert "10.0%" in out and "$1.50" in out
     sent = s.calls[0][2]["headers"]
@@ -245,3 +248,83 @@ def test_activity_retries_without_selects_an_old_version_refuses(ls_cfg):
     client, projects = make(s, ls_cfg)
     r = run_panel(ActivityPanel(client, projects))
     assert r.ok and r.data["run_count"] == 5
+
+
+def test_names_from_the_install_render_literally_not_as_markup():
+    rows = {"rows": [{"name": "[bold]x", "stats": {"run_count": 3, "error_rate": 0.0}}],
+            "more": False}
+    err = [{"start_time": None, "project": "[red]p", "name": "[/INST] step",
+            "error_preview": "[/] boom"}]
+    slow = [{"latency_seconds": 1.0, "project": "p", "name": "[/INST] step", "status": "ok"}]
+    fb = [{"project": "[/]", "key": "[b]k", "comment": "[/INST] hi"}]
+    out = text_of(ProjectsPanel.render(None, rows))
+    assert "[bold]x" in out
+    out = text_of(RecentErrorsPanel.render(None, err))
+    assert "[/INST] step" in out and "[red]p" in out and "[/] boom" in out
+    assert "[/INST] step" in text_of(SlowestRunsPanel.render(None, slow))
+    out = text_of(FeedbackPanel.render(None, fb))
+    assert "[/INST] hi" in out and "[b]k" in out
+
+
+def test_api_key_is_never_sent_to_http_or_followed_across_a_redirect(ls_cfg):
+    s = base_session()
+    client, _ = make(s, ls_cfg, url="http://ls.example.test")
+    r = run_panel(WorkspacePanel(client))
+    assert r.status == "error" and "not https" in r.message
+    assert not s.calls
+
+    s = FakeSession()
+
+    def moved(method, url, kw):
+        resp = FakeResponse(302)
+        resp.headers = {"Location": "https://evil.example.net/steal"}
+        return resp
+    s.add("GET", "/workspaces/current/stats", moved)
+    client, _ = make(s, ls_cfg)
+    r = run_panel(WorkspacePanel(client))
+    assert s.calls[0][2]["allow_redirects"] is False
+    assert r.status == "error" and "evil.example.net" in r.message
+    assert API_KEY not in r.message
+
+
+def test_api_key_goes_over_plain_http_only_to_this_machine(ls_cfg):
+    for url, sent in (("http://127.0.0.1:8080", True), ("http://localhost:1984", True),
+                      ("http://[::1]:8080", True), ("http://10.0.0.5", False),
+                      ("http://127.0.0.1.evil.example", False)):
+        s = base_session()
+        client, _ = make(s, ls_cfg, url=url)
+        run_panel(WorkspacePanel(client))
+        assert bool(s.calls) is sent, url
+
+
+def test_projects_are_asked_newest_first_and_a_full_page_is_said(ls_cfg):
+    s = base_session()
+    ls_cfg.max_projects = 2  # the fake returns two: a full page
+    client, projects = make(s, ls_cfg)
+    panel = ProjectsPanel(client, projects)
+    r = run_panel(panel)
+    params = s.calls[0][2]["params"]
+    assert params["sort_by"] == "last_run_start_time" and params["sort_by_desc"] == "true"
+    assert r.data["more"] is True
+    assert "showing the 2 most recently active projects" in text_of(panel.render(r.data))
+
+
+def test_every_run_panel_follows_the_one_window(ls_cfg):
+    from datetime import datetime
+    s = base_session()
+    s.add("POST", "/api/v2/runs/query", (200, {"items": []}))
+    client, projects = make(s, ls_cfg)
+    panels = [ProjectsPanel(client, projects), ActivityPanel(client, projects),
+              RecentErrorsPanel(client, projects), SlowestRunsPanel(client, projects)]
+    for p in panels:
+        p.minutes = 360
+        run_panel(p)
+    starts = []
+    for call in s.calls:
+        body = call[2].get("json") or {}
+        t = body.get("start_time") or body.get("min_start_time")
+        if t:
+            starts.append(datetime.fromisoformat(t.replace("Z", "+00:00")))
+    assert len(starts) >= 4
+    assert max(starts) - min(starts) < timedelta(seconds=30)
+    assert abs((datetime.now(UTC) - min(starts)) - timedelta(minutes=360)) < timedelta(seconds=30)

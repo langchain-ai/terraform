@@ -110,11 +110,26 @@ def _resources(spec: dict[str, Any]) -> dict[str, float | None]:
     return out
 
 
+def _init_reason(inits: list[dict[str, Any]]) -> str:
+    """`Init:<reason>` for the first init container that is waiting on a failure or exited
+    non-zero (kubectl's own wording); empty when they are running or done."""
+    for cs in inits:
+        state = cs.get("state") or {}
+        waiting = (state.get("waiting") or {}).get("reason")
+        done = state.get("terminated") or {}
+        if waiting and waiting != "PodInitializing":
+            return f"Init:{waiting}"
+        if done and done.get("exitCode"):
+            return f"Init:{done.get('reason') or 'Error'}"
+    return ""
+
+
 def parse_pod(item: dict[str, Any]) -> PodInfo:
     meta, spec, st = item.get("metadata", {}), item.get("spec", {}), item.get("status", {})
     statuses = st.get("containerStatuses") or []
-    reason = ""
-    for cs in statuses:
+    inits = st.get("initContainerStatuses") or []
+    reason = _init_reason(inits)  # a stuck init container hides behind PodInitializing
+    for cs in () if reason else statuses:
         state = cs.get("state") or {}
         waiting = (state.get("waiting") or {}).get("reason")
         terminated = (state.get("terminated") or {}).get("reason")
@@ -128,7 +143,7 @@ def parse_pod(item: dict[str, Any]) -> PodInfo:
         phase=st.get("phase", "Unknown"),
         ready=sum(1 for cs in statuses if cs.get("ready")),
         containers=len(spec.get("containers") or []) or len(statuses),
-        restarts=sum(int(cs.get("restartCount") or 0) for cs in statuses),
+        restarts=sum(int(cs.get("restartCount") or 0) for cs in statuses + inits),
         created=meta.get("creationTimestamp"), node=spec.get("nodeName", ""),
         reason=reason or st.get("reason", ""), labels=meta.get("labels") or {},
         owner=((meta.get("ownerReferences") or [{}])[0]).get("name", ""),

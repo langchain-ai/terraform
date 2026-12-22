@@ -1,37 +1,32 @@
-"""OpenShift and OKD: the Kubernetes API from a kubeconfig, metrics from the
-cluster's own Prometheus, and pod logs from the Kubernetes API.
+"""OpenShift and OKD: the generic Kubernetes adapter (kubeconfig context, pod
+logs), with metrics from the cluster's own Prometheus.
 
-  Kubernetes reads    the API server in the kubeconfig context whose server
-                      matches the connection's endpoint (token or client cert)
   metrics             the Thanos querier route in openshift-monitoring, with
                       the kubeconfig's bearer token (cluster-monitoring-view)
-  what pods are doing pods/log, a few lines from each running container
   log lines a minute  not available: OpenShift keeps no counts without a log store
   managed datastores, buckets   no cloud API to ask, so not matched
 
-Minimum access, as a service account: the cluster-reader and
-cluster-monitoring-view cluster roles. Client-certificate users (the
-installer's kubeconfig) can read the cluster but not Prometheus, which only
-takes bearer tokens.
+Chosen when the API server serves route.openshift.io. Minimum access, as a
+service account: the cluster-reader and cluster-monitoring-view cluster roles.
+Client-certificate users (the installer's kubeconfig) can read the cluster but
+not Prometheus, which only takes bearer tokens.
 """
 
 from __future__ import annotations
 
 import math
-import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 import requests
 
 from .. import fmt
 from ..config import Config
-from ..errors import NoAccess, NotAvailable, check_status, request_json
-from . import podlogs
-from .base import CloudAdapter, ClusterResources, LogBatch, LogHistory, PodHistory, PodUsage, ResourceHistory
-from .kubeconfig import KubeCredentials, load
+from ..errors import NoAccess, NotAvailable, request_json
+from .base import ClusterResources, LogHistory, PodHistory, PodUsage, ResourceHistory
+from .kubeconfig import KubeAPI
+from .kubernetes import KubernetesAdapter
 
 READER = "cluster role cluster-reader"
 MONITORING = "cluster role cluster-monitoring-view, and a bearer token (not a client certificate)"
@@ -39,67 +34,27 @@ NICS = 'device=~"ens.*|eth.*|enp.*|eno.*"'  # the nodes' own interfaces, not pod
 CONTAINERS = 'container!="",container!="POD"'
 
 
-class OpenShiftAdapter(CloudAdapter):
+class OpenShiftAdapter(KubernetesAdapter):
     name = "openshift"
     needs = {
+        **KubernetesAdapter.needs,
         "kube": READER,
         "pod_usage": MONITORING,
         "pod_history": MONITORING,
         "cluster_resources": MONITORING,
         "node_history": MONITORING,
+        "volume_usage": MONITORING,
         "recent_logs": f"{READER} (pods/log)",
         "log_history": "a log store; OpenShift keeps no log-line counts without one",
-        "managed_datastore": "a cloud adapter",
-        "bucket_metrics": "a cloud adapter",
     }
 
-    def __init__(self, cfg: Config, credentials: KubeCredentials | None = None,
-                 session: Any = None, now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    def __init__(self, cfg: Config, api: KubeAPI | None = None, session: Any = None,
+                 now: Callable[[], datetime] = lambda: datetime.now(UTC),
                  timeout: float = 15.0):
-        self.cfg = cfg
-        self._creds, self._session = credentials, session
+        super().__init__(cfg, api)
+        self._session = session or requests.Session()
         self._now, self._timeout = now, timeout
-        self._lock = threading.Lock()
         self._prometheus: str | None = None
-
-    # ------------------------------------------------------------- plumbing
-
-    def _connect(self) -> tuple[KubeCredentials, Any]:
-        with self._lock:
-            if self._creds is None:
-                self._creds = load(self.cfg.cluster_endpoint, self.cfg.kubeconfig)
-            if self._session is None:
-                s = requests.Session()
-                if self._creds.token:
-                    s.headers["Authorization"] = f"Bearer {self._creds.token}"
-                if self._creds.cert:
-                    s.cert = self._creds.cert
-                self._session = s
-            return self._creds, self._session
-
-    def _secrets(self) -> list[str | None]:
-        return [self._creds.token if self._creds else None]
-
-    def describe(self) -> str:
-        if self._creds is None:
-            return f"OpenShift cluster at {self.cfg.cluster_endpoint}"
-        return f"OpenShift {urlsplit(self._creds.server).hostname}, as {self._creds.user}"
-
-    def kube_get(self, path: str, what: str, params: dict | None = None) -> dict[str, Any]:
-        creds, session = self._connect()
-        return request_json(session, "GET", creds.server + path, what=what, params=params,
-                            verify=creds.verify, timeout=self._timeout,
-                            secrets=self._secrets()) or {}
-
-    def _kube_text(self, path: str, what: str, params: dict) -> str:
-        creds, session = self._connect()
-        try:
-            resp = session.request("GET", creds.server + path, params=params,
-                                   verify=creds.verify, timeout=self._timeout)
-        except requests.RequestException:
-            return ""  # one container's logs; the rest still count
-        check_status(resp, what, self._secrets())
-        return resp.text or ""
 
     # ------------------------------------------------------------- Prometheus
 
@@ -114,15 +69,20 @@ class OpenShiftAdapter(CloudAdapter):
         return self._prometheus
 
     def _prom(self, endpoint: str, query: str, **params: Any) -> list[dict[str, Any]]:
-        creds, session = self._connect()
-        if not creds.token:
+        token = self.api.token()
+        if not token:
             raise NoAccess("Prometheus takes only bearer tokens: use a kubeconfig with a "
                            "service account token (cluster-monitoring-view)")
         # The route is served by the apps ingress, whose CA also signs the install's routes.
-        data = request_json(session, "GET", f"{self._prometheus_url()}/api/v1/{endpoint}",
-                            what="OpenShift Prometheus", params={"query": query, **params},
-                            verify=self.cfg.langsmith.verify(), timeout=self._timeout,
-                            secrets=self._secrets()) or {}
+        url = f"{self._prometheus_url()}/api/v1/{endpoint}"
+        try:
+            data = request_json(self._session, "GET", url, what="OpenShift Prometheus",
+                                params={"query": query, **params},
+                                headers={"Authorization": f"Bearer {token}"},
+                                verify=self.cfg.langsmith.verify(), timeout=self._timeout,
+                                secrets=[token]) or {}
+        except NoAccess as e:
+            raise self.api.refused(e) from None
         return (data.get("data") or {}).get("result") or []
 
     def _range(self, query: str, minutes: int, by: tuple[str, ...] = ()
@@ -226,16 +186,4 @@ class OpenShiftAdapter(CloudAdapter):
         raise NotAvailable("OpenShift keeps no log-line counts without a log store; the "
                            "logs chart counts the pod logs read since smithtop started")
 
-    def recent_logs(self, namespaces: list[str], since: str, until: str | None = None,
-                    pages: int = 3) -> LogBatch:
-        """Each running container's lines since `since`, at most 100 × pages of them."""
-        return podlogs.read(self.kube_get, self._kube_text, namespaces, since, until, pages)
-
-    # ------------------------------------------------------------- not here
-
-    def managed_datastore(self, ref) -> tuple[str, dict[str, str]]:
-        raise NotAvailable("no cloud API on OpenShift to match it with")
-
-    def bucket_metrics(self, buckets) -> dict[str, dict[str, str]]:
-        return {}
 

@@ -523,12 +523,12 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
 
 
 def _identity(cfg: Config) -> str:
-    """Names the credentials the check runs as, in the cloud's own terms."""
+    """Names the cloud credentials the cloud metrics are read as, where there are any."""
     if cfg.cloud == "gcp":
-        return f"service account={cfg.service_account or '(none: own ADC credentials)'}"
+        return f"  google={cfg.service_account or 'own ADC credentials'}"
     if cfg.cloud == "aws":
-        return f"aws profile={cfg.service_account or '(default: $AWS_PROFILE or SSO)'}"
-    return f"kubeconfig={cfg.kubeconfig or '(default: $KUBECONFIG or ~/.kube/config)'}"
+        return f"  aws={cfg.service_account or 'default profile'}"
+    return ""
 
 
 def run_check(cfg: Config, panels: list[Panel], adapter: CloudAdapter,
@@ -538,10 +538,10 @@ def run_check(cfg: Config, panels: list[Panel], adapter: CloudAdapter,
     Exit code 0 when nothing came back "no access" or "error", else 1.
     """
     console = console or Console()
-    console.print(f"[bold]inputs[/]       cloud={cfg.cloud}  cluster={cfg.cluster_endpoint}  "
-                  f"{_identity(cfg)}  "
-                  f"version={cfg.langsmith_version or '(detect)'}  "
-                  f"[dim]{cfg.source or 'flags/environment'}[/]")
+    console.print(f"[bold]inputs[/]       context={cfg.context or '(current)'}  "
+                  f"kubeconfig={cfg.kubeconfig or '$KUBECONFIG'}  cloud={cfg.cloud or '(detect)'}"
+                  f"{_identity(cfg)}  version={cfg.langsmith_version or '(detect)'}  "
+                  f"[dim]{cfg.source or 'flags'}[/]")
     console.print(f"[bold]extras[/]       LangSmith API key "
                   f"{'from ' + cfg.langsmith.api_key_source if cfg.langsmith.api_key else 'not set (workspace panels off)'}, "
                   f"CA bundle {cfg.langsmith.ca_bundle or 'not set'}")
@@ -553,7 +553,7 @@ def run_check(cfg: Config, panels: list[Panel], adapter: CloudAdapter,
     for p in panels:
         r = results[p.key]
         t.add_row(p.title, Text(r.status, style=STATUS_STYLE.get(r.status, "red")),
-                  f"{r.seconds:.1f}s", p.needs, r.message)
+                  f"{r.seconds:.1f}s", p.needs, Text(r.message))
     console.print(t)
     optional = {p.key for p in panels if p.optional}
     bad = [k for k, r in results.items()

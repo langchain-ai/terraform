@@ -455,3 +455,45 @@ def test_window_pick_reads_nothing_until_enter():
         w.act("window:pick")
     assert w.act("enter") == "held"                      # back where it was: no new read
     assert WindowPick(30).act("window:pick") == "held"   # a connection's own 30m steps to 1h
+
+
+def _page_rows(pods, roles_results=None, w=120, h=10, cols=2):
+    page = GlancePage({"k8s_pods": PanelResult("ok", {"pods": pods}), **(roles_results or {})}, NOW)
+    c = Console(width=w, color_system=None)
+    segs = page._pods(c, c.options, w, h, cols, False, {"pods": pods}, pods, None, None)
+    return ["".join(s.text for s in line) for line in segs]
+
+
+def test_two_column_pod_list_shows_every_pod_when_it_fits():
+    # 9 pods in 2 columns at h=10 take 5 lines each; indexing by the 8 lines
+    # of room dropped pods 5-7.
+    pods = [PodInfo(f"svc{i}-0", "Running", 1, 1, 0, namespace="ls") for i in range(9)]
+    out = "\n".join(_page_rows(pods))
+    for i in range(9):
+        assert f"svc{i}-0" in out
+
+
+def test_crashlooping_new_pod_in_a_rollout_counts_as_failing(monkeypatch):
+    from smithtop import glance
+    old = PodInfo("web-aaaaaaaaaa-aaaaa", "Running", 1, 1, 0, namespace="ls")
+    new = PodInfo("web-bbbbbbbbbb-bbbbb", "Running", 0, 1, 3, namespace="ls",
+                  reason="CrashLoopBackOff")
+    pulling = PodInfo("web-bbbbbbbbbb-ccccc", "Pending", 0, 1, 0, namespace="ls",
+                      reason="ContainerCreating")
+    roles = {("ls", old.name): "old", ("ls", new.name): "new", ("ls", pulling.name): "new"}
+    monkeypatch.setattr(glance, "_roles", lambda results, now=None: roles)
+    results = {"k8s_pods": PanelResult("ok", {"pods": [old, new, pulling]})}
+    text = "\n".join(t.plain for t in glance.summary_lines(results, NOW, False, False))
+    assert "1 failing" in text and "2 in rollout" in text  # the crasher is not "in rollout"
+    assert glance._glyph(new, "new").plain == "✖"
+    assert glance._glyph(pulling, "new").plain == "◌"
+
+
+def test_run_errors_say_they_are_only_the_latest_page():
+    pods = [PodInfo("a-0", "Running", 1, 1, 0, namespace="ls")]
+    errs = [{"start_time": iso(NOW - 5), "name": "[/INST] step", "error_preview": "boom"}]
+    results = {"k8s_pods": PanelResult("ok", {"pods": pods}),
+               "ls_errors": PanelResult("ok", errs),
+               "ls_activity": PanelResult("ok", {"minutes": 60})}
+    out = "\n".join(lines_of(GlancePage(results, NOW), width=200, height=40))
+    assert "RUN ERRORS latest 1 in the last 1h" in out and "[/INST] step" in out

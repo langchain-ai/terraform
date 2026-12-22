@@ -1,4 +1,5 @@
 import time
+from urllib.parse import urlsplit
 
 from rich.console import Console
 
@@ -7,7 +8,7 @@ from smithtop.dashboard import TABS, build_panels, next_tab, parse_keys, render_
 from smithtop.panel import Panel, run_panels
 
 from .conftest import API_KEY, FakeSession
-from .fake_cluster import cluster_session
+from .fake_cluster import cluster_session, kube_api
 from .test_langsmith import base_session
 
 
@@ -21,6 +22,11 @@ def all_tabs(c, *args) -> str:
     return c.export_text()
 
 
+def gcp_adapter(cfg, tmp_path, session) -> GcpAdapter:
+    """The GKE adapter on cfg's gcloud-named context, reading through the fake session."""
+    return GcpAdapter(cfg, kube_api(tmp_path, session, context=cfg.context), session=session)
+
+
 def langsmith_ok() -> FakeSession:
     s = base_session()
     s.add("GET", "/api/v1/feedback", (200, []))
@@ -30,21 +36,20 @@ def langsmith_ok() -> FakeSession:
     return s
 
 
-def test_screen_renders_with_per_panel_failures(cfg):
+def test_screen_renders_with_per_panel_failures(cfg, tmp_path):
     ls = base_session()  # no feedback/workspace routes: those 404
     ls.add("GET", "/workspaces/current/usage_limits", (403, {"detail": "Forbidden"}))
     gcp = cluster_session().add("GET", "monitoring.googleapis.com", (403, {"error": {"message": "no"}}))
-    gcp.add("POST", "logging.googleapis.com", (403, {"error": {"message": "no"}}))
-    panels, adapter = build_panels(cfg, ls_session=ls, adapter=GcpAdapter(cfg, session=gcp))
+    panels, adapter = build_panels(cfg, ls_session=ls, adapter=gcp_adapter(cfg, tmp_path, gcp))
     results = run_panels(panels, timeout=10)
     out = all_tabs(console(), cfg, panels, results, adapter, time.time())
     assert "v0.13.4" in out                   # LangSmith reached at the discovered URL
-    assert "https://ls.example.test" in out   # discovery panel
+    assert any(urlsplit(w.strip(" ,)")).hostname == "ls.example.test"
+               for w in out.split() if w.startswith("https://"))  # discovery panel
     assert "USAGE LIMITS  no access" in out   # refused panel marked, not fatal
     assert "frontend-6c-xyz" in out           # pods drawn without metrics
-    assert "doing (from metrics)" in out      # no log access: activity falls back
-    assert "needs roles/logging.viewer" in out
-    assert "GKE proj/us-west2/c1" in out
+    assert "logs" in out and "needs roles/monitoring.viewer" in out  # logs come from pods
+    assert "GKE proj/us-central1/prod" in out
     assert ls.calls[0][1].startswith("https://ls.example.test/")
 
 
@@ -58,37 +63,30 @@ class Boom(Panel):
         raise RuntimeError("render bug")
 
 
-def test_render_bug_is_contained(cfg):
+def test_render_bug_is_contained(cfg, tmp_path):
     panels = [Boom()]
     out = all_tabs(console(), cfg, panels, run_panels(panels),
-                   GcpAdapter(cfg, session=FakeSession()))
+                   gcp_adapter(cfg, tmp_path, FakeSession()))
     assert "render error: RuntimeError" in out  # a panel no tab names still shows
 
 
-def test_check_exit_codes(cfg):
+def test_check_exit_codes(cfg, tmp_path):
     gcp = cluster_session().add("GET", "monitoring.googleapis.com", (200, {}))
     gcp.add("GET", "sqladmin.googleapis.com", (200, {"items": []}))
     # Logs are optional: no access to them shows, but doesn't fail the check.
     gcp.add("POST", "logging.googleapis.com", (403, {"error": {"message": "no"}}))
     panels, adapter = build_panels(cfg, ls_session=langsmith_ok(),
-                                   adapter=GcpAdapter(cfg, session=gcp))
+                                   adapter=gcp_adapter(cfg, tmp_path, gcp))
     c = console()
     assert run_check(cfg, panels, adapter, c) == 0, c.export_text()
     assert "Every configured panel is reachable" in c.export_text()
 
     ls = langsmith_ok().add("GET", "/api/v1/feedback", (403, {"detail": "Forbidden"}))
-    panels, adapter = build_panels(cfg, ls_session=ls, adapter=GcpAdapter(cfg, session=gcp))
+    panels, adapter = build_panels(cfg, ls_session=ls, adapter=gcp_adapter(cfg, tmp_path, gcp))
     c = console()
     assert run_check(cfg, panels, adapter, c) == 1
     out = c.export_text()
     assert "no access" in out and "lsv2_" not in out
-
-
-def test_unbuilt_cloud(cfg):
-    import pytest
-    cfg.cloud = "azure"
-    with pytest.raises(NotImplementedError, match="not built yet"):
-        build_panels(cfg, ls_session=FakeSession())
 
 
 def test_keys_switch_tabs():
@@ -162,11 +160,11 @@ def test_tab_bar_names_the_section_the_keys_scroll():
     assert "▶ WARNING EVENTS  ↑1 ↓8" in bar(v)
 
 
-def test_several_connections_share_the_screen_and_one_that_fails_says_why(cfg):
+def test_several_connections_share_the_screen_and_one_that_fails_says_why(cfg, tmp_path):
     from smithtop.dashboard import Runtime, run_dashboard
     cfg.connection = "prod"
     panels, adapter = build_panels(cfg, ls_session=langsmith_ok(),
-                                   adapter=GcpAdapter(cfg, session=cluster_session()))
+                                   adapter=gcp_adapter(cfg, tmp_path, cluster_session()))
     down = Runtime("staging", None, error=["can't reach the cluster: 10.9.9.9 timed out",
                                            "open it with:  make tunnel"])
     c = console()

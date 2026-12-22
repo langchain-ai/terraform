@@ -190,6 +190,15 @@ def attention(rt: Runtime, now: float) -> str:
     return "yellow" if "yellow" in levels else "green"
 
 
+def where(rt: Runtime) -> str:
+    """The context and the API server's host; the server needs a built adapter, so a
+    connection that failed to start shows its context alone."""
+    creds = getattr(rt.adapter, "creds", None)
+    if creds is None:
+        return rt.cfg.context or "current context"
+    return f"{creds.context} · {creds.host_port[0]}"
+
+
 def card(rt: Runtime, now: float, selected: bool) -> Box:
     """One connection: its name, what needs a look, its usage, and the glance
     page's status rows. The dot and border take the color of the worst thing."""
@@ -198,7 +207,7 @@ def card(rt: Runtime, now: float, selected: bool) -> Box:
     title.append("● ", style=LEVEL_STYLE[level])
     title.append(f" {rt.name} ", style="bold black on cyan" if selected else "bold white on grey30")
     if rt.cfg is not None:
-        title.append(f"  {rt.cfg.cloud} · {rt.cfg.cluster_endpoint}", style="grey62")
+        title.append(f"  {rt.cfg.cloud} · {where(rt)}", style="grey62")
     title.append(" ")
     fetched = [r.fetched_at for r in rt.results.values()]
     age = Text("not running · Enter for why" if rt.error
@@ -486,7 +495,7 @@ def run_fleet(names: list[str], build: Callable[[str], Runtime], hidden: set[str
                     return "quit"
             elif what == "pick":
                 items = [menu.Item(n, n, (f"{runtimes[n].cfg.cloud} · "
-                                          f"{runtimes[n].cfg.cluster_endpoint}"
+                                          f"{where(runtimes[n])}"
                                           if n in runtimes and runtimes[n].cfg else ""))
                          for n in names]
                 ticked = screen.tick("[bold]Connections the fleet view shows[/] "
