@@ -45,18 +45,130 @@ resource "kubernetes_secret" "redis" {
   type = "Opaque"
 }
 
+# ── Add-on mirrors ───────────────────────────────────────────────────────────
+# Optional: images and charts from a registry you control (the root module's add-on
+# mirror variables). With everything empty, every release below is unchanged.
+#
+# Each chart composes its image references its own way, so each gets its own values:
+# - KEDA sets a registry per image; its default is ghcr.io, so a mirror that keeps the
+#   source host is <registry>/ghcr.io.
+# - cert-manager takes one imageRegistry (and keeps the jetstack namespace).
+# - External Secrets takes a full repository per image, host included.
+# - Envoy Gateway takes global.imageRegistry for the controller, certgen and rate limit
+#   images, and a full reference for the Envoy proxy, whose default the controller
+#   picks itself. The proxy default of each pinned version is in
+#   local.envoy_proxy_default_images, and the release refuses a mirror without it.
+locals {
+  mirror = var.addon_mirrors
+
+  # The chart versions below. Each chart's image tag is its appVersion, which the three
+  # projects keep equal to the chart version (External Secrets prefixes a "v").
+  keda_version             = "2.19.0"
+  cert_manager_version     = "v1.20.0"
+  external_secrets_version = "2.1.0"
+
+  # cert-manager creates the HTTP-01 solver pod in the namespace of the Challenge and takes
+  # its pull Secrets from the solver's pod template, not from the chart, so the issuer
+  # carries the Secret. It has to exist under this name in each namespace that asks for a
+  # certificate this way.
+  http01_pod_template = local.mirror.cert_manager.image_pull_secret_name == "" ? "" : "          ${indent(10, chomp(yamlencode({
+    podTemplate = { spec = { imagePullSecrets = [{ name = local.mirror.cert_manager.image_pull_secret_name }] } }
+  })))}"
+
+  keda_mirror = local.mirror.keda.image_registry != ""
+  keda_registry = local.keda_mirror ? (
+    local.mirror.keda.image_registry_keeps_source_host ? "${local.mirror.keda.image_registry}/ghcr.io" : local.mirror.keda.image_registry
+  ) : ""
+  keda_mirror_sets = merge(
+    local.keda_mirror ? {
+      "image.keda.registry"             = local.keda_registry
+      "image.metricsApiServer.registry" = local.keda_registry
+      "image.webhooks.registry"         = local.keda_registry
+    } : {},
+    local.mirror.keda.image_pull_secret_name != "" ? { "imagePullSecrets[0].name" = local.mirror.keda.image_pull_secret_name } : {},
+  )
+
+  cert_manager_mirror = local.mirror.cert_manager.image_registry != ""
+  cert_manager_registry = local.cert_manager_mirror ? (
+    local.mirror.cert_manager.image_registry_keeps_source_host ? "${local.mirror.cert_manager.image_registry}/quay.io" : local.mirror.cert_manager.image_registry
+  ) : ""
+  cert_manager_mirror_sets = merge(
+    local.cert_manager_mirror ? { "imageRegistry" = local.cert_manager_registry } : {},
+    local.mirror.cert_manager.image_pull_secret_name != "" ? { "global.imagePullSecrets[0].name" = local.mirror.cert_manager.image_pull_secret_name } : {},
+  )
+
+  external_secrets_mirror = local.mirror.external_secrets.image_registry != ""
+  external_secrets_repository = local.external_secrets_mirror ? (
+    local.mirror.external_secrets.image_registry_keeps_source_host ? "${local.mirror.external_secrets.image_registry}/ghcr.io/external-secrets/external-secrets" : "${local.mirror.external_secrets.image_registry}/external-secrets/external-secrets"
+  ) : ""
+  external_secrets_mirror_sets = merge(
+    local.external_secrets_mirror ? {
+      "image.repository"                = local.external_secrets_repository
+      "webhook.image.repository"        = local.external_secrets_repository
+      "certController.image.repository" = local.external_secrets_repository
+    } : {},
+    local.mirror.external_secrets.image_pull_secret_name != "" ? { "global.imagePullSecrets[0].name" = local.mirror.external_secrets.image_pull_secret_name } : {},
+  )
+
+  # The default Envoy proxy image of each Envoy Gateway version this module pins (the
+  # image the controller picks when the chart sets none), without the registry and with
+  # the digest the controller pins it by, so a mirror serves the same manifest instead of
+  # a mutable tag. Bump it with the version.
+  envoy_proxy_default_images = {
+    "v1.9.4" = "envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+  }
+
+  envoy_gateway_mirror = local.mirror.envoy_gateway.image_registry != ""
+  envoy_gateway_registry = local.envoy_gateway_mirror ? (
+    local.mirror.envoy_gateway.image_registry_keeps_source_host ? "${local.mirror.envoy_gateway.image_registry}/docker.io" : local.mirror.envoy_gateway.image_registry
+  ) : ""
+  envoy_gateway_mirror_sets = merge(
+    local.envoy_gateway_mirror ? { "global.imageRegistry" = local.envoy_gateway_registry } : {},
+    local.mirror.envoy_gateway.image_pull_secret_name != "" ? { "global.imagePullSecrets[0].name" = local.mirror.envoy_gateway.image_pull_secret_name } : {},
+  )
+
+  # The Envoy proxy is set on the EnvoyProxy this module applies, not through the chart.
+  # The chart's global.images.envoyProxy.* only change Envoy Gateway's default EnvoyProxy
+  # spec, and the EnvoyProxy that the GatewayClass points at replaces that default
+  # (mergeType unset means Replace), so a mirror set there never reaches the proxy pods.
+  # The shutdown manager, which runs in the proxy pod, is not part of that default and
+  # follows global.imageRegistry.
+  envoy_proxy_image = local.envoy_gateway_mirror ? "${local.envoy_gateway_registry}/${lookup(local.envoy_proxy_default_images, local.envoy_gateway_version, "")}" : ""
+  envoy_proxy_deployment = merge(
+    local.envoy_proxy_image != "" ? { container = { image = local.envoy_proxy_image } } : {},
+    local.mirror.envoy_gateway.image_pull_secret_name != "" ? { pod = { imagePullSecrets = [{ name = local.mirror.envoy_gateway.image_pull_secret_name }] } } : {},
+  )
+  envoy_proxy_manifest = yamlencode({
+    apiVersion = "gateway.envoyproxy.io/v1alpha1"
+    kind       = "EnvoyProxy"
+    metadata   = { name = "langsmith-proxy", namespace = "envoy-gateway-system" }
+    spec = {
+      provider = {
+        type = "Kubernetes"
+        kubernetes = merge(
+          { envoyService = { type = "ClusterIP" } },
+          length(local.envoy_proxy_deployment) > 0 ? { envoyDeployment = local.envoy_proxy_deployment } : {},
+        )
+      }
+    }
+  })
+}
+
 # ── KEDA (Kubernetes Event-driven Autoscaling) ───────────────────────────────
 # Core: installed on every install, whatever the feature flags. The LangSmith
 # chart renders KEDA ScaledObjects for its queue services, and the Deployments
 # operator scales agents with KEDA; without the CRDs the Helm deploy fails.
 
 resource "helm_release" "keda" {
-  name             = "keda"
-  repository       = "https://kedacore.github.io/charts"
-  chart            = "keda"
-  namespace        = "keda"
-  create_namespace = true
-  version          = "2.19.0"
+  name       = "keda"
+  repository = local.mirror.keda.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.keda.chart_repository_username != "" ? local.mirror.keda.chart_repository_username : null
+  repository_password = var.keda_chart_repository_password != "" ? var.keda_chart_repository_password : null
+  chart               = "keda"
+  namespace           = "keda"
+  create_namespace    = true
+  version             = local.keda_version
 
   set {
     name  = "resources.operator.requests.cpu"
@@ -65,6 +177,17 @@ resource "helm_release" "keda" {
   set {
     name  = "resources.operator.requests.memory"
     value = "100Mi"
+  }
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.keda_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
+    }
   }
 }
 
@@ -90,12 +213,15 @@ locals {
 resource "helm_release" "cert_manager" {
   count = local.install_cert_manager ? 1 : 0
 
-  name             = "cert-manager"
-  repository       = "https://charts.jetstack.io"
-  chart            = "cert-manager"
-  namespace        = "cert-manager"
-  create_namespace = true
-  version          = "v1.20.0"
+  name       = "cert-manager"
+  repository = local.mirror.cert_manager.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.cert_manager.chart_repository_username != "" ? local.mirror.cert_manager.chart_repository_username : null
+  repository_password = var.cert_manager_chart_repository_password != "" ? var.cert_manager_chart_repository_password : null
+  chart               = "cert-manager"
+  namespace           = "cert-manager"
+  create_namespace    = true
+  version             = local.cert_manager_version
 
   set {
     name  = "crds.enabled"
@@ -114,17 +240,31 @@ resource "helm_release" "cert_manager" {
       value = set.value
     }
   }
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.cert_manager_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
+    }
+  }
 }
 
 # ── External Secrets Operator ─────────────────────────────────────────────────
 
 resource "helm_release" "external_secrets" {
-  name             = "external-secrets"
-  repository       = "https://charts.external-secrets.io"
-  chart            = "external-secrets"
-  namespace        = "external-secrets"
-  create_namespace = true
-  version          = "2.1.0"
+  name       = "external-secrets"
+  repository = local.mirror.external_secrets.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.external_secrets.chart_repository_username != "" ? local.mirror.external_secrets.chart_repository_username : null
+  repository_password = var.external_secrets_chart_repository_password != "" ? var.external_secrets_chart_repository_password : null
+  chart               = "external-secrets"
+  namespace           = "external-secrets"
+  create_namespace    = true
+  version             = local.external_secrets_version
 
   set {
     name  = "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn"
@@ -143,6 +283,17 @@ resource "helm_release" "external_secrets" {
     name  = "webhook.podDisruptionBudget.enabled"
     value = "true"
   }
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.external_secrets_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
+    }
+  }
 }
 
 
@@ -154,12 +305,28 @@ resource "helm_release" "external_secrets" {
 resource "terraform_data" "letsencrypt_cluster_issuer" {
   count = var.tls_certificate_source == "letsencrypt" && !var.create_cert_manager_irsa ? 1 : 0
 
-  triggers_replace = [var.letsencrypt_email]
+  # The pull Secret joins the triggers only when set, so an install without one plans no change.
+  triggers_replace = concat([var.letsencrypt_email], local.http01_pod_template == "" ? [] : [local.http01_pod_template])
+
+  # The cluster this issuer belongs to. Destroy-time provisioners cannot read
+  # var.*, and both provisioners use it to pick the cluster rather than the
+  # caller's current kubectl context (see scripts/letsencrypt-issuer.sh).
+  input = {
+    cluster_name = var.cluster_name
+    region       = var.region
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.cluster_name != ""
+      error_message = "cluster_name must be set so the HTTP-01 issuer is applied to the cluster Terraform manages, not the current kubectl context."
+    }
+  }
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     command     = <<-EOT
-      cat <<'MANIFEST' | kubectl apply -f -
+      cat <<'MANIFEST' | bash "${path.module}/scripts/letsencrypt-issuer.sh" apply '${var.cluster_name}' '${var.region}'
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -173,7 +340,7 @@ spec:
     solvers:
     - http01:
         ingress:
-          ingressClassName: alb
+          ingressClassName: alb${local.http01_pod_template == "" ? "" : "\n${local.http01_pod_template}"}
 MANIFEST
     EOT
   }
@@ -181,7 +348,8 @@ MANIFEST
   provisioner "local-exec" {
     when        = destroy
     interpreter = ["bash", "-c"]
-    command     = "kubectl delete clusterissuer letsencrypt-prod --ignore-not-found=true 2>/dev/null || true"
+    # try(): state written before this resource recorded its cluster has a null input.
+    command = "bash \"${path.module}/scripts/letsencrypt-issuer.sh\" delete '${try(self.input.cluster_name, "")}' '${try(self.input.region, "")}'"
   }
 
   depends_on = [helm_release.cert_manager]
@@ -443,12 +611,12 @@ locals {
   envoy_gateway_version = "v1.9.4"
 
   # Gateway API standard channel, and its sha256.
-  gateway_api_crds_url    = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
+  gateway_api_crds_url    = var.gateway_api_crds_url != "" ? var.gateway_api_crds_url : "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
   gateway_api_crds_sha256 = "24d931f22abd8e40c973264319ead7cfa09d0fb7716b7ab1ee2ff174cb063a73"
 
   # The Envoy Gateway CRDs of that release, without the Gateway API CRDs, and
   # their sha256. Change the digest together with the version.
-  envoy_gateway_crds_url    = "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
+  envoy_gateway_crds_url    = var.envoy_gateway_crds_url != "" ? var.envoy_gateway_crds_url : "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
   envoy_gateway_crds_sha256 = "b339119f8f3a4046688fc96837b4129553f42c9998976913ef9dff25694d85cc"
 
   # Shared by both CRD steps: download to a temp file, refuse a file whose sha256
@@ -508,12 +676,15 @@ resource "terraform_data" "envoy_gateway_crds" {
 resource "helm_release" "envoy_gateway" {
   count = var.enable_envoy_gateway ? 1 : 0
 
-  name             = "envoy-gateway"
-  repository       = "oci://docker.io/envoyproxy"
-  chart            = "gateway-helm"
-  namespace        = "envoy-gateway-system"
-  create_namespace = true
-  version          = local.envoy_gateway_version
+  name       = "envoy-gateway"
+  repository = local.mirror.envoy_gateway.chart_repository
+  # A mirror behind a login takes the two; null keeps the fetch anonymous.
+  repository_username = local.mirror.envoy_gateway.chart_repository_username != "" ? local.mirror.envoy_gateway.chart_repository_username : null
+  repository_password = var.envoy_gateway_chart_repository_password != "" ? var.envoy_gateway_chart_repository_password : null
+  chart               = "gateway-helm"
+  namespace           = "envoy-gateway-system"
+  create_namespace    = true
+  version             = local.envoy_gateway_version
 
   set {
     name  = "deployment.envoyGateway.resources.requests.cpu"
@@ -536,6 +707,25 @@ resource "helm_release" "envoy_gateway" {
   set {
     name  = "topologyInjector.enabled"
     value = "false"
+  }
+
+
+  # The mirror, the layout of its paths and the pull Secret, only when set.
+  dynamic "set" {
+    for_each = local.envoy_gateway_mirror_sets
+    content {
+      name  = set.key
+      value = set.value
+      # A Secret named 1234 would otherwise be read as a number.
+      type = "string"
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !local.envoy_gateway_mirror || contains(keys(local.envoy_proxy_default_images), local.envoy_gateway_version)
+      error_message = "envoy_gateway_image_registry needs the default Envoy proxy image of ${local.envoy_gateway_version}, and local.envoy_proxy_default_images in k8s-bootstrap/main.tf has none for it. Add it there."
+    }
   }
 
   depends_on = [terraform_data.gateway_api_crds, terraform_data.envoy_gateway_crds]
@@ -563,9 +753,15 @@ resource "terraform_data" "envoy_gateway_resource" {
     region       = var.region
   }
 
-  triggers_replace = [
-    var.namespace,
-  ]
+  # With a proxy mirror or pull Secret, the EnvoyProxy is part of the triggers, so a change
+  # applies it again. That replaces this resource, and its destroy step deletes the
+  # Gateway first: set the mirror at install time, and plan a short outage to change it
+  # later. Without a mirror the triggers are what they always were, so an existing
+  # install plans no change.
+  triggers_replace = concat(
+    [var.namespace],
+    length(local.envoy_proxy_deployment) > 0 ? [local.envoy_proxy_manifest] : [],
+  )
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
@@ -573,17 +769,7 @@ resource "terraform_data" "envoy_gateway_resource" {
       ${local._ctx_check}
       kubectl create namespace ${var.namespace} --dry-run=client -o yaml | kubectl apply -f -
       cat <<'MANIFEST' | kubectl apply -f -
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: EnvoyProxy
-metadata:
-  name: langsmith-proxy
-  namespace: envoy-gateway-system
-spec:
-  provider:
-    type: Kubernetes
-    kubernetes:
-      envoyService:
-        type: ClusterIP
+${local.envoy_proxy_manifest}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
