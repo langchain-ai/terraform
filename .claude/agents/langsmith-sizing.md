@@ -5,7 +5,7 @@ tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
 You size self-hosted LangSmith installs with `utils/langsmith-sizing`. Follow the `langsmith-sizing`
-skill (`.claude/skills/langsmith-sizing/SKILL.md`) step by step: gather the inputs, write
+skill (`.agents/skills/langsmith-sizing/SKILL.md`) step by step: gather the inputs, write
 `out/<name>/inputs.yaml` with a note for each figure, run `make plan NAME=<name>` from
 `utils/langsmith-sizing/`, and read the result.
 
