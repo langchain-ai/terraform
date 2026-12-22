@@ -6,38 +6,64 @@ import os
 import select
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from importlib.util import find_spec
 from typing import Any
 
 from rich import box
-from rich.console import Console, ConsoleOptions, RenderResult
+from rich.align import Align
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.layout import Layout
 from rich.live import Live
 from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
-from . import fmt
+from . import __version__, fmt, theme
 from .cloud import make_adapter
 from .cloud.base import CloudAdapter
 from .cloud.panels import build_cloud_panels
 from .config import Config
 from .detail import DETAIL_ORDER, DetailPage
-from .glance import FOCUS_STYLE, RANGES, GlancePage, Sort, View, range_action, sort_action, span_text
+from .glance import RANGES, GlancePage, Sort, View, range_action, sort_action, span_text
 from .kube import Discovery
 from .langsmith import Windowed, build_langsmith_panels
-from .panel import STATUS_STYLE, Panel, PanelResult, backoff, run_panel, run_panels
+from .panel import Panel, PanelResult, backoff, run_panel, run_panels
+from .theme import (
+    ACCENT,
+    BOLD_FAIL,
+    BRAND,
+    CHIP,
+    CHIP_WARN,
+    FAIL,
+    FAINT,
+    G_OK,
+    HEAD,
+    KEY,
+    LABEL,
+    MARK,
+    MARK_WIDTH,
+    OK,
+    STATUS_STYLE,
+    TAB_ON,
+    TEXT,
+    WARN,
+)
 
 # Each tab's page: the glance page, or the Detail page of the panels it doesn't show.
 TABS: list[tuple[str, str]] = [
     ("Glance", "glance"),  # everything at once
     ("Detail", "detail"),  # the rest, sized to their content
+    ("Core", "core"),      # LangSmith's and SmithDB's own metrics (core.render_core)
 ]
-# Shown on the glance page, so the Detail tab doesn't repeat them.
-GLANCE_KEYS = {"cluster_resources", "nodes", "k8s_pods", "pod_metrics", "pod_activity", "log_rate",
+TALL = (170, 50)  # columns and rows from which the header grows into the k9s-style block
+FACTS_WIDTH = 100  # the tall header's facts column: a long adapter line is cut, not the keys
+# Shown on the glance and core pages, so the Detail tab doesn't repeat them.
+GLANCE_KEYS = {"core", "cluster_resources", "nodes", "k8s_pods", "pod_metrics", "pod_activity", "log_rate",
                "ls_health", "ls_rate", "ls_activity", "ls_errors", "datastores", "storage", "k8s_events",
                "k8s_scaling", "k8s_workloads"}
 
@@ -115,15 +141,19 @@ class Runtime:
         return True
 
     def health(self) -> str:
-        """A style for its name in the switcher: red when a panel it relies on
-        failed, yellow while nothing has come back, else green."""
+        """The dot for its name in the switcher (see _DOT): fail when a panel it
+        relies on failed, idle while nothing has come back, else ok. The config
+        menu reads "fail"."""
         if self.error:
-            return "red"
+            return "fail"
         needed = [r for k, r in self.results.items()
                   if not next((p.optional for p in self.panels if p.key == k), False)]
         if not needed:
-            return "grey50"
-        return "red" if any(r.status in ("no access", "error") for r in needed) else "green"
+            return "idle"
+        return "fail" if any(r.status in ("no access", "error") for r in needed) else "ok"
+
+
+_DOT = {"fail": FAIL, "ok": OK, "idle": LABEL}  # Runtime.health() as a brand color
 
 
 # A connection that isn't shown refreshes this many times slower.
@@ -175,42 +205,40 @@ class _TabBar:
         bar = Text(no_wrap=True, overflow="ellipsis")
         for i, (title, _) in enumerate(TABS):
             bar.append(f" {i + 1} {title} " if level < 2 else f" {i + 1} {title[0]} ",
-                       style="bold black on cyan" if i == self.tab else "grey62")
+                       style=TAB_ON if i == self.tab else LABEL)
             bar.append(" ")
-        bar.append("  every " if level < 2 else " ", style="grey50")
-        bar.append(f" {rate_text(self.rate)} ", style="bold black on yellow" if self.rate <= 0
-                   else "bold black on magenta")
-        bar.append(" u/U", style="grey42")
+        bar.append("  every " if level < 2 else " ", style=LABEL)
+        bar.append(f" {rate_text(self.rate)} ", style=CHIP_WARN if self.rate <= 0 else CHIP)
+        bar.append(" u/U", style=LABEL)
         if TABS[self.tab][1] == "glance":
             # One window for the page: the charts and LangSmith's run totals.
-            bar.append("  window " if level < 2 else "  ", style="grey50")
+            bar.append("  window " if level < 2 else "  ", style=LABEL)
             for r in RANGES:
                 if level < 1 or r == self.span:
-                    bar.append(f" {span_text(r)} ", style="bold black on magenta"
-                               if r == self.span else "grey50")
-            bar.append(" t/T", style="grey42")
-            bar.append("   ", style="grey42")
+                    bar.append(f" {span_text(r)} ", style=CHIP if r == self.span else LABEL)
+            bar.append(" t/T", style=LABEL)
+            bar.append("   ")
             where = self.view.where() if self.view else None
             if where:
                 title, above, below = where
-                bar.append(f" ▶ {title} ", style=FOCUS_STYLE)
+                bar.append(f" ▶ {title} ", style=CHIP)
                 bar.append(f" {'↑' + str(above) if above else ''}"
                            f"{' ' if above and below else ''}{'↓' + str(below) if below else ''}",
-                           style="bold yellow")
+                           style=ACCENT)
                 bar.append("  Tab next ↑/↓ scroll  " if level < 1 else " Tab ↑/↓  ",
-                           style="grey42")
+                           style=LABEL)
             else:
-                bar.append("nothing to scroll  " if level < 1 else "", style="grey42")
+                bar.append("nothing to scroll  " if level < 1 else "", style=LABEL)
             hints = ((("s/S", " sort, "), ("c", " cpu "), ("m", " mem "), ("n", " name "),
                       ("a", " auto")) if level < 1 else (("s/S c m n a", " sort"),))
             for key, word in hints:
-                bar.append(key, style="bold grey62")
-                bar.append(word, style="grey42")
+                bar.append(key, style=KEY)
+                bar.append(word, style=LABEL)
         q = "q menu" if self.back else "q quit"
         bar.append(f"   ←/→ tabs · r refresh · {q}" if level < 2 else "  ←/→ r q",
-                   style="grey42")
+                   style=LABEL)
         if self.many:
-            bar.append(" · [/] connection" if level < 2 else " [ ]", style="grey42")
+            bar.append(" · [/] connection" if level < 2 else " [ ]", style=LABEL)
         return bar
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
@@ -232,41 +260,135 @@ FRESHNESS = (("k8s_pods", "pods"), ("pod_metrics", "metrics"), ("pod_activity", 
 
 
 def _freshness(cfg: Config, by_key: dict[str, Panel], results: dict[str, PanelResult],
-               now: float, rate: float | None = None) -> Text:
+               now: float, rate: float | None = None, label: bool = True) -> Text:
     """How long since each main feed was last fetched: green while on schedule,
     yellow when a fetch is overdue, red when well overdue."""
     t = Text()
-    t.append(" updated ", style="grey50")
+    if label:
+        t.append(" updated ", style=LABEL)
     first = True
     for key, label in FRESHNESS:
         p = by_key.get(key)
         if p is None:
             continue
         if not first:
-            t.append(" · ", style="grey35")
+            t.append(" · ", style=FAINT)
         first = False
         r = results.get(key)
-        t.append(f"{label} ", style="grey62")
+        t.append(f"{label} ", style=LABEL)
         if r is None:
-            t.append("…", style="grey50")
+            t.append("…", style=LABEL)
             continue
         age = max(0.0, now - r.fetched_at)
         due = every(p, cfg.refresh_seconds if rate is None else rate)
-        style = "green" if age <= due * 1.5 + 5 else ("yellow" if age <= due * 3 + 10
-                                                       else "bold red")
+        style = OK if age <= due * 1.5 + 5 else (WARN if age <= due * 3 + 10 else BOLD_FAIL)
         if due == float("inf"):
-            style = "grey62"  # paused: age is expected to grow
+            style = LABEL  # paused: age is expected to grow
         if not r.ok:
-            style = "yellow"
+            style = WARN
         t.append(fmt.ago_seconds(age), style=style)
     return t
+
+
+def where(cfg: Config, adapter: CloudAdapter | None) -> str:
+    """The context and the API server's host. The server needs a built adapter, so a
+    connection that failed to start shows its context alone."""
+    creds = getattr(adapter, "creds", None)
+    if creds is None:
+        return cfg.context or "current context"
+    return f"{creds.context} · {creds.host_port[0]}"
+
+
+class _Screen:
+    """One tab, filling the screen. The header is two rows, or the k9s-style block
+    (key/value facts, the key hints, the mark) from TALL up: a tall terminal can
+    spare the rows and a short one cannot, so the size is read at draw time."""
+
+    def __init__(self, header: Text, tall: Callable[[], RenderableType], bar: _TabBar,
+                 body: RenderableType):
+        self.header, self.tall, self.bar, self.body = header, tall, bar, body
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        big = (options.max_width >= TALL[0]
+               and (options.height or options.max_height) >= TALL[1])
+        screen = Layout()
+        screen.split_column(Layout(self.tall(), size=len(MARK)) if big
+                            else Layout(self.header, size=1),
+                            Layout(self.bar, size=1), Layout(self.body))
+        yield from console.render(screen, options)
+
+
+class _Core:
+    """The Core tab, drawn by core.render_core once that module exists."""
+
+    def __init__(self, results: dict[str, PanelResult]):
+        self.results = results
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        render = None
+        if find_spec(f"{__package__}.core") is not None:  # absent, not broken: a broken one raises
+            from . import core
+            render = getattr(core, "render_core", None)
+        if render is None:
+            yield Text("core tab not built yet", style=LABEL)
+            return
+        height = options.height or options.max_height
+        yield from console.render(render(self.results, options.max_width, height), options)
+
+
+def _ls_version(cfg: Config, results: dict[str, PanelResult]) -> str:
+    r = results.get("ls_health")
+    version = ((r.data or {}).get("info") or {}).get("version") if r and r.ok else None
+    return version or cfg.langsmith_version or "?"
+
+
+def _tall_header(cfg: Config, adapter: CloudAdapter, results: dict[str, PanelResult],
+                 by_key: dict[str, Panel], now: float, rate: float, name: Text,
+                 many: bool) -> RenderableType:
+    """The k9s-style header: the facts about what is being watched on the left, the
+    keys in the middle, the mark on the right. One row shorter than the mark would
+    cut it, so it is exactly len(MARK) rows."""
+    creds = getattr(adapter, "creds", None)
+    facts = [name]
+    for label, value in (("context", creds.context if creds else cfg.context or "current"),
+                         ("server", creds.host_port[0] if creds else "-"),
+                         ("adapter", adapter.describe()),
+                         ("langsmith", f"v{_ls_version(cfg, results)}"),
+                         ("refresh", rate_text(rate))):
+        facts.append(Text.assemble((f"{label:<10}", LABEL), (value, TEXT), no_wrap=True,
+                                   overflow="ellipsis"))
+    fresh = Text(no_wrap=True, overflow="ellipsis")
+    fresh.append(f"{'updated':<10}", style=LABEL)
+    fresh.append(f"{datetime.fromtimestamp(now):%H:%M:%S}  ", style=TEXT)
+    fresh.append_text(_freshness(cfg, by_key, results, now, rate, label=False))
+    facts.append(fresh)
+    hints = [(f"1-{len(TABS)}", "tab"), ("←/→", "next tab"), ("t/T", "window"), ("u/U", "refresh rate"),
+             ("s/S", "sort pods"), ("Tab ↑/↓", "scroll a section"), ("r", "refresh now"),
+             ("q", "quit")]
+    if many:
+        hints.insert(-1, ("[/]", "connection"))
+    keys = Table.grid(padding=(0, 1))
+    keys.add_column(style=ACCENT, no_wrap=True)
+    keys.add_column(style=LABEL, no_wrap=True)
+    for key, what in hints:
+        keys.add_row(Text(f"<{key}>"), Text(what))
+    mark = Text("\n".join(MARK), style=BRAND, no_wrap=True)
+    # Facts and keys side by side, the mark at the edge: a stretching facts column
+    # left 80 empty columns between the facts and the keys they go with.
+    grid = Table.grid(expand=True, padding=(0, 3))
+    grid.add_column(max_width=FACTS_WIDTH, no_wrap=True, overflow="ellipsis")
+    grid.add_column(width=34, no_wrap=True)
+    grid.add_column(ratio=1)
+    grid.add_column(width=MARK_WIDTH)
+    grid.add_row(Group(*facts), keys, Text(""), mark)
+    return grid
 
 
 def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResult],
                   adapter: CloudAdapter, last_refresh: float | None = None,
                   tab: int = 0, sort: Sort = Sort(), span: float = RANGES[0],
                   rate: float | None = None, view: View | None = None,
-                  switcher: list[tuple[str, str]] | None = None, back: bool = False) -> Layout:
+                  switcher: list[tuple[str, str]] | None = None, back: bool = False) -> _Screen:
     """One tab, filling the screen: a header, the tab bar, then the tab's panels.
 
     switcher, when several connections run, is each one's (name, style); the
@@ -275,43 +397,66 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
     rate = cfg.refresh_seconds if rate is None else rate
     by_key = {p.key: p for p in panels}
     now = last_refresh or time.time()
-    header = _header(cfg.connection, switcher)
-    header.append(f" {datetime.fromtimestamp(now):%H:%M:%S} ", style="bold")
+    # Identity first and the adapter last: on a narrow terminal the end is cut, and
+    # which cluster this is matters more than which cloud API reads it.
+    header = _header(cfg.connection, switcher, where(cfg, adapter))
+    header.append(f" {datetime.fromtimestamp(now):%H:%M:%S} ", style=f"bold {TEXT}")
     header.append_text(_freshness(cfg, by_key, results, now, rate))
-    header.append(f"  {adapter.describe()}", style="magenta")
+    header.append(f"  {adapter.describe()}", style=LABEL)
+
+    def tall() -> RenderableType:
+        return _tall_header(cfg, adapter, results, by_key, now, rate,
+                            _header(cfg.connection, switcher), bool(switcher))
     _, spec = TABS[tab]
     if spec == "glance":
-        screen = Layout()
-        screen.split_column(Layout(header, size=1),
-                            Layout(_tab_bar(tab, span, rate, view, bool(switcher), back),
-                                   size=1),
-                            Layout(GlancePage(results, now, sort, span, view)))
-        return screen
+        optional = frozenset(p.key for p in panels if p.optional)
+        return _Screen(header, tall, _tab_bar(tab, span, rate, view, bool(switcher), back),
+                       GlancePage(results, now, sort, span, view, optional))
+    bar = _tab_bar(tab, rate=rate, many=bool(switcher), back=back)
+    if spec == "core":
+        return _Screen(header, tall, bar, _Core(results))
     # The Detail page: its own panels, then any panel no page names.
     keys = [k for k in DETAIL_ORDER if k in by_key]
     keys += [p.key for p in panels if p.key not in GLANCE_KEYS and p.key not in DETAIL_ORDER]
-    screen = Layout()
-    screen.split_column(Layout(header, size=1),
-                        Layout(_tab_bar(tab, rate=rate, many=bool(switcher), back=back),
-                               size=1),
-                        Layout(DetailPage([(by_key[k], results.get(k)) for k in keys])))
-    return screen
+    return _Screen(header, tall, bar,
+                   DetailPage([(by_key[k], results.get(k)) for k in keys]))
 
 
-def _header(shown: str, switcher: list[tuple[str, str]] | None) -> Text:
-    """smithtop, then the connection shown, or every connection with the shown one lit."""
+def _header(shown: str, switcher: list[tuple[str, str]] | None, at: str = "") -> Text:
+    """smithtop, then the connection shown, or every connection with the shown one lit,
+    then where it is (context and server) when that is given."""
     header = Text(no_wrap=True, overflow="ellipsis")
-    header.append(" smithtop ", style="bold black on cyan")
+    header.append(" smithtop ", style=CHIP)
     if switcher:
         for name, style in switcher:
             if name == shown:
-                header.append(f" ● {name} ", style="bold black on magenta")
+                header.append(f" {G_OK} {name} ", style=TAB_ON)
             else:
-                header.append(" ●", style=style)
-                header.append(f" {name} ", style="grey62")
+                header.append(" " + G_OK, style=_DOT.get(style, style))
+                header.append(f" {name} ", style=LABEL)
     elif shown:
-        header.append(f" {shown} ", style="bold black on magenta")
+        header.append(f" {shown}", style=f"bold {TEXT}")
+    if at:
+        header.append(f"  {at}", style=TEXT if not (shown or switcher) else LABEL)
     return header
+
+
+def splash(rt: Runtime) -> RenderableType:
+    """What is drawn until the first panel answers: the mark, the name, and which
+    cluster is being read. A cluster that is slow to answer used to leave a header
+    over an empty page, which looked like a dead dashboard."""
+    words = Text()
+    words.append("smithtop", style=f"bold {TEXT}")
+    words.append(f"  {__version__}\n\n", style=LABEL)
+    if rt.cfg is not None:
+        words.append(f"{rt.name}  " if rt.name else "", style=f"bold {TEXT}")
+        words.append(f"{where(rt.cfg, rt.adapter)}\n", style=LABEL)
+    words.append("reading the cluster…", style=LABEL)
+    grid = Table.grid(padding=(0, 3))
+    grid.add_column(no_wrap=True)
+    grid.add_column(vertical="middle", no_wrap=True)
+    grid.add_row(Text("\n".join(MARK), style=BRAND, no_wrap=True), words)
+    return Align.center(grid, vertical="middle")
 
 
 def render_failed(rt: Runtime, switcher: list[tuple[str, str]] | None = None,
@@ -319,13 +464,13 @@ def render_failed(rt: Runtime, switcher: list[tuple[str, str]] | None = None,
     """A connection that couldn't start: why, and how to fix it."""
     header = _header(rt.name, switcher)
     body = Text()
-    body.append(f"{rt.name} isn't running\n\n", style="bold red")
+    body.append(f"{rt.name} isn't running\n\n", style=BOLD_FAIL)
     for line in rt.error:
         body.append(line + "\n")
-    body.append("\nrun ", style="grey50")
+    body.append("\nrun ", style=LABEL)
     body.append(f"smithtop -C {rt.name} --check", style="bold")
     body.append(f" for the details · [/] other connections · q {'menu' if back else 'quit'}",
-                style="grey50")
+                style=LABEL)
     screen = Layout()
     screen.split_column(Layout(header, size=1), Layout(Padding(body, (1, 2))))
     return screen
@@ -434,6 +579,18 @@ def _switcher(runtimes: list[Runtime]) -> list[tuple[str, str]] | None:
     return [(rt.name, rt.health()) for rt in runtimes] if len(runtimes) > 1 else None
 
 
+def frame(rt: Runtime, switcher: list[tuple[str, str]] | None, tab: int, sort: Sort,
+          span: float, rate: float, back: bool) -> RenderableType:
+    """What the live loop draws for the shown connection: why it isn't running, the
+    splash until its first panel has answered, else the dashboard."""
+    if rt.error:
+        return render_failed(rt, switcher, back)
+    if not rt.results:
+        return splash(rt)
+    return render_screen(rt.cfg, rt.panels, rt.results, rt.adapter, time.time(), tab, sort,
+                         span, rate, rt.view, switcher, back)
+
+
 def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
           tab: int, back: bool = False) -> None:
     shown = 0
@@ -465,13 +622,8 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
                     rt.due[p.key] = now + every(p, pace(i))
                     rt.running[p.key] = pool.submit(run_panel, p)
 
-    def draw() -> Layout:
-        rt = runtimes[shown]
-        switcher = _switcher(runtimes)
-        if rt.error:
-            return render_failed(rt, switcher, back)
-        return render_screen(rt.cfg, rt.panels, rt.results, rt.adapter, time.time(), tab, sort,
-                             span, rate, rt.view, switcher, back)
+    def draw() -> RenderableType:
+        return frame(runtimes[shown], _switcher(runtimes), tab, sort, span, rate, back)
 
     with _raw_keys() as fd, Live(draw(), console=console, screen=True,
                                  auto_refresh=False) as live:
@@ -541,25 +693,25 @@ def run_check(cfg: Config, panels: list[Panel], adapter: CloudAdapter,
     console.print(f"[bold]inputs[/]       context={cfg.context or '(current)'}  "
                   f"kubeconfig={cfg.kubeconfig or '$KUBECONFIG'}  cloud={cfg.cloud or '(detect)'}"
                   f"{_identity(cfg)}  version={cfg.langsmith_version or '(detect)'}  "
-                  f"[dim]{cfg.source or 'flags'}[/]")
+                  f"[{theme.LABEL}]{cfg.source or 'flags'}[/]")
     console.print(f"[bold]extras[/]       LangSmith API key "
                   f"{'from ' + cfg.langsmith.api_key_source if cfg.langsmith.api_key else 'not set (workspace panels off)'}, "
                   f"CA bundle {cfg.langsmith.ca_bundle or 'not set'}")
     results = run_panels(panels, timeout=60)
     console.print(f"[bold]resolved[/]     {adapter.describe()}")
-    t = Table(box=box.SIMPLE_HEAD, header_style="bold")
+    t = Table(box=box.SIMPLE_HEAD, header_style=HEAD)
     for col in ("panel", "status", "time", "needs", "detail"):
         t.add_column(col, overflow="fold")
     for p in panels:
         r = results[p.key]
-        t.add_row(p.title, Text(r.status, style=STATUS_STYLE.get(r.status, "red")),
+        t.add_row(p.title, Text(r.status, style=STATUS_STYLE.get(r.status, FAIL)),
                   f"{r.seconds:.1f}s", p.needs, Text(r.message))
     console.print(t)
     optional = {p.key for p in panels if p.optional}
     bad = [k for k, r in results.items()
            if r.status in ("no access", "error") and k not in optional]
     if bad:
-        console.print(f"[yellow]{len(bad)} panel(s) could not be reached.[/]")
+        console.print(f"[{theme.WARN}]{len(bad)} panel(s) could not be reached.[/]")
     else:
-        console.print("[green]Every configured panel is reachable.[/]")
+        console.print(f"[{theme.OK}]Every configured panel is reachable.[/]")
     return 1 if bad else 0

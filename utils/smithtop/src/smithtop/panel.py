@@ -14,6 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from .errors import PanelError
+from .theme import FAIL, HEAD, LABEL, STATUS_STYLE, WARN
 
 
 @dataclass
@@ -106,24 +107,15 @@ def run_panels(panels: list[Panel], timeout: float = 30.0,
             pool.shutdown(wait=False, cancel_futures=True)
 
 
-STATUS_STYLE = {
-    "ok": "green",
-    "no access": "bold yellow",
-    "unavailable": "dim",
-    "not configured": "dim",
-    "error": "bold red",
-}
-
-
 def status_text(result: PanelResult, needs: str = "") -> Text:
-    style = STATUS_STYLE.get(result.status, "red")
+    style = STATUS_STYLE.get(result.status, FAIL)
     t = Text(result.status.upper(), style=style)
     if result.message:
-        t.append("\n" + result.message, style="dim")
+        t.append("\n" + result.message, style=LABEL)
     if result.status == "no access" and needs:
-        t.append(f"\nneeds: {needs}", style="yellow")
+        t.append(f"\nneeds: {needs}", style=WARN)
     if note := retry_note(result):
-        t.append(f"\n{note}", style="dim")
+        t.append(f"\n{note}", style=LABEL)
     return t
 
 
@@ -144,7 +136,7 @@ class _FlexTable(Table):
         super().add_row(*cells, **kwargs)
 
 
-def table(*columns: tuple[str, str], header_style: str = "bold cyan", flex: int = 0) -> Table:
+def table(*columns: tuple[str, str], header_style: str = HEAD, flex: int = 0) -> Table:
     """A borderless table at its natural width, so its numbers sit next to their
     names. When the width runs short, only the flex column (by default the first,
     a name) gives way; the others are never cut."""

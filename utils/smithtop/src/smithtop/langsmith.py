@@ -29,7 +29,7 @@ from rich.table import Table
 from rich.text import Text
 from urllib3.exceptions import InsecureRequestWarning
 
-from . import fmt
+from . import fmt, theme
 from .config import LangSmithConfig
 from .errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed, TlsError, request_json
 from .health import InstanceHealth
@@ -191,7 +191,7 @@ class Windowed:
 
 
 def _table(*columns: tuple[str, str], flex: int = 0) -> Table:
-    return table(*columns, header_style="bold cyan", flex=flex)
+    return table(*columns, flex=flex)
 
 
 # ---------------------------------------------------------------- panels
@@ -214,24 +214,24 @@ class HealthPanel(Panel):
     def render(self, data: dict[str, Any]) -> RenderableType:
         info = data["info"]
         t = Text()
-        t.append("UP ", style="bold green")
-        t.append(f"{data['ms']:.0f}ms  ", style="dim")
+        t.append("UP ", style=theme.BOLD_OK)
+        t.append(f"{data['ms']:.0f}ms  ", style=theme.LABEL)
         api_version = info.get("version", "?")
         t.append(f"version {api_version}", style="bold")
         cv = data.get("cluster_version")
         if cv and cv not in ("unknown", api_version):
-            t.append(f"  (cluster images: {cv})", style="yellow")
+            t.append(f"  (cluster images: {cv})", style=theme.WARN)
         exp = info.get("license_expiration_time")
         if exp:
             t.append(f"  license until {exp[:10]}")
         if data.get("tls") is False:
             t.append("\nTLS not verified: give the connection the install's CA bundle",
-                     style="yellow")
+                     style=theme.WARN)
         flags = info.get("instance_flags") or {}
         on = sorted(k for k, v in flags.items() if v is True)
         if on:
             t.append("\nflags: " + ", ".join(on[:10]) + (" …" if len(on) > 10 else ""),
-                     style="dim")
+                     style=theme.LABEL)
         return t
 
 
@@ -268,14 +268,14 @@ class ProjectsPanel(Windowed, Panel):
         """Projects with runs (or a failed read) get a row; the idle ones share a line."""
         rows = data["rows"]
         if not rows:
-            return Text("no tracing projects", style="dim")
+            return Text("no tracing projects", style=theme.LABEL)
         t = _table(("project", "left"), ("runs", "right"), ("err%", "right"),
                    ("p50", "right"), ("p99", "right"), ("tokens", "right"), ("cost", "right"))
         idle = []
         for r in rows:
             s = r.get("stats")
             if s is None:
-                t.add_row(r["name"], Text(r.get("error", "error"), style="yellow"),
+                t.add_row(r["name"], Text(r.get("error", "error"), style=theme.WARN),
                           "", "", "", "", "")
                 continue
             if not s.get("run_count"):
@@ -283,18 +283,18 @@ class ProjectsPanel(Windowed, Panel):
                 continue
             err = s.get("error_rate")
             t.add_row(r["name"], fmt.num(s.get("run_count")),
-                      Text(fmt.pct(err), style="red" if (err or 0) > 0.05 else ""),
+                      Text(fmt.pct(err), style=theme.FAIL if (err or 0) > 0.05 else ""),
                       fmt.secs(s.get("latency_p50")), fmt.secs(s.get("latency_p99")),
                       fmt.num(s.get("total_tokens")), fmt.money(s.get("total_cost")))
         parts: list[RenderableType] = [t] if t.row_count else [
-            Text("no runs in the window", style="dim")]
+            Text("no runs in the window", style=theme.LABEL)]
         if idle:
-            line = Text(f"{len(idle)} idle: ", style="grey50")
-            line.append(", ".join(idle), style="grey62")
+            line = Text(f"{len(idle)} idle: ", style=theme.LABEL)
+            line.append(", ".join(idle), style=theme.LABEL)
             parts.append(line)
         if data["more"]:
             parts.append(Text(f"showing the {len(rows)} most recently active projects; "
-                              "there may be more (max_projects)", style="yellow"))
+                              "there may be more (max_projects)", style=theme.WARN))
         return Group(*parts)
 
 
@@ -357,10 +357,10 @@ class RunRatePanel(Panel):
         total = data["total"]
         head = Text()
         if total is None:
-            head.append("warming up: rates appear after the second refresh", style="dim")
+            head.append("warming up: rates appear after the second refresh", style=theme.LABEL)
         else:
             head.append(f"{total:.1f}", style="bold")
-            head.append(" root runs/min across shown projects", style="dim")
+            head.append(" root runs/min across shown projects", style=theme.LABEL)
         t = _table(("project", "left"), ("/min", "right"), ("since start", "right"))
         for name, rate, count in data["rows"][:8]:
             t.add_row(name, "-" if rate is None else f"{rate:.1f}", fmt.num(count))
@@ -442,12 +442,12 @@ class RecentErrorsPanel(Windowed, Panel):
 
     def render(self, items: list[dict[str, Any]]) -> RenderableType:
         if not items:
-            return Text("no errors in window", style="green")
+            return Text("no errors in window", style=theme.OK)
         t = _table(("ago", "right"), ("project", "left"), ("run", "left"), ("error", "left"),
                    flex=3)
         for it in items:
             t.add_row(fmt.ago(it.get("start_time")), it["project"], fmt.short(it.get("name"), 24),
-                      Text(fmt.short(it.get("error_preview") or it.get("error"), 80), style="red"))
+                      Text(fmt.short(it.get("error_preview") or it.get("error"), 80), style=theme.FAIL))
         return t
 
 
@@ -478,14 +478,14 @@ class SlowestRunsPanel(Windowed, Panel):
 
     def render(self, items: list[dict[str, Any]]) -> RenderableType:
         if not items:
-            return Text("no finished root runs in window", style="dim")
+            return Text("no finished root runs in window", style=theme.LABEL)
         t = _table(("latency", "right"), ("project", "left"), ("run", "left"),
                    ("status", "left"), ("ago", "right"), flex=1)
         for it in items:
             st = (it.get("status") or "").lower()
             t.add_row(fmt.secs(it["latency_seconds"]), it["project"],
                       fmt.short(it.get("name"), 30),
-                      Text(st, style="red" if st == "error" else ""),
+                      Text(st, style=theme.FAIL if st == "error" else ""),
                       fmt.ago(it.get("start_time")))
         return t
 
@@ -511,7 +511,7 @@ class FeedbackPanel(Panel):
 
     def render(self, items: list[dict[str, Any]]) -> RenderableType:
         if not items:
-            return Text("no feedback", style="dim")
+            return Text("no feedback", style=theme.LABEL)
         t = _table(("ago", "right"), ("project", "left"), ("key", "left"), ("score", "right"),
                    ("comment", "left"), flex=4)
         for f in items:
@@ -544,11 +544,11 @@ class WorkspacePanel(Panel):
                            ("dashboards", "dashboards_count"), ("evaluators", "evaluator_count")):
             if key in s:
                 if t:
-                    t.append(" · ", style="grey35")
+                    t.append(" · ", style=theme.FAINT)
                 n = s[key] or 0
-                t.append(fmt.num(n), style="bold" if n else "grey50")
-                t.append(f" {label}", style="" if n else "grey50")
-        return t or Text("none", style="dim")
+                t.append(fmt.num(n), style="bold" if n else theme.LABEL)
+                t.append(f" {label}", style="" if n else theme.LABEL)
+        return t or Text("none", style=theme.LABEL)
 
 
 class UsageLimitsPanel(Panel):
@@ -564,15 +564,15 @@ class UsageLimitsPanel(Panel):
     def render(self, s: dict[str, Any]) -> RenderableType:
         t = Text()
         if s.get("in_reject_set"):
-            t.append("INGEST REJECTED", style="bold red")
+            t.append("INGEST REJECTED", style=theme.BOLD_FAIL)
             t.append(f"\nlimit hit: {s.get('usage_limit_type') or '?'}")
             if s.get("tenant_limit") is not None:
                 t.append(f" ({fmt.num(s['tenant_limit'])})")
         else:
-            t.append("within limits", style="green")
+            t.append("within limits", style=theme.OK)
             if s.get("tenant_limit") is not None:
                 t.append(f"\nlimit: {fmt.num(s['tenant_limit'])} "
-                         f"({s.get('usage_limit_type') or 'unspecified'})", style="dim")
+                         f"({s.get('usage_limit_type') or 'unspecified'})", style=theme.LABEL)
         return t
 
 
@@ -618,7 +618,7 @@ class InstanceHealthPanel(Panel):
             t.add_row(name + (f" ({label[1]})" if len(label) > 1 else ""),
                       f"{data.last(sid):.4g}", unit)
         return t if data.points else Text("no snapshots in the window: is the "
-                                          "langsmith-queue running?", style="yellow")
+                                          "langsmith-queue running?", style=theme.WARN)
 
 
 def build_langsmith_panels(cfg: LangSmithConfig, base_url: Callable[[], str],

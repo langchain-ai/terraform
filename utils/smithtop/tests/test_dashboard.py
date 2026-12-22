@@ -92,8 +92,8 @@ def test_check_exit_codes(cfg, tmp_path):
 def test_keys_switch_tabs():
     assert parse_keys(b"\x1b[C\x1b[D\t\x1b[Z2qr") == ["next", "prev", "focus:next",
                                                         "focus:prev", "tab:1", "quit", "refresh"]
-    assert parse_keys(b"\x1b[A\x1b[6~jG3") == ["scroll:up", "scroll:pgdn", "scroll:down",
-                                                "scroll:end"]  # 3: past the last tab
+    assert parse_keys(b"\x1b[A\x1b[6~jG4") == ["scroll:up", "scroll:pgdn", "scroll:down",
+                                                "scroll:end"]  # 4: past the last tab
     assert parse_keys(b"tTsScmna") == ["range:next", "range:prev", "sort:next", "sort:reverse",
                                        "sort:cpu", "sort:mem", "sort:name", "sort:auto"]
     last = len(TABS) - 1

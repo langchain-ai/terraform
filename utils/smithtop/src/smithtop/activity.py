@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from . import fmt
 from .cloud.base import LogEntry
+from .theme import FAIL, FAINT, LABEL, WARN
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 ACCESS = re.compile(r'"?\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)\s+HTTP/[\d.]+"?\s+(\d{3})')
@@ -206,15 +207,15 @@ def summarize(lines: Iterable[Line], now: float, window: float = 60.0) -> Activi
     if events:
         parts.append(f"{events[-1].text} {fmt.ago_seconds(now - events[-1].t)}")
     if parts:
-        style = "red" if errors else ("yellow" if any(ln.level == 1 for ln in real) else "")
+        style = FAIL if errors else (WARN if any(ln.level == 1 for ln in real) else "")
         return Activity(" · ".join(parts), style, len(real) * per_min, len(errors))
     older = [ln for ln in lines if not ln.noise]
     if older:
         return Activity(f"idle · last {older[-1].text} {fmt.ago_seconds(now - older[-1].t)}",
-                        "grey50", idle=True)
+                        LABEL, idle=True)
     if recent:
-        return Activity("idle · probes only", "grey50", idle=True)
-    return Activity("quiet", "grey42", idle=True)
+        return Activity("idle · probes only", LABEL, idle=True)
+    return Activity("quiet", FAINT, idle=True)
 
 
 @dataclass

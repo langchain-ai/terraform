@@ -10,8 +10,9 @@ from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
-from .. import fmt
+from .. import fmt, theme
 from ..activity import ActivityData, LogBook
+from ..core import CorePanel
 from ..errors import NoAccess, NotAvailable, PanelError
 from ..kube import Discovery, list_autoscaling, list_nodes, list_pods, list_warning_events, list_workloads
 from ..panel import Panel, table
@@ -23,7 +24,7 @@ FETCH_MINUTES = 65
 
 
 def _table(*columns: tuple[str, str], flex: int = 0) -> Table:
-    return table(*columns, header_style="bold magenta", flex=flex)
+    return table(*columns, flex=flex)
 
 
 class _CloudPanel(Panel):
@@ -43,19 +44,19 @@ class DiscoveryPanel(_CloudPanel):
 
     def render(self, inst) -> RenderableType:
         t = Table.grid(padding=(0, 1))
-        t.add_column(style="bold cyan", no_wrap=True)
+        t.add_column(style=theme.HEAD, no_wrap=True)
         t.add_column()
         t.add_row("cluster", self.adapter.describe())
         t.add_row("namespaces", ", ".join(inst.namespaces))
-        t.add_row("version", f"{inst.version}  [dim]({inst.version_source})[/]")
-        t.add_row("URL", f"{inst.langsmith_url or '-'}  [dim]({inst.url_source or 'not found'})[/]")
+        t.add_row("version", f"{inst.version}  [{theme.LABEL}]({inst.version_source})[/]")
+        t.add_row("URL", f"{inst.langsmith_url or '-'}  [{theme.LABEL}]({inst.url_source or 'not found'})[/]")
         if inst.flags:
             t.add_row("settings", ", ".join(f"{k}={v}" for k, v in sorted(inst.flags.items())))
         stores = _counts(f"{d.kind} {d.where}" for d in inst.datastores)
         t.add_row("datastores", stores or "-")
         t.add_row("buckets", ", ".join(f"{b.name} ({b.engine})" for b in inst.buckets) or "-")
         parts: list[RenderableType] = [t]
-        parts += [Text(n, style="yellow") for n in inst.notes]
+        parts += [Text(n, style=theme.WARN) for n in inst.notes]
         return Group(*parts)
 
 
@@ -102,7 +103,7 @@ class NodesPanel(_CloudPanel):
     def render(self, nodes: list[NodeInfo]) -> RenderableType:
         t = _table(("node", "left"), ("ready", "left"), ("cpu", "right"), ("memory", "right"))
         for n in nodes:
-            t.add_row(n.name, Text("yes" if n.ready else "NO", style="green" if n.ready else "red"),
+            t.add_row(n.name, Text("yes" if n.ready else "NO", style=theme.OK if n.ready else theme.FAIL),
                       fmt.cpu_short(n.cpu_allocatable), fmt.bytes_short(n.mem_allocatable))
         return t
 
@@ -117,7 +118,7 @@ class PodMetricsPanel(_CloudPanel):
         return self.adapter.pod_history(self.discovery.get().namespaces, FETCH_MINUTES)
 
     def render(self, data: PodHistory) -> RenderableType:
-        return Text(f"{len(data.cpu)} pods with CPU history", style="dim")
+        return Text(f"{len(data.cpu)} pods with CPU history", style=theme.LABEL)
 
 
 def _oldest(entries: list, default: float) -> float:
@@ -138,7 +139,7 @@ class LogRatePanel(_CloudPanel):
 
     def render(self, data: LogHistory) -> RenderableType:
         last = data.lines[-1][1] if data.lines else 0
-        return Text(f"{last:.0f} lines/min", style="dim")
+        return Text(f"{last:.0f} lines/min", style=theme.LABEL)
 
 
 class PodActivityPanel(_CloudPanel):
@@ -212,23 +213,23 @@ class PodsPanel(_CloudPanel):
             u = usage.get((p.namespace, p.name))
             name = f"{p.namespace}/{p.name}" if data["multi"] else p.name
             up = starting(p, now)
-            state = (Text(f"starting ({p.reason or p.phase})", style="cyan") if up else
-                     Text(p.reason or p.phase, style="bold red" if unhealthy(p) else "green"))
+            state = (Text(f"starting ({p.reason or p.phase})", style=theme.ACCENT) if up else
+                     Text(p.reason or p.phase, style=theme.BOLD_FAIL if unhealthy(p) else theme.OK))
             t.add_row(name, state,
                       f"{p.ready}/{p.containers}",
-                      Text(str(p.restarts), style="yellow" if p.restarts else ""),
+                      Text(str(p.restarts), style=theme.WARN if p.restarts else ""),
                       fmt.cores(u.cpu_cores) if u else "-",
                       fmt.size(u.memory_bytes) if u else "-",
                       fmt.ago(p.created))
         rising = sum(1 for p in pods if starting(p, now))
         bad = sum(1 for p in pods if unhealthy(p)) - rising
-        head = Text(f"{len(pods)} pods, ", style="dim")
-        head.append(f"{bad} not ready", style="bold red" if bad else "green")
+        head = Text(f"{len(pods)} pods, ", style=theme.LABEL)
+        head.append(f"{bad} not ready", style=theme.BOLD_FAIL if bad else theme.OK)
         if rising:
-            head.append(f", {rising} starting", style="cyan")
-        parts: list[RenderableType] = [head, t if pods else Text("no pods", style="dim")]
+            head.append(f", {rising} starting", style=theme.ACCENT)
+        parts: list[RenderableType] = [head, t if pods else Text("no pods", style=theme.LABEL)]
         if data["note"]:
-            parts.append(Text(data["note"], style="yellow"))
+            parts.append(Text(data["note"], style=theme.WARN))
         return Group(*parts)
 
 
@@ -241,7 +242,7 @@ class WorkloadsPanel(_CloudPanel):
     def render(self, items: list) -> RenderableType:
         """Workloads short of their replicas get a row each; the rest share a list."""
         if not items:
-            return Text("none", style="dim")
+            return Text("none", style=theme.LABEL)
 
         def name(w) -> str:
             return f"{'sts/' if w.kind == 'StatefulSet' else ''}{w.name}"
@@ -252,24 +253,24 @@ class WorkloadsPanel(_CloudPanel):
             t = _table(("workload", "left"), ("ready", "right"), ("up-to-date", "right"),
                        ("available", "right"), ("state", "left"), ("chart", "left"))
             for w in short:
-                state = (Text(f"rolling, began {fmt.ago(w.started)} ago", style="cyan")
-                         if w.rolling else Text("short of replicas", style="red"))
+                state = (Text(f"rolling, began {fmt.ago(w.started)} ago", style=theme.ACCENT)
+                         if w.rolling else Text("short of replicas", style=theme.FAIL))
                 t.add_row(name(w), Text(f"{w.ready}/{w.desired}",
-                                        style="cyan" if w.rolling else "bold red"),
+                                        style=theme.ACCENT if w.rolling else theme.BOLD_FAIL),
                           str(w.updated), str(w.available), state, w.chart)
             parts.append(t)
         charts = sorted({(w.release, w.chart) for w in items if w.release and w.chart})
         if charts:
             parts.append(Text(" · ".join(f"helm release {r}: chart {c}" for r, c in charts),
-                              style="grey62"))
+                              style=theme.LABEL))
         if whole:
-            line = Text(f"{len(whole)} fully ready: ", style="green")
+            line = Text(f"{len(whole)} fully ready: ", style=theme.OK)
             for i, w in enumerate(whole):
                 if i:
-                    line.append(", ", style="grey35")
+                    line.append(", ", style=theme.FAINT)
                 line.append(name(w))
                 if w.desired != 1:
-                    line.append(f" {w.ready}/{w.desired}", style="grey50")
+                    line.append(f" {w.ready}/{w.desired}", style=theme.LABEL)
             parts.append(line)
         return Group(*parts)
 
@@ -288,7 +289,7 @@ class ScalingPanel(_CloudPanel):
     def render(self, data: dict[str, Any]) -> RenderableType:
         scalers, scalings = data["autoscalers"], data["scalings"]
         if not scalers:
-            return Text("no autoscalers", style="dim")
+            return Text("no autoscalers", style=theme.LABEL)
         parts: list[RenderableType] = []
         if scalings:
             t = _table(("when", "right"), ("workload", "left"), ("replicas", "right"),
@@ -296,21 +297,21 @@ class ScalingPanel(_CloudPanel):
             for s in scalings[:8]:
                 size = f"{s.before if s.before is not None else '?'} → {s.to}"
                 t.add_row(f"{fmt.ago_seconds(time.time() - s.time)} ago", s.target,
-                          Text(size, style="cyan" if s.up else "blue"),
+                          Text(size, style=theme.ACCENT if s.up else theme.LABEL),
                           s.reason + (f" (×{s.count})" if s.count > 1 else ""))
             parts.append(t)
         else:
-            parts.append(Text("no scaling in the last hour", style="grey62"))
+            parts.append(Text("no scaling in the last hour", style=theme.LABEL))
         t = _table(("autoscaler", "left"), ("replicas", "right"), ("range", "right"),
                    ("now / target", "left"), flex=0)
         for a in sorted(scalers, key=lambda a: a.target):
             at_max = a.current >= a.max > 0
             t.add_row(a.target, Text(f"{a.current}" + (f" → {a.desired}" if a.desired != a.current
                                                        else ""),
-                                     style="cyan" if a.desired != a.current else
-                                     "yellow" if at_max else ""),
+                                     style=theme.ACCENT if a.desired != a.current else
+                                     theme.WARN if at_max else ""),
                       Text(f"{a.min}–{a.max}" + (" at max" if at_max else ""),
-                           style="yellow" if at_max else ""), a.metrics or "-")
+                           style=theme.WARN if at_max else ""), a.metrics or "-")
         parts.append(t)
         return Group(*parts)
 
@@ -323,11 +324,11 @@ class EventsPanel(_CloudPanel):
 
     def render(self, items: list) -> RenderableType:
         if not items:
-            return Text("no warning events", style="green")
+            return Text("no warning events", style=theme.OK)
         t = _table(("object", "left"), ("ago", "right"), ("reason", "left"), ("x", "right"),
                    ("message", "left"), flex=4)
         for e in items:
-            t.add_row(fmt.short(e.object, 40), fmt.ago(e.time), Text(e.reason, style="yellow"),
+            t.add_row(fmt.short(e.object, 40), fmt.ago(e.time), Text(e.reason, style=theme.WARN),
                       str(e.count), fmt.short(e.message, 90))
         return t
 
@@ -413,19 +414,19 @@ class DatastoresPanel(_CloudPanel):
     def render(self, data: dict[str, Any]) -> RenderableType:
         rows = data["rows"]
         if not rows:
-            body: RenderableType = Text("no datastores found", style="dim")
+            body: RenderableType = Text("no datastores found", style=theme.LABEL)
         else:
             body = _table(("name", "left"), ("kind", "left"), ("where", "left"), ("at", "left"),
                           ("state", "left"), ("conns", "right"), ("cpu", "right"),
                           ("mem", "right"), ("disk", "right"))
             for r in sorted(rows, key=lambda r: (r["where"] == "in-cluster", r["kind"], r["name"])):
-                style = "yellow" if r["state"] in ("not visible", "no access", "unavailable") \
-                    else ("bold red" if r["state"].startswith("0/") else
-                          "grey62" if r["state"] == "no metrics" else "")
+                style = theme.WARN if r["state"] in ("not visible", "no access", "unavailable") \
+                    else (theme.BOLD_FAIL if r["state"].startswith("0/") else
+                          theme.LABEL if r["state"] == "no metrics" else "")
                 at = r.get("at") or (f"probably {r['guess']}?" if r.get("guess") else "-")
                 body.add_row(r["name"], r["kind"], r["where"], at, Text(r["state"], style=style),
                              r["conns"], r["cpu"], r["mem"], r["disk"])
-        return Group(body, *(Text(n, style="yellow") for n in data["notes"]))
+        return Group(body, *(Text(n, style=theme.WARN) for n in data["notes"]))
 
 
 class ObjectStoragePanel(_CloudPanel):
@@ -444,7 +445,7 @@ class ObjectStoragePanel(_CloudPanel):
 
     def render(self, data: dict[str, Any]) -> RenderableType:
         if not data["buckets"]:
-            return Text("no buckets in the install's settings", style="dim")
+            return Text("no buckets in the install's settings", style=theme.LABEL)
         # S3 reports object counts; a column only when some bucket has one.
         objects = any("objects" in m for m in data["metrics"].values())
         cols = [("bucket", "left"), ("engine", "left"), ("used by", "left"), ("size", "right")]
@@ -457,7 +458,7 @@ class ObjectStoragePanel(_CloudPanel):
             t.add_row(*cells, m.get("req", "-"), m.get("err", "-"))
         parts: list[RenderableType] = [t]
         if data["note"]:
-            parts.append(Text(data["note"], style="yellow"))
+            parts.append(Text(data["note"], style=theme.WARN))
         return Group(*parts)
 
 
@@ -467,4 +468,5 @@ def build_cloud_panels(adapter: CloudAdapter, discovery: Discovery) -> list[Pane
             + [cls(adapter, discovery) for cls in (PodMetricsPanel, LogRatePanel, PodActivityPanel,
                                                    WorkloadsPanel, ScalingPanel, EventsPanel,
                                                    DatastoresPanel,
-                                                   ObjectStoragePanel)])
+                                                   ObjectStoragePanel)]
+            + [CorePanel(adapter, discovery)])

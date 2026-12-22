@@ -43,6 +43,31 @@ from .cloud.base import (
 )
 from .panel import PanelResult, retry_note
 from .rollout import Rollout, describe, pod_roles, rollouts
+from .theme import (
+    ACCENT,
+    BOLD_FAIL,
+    BOLD_OK,
+    BOLD_WARN,
+    CHART_MEM,
+    CHART_NET,
+    CHIP,
+    FAIL,
+    FAINT,
+    G_FAIL,
+    G_OK,
+    G_PENDING,
+    HEAD,
+    LABEL,
+    LEVEL_GLYPH,
+    LEVEL_STYLE,
+    MARK_LIMIT,
+    MARK_REQUEST,
+    MARK_ROLLOUT,
+    MARK_SCALE,
+    OK,
+    TAB_ON,
+    WARN,
+)
 
 RANGES = (3600, 1800, 900, 300)  # seconds the glance page's charts can span (t cycles them)
 SUMMARY_WIDTH = 42
@@ -108,14 +133,14 @@ class WindowPick:
     def chip(self, words: bool = True) -> Text:
         """The window as the header shows it; while choosing, what Enter would do."""
         t = Text(no_wrap=True)
-        t.append("  LangSmith " if words else "  ", style="grey50")
+        t.append("  LangSmith " if words else "  ", style=LABEL)
         if self.pending is None:
-            t.append(f" {fmt.window(self.applied)} ", style="bold black on cyan")
-            t.append(" T", style="grey42")
+            t.append(f" {fmt.window(self.applied)} ", style=CHIP)
+            t.append(" T", style=LABEL)
             return t
         t.append(f" {fmt.window(self.applied)} → {fmt.window(self.pending)} ",
-                 style="bold black on yellow")
-        t.append(" Enter apply · Esc cancel" if words else " ⏎/Esc", style="bold yellow")
+                 style=TAB_ON)
+        t.append(" Enter apply · Esc cancel" if words else " ⏎/Esc", style=HEAD)
         return t
 
 
@@ -144,13 +169,13 @@ def _chart(name: str, h: ResourceHistory, full: float | None, show: Callable, no
         title.append(f"{pct:.0f}%", style="bold " + level_style(pct))
         title.append(f" {show(used)}/{show(full)}")
     else:
-        title.append("no data", style="dim")
+        title.append("no data", style=LABEL)
     if req is not None and full:
-        title.append(f"  req {show(req)} {req / full * 100:.0f}%", style="cyan")
+        title.append(f"  req {show(req)} {req / full * 100:.0f}%", style=MARK_REQUEST)
     if lim is not None and full:
         title.append(f"  lim {show(lim)} {lim / full * 100:.0f}%",
-                     style="magenta" if lim <= full else "bold magenta")
-    refs = [(v, s) for v, s in ((req, "cyan"), (lim, "magenta")) if v]
+                     style=LABEL if lim <= full else BOLD_WARN)
+    refs = [(v, s) for v, s in ((req, MARK_REQUEST), (lim, MARK_LIMIT)) if v]
     chart = TimeChart(usage, now=now, span=span, full=full, height=max(2, height - 1),
                       refs=refs, marks=marks)
     return Group(title, chart)
@@ -184,18 +209,18 @@ def _crashing(p: PodInfo) -> bool:
 
 def _glyph(p: PodInfo, role: str = "") -> Text:
     if role == "old":
-        return Text("↻", style="grey50")
+        return Text("↻", style=LABEL)
     if role in ("new", "starting") and unhealthy(p) and p.phase != "Failed" and not _crashing(p):
-        return Text("◌" if p.phase == "Pending" else "◐", style="cyan")
+        return Text("◌" if p.phase == "Pending" else "◐", style=ACCENT)
     if p.phase == "Succeeded":
-        return Text("○", style="grey50")
+        return Text("○", style=LABEL)
     if p.reason or p.phase == "Failed":
-        return Text("✖", style="bold red")
+        return Text("✖", style=BOLD_FAIL)
     if p.phase == "Pending":
-        return Text("◌", style="yellow")
+        return Text("◌", style=WARN)
     if p.ready < p.containers:
-        return Text("◐", style="yellow")
-    return Text("●", style="green")
+        return Text("◐", style=WARN)
+    return Text("●", style=OK)
 
 
 POD_HASH = re.compile(r"^(.*?)-(?:[a-z0-9]{6,10}-)?([a-z0-9]{5})$")
@@ -219,7 +244,7 @@ def _fit(base: str, suffix: str, width: int) -> Text:
         base = base[: max(1, room - 1)] + "…"
     t = Text(base)
     if suffix:
-        t.append(" " + suffix, style="grey50")
+        t.append(" " + suffix, style=LABEL)
     t.pad_right(width - len(t))
     t.truncate(width)
     return t
@@ -303,17 +328,17 @@ def _cell(text: Text | str, width: int, justify: str = "left") -> Text:
 def _metrics_activity(cpu: float | None, rx: float | None, tx: float | None,
                       request: float | None) -> Activity:
     if cpu is None:
-        return Activity("-", "grey42")
+        return Activity("-", FAINT)
     net = (rx or 0) + (tx or 0)
     # Idle: under 5% of its request (at least 10m) and under 20 KB/s on the network.
     if cpu < max(0.01, 0.05 * (request or 0)) and net < 20_000:
-        return Activity("idle", "grey50", idle=True)
+        return Activity("idle", LABEL, idle=True)
     parts = [f"busy: cpu {fmt.cpu_short(cpu)}"]
     if request:
         parts[0] += f" ({cpu / request * 100:.0f}% of request)"
     if net >= 20_000:
         parts.append(f"net {fmt.bytes_short(net)}/s")
-    return Activity(" · ".join(parts), "grey62")
+    return Activity(" · ".join(parts), LABEL)
 
 
 @dataclass
@@ -470,11 +495,11 @@ def _use_style(used: float | None, request: float | None, limit: float | None) -
     """The color of a used figure: as its bar (red at 90% of the limit, yellow
     over the request), plain otherwise."""
     if used is None:
-        return "grey42"
+        return FAINT
     if limit and used >= 0.9 * limit:
-        return "bold red"
+        return BOLD_FAIL
     if request and used > request:
-        return "yellow"
+        return WARN
     return ""
 
 
@@ -483,19 +508,19 @@ def _row_activity(row: _Row, activity: dict[tuple[str, str], Activity] | None,
     p = row.first
     role = (roles or {}).get((p.namespace, p.name), "") if len(row.pods) == 1 else ""
     if role == "old":
-        return Activity("old revision, being replaced by the rollout", "grey50")
+        return Activity("old revision, being replaced by the rollout", LABEL)
     if role in ("new", "starting") and unhealthy(p):
         why = f" ({p.reason})" if p.reason else ""
-        return Activity(f"{'new revision ' if role == 'new' else ''}starting{why}", "cyan")
+        return Activity(f"{'new revision ' if role == 'new' else ''}starting{why}", ACCENT)
     if len(row.pods) == 1 and unhealthy(p) and p.reason:
         a = (activity or {}).get((p.namespace, p.name))
-        return Activity(f"{p.reason} · {a.text}" if a and not a.idle else p.reason, "bold red")
+        return Activity(f"{p.reason} · {a.text}" if a and not a.idle else p.reason, BOLD_FAIL)
     if activity is None:
         return _metrics_activity(row.cpu, row.rx, row.tx, row.total("cpu_request"))
     acts = [activity.get((q.namespace, q.name)) for q in row.pods]
     acts = [a for a in acts if a]
     if not acts:
-        return Activity("quiet", "grey42", idle=True)
+        return Activity("quiet", FAINT, idle=True)
     errors = [a for a in acts if a.errors]
     if errors:
         return max(errors, key=lambda a: a.errors)
@@ -524,12 +549,12 @@ def pod_lines(pods: list[PodInfo], metrics: PodHistory | None,
         if c.key == sorted_col:
             title = f"{title}{'▲' if sort.reverse else '▼'}"
         cell = _cell(title, c.width, c.justify)
-        cell.stylize("bold reverse magenta" if c.key == sorted_col else "bold magenta")
+        cell.stylize(f"reverse {HEAD}" if c.key == sorted_col else HEAD)
         header.append_text(cell)
         header.append(" ")
     header.append_text(_cell("doing" + ("" if activity is not None else " (from metrics)"),
                              doing_w))
-    header.stylize("bold magenta", len(header.plain) - doing_w)
+    header.stylize(HEAD, len(header.plain) - doing_w)
 
     lines = []
     for r, (base, suffix) in zip(rows, labels, strict=False):
@@ -540,23 +565,23 @@ def pod_lines(pods: list[PodInfo], metrics: PodHistory | None,
         youngest = max((q.created or "" for q in r.pods), default="") or None
         name = _fit(base, suffix, name_w)
         if len(r.pods) > 1:
-            name.stylize("cyan", len(name.plain.rstrip()) - len(suffix), len(name.plain.rstrip()))
+            name.stylize(ACCENT, len(name.plain.rstrip()) - len(suffix), len(name.plain.rstrip()))
         cells: dict[str, Text | str] = {
             "st": _glyph(p, (roles or {}).get((p.namespace, p.name), "")
                          if len(r.pods) == 1 else ""),
             "name": name,
             "cpu_bar": resource_bar(r.cpu, cpu_req, cpu_lim, 10),
             "cpu_use": Text(fmt.cpu_short(r.cpu), style=_use_style(r.cpu, cpu_req, cpu_lim)),
-            "cpu_req": Text(fmt.cpu_short(cpu_req) if cpu_req else "-", style="grey62"),
-            "cpu_lim": Text(fmt.cpu_short(cpu_lim) if cpu_lim else "∞", style="grey62"),
+            "cpu_req": Text(fmt.cpu_short(cpu_req) if cpu_req else "-", style=LABEL),
+            "cpu_lim": Text(fmt.cpu_short(cpu_lim) if cpu_lim else "∞", style=LABEL),
             "mem_bar": resource_bar(r.mem, mem_req, mem_lim, 10),
             "mem_use": Text(fmt.bytes_short(r.mem), style=_use_style(r.mem, mem_req, mem_lim)),
-            "mem_req": Text(fmt.bytes_short(mem_req) if mem_req else "-", style="grey62"),
-            "mem_lim": Text(fmt.bytes_short(mem_lim) if mem_lim else "∞", style="grey62"),
+            "mem_req": Text(fmt.bytes_short(mem_req) if mem_req else "-", style=LABEL),
+            "mem_lim": Text(fmt.bytes_short(mem_lim) if mem_lim else "∞", style=LABEL),
             "net": "-" if r.rx is None else f"{fmt.bytes_short(r.rx)} {fmt.bytes_short(r.tx)}",
-            "rst": Text(str(restarts), style="yellow" if restarts else "grey42"),
+            "rst": Text(str(restarts), style=WARN if restarts else FAINT),
             "age": Text(fmt.ago(youngest, datetime.fromtimestamp(now, UTC)),
-                        style="grey62"),
+                        style=LABEL),
         }
         if any(c.key == "spark" for c in cols):
             full = cpu_lim or (cpu_req or 0) * 2 or 1.0  # no request or limit: one core
@@ -625,7 +650,6 @@ def _status(results: dict[str, PanelResult], key: str) -> str:
     return "loading" if r is None else r.status
 
 
-SCALE_COLOR = "yellow"
 SCALE_RECENT = 1800.0  # seconds a scaling stays in the summary
 
 
@@ -661,6 +685,83 @@ def _roles(results: dict[str, PanelResult], now: float | None = None) -> dict[tu
     return roles
 
 
+def queue_growing(inst: Any) -> bool:
+    """The ingest queue is climbing: health.rows colours that row as a warning."""
+    return inst is not None and any(row.label == "ingest queue" and row.color == WARN
+                                    for row in health.rows(inst))
+
+
+def look(results: dict[str, PanelResult], now: float,
+         optional: frozenset[str] = frozenset()) -> list[tuple[str, str]]:
+    """What the install's panels show that needs a look: (text, fail|warn|info),
+    worst first. The glance verdict and the fleet card both read this, so the two
+    never disagree about what is wrong. optional: panels whose failure isn't one."""
+    r = results
+    out: list[tuple[str, str]] = []
+
+    def plural(n: int, noun: str) -> str:
+        return f"{n} {noun}{'s' if n > 1 else ''}"
+    h = _ok(r, "ls_health")
+    if h is not None and not h.get("ok"):
+        out.append(("LangSmith down", "fail"))
+    pods = (_ok(r, "k8s_pods") or {}).get("pods") or []
+    if failing := sum(1 for p in pods if unhealthy(p)):
+        out.append((f"{plural(failing, 'pod')} failing", "fail"))
+    if down_nodes := sum(1 for n in _ok(r, "nodes") or [] if not n.ready):
+        out.append((f"{plural(down_nodes, 'node')} not ready", "fail"))
+    ds = (_ok(r, "datastores") or {}).get("rows") or []
+    if down := sum(1 for d in ds if re.match(r"0/\d+ ready|down", str(d.get("state")))):
+        out.append((f"{plural(down, 'store')} down", "fail"))
+    if (_ok(r, "ls_limits") or {}).get("in_reject_set"):
+        out.append(("INGEST REJECTED", "fail"))
+    broken = [k for k, res in r.items()
+              if res.status in ("error", "no access") and k not in optional]
+    if broken:
+        out.append((f"{plural(len(broken), 'panel')} failing", "fail"))
+    if queue_growing(_ok(r, "ls_instance")):
+        out.append(("ingest queue growing", "warn"))
+    err = (_ok(r, "ls_activity") or {}).get("error_rate")
+    if err is not None and err >= 0.05:
+        out.append((f"{health.ratio(err)} of runs failing", "warn"))
+    for sc in _scalings(r, now, SCALE_RECENT)[:1]:
+        out.append((f"scaled {_short_name(sc.target)} →{sc.to}", "warn"))
+    events = _ok(r, "k8s_events")
+    if events:
+        out.append((f"{plural(len(events), 'warning event')}", "warn"))
+    for ro in _rollouts(r, now)[:1]:
+        if ro.rolling:
+            out.append((f"rollout {len(ro.workloads) - len(ro.rolling)}/{len(ro.workloads)}",
+                        "info"))
+    return out
+
+
+VERDICT_ITEMS = 2
+# metrics-server refreshes about every 15 s and cloud monitoring every 60 s; older is stale.
+METRICS_STALE = 180.0
+
+
+def verdict(results: dict[str, PanelResult], now: float,
+            optional: frozenset[str] = frozenset()) -> Text:
+    """The STATUS heading's one line: what is wrong, worst first, in the colour of
+    its level, or that nothing is. A failure used to be a plain row among a dozen."""
+    if not results:
+        return Text(f"{G_PENDING} waiting for the cluster", style=LABEL)
+    items = [(text, lvl) for text, lvl in look(results, now, optional) if lvl != "info"]
+    if not items:
+        return Text(f"{G_OK} all healthy", style=OK)
+    items.sort(key=lambda item: item[1] != "fail")  # stable: failures first, else as found
+    worst = items[0][1]
+    t = Text(f"{LEVEL_GLYPH[worst]} ", style=LEVEL_STYLE[worst])
+    # A third item ran off STATUS's column as "5.7% of runs f…": two, then a count.
+    for i, (text, lvl) in enumerate(items[:VERDICT_ITEMS]):
+        if i:
+            t.append(" · ", style=LABEL)
+        t.append(text, style=LEVEL_STYLE[lvl])
+    if len(items) > VERDICT_ITEMS:
+        t.append(f" · +{len(items) - VERDICT_ITEMS} more", style=LABEL)
+    return t
+
+
 def summary_lines(results: dict[str, PanelResult], now: float,
                   logs: bool = True, langsmith: bool = True) -> list[Text]:
     """The status rows. logs False leaves out the pod-activity row (the fleet
@@ -672,20 +773,20 @@ def summary_lines(results: dict[str, PanelResult], now: float,
 
     def row(label: str, *parts: tuple[str, str]) -> None:
         t = Text(no_wrap=True, overflow="ellipsis")
-        t.append(f"{label:<8}", style="bold cyan")
+        t.append(f"{label:<8}", style=LABEL)
         for text, style in parts:
             t.append(text, style=style)
         out.append(t)
 
     def missing(key: str) -> tuple[str, str]:
         s = _status(results, key)
-        return (s, "dim" if s in ("loading", "not configured") else "yellow")
+        return (s, LABEL if s in ("loading", "not configured") else WARN)
 
     nodes = _ok(results, "nodes")
     if nodes is not None:
         ready = sum(1 for n in nodes if n.ready)
         cpu, mem = _allocatable(nodes)
-        row("nodes", (f"{ready}/{len(nodes)} ready", "green" if ready == len(nodes) else "red"),
+        row("nodes", (f"{ready}/{len(nodes)} ready", "" if ready == len(nodes) else BOLD_FAIL),
             (f" · {fmt.cpu_short(cpu)} cpu · {fmt.bytes_short(mem)}", ""))
     else:
         row("nodes", missing("nodes"))
@@ -701,10 +802,10 @@ def summary_lines(results: dict[str, PanelResult], now: float,
                                                        or _failing_new(p, roles)))
         restarts = sum(p.restarts for p in pods)
         row("pods", (f"{len(pods)}", "bold"), (" · ", ""),
-            (f"{bad} failing", "bold red" if bad else "green"),
-            (f" · {rising} starting", "cyan") if rising else ("", ""),
-            (f" · {moving} in rollout", "cyan") if moving else ("", ""),
-            (f" · {restarts} restarts", "yellow" if restarts else "grey50"))
+            (f"{bad} failing", BOLD_FAIL if bad else ""),
+            (f" · {rising} starting", ACCENT) if rising else ("", ""),
+            (f" · {moving} in rollout", ACCENT) if moving else ("", ""),
+            (f" · {restarts} restarts", WARN if restarts else LABEL))
     else:
         row("pods", missing("k8s_pods"))
 
@@ -713,18 +814,18 @@ def summary_lines(results: dict[str, PanelResult], now: float,
         total, left = len(ro.workloads), len(ro.rolling)
         ago = fmt.ago_seconds(now - ro.started)
         if left:
-            row(label, (describe(ro), "bold cyan"),
-                (f" · {total - left}/{total} updated · {ago} ago", "cyan"), (" ┊", "magenta"))
+            row(label, (describe(ro), HEAD),
+                (f" · {total - left}/{total} updated · {ago} ago", ACCENT), (" ┊", MARK_ROLLOUT))
         else:
             row(label, (describe(ro), ""),
-                (f" · {total} workloads done · {ago} ago", "grey50"), (" ┊", "magenta"))
+                (f" · {total} workloads done · {ago} ago", LABEL), (" ┊", MARK_ROLLOUT))
 
     for i, s in enumerate(_scalings(results, now, SCALE_RECENT)[:2]):
         size = f"{s.before}→{s.to}" if s.before is not None else f"→{s.to}"
         row("scaled" if i == 0 else "", (_short_name(s.target), ""),
-            (f" {size}", "cyan" if s.up else "blue"),
-            (f" · {s.reason}" if s.reason else "", "grey62"),
-            (f" · {fmt.ago_seconds(now - s.time)} ago", "grey50"), (" ┊", SCALE_COLOR))
+            (f" {size}", ACCENT if s.up else CHART_MEM),
+            (f" · {s.reason}" if s.reason else "", LABEL),
+            (f" · {fmt.ago_seconds(now - s.time)} ago", LABEL), (" ┊", MARK_SCALE))
 
     if langsmith:
         h = _ok(results, "ls_health")
@@ -734,12 +835,13 @@ def summary_lines(results: dict[str, PanelResult], now: float,
             inst = _ok(results, "ls_instance")
             ingest = inst.last("langsmith.ingest_requests.rate") if inst else None
             queued = inst.last("langsmith.ingest_queue.pending") if inst else None
-            row("ls", ("● up" if up else "● DOWN", "bold green" if up else "bold red"),
-                (f" {h.get('ms', 0):.0f}ms", ""), (f" v{version}", "grey62"),
+            row("ls", (f"{G_OK} up" if up else f"{G_FAIL} DOWN", BOLD_OK if up else BOLD_FAIL),
+                (f" {h.get('ms', 0):.0f}ms", ""), (f" v{version}", LABEL),
                 (f" · ingest {health.per_second(ingest)}" if ingest is not None else "", ""),
-                (f" · queue {fmt.num(queued)}" if queued is not None else "", ""))
+                (f" · queue {fmt.num(queued)}" if queued is not None else "", ""),
+                (" growing" if queued is not None and queue_growing(inst) else "", WARN))
             if h.get("tls") is False:
-                row("", ("TLS not verified: the connection needs a CA bundle", "yellow"))
+                row("", ("TLS not verified: the connection needs a CA bundle", WARN))
         else:
             row("ls", missing("ls_health"))
 
@@ -751,17 +853,17 @@ def summary_lines(results: dict[str, PanelResult], now: float,
             failing = (rate or {}).get("errors") or 0
             parts = [("warming up" if total is None else f"{total:.1f}/min", "")]
             if total is not None:
-                parts.append((f" · {failing:.1f}/min failing", "red" if failing else "green"))
+                parts.append((f" · {failing:.1f}/min failing", FAIL if failing else ""))
             if not total and act.get("last_run_start_time"):
                 # Quiet now: how long it's been quiet says more than "0 failing".
-                parts[1:] = [(f" · last run {fmt.ago(act['last_run_start_time'])} ago", "grey62")]
+                parts[1:] = [(f" · last run {fmt.ago(act['last_run_start_time'])} ago", LABEL)]
             row("runs", *parts)
         else:
             row("runs", missing("ls_rate"))
         limits = _ok(results, "ls_limits")
         if limits and limits.get("in_reject_set"):
-            row("limits", ("INGEST REJECTED", "bold red"),
-                (f" · {limits.get('usage_limit_type') or 'limit'} hit", "red"))
+            row("limits", ("INGEST REJECTED", BOLD_FAIL),
+                (f" · {limits.get('usage_limit_type') or 'limit'} hit", FAIL))
 
     ds = _ok(results, "datastores")
     if ds is not None:
@@ -771,10 +873,10 @@ def summary_lines(results: dict[str, PanelResult], now: float,
         blind = sum(1 for r in rows if r.get("state") == "no metrics")
         denied = sum(1 for r in rows if r.get("state") == "no access")
         bad = len(rows) - good - hidden - blind - denied
-        row("stores", (f"{good} ok", "green"), (f" · {bad} down", "bold red") if bad else ("", ""),
-            (f" · {denied} no access", "yellow") if denied else ("", ""),
-            (f" · {blind} unmeasured", "grey62") if blind else ("", ""),
-            (f" · {hidden} not visible", "grey50") if hidden else ("", ""))
+        row("stores", (f"{good} ok", ""), (f" · {bad} down", BOLD_FAIL) if bad else ("", ""),
+            (f" · {denied} no access", WARN) if denied else ("", ""),
+            (f" · {blind} unmeasured", LABEL) if blind else ("", ""),
+            (f" · {hidden} not visible", LABEL) if hidden else ("", ""))
     else:
         row("stores", missing("datastores"))
 
@@ -785,27 +887,30 @@ def summary_lines(results: dict[str, PanelResult], now: float,
             return bool(t) and any(ro.started - 30 <= t.timestamp() <= ro.started + 900
                                    for ro in ros)
         in_rollout = sum(1 for e in events if during(e))
-        row("events", (f"{len(events)} warnings", "yellow" if events else "green"),
-            (f" · {in_rollout} during a rollout", "cyan") if in_rollout else ("", ""),
-            (" · kept ~1h", "grey50"))
+        row("events", (f"{len(events)} warnings", WARN if events else ""),
+            (f" · {in_rollout} during a rollout", ACCENT) if in_rollout else ("", ""),
+            (" · kept ~1h", LABEL))
 
     act = results.get("pod_activity")
     if not logs:
         pass
     elif act is None:
-        row("logs", ("loading", "dim"))
+        row("logs", ("loading", LABEL))
     elif act.ok:
         busy = sum(1 for a in act.data.pods.values() if not a.idle)
         rate_lines = sum(a.per_minute for a in act.data.pods.values())
-        row("logs", (f"live · {busy} busy · {rate_lines:.0f} lines/min", "green"))
+        row("logs", (f"live · {busy} busy · {rate_lines:.0f} lines/min", ""))
     else:
-        row("logs", (f"needs {act.needs}" if act.needs else act.status, "yellow"))
+        row("logs", (f"needs {act.needs}" if act.needs else act.status, WARN))
 
     res = _ok(results, "cluster_resources")
     if res is not None and res.cpu.usage:
         newest = fmt.parse_time(res.cpu.usage[-1][0])
         if newest:
-            row("metrics", (f"{fmt.ago_seconds(now - newest.timestamp())} behind", "grey50"))
+            # "0s behind" read as a fault on a healthy cluster; only a stale feed is news.
+            age = now - newest.timestamp()
+            row("metrics", ("current", LABEL) if age < METRICS_STALE
+                else (f"{fmt.ago_seconds(age)} behind", WARN))
     return out
 
 
@@ -814,7 +919,6 @@ def summary_lines(results: dict[str, PanelResult], now: float,
 SIDE_W = 64        # width of a sidebar column
 POD_MIN_W = 120    # narrowest pod column worth drawing
 POD_MAX_W = 200    # widest pod column worth drawing; more width goes to the sidebar
-FOCUS_STYLE = "bold black on yellow"  # the section the scroll keys move
 PODS_MIN = 8  # lines the pods keep (header, a few rows, legend) when the blocks under them need room
 FEW = 5       # warning events and run errors shown at once; the rest scroll
 PAIR_W = 130  # width under the pods from which LANGSMITH sits beside events and run errors
@@ -900,6 +1004,7 @@ class Block:
     title: str = ""     # its heading, set by draw, for the tab bar to name it
     parts: list[Block] = field(default_factory=list)  # a pair: [left, *stacked right]
     want_w: int = 0     # columns its lines need, when it can say (0: as many as it gets)
+    footer: Text | None = None  # a last line the block always keeps
 
     @property
     def most(self) -> int:
@@ -908,10 +1013,10 @@ class Block:
 
 def _heading(name: str, extra: Text | str = "") -> Text:
     t = Text(no_wrap=True, overflow="ellipsis")
-    t.append(name, style="bold cyan")
+    t.append(name, style=HEAD)
     if extra:
         t.append(" ")
-        t.append_text(extra if isinstance(extra, Text) else Text(extra, style="grey62"))
+        t.append_text(extra if isinstance(extra, Text) else Text(extra, style=LABEL))
     return t
 
 
@@ -924,22 +1029,24 @@ def _scrolled(blk: Block, name: str, extra: Text | str, body: list[Text],
     inverted while the block has the scroll keys.
     """
     room = max(0, h - 1)
+    tail = [blk.footer] if blk.footer is not None and room > 1 else []
+    room -= len(tail)  # a sticky last line: what the layout dropped outranks one more row
     blk.scroll_max = max(0, len(body) - room) if room else 0
     off = min(blk.offset, blk.scroll_max)
     head = Text(no_wrap=True, overflow="ellipsis")
     blk.title = name
     head.append(f"▶ {name} " if blk.focused else name,
-                style=FOCUS_STYLE if blk.focused else "bold cyan")
+                style=CHIP if blk.focused else HEAD)
     if extra:
         head.append(" ")
-        head.append_text(extra if isinstance(extra, Text) else Text(extra, style="grey62"))
+        head.append_text(extra if isinstance(extra, Text) else Text(extra, style=LABEL))
     if blk.scroll_max:
         below = len(body) - off - room
-        head.append(f" · showing {off + 1}–{off + room}", style="bold yellow")
+        head.append(f" · showing {off + 1}–{off + room}", style=HEAD)
         arrows = " ".join(a for a in (f"↑{off}" if off else "", f"↓{below}" if below else "") if a)
-        head.append(f" {arrows}", style="bold yellow")
-        head.append("  ↑/↓ scroll" if blk.focused else "  Tab to scroll", style="grey50")
-    return Group(head, *body[off: off + room])
+        head.append(f" {arrows}", style=HEAD)
+        head.append("  ↑/↓ scroll" if blk.focused else "  Tab to scroll", style=LABEL)
+    return Group(head, *body[off: off + room], *tail)
 
 
 def _text_block(key: str, name: str, lines: list[Text], extra: Text | str = "",
@@ -958,11 +1065,11 @@ def _text_block(key: str, name: str, lines: list[Text], extra: Text | str = "",
 def _status_line(results: dict[str, PanelResult], key: str) -> Text:
     r = results.get(key)
     s = "loading" if r is None else r.status
-    t = Text(s, style="dim" if s in ("loading", "not configured") else "yellow")
+    t = Text(s, style=LABEL if s in ("loading", "not configured") else WARN)
     if r is not None and r.message and s not in ("loading",):
-        t.append(f" {fmt.short(r.message, 120)}", style="grey50")
+        t.append(f" {fmt.short(r.message, 120)}", style=LABEL)
     if note := retry_note(r):
-        t.append(f" · {note}", style="grey50")
+        t.append(f" · {note}", style=LABEL)
     return t
 
 
@@ -973,20 +1080,21 @@ def _chart_block(key: str, title: Callable[[int], Text],
     return Block(key, draw, natural=9, min=5, max=14, optional=optional)
 
 
-def blocks(results: dict[str, PanelResult], now: float,
-           span: float = RANGES[0]) -> tuple[list[Block], list[Block]]:
+def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
+           optional: frozenset[str] = frozenset()) -> tuple[list[Block], list[Block]]:
     """(sidebar blocks in priority order, wide blocks for under the pods)."""
     r = results
-    side: list[Block] = [_text_block("status", "STATUS", summary_lines(r, now))]
+    side: list[Block] = [_text_block("status", "STATUS", summary_lines(r, now),
+                                     verdict(r, now, optional))]
     nodes = _ok(r, "nodes")
     if nodes:
         side.append(_node_block(nodes, now, span))
     cpu_full, mem_full = _allocatable(nodes)
     res = _ok(r, "cluster_resources")
     when = datetime.fromtimestamp(now, UTC)
-    # ┊ where each rollout began (magenta) and each autoscaler changed size (yellow)
+    # ┊ where each rollout began and each autoscaler changed size
     marks = ([ro.started for ro in _rollouts(r, now)]
-             + [(s.time, SCALE_COLOR) for s in _scalings(r, now, span)])
+             + [(s.time, MARK_SCALE) for s in _scalings(r, now, span)])
 
     if res is not None:
         for name, hist, full, show in (("CPU", res.cpu, cpu_full, fmt.cpu_short),
@@ -1002,11 +1110,11 @@ def blocks(results: dict[str, PanelResult], now: float,
                 t = _heading("NET")
                 t.append(f" ↓{fmt.bytes_short(rx[-1][1] if rx else None)}/s", style="bold")
                 t.append(f" ↑{fmt.bytes_short(tx[-1][1] if tx else None)}/s", style="bold")
-                t.append("  in+out, all nodes", style="grey50")
+                t.append("  in+out, all nodes", style=LABEL)
                 return t
             side.append(_chart_block("net", net_title, lambda h: TimeChart(
                 total, now=now, span=span, full=None, height=h,
-                unit=fmt.bytes_short, color="blue", binary=True, marks=marks)))
+                unit=fmt.bytes_short, color=CHART_NET, binary=True, marks=marks)))
     else:
         side.append(_text_block("cpu", "CPU & MEM", [_status_line(r, "cluster_resources")]))
 
@@ -1028,12 +1136,12 @@ def blocks(results: dict[str, PanelResult], now: float,
             last = log_lines[-1][1]
             err = log_errs[-1][1] if log_errs else 0
             t.append(f" {last:.0f}/min", style="bold")
-            t.append(f" · {err:.0f} errors/min", style="bold red" if err else "green")
-            t.append(f"  {note}", style="grey50")
+            t.append(f" · {err:.0f} errors/min", style=BOLD_FAIL if err else OK)
+            t.append(f"  {note}", style=LABEL)
             return t
         side.append(_chart_block("logs", logs_title, lambda h: TimeChart(
             log_lines, now=now, span=span, full=None, height=h,
-            unit=lambda v: f"{v:.0f}", overlay=log_errs, color="cyan", marks=marks)))
+            unit=lambda v: f"{v:.0f}", overlay=log_errs, color=ACCENT, marks=marks)))
 
     side.append(_langsmith_block(r))
     ds = _ok(r, "datastores")
@@ -1058,22 +1166,22 @@ def blocks(results: dict[str, PanelResult], now: float,
         lines = []
         for e in events:
             t = Text()
-            t.append(f"{fmt.ago(e.time, when):>4} ", style="grey62")
-            t.append(f"{e.reason} ", style="bold yellow")
-            t.append(f"{e.object}: ", style="cyan")
+            t.append(f"{fmt.ago(e.time, when):>4} ", style=LABEL)
+            t.append(f"{e.reason} ", style=BOLD_WARN)
+            t.append(f"{e.object}: ", style=ACCENT)
             t.append(" ".join(e.message.split()))
             if e.count > 1:
-                t.append(f" ×{e.count}", style="grey50")
+                t.append(f" ×{e.count}", style=LABEL)
             lines.append(t)
         wide.append(_text_block("events", "WARNING EVENTS", lines,
                                 f"{len(events)} total · kept ~1h",  # Kubernetes' event TTL
                                 most=FEW))
     errors = _ok(r, "ls_errors")
     if errors:
-        lines = [Text.assemble((f"{fmt.ago(e.get('start_time'), when):>4} ", "grey62"),
+        lines = [Text.assemble((f"{fmt.ago(e.get('start_time'), when):>4} ", LABEL),
                                (f"{e.get('name', '?')} ", "bold"),
                                (" ".join(str(e.get("error_preview") or e.get("error") or "")
-                                         .split()), "red"))
+                                         .split()), FAIL))
                  for e in errors]
         m = (_ok(r, "ls_activity") or {}).get("minutes")
         wide.append(_text_block("run_errors", "RUN ERRORS", lines,
@@ -1098,12 +1206,12 @@ def _node_block(nodes: list[NodeInfo], now: float, span: float) -> Block:
     lines = []
     for n, short in sorted(zip(nodes, names, strict=False), key=lambda p: p[0].name):
         t = Text(no_wrap=True, overflow="ellipsis")
-        t.append("● " if n.ready else "✖ ", style="green" if n.ready else "bold red")
+        t.append("● " if n.ready else "✖ ", style=OK if n.ready else BOLD_FAIL)
         t.append(f"{short[len(prefix):][-name_w:]:<{name_w}} ")
         joined = fmt.parse_time(n.created) if n.created else None
         if joined and now - joined.timestamp() < 3600:  # a node that just joined: its
             # image pulls show up as a burst of network traffic
-            t.append(f"new {fmt.ago_seconds(now - joined.timestamp()):>3} ", style="bold yellow")
+            t.append(f"new {fmt.ago_seconds(now - joined.timestamp()):>3} ", style=HEAD)
         for hist, full, _show in ((n.cpu_hist, n.cpu_allocatable, fmt.cpu_short),
                                   (n.mem_hist, n.mem_allocatable, fmt.bytes_short)):
             series = epoch_series(hist)
@@ -1113,32 +1221,33 @@ def _node_block(nodes: list[NodeInfo], now: float, span: float) -> Block:
             t.append(f" {pct} ", style=level_style(used / full * 100) if used and full else "")
         lines.append(t)
     m = span_text(span)
-    head = Text(f"{len(nodes)} · cpu {m} · mem {m}, % of allocatable", style="grey50")
+    head = Text(f"{len(nodes)} · cpu {m} · mem {m}, % of allocatable", style=LABEL)
     return _text_block("nodes", "NODES", lines, head)
 
 
 RATE_HISTORY = 2 * 3600  # seconds of per-minute run rates kept (langsmith.RunRatePanel.HISTORY)
 
 
-LIVE_STYLE, WINDOW_STYLE = "bold green", "bold cyan"
+# LIVE is freshness, not health: the accent, never the green of a state.
+LIVE_STYLE, WINDOW_STYLE = HEAD, f"bold {LABEL}"
 
 
 def live_head(span: float | None = None) -> Text:
     """The heading over what's happening now: the values are now, and the
     trends beside them (when span is given) cover the span before it."""
-    t = Text.assemble(("LIVE", LIVE_STYLE), ("  now", "grey62"), no_wrap=True,
+    t = Text.assemble(("LIVE", LIVE_STYLE), ("  now", LABEL), no_wrap=True,
                       overflow="ellipsis")
     if span:
-        t.append(" · ", style="grey50")
-        t.append("▁▃▆", style="grey62")
-        t.append(f" trends over the last {span_text(span)}", style="grey50")
+        t.append(" · ", style=LABEL)
+        t.append("▁▃▆", style=LABEL)
+        t.append(f" trends over the last {span_text(span)}", style=LABEL)
     return t
 
 
 def window_head(minutes: int | None, note: str = "") -> Text:
     """The heading over totals for the window."""
     return Text.assemble((f"LAST {fmt.window(minutes)}" if minutes else "WINDOW",
-                          WINDOW_STYLE), (f"  {note}" if note else "", "grey50"),
+                          WINDOW_STYLE), (f"  {note}" if note else "", LABEL),
                          no_wrap=True, overflow="ellipsis")
 
 
@@ -1169,7 +1278,7 @@ class LangSmithView:
                            width=width)
         if self.admin and not self.install:
             body.insert(0, Text("no snapshots in the last hour: is langsmith-queue running?",
-                                style="yellow"))
+                                style=WARN))
         return body
 
     def window_lines(self, width: int) -> list[Text]:
@@ -1201,7 +1310,7 @@ def langsmith_view(r: dict[str, PanelResult]) -> LangSmithView:
         why = _status_line(r, "ls_activity" if "ls_activity" in r else "ls_rate")
         if "not configured" in why.plain or "ls_activity" not in r and "ls_rate" not in r:
             why = Text("set an API key (a workspace Viewer's is enough) for runs, errors, "
-                       "latency and usage", style="grey50")
+                       "latency and usage", style=LABEL)
     scope = []
     if inst is not None:
         scope.append("whole install")
@@ -1209,7 +1318,7 @@ def langsmith_view(r: dict[str, PanelResult]) -> LangSmithView:
         n = (activity or {}).get("projects")
         scope.append(f"this key's workspace ({n} projects)" if n else "this key's workspace")
     return LangSmithView(install, live, window, (activity or {}).get("minutes"),
-                         Text(" + ".join(scope), style="grey50"), why, inst is not None)
+                         Text(" + ".join(scope), style=LABEL), why, inst is not None)
 
 
 def _instance_block(r: dict[str, PanelResult], now: float, span: float) -> Block:
@@ -1236,14 +1345,14 @@ def _langsmith_block(r: dict[str, PanelResult]) -> Block:
     if rate is not None:
         for name, per_min, count in rate.get("rows", [])[:6]:
             lines.append(Text.assemble((f"{'-' if per_min is None else f'{per_min:.1f}':>6}/m ",
-                                        "bold"), (f"{fmt.num(count):>7} ", "grey62"), name))
+                                        "bold"), (f"{fmt.num(count):>7} ", LABEL), name))
         extra = ("warming up" if rate.get("total") is None
                  else Text(f"{rate['total']:.1f} runs/min", style="bold"))
     else:
         status = _status_line(r, "ls_rate")
         if "not configured" in status.plain:
             status = Text("set LANGSMITH_API_KEY (workspace Viewer) for runs, errors, projects",
-                          style="grey50")
+                          style=LABEL)
         lines.append(status)
         extra = ""
     return _text_block("langsmith", "LANGSMITH RUNS", lines, extra)
@@ -1257,26 +1366,26 @@ def _datastore_lines(ds: dict[str, Any]) -> list[Text]:
         hidden = row.get("where") == "hidden"
         blind = state == "no metrics"
         denied = state == "no access"
-        glyph = ("○ ", "grey50") if hidden else ("◇ ", "grey62") if blind else (
-            ("? ", "yellow") if denied else ("● ", "green") if ok else ("✖ ", "bold red"))
-        t = Text.assemble(glyph, (f"{row.get('kind', '?'):<9}", "grey62"),
+        glyph = ("○ ", LABEL) if hidden else ("◇ ", LABEL) if blind else (
+            ("? ", WARN) if denied else ("● ", OK) if ok else ("✖ ", BOLD_FAIL))
+        t = Text.assemble(glyph, (f"{row.get('kind', '?'):<9}", LABEL),
                           (fmt.short(str(row.get("name")), 30), ""))
         if hidden:
-            t.append("  not visible", style="grey50")
+            t.append("  not visible", style=LABEL)
             if row.get("guess"):
-                t.append(f" · probably {row['guess']}?", style="grey50")
+                t.append(f" · probably {row['guess']}?", style=LABEL)
         elif blind:
-            t.append(f"  at {row.get('at') or '?'} · no metrics", style="grey62")
+            t.append(f"  at {row.get('at') or '?'} · no metrics", style=LABEL)
         elif denied:
             t.append(f"  at {row.get('at') or '?'} · no access"
-                     + (f", needs {row['needs']}" if row.get("needs") else ""), style="yellow")
+                     + (f", needs {row['needs']}" if row.get("needs") else ""), style=WARN)
         else:
-            t.append(f"  {state}", style="green" if ok else "red")
+            t.append(f"  {state}", style=OK if ok else FAIL)
             for k in ("cpu", "mem", "disk", "conns"):
                 if row.get(k) not in (None, "-"):
-                    t.append(f" {k} {row[k]}", style="grey62")
+                    t.append(f" {k} {row[k]}", style=LABEL)
         out.append(t)
-    return out or [Text("none found", style="grey50")]
+    return out or [Text("none found", style=LABEL)]
 
 
 def _bucket_lines(st: dict[str, Any]) -> list[Text]:
@@ -1284,14 +1393,14 @@ def _bucket_lines(st: dict[str, Any]) -> list[Text]:
     for b in st.get("buckets") or []:
         name = getattr(b, "name", str(b))
         m = (st.get("metrics") or {}).get(name) or {}
-        t = Text.assemble(("● ", "green"), (fmt.short(name, 34), ""))
+        t = Text.assemble(("● ", OK), (fmt.short(name, 34), ""))
         for k, v in m.items():
             if v not in (None, "-", ""):
-                t.append(f" {k} {v}", style="grey62")
+                t.append(f" {k} {v}", style=LABEL)
         out.append(t)
     if st.get("note"):
-        out.append(Text(st["note"], style="yellow"))
-    return out or [Text("none configured", style="grey50")]
+        out.append(Text(st["note"], style=WARN))
+    return out or [Text("none configured", style=LABEL)]
 
 
 def _workload_lines(items: list, scalings: Sequence[Scaling] = (),
@@ -1301,17 +1410,17 @@ def _workload_lines(items: list, scalings: Sequence[Scaling] = (),
     growing = {s.target for s in scalings if s.up}
     short = [w for w in items if w.ready < w.desired and not w.rolling]
     bad = [w for w in short if w.name not in growing]
-    lines = [Text.assemble(("✖ ", "bold red"), (w.name, ""), (f" {w.ready}/{w.desired}", "red"))
+    lines = [Text.assemble(("✖ ", BOLD_FAIL), (w.name, ""), (f" {w.ready}/{w.desired}", FAIL))
              for w in bad]
-    lines += [Text.assemble(("⇡ ", "cyan"), (w.name, ""),
-                            (f" {w.ready}/{w.desired} scaling up", "cyan"))
+    lines += [Text.assemble(("⇡ ", ACCENT), (w.name, ""),
+                            (f" {w.ready}/{w.desired} scaling up", ACCENT))
               for w in short if w.name in growing]
-    lines += [Text.assemble(("↻ ", "cyan"), (w.name, ""),
-                            (f" {w.updated}/{w.desired} updated", "cyan")) for w in rolling]
+    lines += [Text.assemble(("↻ ", ACCENT), (w.name, ""),
+                            (f" {w.updated}/{w.desired} updated", ACCENT)) for w in rolling]
     ok = [w for w in items if w.ready >= w.desired and not w.rolling]
     if ok:
-        lines.append(Text(f"{len(ok)} of {len(items)} fully ready", style="green"))
-    return lines or [Text("none", style="grey50")]
+        lines.append(Text(f"{len(ok)} of {len(items)} fully ready", style=OK))
+    return lines or [Text("none", style=LABEL)]
 
 
 def pack(side: list[Block], cols: int, height: int) -> list[list[tuple[Block, int]]]:
@@ -1405,6 +1514,25 @@ def choose_layout(width: int, height: int, pods: int, grouped: int, side_lines: 
 # --------------------------------------------------------------------- page
 
 
+HIDDEN_NAMES = {"nodes": "nodes", "cpu": "cpu chart", "mem": "mem chart",
+                "net": "network chart", "logs": "log chart", "langsmith": "langsmith runs",
+                "instance": "langsmith", "datastores": "datastores", "storage": "buckets",
+                "workloads": "workloads", "events": "warning events", "run_errors": "run errors"}
+
+
+def _hidden_note(wanted: list[str], placed: set[str]) -> Text | None:
+    """Says what the layout dropped: without it a small terminal showed a calm
+    page with the nodes, charts and datastores silently gone."""
+    names = list(dict.fromkeys(HIDDEN_NAMES[k] for k in wanted
+                               if k not in placed and k in HIDDEN_NAMES))
+    if not names:
+        return None
+    if "cpu chart" in names and "mem chart" in names:
+        names[names.index("cpu chart"):names.index("mem chart") + 1] = ["cpu/mem charts"]
+    return Text(f"hidden at this size: {', '.join(names)}; enlarge the terminal", style=LABEL,
+                no_wrap=True, overflow="ellipsis")
+
+
 def _hstack(console: Console, options: ConsoleOptions,
             parts: list[tuple[RenderableType, int]], height: int) -> list[list[Segment]]:
     rendered = [console.render_lines(r, options.update(width=w, height=height), pad=True)
@@ -1429,9 +1557,11 @@ class GlancePage:
     """The glance page body, fitted to the height and width it is given."""
 
     def __init__(self, results: dict[str, PanelResult], now: float, sort: Sort = Sort(),
-                 span: float = RANGES[0], view: View | None = None):
+                 span: float = RANGES[0], view: View | None = None,
+                 optional: frozenset[str] = frozenset()):
         self.results, self.now, self.sort, self.span = results, now, sort, span
         self.view = view or View()
+        self.optional = optional
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         W = options.max_width
@@ -1442,7 +1572,7 @@ class GlancePage:
         act = _ok(r, "pod_activity")
         activity = act.pods if act is not None else None
         pods = pods_data["pods"] if pods_data else []
-        side, wide = blocks(r, now, self.span)
+        side, wide = blocks(r, now, self.span, self.optional)
         view = self.view
         focus = self.focus = view.current()  # fixed for the frame, before sections are re-recorded
         view.sections, view.limits, view.pages, view.titles = [], {}, {}, {}
@@ -1487,11 +1617,11 @@ class GlancePage:
             where = Text(no_wrap=True, overflow="ellipsis")
             where.append(f"▶ PODS {off + 1}–{off + page} of {len(rows)} " if focused
                          else f"pods {off + 1}–{off + page} of {len(rows)}",
-                         style=FOCUS_STYLE if focused else "bold yellow")
+                         style=CHIP if focused else HEAD)
             if off == 0 and self.sort == Sort():
-                where.append(" · problems first", style="grey50")
+                where.append(" · problems first", style=LABEL)
             where.append("  ↑/↓ PgUp/PgDn scroll" if focused else "  Tab, then ↑/↓ to scroll",
-                         style="grey50")
+                         style=LABEL)
             rows = rows[off: off + page] + [where]
         used = -(-len(rows) // cols) if rows else 0
         out = []
@@ -1514,41 +1644,41 @@ class GlancePage:
         its end: the sort in force, folding, then what the bars and units mean.
         The keys themselves are on the tab bar, which always fits."""
         t = Text(no_wrap=True, overflow="ellipsis")
-        t.append("sort ", style="grey50")
-        t.append(self.sort.says(), style="bold magenta")
+        t.append("sort ", style=LABEL)
+        t.append(self.sort.says(), style=HEAD)
         if group:
-            t.append("  │  ", style="grey23")
-            t.append("×N", style="cyan")
-            t.append(" healthy replicas folded", style="grey50")
+            t.append("  │  ", style=FAINT)
+            t.append("×N", style=ACCENT)
+            t.append(" healthy replicas folded", style=LABEL)
         kinds = set(_roles(self.results, self.now).values())
         if kinds & {"old", "new"}:
-            t.append("  │  ", style="grey23")
-            t.append("↻", style="grey50")
-            t.append(" old revision going  ", style="grey50")
-            t.append("◐", style="cyan")
-            t.append(" new revision starting", style="grey50")
+            t.append("  │  ", style=FAINT)
+            t.append("↻", style=LABEL)
+            t.append(" old revision going  ", style=LABEL)
+            t.append("◐", style=ACCENT)
+            t.append(" new revision starting", style=LABEL)
         elif "starting" in kinds:
-            t.append("  │  ", style="grey23")
-            t.append("◐", style="cyan")
-            t.append(" starting", style="grey50")
-        t.append("  │  ", style="grey23")
-        t.append("█", style="green")
-        t.append(" used (", style="grey62")
-        t.append("green", style="green")
-        t.append(" ≤ request, ", style="grey50")
-        t.append("yellow", style="yellow")
-        t.append(" over, ", style="grey50")
-        t.append("red", style="red")
-        t.append(" ≥90% of limit) ", style="grey50")
-        t.append("░", style="cyan")
-        t.append(" requested ", style="grey62")
-        t.append("·", style="grey50")
-        t.append(" room to limit ", style="grey62")
-        t.append("›", style="grey50")
-        t.append(" no limit", style="grey62")
-        t.append("  │  ", style="grey23")
+            t.append("  │  ", style=FAINT)
+            t.append("◐", style=ACCENT)
+            t.append(" starting", style=LABEL)
+        t.append("  │  ", style=FAINT)
+        t.append("█", style=OK)
+        t.append(" used (", style=LABEL)
+        t.append("within", style=OK)
+        t.append(" request, ", style=LABEL)
+        t.append("over", style=WARN)
+        t.append(" it, ", style=LABEL)
+        t.append("≥90% of limit", style=FAIL)
+        t.append(") ", style=LABEL)
+        t.append("░", style=MARK_REQUEST)
+        t.append(" requested ", style=LABEL)
+        t.append("·", style=LABEL)
+        t.append(" room to limit ", style=LABEL)
+        t.append("›", style=LABEL)
+        t.append(" no limit", style=LABEL)
+        t.append("  │  ", style=FAINT)
         t.append("cpu in cores, m = millicores (1000m = 1 core) · memory K/M/G = 1024ⁿ bytes",
-                 style="grey50")
+                 style=LABEL)
         return t
 
     def _split(self, H: int, lay: Layout, wide: list[Block], pods_data, pods,
@@ -1634,6 +1764,7 @@ class GlancePage:
         pods_w = W - side_w
         wide = self._paired(wide, pods_w)
         pods_h, sizes = self._split(H, lay, wide, pods_data, pods, metrics)
+        wanted = [b.key for b in side] + [p.key for b in wide for p in (b.parts or [b])]
         # The sidebar is drawn first, so its sections come first for Tab.
         for b in wide:
             for part in (b.parts or [b]) if b.key not in sizes else []:
@@ -1642,7 +1773,16 @@ class GlancePage:
                 at = max((i for i, s in enumerate(side) if s.key in ("cpu", "mem", "net")),
                          default=len(side) - 1) + 1
                 side.insert(at, part)
-        columns = pack(side, lay.side_cols, H)
+        status, base = side[0], side[0].natural
+        for attempt in range(2):  # the note is a line of STATUS: reserve it, then pack again
+            columns = pack(side, lay.side_cols, H)
+            placed = {b.key for column in columns for b, _ in column}
+            placed |= {p.key for b in wide if b.key in sizes for p in (b.parts or [b])}
+            note = _hidden_note(wanted, placed)
+            if note is None or attempt:
+                break
+            status.natural = base + 1
+        status.footer = note
         side_cols = []
         for column in columns:
             lines: list[list[Segment]] = []
@@ -1678,20 +1818,26 @@ class GlancePage:
         grouped = len(_rows(pods, metrics, True)) if pods else 1
         fit = plan(H - 1, W, max(1, len(pods)), max(1, grouped), 0, top_max=12)  # 1: legend
         top = fit.top
-        parts: list[tuple[RenderableType, int]] = []
-        x = 0
-        for b in side:  # a band across the top, in sidebar order, as many as fit
+        shown, x = [], 0  # a band across the top, in sidebar order, as many as fit
+        for b in side:
             w = min(SIDE_W, W - x - 1)
             if w < 36:
                 break
-            parts += [(b.draw(w, top), w), (Text(" "), 1)]
-            self.view.record(b.key, b.scroll_max, top - 1, b.title)
+            shown.append((b, w))
             x += w + 1
-        out = _hstack(console, options, parts, top) if parts else []
         pods_data = _ok(self.results, "k8s_pods")
         lay = Layout(side_cols=0, pod_cols=1, group=fit.group, pod_rows=0)
+        wanted = [b.key for b in side] + [p.key for b in wide for p in (b.parts or [b])]
         wide = self._paired(wide, W)
         pods_h, sizes = self._split(H - top, lay, wide, pods_data, pods, metrics)
+        placed = {b.key for b, _ in shown}
+        placed |= {p.key for b in wide if b.key in sizes for p in (b.parts or [b])}
+        side[0].footer = _hidden_note(wanted, placed)
+        parts: list[tuple[RenderableType, int]] = []
+        for b, w in shown:
+            parts += [(b.draw(w, top), w), (Text(" "), 1)]
+            self.view.record(b.key, b.scroll_max, top - 1, b.title)
+        out = _hstack(console, options, parts, top) if parts else []
         out += self._pods(console, options, W, pods_h, 1, fit.group, pods_data, pods, metrics,
                           activity)
         for b in wide:  # under the pods; here there's no sidebar to fall back to
@@ -1705,4 +1851,4 @@ class GlancePage:
         return out
 
 
-_RULE = Style(color="grey23")
+_RULE = Style(color=FAINT)

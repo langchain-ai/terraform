@@ -33,7 +33,9 @@ from . import podlogs
 from .base import CloudAdapter, ClusterResources, LogBatch, LogHistory, PodHistory, PodUsage, ResourceHistory
 from .kubeconfig import KubeAPI, KubeCredentials, load
 
-SAMPLE_EVERY = 10.0       # seconds between metrics-server reads, however many panels ask
+# Seconds between metrics-server reads, however many panels ask, and whatever the refresh
+# rate: metrics-server itself refreshes about every 15 s, so reading faster repeats numbers.
+SAMPLE_EVERY = 10.0
 KEEP = 2 * 3600           # seconds of samples kept for the charts
 
 VIEW = ("the view ClusterRole bound cluster-wide, plus get/list on nodes "

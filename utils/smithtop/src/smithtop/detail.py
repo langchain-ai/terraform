@@ -14,24 +14,25 @@ from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 
-from .panel import STATUS_STYLE, Panel, PanelResult, retry_note
+from .panel import Panel, PanelResult, retry_note
+from .theme import FAIL, FAINT, HEAD, LABEL, STATUS_STYLE, WARN
 
 # Section order, most used first; panels not listed here or on the glance page follow.
 DETAIL_ORDER = ("ls_projects", "ls_feedback", "ls_slow", "ls_workspace", "ls_limits",
                 "discovery", "k8s_workloads", "k8s_scaling")
 COL_MIN = 90   # narrowest column worth drawing; tables of names and numbers need about this
 MAX_COLS = 3
-_RULE = Style(color="grey23")
+_RULE = Style(color=FAINT)
 _GAP = " │ "  # between columns
 
 
 def _heading(panel: Panel, result: PanelResult | None) -> Text:
     t = Text(no_wrap=True, overflow="ellipsis")
-    t.append(panel.title.upper(), style="bold cyan")
+    t.append(panel.title.upper(), style=HEAD)
     if result is None:
-        t.append("  loading…", style="dim")
+        t.append("  loading…", style=LABEL)
     elif not result.ok:
-        t.append(f"  {result.status}", style=STATUS_STYLE.get(result.status, "red"))
+        t.append(f"  {result.status}", style=STATUS_STYLE.get(result.status, FAIL))
     return t
 
 
@@ -39,16 +40,16 @@ def _body(panel: Panel, result: PanelResult | None) -> RenderableType:
     if result is None:
         return Text("")
     if not result.ok:  # the heading names the status; the body says why
-        t = Text(result.message or "", style="dim")
+        t = Text(result.message or "", style=LABEL)
         if result.status == "no access" and panel.needs:
-            t.append(f"\nneeds: {panel.needs}", style="yellow")
+            t.append(f"\nneeds: {panel.needs}", style=WARN)
         if note := retry_note(result):
-            t.append(f"\n{note}", style="dim")
+            t.append(f"\n{note}", style=LABEL)
         return t
     try:
         return panel.render(result.data)
     except Exception as e:  # a render bug stays in its section
-        return Text(f"render error: {type(e).__name__}: {e}"[:200], style="red")
+        return Text(f"render error: {type(e).__name__}: {e}"[:200], style=FAIL)
 
 
 class DetailPage:
@@ -111,5 +112,5 @@ class DetailPage:
             lines += body[:keep[n]]
             if keep[n] < len(body):
                 more = len(body) - keep[n]
-                lines += lines_of(Text(f"… {more} more lines", style="grey50"), w)[:1]
+                lines += lines_of(Text(f"… {more} more lines", style=LABEL), w)[:1]
         return lines[:H]

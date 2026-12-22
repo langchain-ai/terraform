@@ -2,7 +2,7 @@ import io
 
 from rich.console import Console
 
-from smithtop import menu
+from smithtop import menu, theme
 from smithtop.cli import main
 from smithtop.connections import Store
 
@@ -229,6 +229,6 @@ def test_the_menu_marks_the_connection_for_the_current_context(tmp_path, monkeyp
     cm = ConfigMenu(Namespace(kubeconfig="", context=""), Store(tmp_path),
                     Console(file=io.StringIO()), quiet_net(), input, menu.numbered_pick(
                         input, print), input, scr)
-    cm.status.found = {"a": ("green", ""), "b": ("green", "")}
+    cm.status.found = {"a": (theme.OK, ""), "b": (theme.OK, "")}
     items = cm._items(["a", "b"], "b")
     assert [i.hint for i in items[:2]] == ["", "the current context"]

@@ -75,7 +75,7 @@ smithtop fleet     # every saved connection on one page
 smithtop config    # saved connections and API keys
 ```
 
-Keys: `Left`/`Right` or `1`/`2` switch tabs, `t`/`T` the time window, `Tab` then `Up`/`Down` scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `q` quits. `smithtop fleet --test` shows the fleet page with made-up clusters.
+Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `q` quits. `smithtop fleet --test` shows the fleet page with made-up clusters.
 
 ## Working on smithtop itself
 

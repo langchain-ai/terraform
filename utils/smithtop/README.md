@@ -52,7 +52,7 @@ smithtop -C prod             # a saved connection (below)
 
 `--help` lists every flag. `--check` exits 0 when no panel says **no access** or **error**; **unavailable** and **not configured** do not fail it. Before drawing anything smithtop checks the login, that the API server answers and the CA bundle, and stops with the reason and a fix.
 
-Keys: `Left`/`Right` or `1`/`2` switch tabs, `t`/`T` the time window, `Tab` then `Up`/`Down` scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `q` quits.
+Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `q` quits.
 
 ### What it adds for each platform
 
@@ -66,6 +66,12 @@ The adapter is detected from the cluster; `--cloud kubernetes|aws|gcp|openshift`
 | anything else (bare metal, AKS) | generic Kubernetes | metrics-server CPU and memory, kubelet volume use through `nodes/proxy` (optional), pod logs |
 
 Pods, workloads, events, rollouts, install discovery and pod logs come from the Kubernetes API on every platform. A missing permission shows **no access** in that panel and the rest keep working.
+
+### Core tab
+
+Whether LangSmith and SmithDB themselves are healthy, not just the cluster under them. smithtop finds the cluster's own Prometheus (the Service the Prometheus Operator or kube-prometheus-stack labels, read through the API server's `services/proxy`, nothing to configure) and shows the alert rules the LangSmith chart installs, grouped as the chart groups them: what is firing, what is pending, the current value and the chart's own advice. Thresholds and waits come from the chart's rules, never from smithtop, so they stay current with the chart you run.
+
+With no Prometheus, no `services/proxy` permission, or no chart rules (install the chart's monitoring), the tab says so at its top and falls back to what Kubernetes alone can tell: pods OOMKilled in the last 30 minutes, CrashLoopBackOff and ImagePullBackOff, a crashing platform-backend (check the licence key), StatefulSets with no ready pod and autoscalers at their maximum. Every signal it cannot read shows as `no data`, never `ok`.
 
 ## Connections
 
@@ -113,6 +119,11 @@ rules:
 # optional, for volume use of in-cluster data stores:
 # - apiGroups: [""]
 #   resources: [nodes/proxy]
+#   verbs: [get]
+# optional, for the Core tab to read the cluster's Prometheus:
+# - apiGroups: [""]
+#   resources: [services/proxy]
+#   resourceNames: ["kube-prometheus-stack-prometheus:9090"]  # your Prometheus Service
 #   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

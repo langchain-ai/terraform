@@ -26,6 +26,7 @@ from smithtop.glance import (
 )
 from smithtop.kube import parse_pod, parse_quantity
 from smithtop.panel import PanelResult
+from smithtop.theme import FAIL, WARN
 
 NOW = 1_800_000_000.0  # an epoch second
 
@@ -79,8 +80,8 @@ def test_resource_bar():
     assert plain(None, 0.5, 1.0) == "░░░░░·····"
     assert plain(0.6, 0.5, None).endswith("›")         # no limit
     assert plain(0.1, None, None).strip() == "no req/lim"
-    assert "red" in str(resource_bar(0.95, 0.5, 1.0, 10).spans[0].style)
-    assert "yellow" in str(resource_bar(0.6, 0.5, 1.0, 10).spans[0].style)
+    assert FAIL in str(resource_bar(0.95, 0.5, 1.0, 10).spans[0].style)
+    assert WARN in str(resource_bar(0.6, 0.5, 1.0, 10).spans[0].style)
 
 
 # -------------------------------------------------------------------- plan
@@ -357,7 +358,7 @@ def test_errors_over_a_full_area_keep_the_area_color_beneath():
     c.print(TimeChart(lines, now=NOW, span=600, full=None, height=5, unit=str, overlay=errs),
             end="")
     bottom = [seg for seg in c._record_buffer if seg.text in "▁▂▃▄▅▆▇" and seg.style
-              and seg.style.color and seg.style.color.name == "red"]
+              and seg.style.color and seg.style.color.name == FAIL.lower()]
     assert bottom and all(seg.style.bgcolor is not None for seg in bottom)
     # full cells are painted background, not █, so rows meet without a seam
     assert not any("█" in seg.text for seg in c._record_buffer)

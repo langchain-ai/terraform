@@ -80,7 +80,9 @@ class Config:
     cloud: str = ""       # the adapter, when detection shouldn't choose (see cloud.detect)
     service_account: str = ""  # the cloud identity for cloud metrics: GCP SA, AWS profile or role
     langsmith_version: str = ""
-    refresh_seconds: float = 10.0
+    # Pods every 5 s and the rest in proportion (dashboard.every): 10 s felt behind a
+    # rollout. u/U still step from 2 s to 60 s, or pause.
+    refresh_seconds: float = 5.0
     langsmith: LangSmithConfig = field(default_factory=LangSmithConfig)
     source: str = ""
     connection: str = ""  # the saved connection's name, when one was used

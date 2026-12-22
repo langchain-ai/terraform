@@ -21,7 +21,7 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, menu, preflight, reach
+from . import __version__, menu, preflight, reach, theme
 from .cloud import KubeAPI, detect, known_cloud, make_adapter
 from .cloud import kubeconfig as kc
 from .config import CLOUDS, Config, ConfigError, LangSmithConfig, load_config
@@ -225,13 +225,13 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
                        secret=secret)
         return ACTIONS[action](args, store, console, ask if interactive else None)
     except (StoreError, ConfigError) as e:
-        console.print(f"[red]error:[/] {e}")
+        console.print(f"[{theme.FAIL}]error:[/] {e}")
         return 2
     except (EOFError, KeyboardInterrupt):
         console.print("\ncanceled; nothing changed")
         return 1
     except Exception as e:  # a reason, never a bare traceback
-        console.print(f"[red]error:[/] {type(e).__name__}: {e}")
+        console.print(f"[{theme.FAIL}]error:[/] {type(e).__name__}: {e}")
         console.print("run [bold]smithtop --check[/] to see what's missing; "
                       "set SMITHTOP_DEBUG=1 for the full traceback")
         if os.environ.get("SMITHTOP_DEBUG"):
@@ -315,13 +315,13 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
         if many:
             return Runtime(label, cfg, error=lines)
         for i, line in enumerate(lines):
-            console.print(f"[red]{line}[/]" if i == 0 else line)
+            console.print(f"[{theme.FAIL}]{line}[/]" if i == 0 else line)
         raise SystemExit(2)
     try:
         panels, adapter = build_panels(cfg)
     except (ValueError, NotImplementedError) as e:
         if not many:
-            console.print(f"[red]{e}[/]")
+            console.print(f"[{theme.FAIL}]{e}[/]")
             raise SystemExit(2) from None
         return Runtime(label, cfg, error=[str(e)])
     return Runtime(label, cfg, panels, adapter)
@@ -333,10 +333,10 @@ def _run(args: argparse.Namespace, store: Store, console: Console, net: Net) -> 
     try:
         tab = tab_index(args.tab) if args.tab else None
     except ValueError as e:
-        console.print(f"[red]{e}[/]")
+        console.print(f"[{theme.FAIL}]{e}[/]")
         return 2
     if many:
-        console.print(f"[dim]starting {len(names)} connections from {store.path}...[/]")
+        console.print(f"[{theme.LABEL}]starting {len(names)} connections from {store.path}...[/]")
     try:
         runtimes = [_runtime(n, args, store, console, net, many) for n in names]
     except SystemExit as e:
@@ -348,7 +348,7 @@ def _run(args: argparse.Namespace, store: Store, console: Console, net: Net) -> 
                 console.rule(f"[bold]{rt.name}[/]")
             if rt.error:
                 for line in rt.error:
-                    console.print(f"[red]{line}[/]")
+                    console.print(f"[{theme.FAIL}]{line}[/]")
                 worst = 2
                 continue
             worst = max(worst, run_check(rt.cfg, rt.panels, rt.adapter, console))
@@ -360,7 +360,7 @@ def _run(args: argparse.Namespace, store: Store, console: Console, net: Net) -> 
 def _report(problems: list[preflight.Problem], console: Console) -> bool:
     """Prints each problem with its fix; False when one of them blocks the run."""
     for p in problems:
-        tag = "[red]can't start:[/]" if p.blocking else "[yellow]warning:[/]"
+        tag = f"[{theme.FAIL}]can't start:[/]" if p.blocking else f"[{theme.WARN}]warning:[/]"
         console.print(f"{tag} {p.what}\n  fix: {p.fix}")
     return not any(p.blocking for p in problems)
 
@@ -372,20 +372,20 @@ def _ls(args, store: Store, console: Console, ask) -> int:
         console.print("no connections saved: add one with [bold]smithtop add[/]")
         return 0
     here = _current_name(args, store)
-    t = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False)
+    t = Table(box=box.SIMPLE_HEAD, header_style=theme.HEAD, pad_edge=False)
     for col in ("", "name", "context", "kubeconfig", "cloud", "identity", "CA bundle",
                 "version", "API key from"):
         t.add_column(col, no_wrap=col in ("", "name", "context", "cloud"))
     for name, c in sorted(store.connections.items()):
-        t.add_row("[green]●[/]" if name == here else "", name,
-                  c.context or "[dim]current[/]", c.kubeconfig or "[dim]$KUBECONFIG[/]",
-                  c.cloud or "[dim]detect[/]", c.service_account or "[dim]own credentials[/]",
-                  c.ca_bundle or "[dim]public CA[/]", c.langsmith_version or "[dim]detected[/]",
+        t.add_row(f"[{theme.OK}]●[/]" if name == here else "", name,
+                  c.context or f"[{theme.LABEL}]current[/]", c.kubeconfig or f"[{theme.LABEL}]$KUBECONFIG[/]",
+                  c.cloud or f"[{theme.LABEL}]detect[/]", c.service_account or f"[{theme.LABEL}]own credentials[/]",
+                  c.ca_bundle or f"[{theme.LABEL}]public CA[/]", c.langsmith_version or f"[{theme.LABEL}]detected[/]",
                   c.key_source())
     console.print(t)
-    console.print(f"[dim]{store.path}[/]")
+    console.print(f"[{theme.LABEL}]{store.path}[/]")
     if store.skipped:
-        console.print(f"[dim]not connections (no KUBECONFIG or CONTEXT): "
+        console.print(f"[{theme.LABEL}]not connections (no KUBECONFIG or CONTEXT): "
                       f"{', '.join(store.skipped)}[/]")
     return 0
 
@@ -398,22 +398,25 @@ def _show(args, store: Store, console: Console, ask) -> int:
                       "[bold]smithtop add[/]")
         return 1
     c = store.get(name)
-    console.print(f"[bold]{name}[/]" + ("  [green]● current context[/]" if name == here else "")
-                  + f"  [dim]{c.path or store.file(name)}[/]")
+    console.print(f"[bold]{name}[/]" + (f"  [{theme.OK}]● current context[/]" if name == here else "")
+                  + f"  [{theme.LABEL}]{c.path or store.file(name)}[/]")
     for key in SETTINGS:
         value = getattr(c, key)
-        console.print(f"  {line_key(key):<22} {value or '[dim]-[/]'}")
+        console.print(f"  {line_key(key):<22} {value or _NONE}")
     console.print(f"  {'LANGSMITH_API_KEY':<22} {_masked(c)}")
     if c.ignored:
-        console.print(f"  [yellow]not smithtop settings, ignored: {', '.join(c.ignored)}[/]")
+        console.print(f"  [{theme.WARN}]not smithtop settings, ignored: {', '.join(c.ignored)}[/]")
     return 0
+
+
+_NONE = f"[{theme.LABEL}]-[/]"
 
 
 def _masked(c: Connection) -> str:
     """Whether the file holds a key, and its kind (lsv2_pt_, lsv2_sk_), never the key."""
     key = c.api_key.get()
     if not key:
-        return "[dim]-[/]"
+        return _NONE
     import re
     kind = re.match(r"^[a-z0-9]{2,8}_[a-z]{2,4}_", key)
     return f"set ({kind.group(0)}…)" if kind else "set"
@@ -481,7 +484,7 @@ def _reach(conn: Connection, was: Connection, q, ask: Ask, console: Console, net
     if not why:
         conn.tunnel = was.tunnel
         return True
-    console.print(f"  [yellow]can't reach {host}:{port}: {why}[/]")
+    console.print(f"  [{theme.WARN}]can't reach {host}:{port}: {why}[/]")
     running = net.tunnels()
     if running:
         console.print(f"  running now: {', '.join(running)}")
@@ -493,9 +496,9 @@ def _reach(conn: Connection, was: Connection, q, ask: Ask, console: Console, net
             return False
         why = net.probe(host, port)
         if not why:
-            console.print(f"  [green]{host}:{port} answers[/]")
+            console.print(f"  [{theme.OK}]{host}:{port} answers[/]")
             return True
-        console.print(f"  [yellow]still can't reach it: {why}[/]")
+        console.print(f"  [{theme.WARN}]still can't reach it: {why}[/]")
 
 
 def _trust(conn: Connection, url: str, q, console: Console, net: Net) -> None:
@@ -503,9 +506,9 @@ def _trust(conn: Connection, url: str, q, console: Console, net: Net) -> None:
     while url:
         why = net.tls(url, conn.ca_bundle)
         if not why:
-            console.print(f"  [green]{url}: TLS verified[/]")
+            console.print(f"  [{theme.OK}]{url}: TLS verified[/]")
             return
-        console.print(f"  [yellow]the install at {url}: {why}[/]")
+        console.print(f"  [{theme.WARN}]the install at {url}: {why}[/]")
         answer = q("CA bundle (PEM) that signs it", "", _ca_problem,
                    blank="keep it; the LangSmith panels won't work")
         if not answer:
@@ -526,7 +529,7 @@ def _datastores(conn: Connection, was: Connection, hidden: dict[str, list[str]],
         setattr(conn, key, getattr(was, key))
     keys = [k for k in LOCATIONS if k in hidden or getattr(was, k)]
     if not keys:
-        console.print("  [dim]the cluster shows where its datastores are; nothing to ask[/]")
+        console.print(f"  [{theme.LABEL}]the cluster shows where its datastores are; nothing to ask[/]")
         return
     for kind in keys:
         seen = hidden.get(kind) or []
@@ -548,15 +551,15 @@ def _before(needs: list[preflight.Need], console: Console) -> None:
     """What add relies on from this shell, so a gap is fixed before the questions, not after."""
     console.print("[bold]Before you start[/], this shell needs:")
     for n in needs:
-        mark = "[green]✓[/]" if n.ok else ("[red]✗[/]" if n.required else "[yellow]✗[/]")
-        where = f" [dim]· {n.cloud} only[/]" if n.cloud else ""
+        mark = f"[{theme.OK}]✓[/]" if n.ok else (f"[{theme.FAIL}]✗[/]" if n.required else f"[{theme.WARN}]✗[/]")
+        where = f" [{theme.LABEL}]· {n.cloud} only[/]" if n.cloud else ""
         console.print(f"  {mark} {n.what}{where}")
         if not n.ok:
-            console.print(f"      [dim]fix: {n.fix}[/]")
-    console.print("  [dim]· a tunnel or VPN to the cluster, if it's private "
+            console.print(f"      [{theme.LABEL}]fix: {n.fix}[/]")
+    console.print(f"  [{theme.LABEL}]· a tunnel or VPN to the cluster, if it's private "
                   "(add checks and asks for one)[/]")
     if any(not n.ok for n in needs):
-        console.print("  [dim]Ctrl-C now to fix these first; nothing is saved until the end.[/]")
+        console.print(f"  [{theme.LABEL}]Ctrl-C now to fix these first; nothing is saved until the end.[/]")
     console.print()
 
 
@@ -570,7 +573,7 @@ def _asker(ask: Ask, console: Console):
             problem = check(answer) if check else None
             if not problem:
                 return answer
-            console.print(f"  [yellow]{problem}[/]")
+            console.print(f"  [{theme.WARN}]{problem}[/]")
     return q
 
 
@@ -582,9 +585,9 @@ KEY_HELP = """\
   [bold]In the connection's file[/]  You paste the key once. The simplest choice.
       It's kept in {file}, which only you can read.
   [bold]From a command[/]  A command that prints the key, run each time smithtop starts,
-      e.g. a password manager: [dim]op read op://vault/{name}/key[/]. Nothing secret is saved.
+      e.g. a password manager: [{hint}]op read op://vault/{name}/key[/]. Nothing secret is saved.
   [bold]From an environment variable[/]  You export the key in your shell before running
-      smithtop ([dim]export OKD_KEY=lsv2_...[/]); the file only names the variable.
+      smithtop ([{hint}]export OKD_KEY=lsv2_...[/]); the file only names the variable.
   [bold]No key[/]  The cluster panels still work; the LangSmith workspace and instance
       panels say a key is missing. With one connection running, an exported
       LANGSMITH_API_KEY is still used.
@@ -610,7 +613,7 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
 
     has = bool(was.api_key or was.api_key_cmd or was.api_key_env)
     console.print(KEY_HELP.format(file=_home_path(Path(path)) if path else f"{name}.env",
-                                  name=name))
+                                  name=name, hint=theme.LABEL))
     options = ([f"{KEEP_KEY} ({key_where(was)})"] if has else []) + [
         FILE_KEY, CMD_KEY, ENV_KEY, NO_KEY]
     choice = options[pick(f"The LangSmith API key for {name}", options, 0)]
@@ -623,7 +626,7 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
             value = secret(f"API key (not shown as you type; {hint}): ").strip()
             if not value or " " not in value:
                 break
-            console.print("  [yellow]a key has no spaces[/]")
+            console.print(f"  [{theme.WARN}]a key has no spaces[/]")
         conn.api_key = Secret(value) if value else was.api_key
     elif choice == CMD_KEY:
         conn.api_key_cmd = q("Command that prints the key", was.api_key_cmd,
@@ -633,10 +636,10 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
                              was.api_key_env or "LANGSMITH_API_KEY",
                              lambda v: _setting_problem("api_key_env", v))
         if not _key_need(net.needs(conn.api_key_env), conn.api_key_env).ok:
-            console.print(f"  [yellow]{conn.api_key_env} isn't set in this shell: export it "
+            console.print(f"  [{theme.WARN}]{conn.api_key_env} isn't set in this shell: export it "
                           "before running smithtop, or the LangSmith panels say it's missing[/]")
         if conn.api_key_env == "LANGSMITH_API_KEY":
-            console.print("  [dim]LANGSMITH_API_KEY is shared by every connection, so it's "
+            console.print(f"  [{theme.LABEL}]LANGSMITH_API_KEY is shared by every connection, so it's "
                           "only read when one connection runs[/]")
 
 
@@ -657,7 +660,7 @@ def _kubeconfig_file(was: Connection, q, console: Console) -> str:
     near = sorted(str(p) for p in Path("~/.kube").expanduser().glob("langsmith-*")
                   if p.is_file() and str(p) != default)
     if near:
-        console.print("  [dim]the install modules wrote: "
+        console.print(f"  [{theme.LABEL}]the install modules wrote: "
                       f"{', '.join(_home_path(Path(p)) for p in near)}[/]")
     answer = q("Kubeconfig file", default,
                lambda v: "required" if not v else _file_problem(v))
@@ -708,9 +711,9 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
     reachable = _reach(conn, was, q, ask, console, net)
     cloud = known_cloud(_creds(conn)) or (net.detect(conn) if reachable else "")
     if cloud:
-        console.print(f"  cloud: [bold]{cloud}[/] [dim](from the cluster)[/]")
+        console.print(f"  cloud: [bold]{cloud}[/] [{theme.LABEL}](from the cluster)[/]")
     else:
-        console.print("  [dim]cloud: not known until the cluster answers[/]")
+        console.print(f"  [{theme.LABEL}]cloud: not known until the cluster answers[/]")
     identity = IDENTITY.get(was.cloud or cloud)
     conn = Connection(
         kubeconfig=file, context=context, cloud=was.cloud, tunnel=conn.tunnel,
@@ -729,11 +732,11 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
     for key in ("postgres", "redis", "smithdb_postgres"):
         setattr(conn, key, getattr(was, key))
     if reachable and ready:
-        console.print("  [dim]looking in the cluster for the install...[/]")
+        console.print(f"  [{theme.LABEL}]looking in the cluster for the install...[/]")
         try:
             found = net.look(conn)
         except (PanelError, ConfigError, NotImplementedError, OSError) as e:
-            console.print(f"  [yellow]couldn't look: {e}[/]")
+            console.print(f"  [{theme.WARN}]couldn't look: {e}[/]")
         else:
             _trust(conn, found.url, q, console, net)
             _datastores(conn, was, found.hidden, q, console, net, pick)
@@ -880,7 +883,7 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
                 if not problem:
                     values[setting] = _normal(setting, answer)
                     break
-                console.print(f"  [yellow]{problem}[/]")
+                console.print(f"  [{theme.WARN}]{problem}[/]")
 
     changed = {k: v for k, v in values.items() if v != before[k]}
     if not changed and not key_changed:
@@ -980,19 +983,19 @@ class Status:
         try:
             blocking = [p for p in self.net.checks(_config(conn)) if p.blocking]
             if blocking:
-                return "red", blocking[0].what
+                return theme.FAIL, blocking[0].what
             why = self.net.probe(*kc.load(conn.kubeconfig, conn.context).host_port)
         except Exception as e:  # a reason on the dot, never a crash in the menu
-            return "red", f"{type(e).__name__}: {e}"
+            return theme.FAIL, f"{type(e).__name__}: {e}"
         if why:
-            return "red", "can't reach it" + (" (opens its tunnel)" if conn.tunnel else "")
-        return "green", ""
+            return theme.FAIL, "can't reach it" + (" (opens its tunnel)" if conn.tunnel else "")
+        return theme.OK, ""
 
     def get(self, name: str) -> tuple[str, str]:
         fut = self.pending.get(name)
         if fut is not None and fut.done():
             self.found[name] = fut.result()
-        return self.found.get(name, ("grey50", "checking…"))
+        return self.found.get(name, (theme.LABEL, "checking…"))
 
 
 class ConfigMenu:
@@ -1015,7 +1018,7 @@ class ConfigMenu:
         try:
             self.store = Store(self.store.path, self.store.trusted)
         except StoreError as e:
-            self.console.print(f"[red]error:[/] {e}")
+            self.console.print(f"[{theme.FAIL}]error:[/] {e}")
 
     def run(self) -> int:
         names = sorted(self.store.connections)
@@ -1048,7 +1051,7 @@ class ConfigMenu:
 
     def _title(self, names: list[str]) -> str:
         n = len(names)
-        return (f"[bold black on cyan] smithtop config [/] [grey62]{n} connection"
+        return (f"[{theme.CHIP}] smithtop config [/] [{theme.LABEL}]{n} connection"
                 f"{'' if n == 1 else 's'} in {_home_path(self.store.path)}[/]")
 
     def _items(self, names: list[str], here: str = "") -> list[menu.Item]:
@@ -1057,8 +1060,8 @@ class ConfigMenu:
         for n in names:
             c = self.store.connections[n]
             dot, why = self.status.get(n)
-            if dot == "green" and self.health.get(n) == "red":
-                dot, why = "red", "a panel failed in its last dashboard"
+            if dot == theme.OK and self.health.get(n) == "fail":
+                dot, why = theme.FAIL, "a panel failed in its last dashboard"
             items.append(Item(n, ("conn", n), f"{c.context or 'current context':<28} "
                               f"{c.cloud or 'detect'}",
                               dot=dot, hint=why or ("the current context" if n == here else ""),
@@ -1079,13 +1082,13 @@ class ConfigMenu:
         """A shell in the folder, for editing the files by hand; then reads them again."""
         path = self.store.path
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.console.print(f"[dim]a shell in {path}: edit the NAME.env files, then type "
+        self.console.print(f"[{theme.LABEL}]a shell in {path}: edit the NAME.env files, then type "
                            "[bold]exit[/] to come back to smithtop[/]")
         _shell(path)
         try:
             self.store = Store(path, self.store.trusted)
         except StoreError as e:
-            self.console.print(f"[red]error:[/] {e}")
+            self.console.print(f"[{theme.FAIL}]error:[/] {e}")
             self._pause()
         return "menu"
 
@@ -1102,19 +1105,19 @@ class ConfigMenu:
         except (EOFError, KeyboardInterrupt):
             self.console.print("\ncanceled; nothing changed")
         except (StoreError, ConfigError) as e:
-            self.console.print(f"[red]error:[/] {e}")
+            self.console.print(f"[{theme.FAIL}]error:[/] {e}")
         self._pause()
         return "menu"
 
     def _watch(self, names: list[str]) -> str:
         many = len(names) > 1
-        self.console.print(f"[dim]connecting to {', '.join(names)}...[/]")
+        self.console.print(f"[{theme.LABEL}]connecting to {', '.join(names)}...[/]")
         try:
             runtimes = [_runtime(n, self.args, self.store, self.console, self.net, many)
                         for n in names]
         except (SystemExit, ConfigError) as e:
             if isinstance(e, ConfigError):
-                self.console.print(f"[red]error:[/] {e}")
+                self.console.print(f"[{theme.FAIL}]error:[/] {e}")
             self._pause()
             return "menu"
         tab = tab_index(self.args.tab) if self.args.tab else None
@@ -1127,7 +1130,7 @@ class ConfigMenu:
             return _fleet(self.args, self.store, self.console, self.net, self.screen,
                           back=True)
         except StoreError as e:
-            self.console.print(f"[red]error:[/] {e}")
+            self.console.print(f"[{theme.FAIL}]error:[/] {e}")
             self._pause()
             return "menu"
 
@@ -1139,12 +1142,12 @@ class ConfigMenu:
                  for k in SETTINGS]
         key = c.api_key.get()
         items.append(Item(f"{'LANGSMITH_API_KEY':<22} "
-                          f"{_masked(c).replace('[dim]-[/]', '-') if key else '-'}",
+                          f"{_masked(c).replace(_NONE, '-') if key else '-'}",
                           enabled=False))
         if c.ignored:
             items.append(Item(f"ignored lines: {', '.join(c.ignored)}", enabled=False))
         items += [Item("", enabled=False), Item("← Back", "back")]
-        self.screen.choose(f"[bold]{name}[/]  [grey62]{c.path or self.store.file(name)}[/]",
+        self.screen.choose(f"[bold]{name}[/]  [{theme.LABEL}]{c.path or self.store.file(name)}[/]",
                            items, footer="Enter or Esc back")
 
     def _actions(self, name: str) -> str:
@@ -1160,7 +1163,7 @@ class ConfigMenu:
                      Item("Show its settings", "show"),
                      Item("Edit settings…", "edit")]
             items += [Item("Remove…", "rm"), Item("", enabled=False), Item("← Back", "back")]
-            title = (f"[bold]{name}[/]  [grey62]{c.context or 'current context'} · "
+            title = (f"[bold]{name}[/]  [{theme.LABEL}]{c.context or 'current context'} · "
                      f"{c.cloud or 'detect'} · {c.path or self.store.file(name)}[/]")
             what, key, current = self.screen.choose(title, items, current)
             if what == "quit":

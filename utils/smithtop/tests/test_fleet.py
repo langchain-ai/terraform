@@ -133,11 +133,11 @@ def test_test_clusters_show_every_state_a_card_can_be_in():
     from smithtop.fleet import attention, needs_a_look
     now = __import__("time").time()
     levels = {rt.name: attention(rt, now) for rt in rts}
-    assert levels == {"test-prod-us": "green", "test-prod-eu": "green", "test-staging": "red",
-                      "test-eu-limits": "red", "test-dev": "red", "test-edge": "red"}
+    assert levels == {"test-prod-us": "ok", "test-prod-eu": "ok", "test-staging": "fail",
+                      "test-eu-limits": "fail", "test-dev": "fail", "test-edge": "fail"}
     staging = dict(needs_a_look(rts[2], now))
-    assert staging["2 pods failing"] == "red" and staging["ingest queue growing"] == "yellow"
-    assert "⚠ 2 pods failing" in out and "⚠ rollout" not in out
+    assert staging["2 pods failing"] == "fail" and staging["ingest queue growing"] == "warn"
+    assert "✖ 2 pods failing" in out and "▲ rollout" not in out and "✖ rollout" not in out
 
 
 def test_too_many_cards_scroll_to_the_selected_one_and_offer_the_compact_view():
@@ -158,22 +158,22 @@ def test_too_many_cards_scroll_to_the_selected_one_and_offer_the_compact_view():
     assert "c compact view" in top and "more cards below" in top and "above" not in top.splitlines()[2]
     last = draw(FleetPage(rts, 11, 10.0, 0, now))
     # The selected card shows whole; other columns may still run on below it.
-    assert "more cards above" in last and "┏━ ●  test-edge " in last
+    assert "more cards above" in last and "┏━ ✖  test-edge " in last
     edge = last.splitlines()
-    top_line = next(i for i, line in enumerate(edge) if "┏━ ●  test-edge " in line)
+    top_line = next(i for i, line in enumerate(edge) if "┏━ ✖  test-edge " in line)
     assert any("┗━" in line for line in edge[top_line:])
     assert len(last.splitlines()) <= 50
 
     compact = FleetPage(rts, 3, 10.0, 0, now, compact=True)
     out = draw(compact)
     assert "c cards" in out and not compact.overflows
-    lines = [line for line in out.splitlines() if "● test-" in line]
-    assert len(lines) == 12 and lines[3].startswith("❯ ● test-eu-limits")
+    lines = [line for line in out.splitlines() if re.search(r"[●▲✖] test-", line)]
+    assert len(lines) == 12 and lines[3].startswith("❯ ✖ test-eu-limits")
     assert "INGEST REJECTED" in lines[3] and "can't reach the cluster" in lines[5]
     assert compact.columns(200) == 1  # ↑/↓ move a line at a time
     # A short screen scrolls the compact list too.
     short = draw(FleetPage(rts, 11, 10.0, 0, now, compact=True), height=8)
-    assert "more lines above" in short and "❯ ● test-edge" in short
+    assert "more lines above" in short and "❯ ✖ test-edge" in short
 
 
 def test_scroll_shows_the_selected_card_with_as_little_scrolling_as_it_can():

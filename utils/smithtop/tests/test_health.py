@@ -7,6 +7,7 @@ from smithtop import fmt, glance, health
 from smithtop.health import InstanceHealth
 from smithtop.langsmith import InstanceHealthPanel, LangSmithClient
 from smithtop.panel import PanelResult, run_panel
+from smithtop.theme import BOLD_FAIL
 
 from .conftest import FakeSession
 
@@ -81,7 +82,7 @@ def test_rows_add_up_smithdb_components_and_flag_trouble():
     assert "30% of maxmemory · 2.0/s evicted" in out
     rows = {r.label: r for r in health.rows(h)}
     assert ("2.0% errors" in rows["smithdb"].parts[1][0]
-            and rows["smithdb"].parts[1][1] == "bold red")
+            and rows["smithdb"].parts[1][1] == BOLD_FAIL)
     raw = text(health.lines(h, now=NOW, span=3600, width=160))
     assert "▁" in raw or "█" in raw                    # a trend fits beside each row
 

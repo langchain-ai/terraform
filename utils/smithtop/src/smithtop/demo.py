@@ -61,10 +61,23 @@ class _Adapter:
         return self.text
 
 
+def _titles() -> dict[str, str]:
+    """Each real panel's human title by key, so the Detail tab's headings read as
+    they do on a real cluster rather than as keys (K8S_SCALING)."""
+    out: dict[str, str] = {}
+    todo = list(Panel.__subclasses__())
+    while todo:
+        cls = todo.pop()
+        todo += cls.__subclasses__()
+        if cls.key and cls.title:
+            out[cls.key] = cls.title
+    return out
+
+
 class _Panel(Panel):
     def __init__(self, key: str, make: Callable[[float], Any], interval: float | None = None,
                  optional: bool = False):
-        self.key, self.title, self.make = key, key, make
+        self.key, self.title, self.make = key, _titles().get(key, key), make
         self.interval, self.optional = interval, optional
 
     def fetch(self) -> Any:
