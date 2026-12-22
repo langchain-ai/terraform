@@ -76,7 +76,7 @@ smithtop fleet     # every saved connection on one page
 smithtop config    # saved connections and API keys
 ```
 
-Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `K` adds the API key (only listed while there is none), `q` quits. `smithtop fleet --test` shows the fleet page with made-up clusters.
+Keys: `Left`/`Right` or `1`, `2` and `3` switch tabs (Glance, Cluster, LangSmith), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `K` adds the API key (only listed while there is none), `q` quits. `smithtop fleet --test` shows the fleet page with made-up clusters.
 
 ## Working on smithtop itself
 
@@ -85,4 +85,4 @@ make setup     # once
 make check     # ruff and the offline tests, as CI runs them
 ```
 
-Code is in `src/smithtop`; one adapter per platform in `src/smithtop/cloud` (`base.py` is the interface). Tests use fake clusters and need no access.
+Code is in `src/smithtop`; the vitals' queries and levels are the chart's, vendored in `src/smithtop/catalog` (refresh with `make catalog REF=<ref>`, never edit); one adapter per platform in `src/smithtop/cloud` (`base.py` is the interface). Tests use fake clusters and need no access.

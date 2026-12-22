@@ -136,7 +136,7 @@ def test_test_clusters_show_every_state_a_card_can_be_in():
     assert levels == {"test-prod-us": "ok", "test-prod-eu": "ok", "test-staging": "fail",
                       "test-eu-limits": "fail", "test-dev": "fail", "test-edge": "fail"}
     staging = dict(needs_a_look(rts[2], now))
-    assert staging["2 pods failing"] == "fail" and staging["ingest queue growing"] == "warn"
+    assert staging["2 pods failing"] == "fail" and staging["LangSmith alert: backlog age"] == "fail"
     assert "✖ 2 pods failing" in out and "▲ rollout" not in out and "✖ rollout" not in out
 
 
@@ -254,3 +254,15 @@ def test_a_lone_connection_that_cant_start_is_a_card_not_the_end_of_the_fleet(
         built.update(rt=build("only")), "quit")[1])
     assert cli.main(["fleet"], store=store) == 0
     assert built["rt"].cfg is None and "TUNNEL" in built["rt"].error[0]
+
+
+def test_a_card_opened_from_the_fleet_gets_the_key_action(monkeypatch):
+    got = {}
+    monkeypatch.setattr("smithtop.fleet.run_dashboard",
+                        lambda runtimes, **kw: got.update(kw) or "back")
+    presses = iter([["enter"], ["q"]])
+    on_key = lambda rt: True  # noqa: E731
+    run_fleet(["a"], lambda n: Runtime(n, None, error=["x"]), set(), lambda h: None,
+              console=Console(file=io.StringIO(), width=160),
+              keys=lambda timeout: next(presses, ["q"]), back=True, on_key=on_key)
+    assert got["on_key"] is on_key

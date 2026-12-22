@@ -712,3 +712,32 @@ def test_saving_never_follows_a_symlink_planted_at_the_temp_name(tmp_path):
     s.add("dev", Connection(context="lab"))
     s.save()
     assert victim.read_text() == "keep" and (tmp_path / "dev.env").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_connection_without_a_context_never_matches_after_use_context(tmp_path, monkeypatch):
+    # kubectl config use-context other: the saved key of a KUBECONFIG-only connection
+    # must not follow plain `smithtop` to another install.
+    f = kube(tmp_path, context="other", name="langsmith-prod")
+    conn_env(tmp_path, "prod", f"KUBECONFIG={f}\nLANGSMITH_API_KEY=lsv2_pt_prod_key\n")
+    s = Store(tmp_path)
+    assert s.for_context("other", f) == ""
+    conn_env(tmp_path, "prod", f"KUBECONFIG={f}\nCONTEXT=prod\n")
+    s = Store(tmp_path)
+    assert s.for_context("other", f) == "" and s.for_context("prod", f) == "prod"
+
+
+def test_add_always_saves_the_context(tmp_path):
+    kube(tmp_path)
+    assert add(tmp_path, "dev")[0] == 0
+    assert Store(tmp_path).get("dev").context == "lab"
+
+
+def test_add_refuses_to_overwrite_an_old_format_file_and_ls_names_it(tmp_path):
+    old = tmp_path / "dev.env"
+    old.write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=https://x\nLANGSMITH_API_KEY=lsv2_pt_old\n")
+    kube(tmp_path)
+    code, out, _ = add(tmp_path, "dev")
+    assert code == 2 and "dev.env" in out and "move or delete" in out
+    assert "lsv2_pt_old" in old.read_text()   # the saved key is still there
+    _, out, _ = run(tmp_path, "ls")
+    assert "old format (CLUSTER_ENDPOINT): re-add with smithtop add" in out

@@ -1,4 +1,5 @@
-"""Find the cluster's own Prometheus and read it through the Kubernetes API.
+"""Find the cluster's own Prometheus and read it through the Kubernetes API: the source of
+the cluster's CPU, memory, network and volume history and of LangSmith's vitals.
 
 Nothing here is configured: the Service is found from the labels the Prometheus
 Operator and kube-prometheus-stack set, and read through the API server's
@@ -9,7 +10,7 @@ permission; both are ordinary answers, not faults.
 
 from __future__ import annotations
 
-import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,43 +75,46 @@ def find(get: KubeGet) -> Prometheus | None:
     return Prometheus(ns, name, found[(ns, name)][0])
 
 
+Api = Callable[[str, dict[str, Any] | None], Any]  # (path under /api/v1, params) -> the response's data
+
+
 class PrometheusClient:
-    """Instant and range queries, and the rules, of one Prometheus."""
+    """Instant and range queries, and the rules, of one Prometheus, however it is reached:
+    api does the request and returns the response's data (the proxy below, or OpenShift's
+    Thanos route)."""
 
-    def __init__(self, get: KubeGet, prom: Prometheus):
-        self._get, self.prom = get, prom
+    def __init__(self, api: Api, where: str):
+        self._api, self.where = api, where
 
-    @property
-    def where(self) -> str:
-        return f"{self.prom.namespace}/{self.prom.service}"
+    def run(self, endpoint: str, expr: str, **params: Any) -> list[dict[str, Any]]:
+        """A query or query_range result: one {"metric": ..., "value" or "values": ...} per series."""
+        return (self._api(endpoint, {"query": expr, **params}) or {}).get("result") or []
 
-    def _api(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        url = (f"/api/v1/namespaces/{self.prom.namespace}/services/"
-               f"{self.prom.service}:{self.prom.port}/proxy/api/v1/{path}")
+    def rules(self) -> list[dict[str, Any]]:
+        """The alerting rule groups, as Prometheus returns them, each rule with its active alerts."""
+        return (self._api("rules", {"type": "alert"}) or {}).get("groups") or []
+
+
+def proxied(get: KubeGet, prom: Prometheus) -> PrometheusClient:
+    """The Service's Prometheus through the API server's services/proxy."""
+    where = f"{prom.namespace}/{prom.service}"
+
+    def api(path: str, params: dict[str, Any] | None = None) -> Any:
+        url = (f"/api/v1/namespaces/{prom.namespace}/services/"
+               f"{prom.service}:{prom.port}/proxy/api/v1/{path}")
         what = f"Prometheus {path}"
         try:
-            body = self._get(url, what, params=params)
+            body = get(url, what, params=params)
         except NoAccess:
-            raise NoAccess(f"no access: get services/proxy on {self.where}") from None
+            raise NoAccess(f"no access: get services/proxy on {where}") from None
         except NotAvailable as e:
-            raise NotAvailable(f"Prometheus {self.where} not reachable: {e}") from None
+            raise NotAvailable(f"Prometheus {where} not reachable: {e}") from None
         except PanelFailed as e:
             if "HTTP 503" in str(e):  # the proxy has no ready pod behind the Service
-                raise NotAvailable(f"Prometheus {self.where} has no ready pod") from None
+                raise NotAvailable(f"Prometheus {where} has no ready pod") from None
             raise
         if body.get("status") != "success":
             raise PanelFailed(f"{what}: {body.get('error') or 'not a success'}")
         return body.get("data")
 
-    def query(self, expr: str) -> list[dict[str, Any]]:
-        return (self._api("query", {"query": expr}) or {}).get("result") or []
-
-    def query_range(self, expr: str, minutes: int, step: int = 60,
-                    now: float | None = None) -> list[dict[str, Any]]:
-        end = time.time() if now is None else now
-        return (self._api("query_range", {"query": expr, "start": end - minutes * 60,
-                                          "end": end, "step": step}) or {}).get("result") or []
-
-    def rules(self) -> list[dict[str, Any]]:
-        """The alerting rule groups, as Prometheus returns them, each rule with its active alerts."""
-        return (self._api("rules", {"type": "alert"}) or {}).get("groups") or []
+    return PrometheusClient(api, where)

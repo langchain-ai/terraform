@@ -66,7 +66,7 @@ class LangSmithClient:
 
     @property
     def _key(self) -> str | None:
-        # Read each call: pressing k in the dashboard puts a key in cfg while panels run.
+        # Read each call: pressing K in the dashboard puts a key in cfg while panels run.
         return self.cfg.api_key.get()
 
     def url(self) -> str:
@@ -93,13 +93,23 @@ class LangSmithClient:
         headers = {"accept": "application/json"}
         if auth:
             if not self._key:
-                raise NotConfigured(f"optional: add a workspace API key (k in the dashboard, "
+                raise NotConfigured(f"optional: add a workspace API key (K in the dashboard, "
                                     f"or {self.cfg.key_hint()}) to see this panel")
             if not base.startswith("https://") and not _loopback(base):
                 raise PanelFailed(f"{method} {path.split('?')[0]}: the LangSmith URL is not "
                                   "https, so the API key was not sent")
+            if not self._key.isascii():
+                # requests encodes headers as Latin-1: a pasted "…" or smart quote raised
+                # UnicodeEncodeError and the dashboard exited with a traceback.
+                raise NotConfigured("the API key has characters outside ASCII (a pasted … or "
+                                    "a curly quote?): set it again with K")
             headers["x-api-key"] = self._key
             kwargs["allow_redirects"] = False
+        if _loopback(base):
+            # requests honours HTTP_PROXY even for localhost, and a port-forwarded http://
+            # install would hand its x-api-key to the proxy in the clear. A None entry
+            # survives requests' merge with the environment and removes the proxy.
+            kwargs["proxies"] = {"http": None, "https": None}
         what = f"{method} {path.split('?')[0]}"
 
         def send(verify: bool | str) -> Any:

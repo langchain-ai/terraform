@@ -38,9 +38,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+from requests.structures import CaseInsensitiveDict
 
 from ..errors import NoAccess, NotConfigured, request_json
 
@@ -63,6 +65,8 @@ class KubeCredentials:
     cert: tuple[str, str] | None = None  # (certificate file, key file)
     exec: dict[str, Any] = field(default_factory=dict)  # the user's exec block
     base: Path = Path(".")           # relative paths in the user's entry are from here
+    impersonate: tuple[tuple[str, str], ...] = ()  # Impersonate-* headers, repeated as kubectl does
+    proxy: str = ""                  # the cluster's proxy-url; blank: the environment's proxies
 
     def __repr__(self) -> str:  # never show the token
         return f"KubeCredentials({self.server}, context={self.context}, user={self.user})"
@@ -161,6 +165,41 @@ def _private_file(data: bytes, suffix: str) -> str:
     return name
 
 
+def impersonation(user: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """The Impersonate-* headers kubectl sends for a user's as, as-groups, as-uid and
+    as-user-extra; without them smithtop read as the login while kubectl acted as another
+    identity, and showed no access (or too much)."""
+    out: list[tuple[str, str]] = []
+    if user.get("as"):
+        out.append(("Impersonate-User", str(user["as"])))
+    out += [("Impersonate-Group", str(g)) for g in user.get("as-groups") or []]
+    if user.get("as-uid"):
+        out.append(("Impersonate-Uid", str(user["as-uid"])))
+    for key, values in (user.get("as-user-extra") or {}).items():
+        name = quote(str(key).lower(), safe="!#$&'*+-.^_`|~")
+        out += [(f"Impersonate-Extra-{name}", str(v)) for v in values or []]
+    return tuple(out)
+
+
+class _Impersonating(HTTPAdapter):
+    """Adds the impersonation headers after requests has built the request: a header
+    mapping holds one value a name, and kubectl repeats Impersonate-Group once per group."""
+
+    def __init__(self, pairs: tuple[tuple[str, str], ...]):
+        super().__init__()
+        self._pairs = pairs
+
+    def send(self, request: Any, **kwargs: Any) -> Any:
+        pairs = self._pairs
+
+        class Repeated(CaseInsensitiveDict):
+            def items(self) -> Any:  # type: ignore[override]
+                yield from super().items()
+                yield from pairs
+        request.headers = Repeated(request.headers)
+        return super().send(request, **kwargs)
+
+
 def _file_or_data(item: dict[str, Any], key: str, base: Path, suffix: str) -> str | None:
     if item.get(f"{key}-data"):
         return _private_file(base64.b64decode(item[f"{key}-data"]), suffix)
@@ -239,6 +278,11 @@ def load(explicit: str = "", context: str = "", env: dict[str, str] | None = Non
     if not (user.get("token") or token_file or (cert and key) or user.get("exec")):
         raise NotConfigured(f"kubeconfig context {name} has no token, client certificate "
                             "or exec plugin")
+    if cluster.get("tls-server-name"):
+        raise NotConfigured(f"kubeconfig context {name} sets tls-server-name "
+                            f"({cluster['tls-server-name']}): smithtop can't verify a server name "
+                            "different from the address yet: use a kubeconfig whose server "
+                            "matches its certificate")
     if cluster.get("insecure-skip-tls-verify"):
         verify: bool | str = False
     else:
@@ -247,7 +291,9 @@ def load(explicit: str = "", context: str = "", env: dict[str, str] | None = Non
                            cluster=ctx.get("cluster", ""), user=ctx.get("user", ""),
                            file=path, verify=verify, token=user.get("token"),
                            token_file=token_file, cert=(cert, key) if cert and key else None,
-                           exec=user.get("exec") or {}, base=ubase.parent)
+                           exec=user.get("exec") or {}, base=ubase.parent,
+                           impersonate=impersonation(user),
+                           proxy=str(cluster.get("proxy-url") or ""))
 
 
 class KubeAPI:
@@ -257,7 +303,12 @@ class KubeAPI:
                  clock: Callable[[], float] = time.time, session: Any = None):
         self.creds = creds
         self._timeout, self._run, self._clock = timeout, run, clock
-        self._session = session or requests.Session()
+        if session is None:
+            session = requests.Session()
+            if creds.impersonate:
+                session.mount("https://", _Impersonating(creds.impersonate))
+                session.mount("http://", _Impersonating(creds.impersonate))
+        self._session = session
         self._lock = threading.Lock()
         self._token: str | None = None
         self._cert: tuple[str, str] | None = creds.cert
@@ -332,6 +383,11 @@ class KubeAPI:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         return headers, cert, [token]
 
+    def _proxies(self) -> dict[str, str] | None:
+        """The cluster's own proxy-url for its requests; None leaves the environment's."""
+        p = self.creds.proxy
+        return {"http": p, "https": p} if p else None
+
     def token(self) -> str | None:
         """The bearer token now in use, for services that take only that (Prometheus)."""
         return self._credential()[0].get("Authorization", "").removeprefix("Bearer ") or None
@@ -359,7 +415,7 @@ class KubeAPI:
             return request_json(self._session, "GET", self.creds.server + path, what=what,
                                 params=params, headers=headers, cert=cert,
                                 verify=self.creds.verify, timeout=self._timeout,
-                                secrets=secrets) or {}
+                                proxies=self._proxies(), secrets=secrets) or {}
         except NoAccess as e:
             raise self.refused(e) from None
 
@@ -368,7 +424,8 @@ class KubeAPI:
         headers, cert, _ = self._credential()
         return lambda: self._session.request("GET", self.creds.server + path, params=params,
                                              headers=headers, cert=cert,
-                                             verify=self.creds.verify, timeout=self._timeout)
+                                             verify=self.creds.verify, timeout=self._timeout,
+                                             proxies=self._proxies())
 
     def secrets(self) -> list[str | None]:
         return [self._token]

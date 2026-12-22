@@ -1,7 +1,7 @@
 import pytest
 
 from smithtop.errors import NoAccess, NotAvailable
-from smithtop.prometheus import Prometheus, PrometheusClient, find
+from smithtop.prometheus import Prometheus, find, proxied
 
 from .conftest import FakeResponse, FakeSession
 from .fake_cluster import K8S, kube_api
@@ -63,26 +63,27 @@ PROM = Prometheus("monitoring", "kube-prometheus-stack-prometheus", 9090)
 def test_rules_read_through_the_services_proxy(tmp_path):
     s = FakeSession().add("GET", PROXY + "rules", (200, {"status": "success",
                                                          "data": {"groups": [{"name": "g"}]}}))
-    assert PrometheusClient(api(tmp_path, s), PROM).rules() == [{"name": "g"}]
+    assert proxied(api(tmp_path, s), PROM).rules() == [{"name": "g"}]
     assert s.calls[-1][2]["params"] == {"type": "alert"}
 
 
 def test_403_names_the_permission_and_the_service(tmp_path):
     s = FakeSession().add("GET", PROXY, (403, {"message": "forbidden"}))
     with pytest.raises(NoAccess, match=r"get services/proxy on monitoring/kube-prometheus-stack"):
-        PrometheusClient(api(tmp_path, s), PROM).rules()
+        proxied(api(tmp_path, s), PROM).rules()
 
 
 @pytest.mark.parametrize("code", [404, 503])
 def test_404_and_503_mean_not_available(tmp_path, code):
     s = FakeSession().add("GET", PROXY, (code, {"message": "x"}))
     with pytest.raises(NotAvailable):
-        PrometheusClient(api(tmp_path, s), PROM).rules()
+        proxied(api(tmp_path, s), PROM).rules()
 
 
-def test_query_range_sends_the_expression_untouched(tmp_path):
+def test_a_query_sends_the_expression_untouched(tmp_path):
     s = FakeSession().add("GET", PROXY + "query_range",
                           (200, {"status": "success", "data": {"result": [{"values": []}]}}))
-    PrometheusClient(api(tmp_path, s), PROM).query_range("up == 0", 30, now=1000.0)
+    got = proxied(api(tmp_path, s), PROM).run("query_range", "up == 0", start=1, end=2, step=60)
     p = s.calls[-1][2]["params"]
-    assert p["query"] == "up == 0" and p["end"] - p["start"] == 1800
+    assert got == [{"values": []}]
+    assert p == {"query": "up == 0", "start": 1, "end": 2, "step": 60}

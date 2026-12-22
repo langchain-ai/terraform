@@ -16,7 +16,16 @@ class FakeResponse:
         self.status_code = status
         self._body = body
         self.content = b"" if body is None else json.dumps(body).encode()
-        self.text = self.content.decode()
+
+    # A real response's text and content are one body; a fake with only .text set made the
+    # pod-log reader, which decodes content as UTF-8, read every log as empty.
+    @property
+    def text(self) -> str:
+        return self.content.decode("utf-8", errors="replace")
+
+    @text.setter
+    def text(self, value: str) -> None:
+        self.content = value.encode()
 
     def json(self) -> Any:
         if self._body is None:

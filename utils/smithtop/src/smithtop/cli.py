@@ -12,6 +12,7 @@ import argparse
 import getpass
 import os
 import re
+import signal
 import sys
 import webbrowser
 from collections.abc import Callable
@@ -205,6 +206,20 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _exit_on_hangup() -> None:
+    """Turns SIGTERM and SIGHUP into SystemExit: atexit, which removes the temporary client
+    key files, doesn't run on a default signal death, and closing the terminal left them
+    (and the screen) behind."""
+    def leave(signum: int, frame: object) -> None:
+        raise SystemExit(128 + signum)
+    for name in ("SIGTERM", "SIGHUP"):
+        if sig := getattr(signal, name, None):
+            try:
+                signal.signal(sig, leave)
+            except ValueError:  # not the main thread
+                pass
+
+
 def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask = input,
          interactive: bool | None = None, console: Console | None = None,
          net: Net | None = None, pick: menu.Pick | None = None,
@@ -212,6 +227,7 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
     """secret asks for an API key without echoing it (default: getpass in a terminal);
     screen draws the bigger menus (default: in place in the terminal, when there is one)."""
     args = _parser().parse_args(argv)
+    _exit_on_hangup()
     # requests trusts certifi's bundle alone, so an install behind the company's own CA
     # failed TLS on a machine whose browser trusted it: use the operating system's store.
     truststore.inject_into_ssl()
@@ -230,7 +246,7 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
         if not args.command:
             return _run(args, store, console, net, pick if interactive else None, secret)
         if args.command == "fleet":
-            _fleet(args, store, console, net, screen)
+            _fleet(args, store, console, net, secret, screen)
             return 0
         if args.command == "config":
             if screen is None and not (interactive and ask is input and menu.can_draw()):
@@ -414,9 +430,19 @@ def _report(problems: list[preflight.Problem], console: Console) -> bool:
 
 # ---------------------------------------------------------------- connections
 
+def _skipped_files(store: Store, console: Console) -> None:
+    for f in store.old_format:
+        console.print(f"[{theme.WARN}]{f}: old format (CLUSTER_ENDPOINT): re-add with "
+                      "smithtop add[/]")
+    if others := [f for f in store.skipped if f not in store.old_format]:
+        console.print(f"[{theme.LABEL}]not connections (no KUBECONFIG or CONTEXT): "
+                      f"{', '.join(others)}[/]")
+
+
 def _ls(args, store: Store, console: Console, ask) -> int:
     if not store.connections:
         console.print("no connections saved: add one with [bold]smithtop add[/]")
+        _skipped_files(store, console)
         return 0
     here = _current_name(args, store)
     t = Table(box=box.SIMPLE_HEAD, header_style=theme.HEAD, pad_edge=False)
@@ -431,9 +457,7 @@ def _ls(args, store: Store, console: Console, ask) -> int:
                   c.key_source())
     console.print(t)
     console.print(f"[{theme.LABEL}]{store.path}[/]")
-    if store.skipped:
-        console.print(f"[{theme.LABEL}]not connections (no KUBECONFIG or CONTEXT): "
-                      f"{', '.join(store.skipped)}[/]")
+    _skipped_files(store, console)
     return 0
 
 
@@ -697,8 +721,10 @@ def ask_key(secret: Ask, console: Console, verify: Callable[[str], str | None] |
         value = secret(prompt).strip()
         if not value:
             return None
-        if " " in value:
-            console.print(f"  [{theme.WARN}]a key has no spaces[/]")
+        if not value.isascii() or any(c.isspace() or not c.isprintable() for c in value):
+            # A pasted "…" or curly quote is not ASCII: requests can't send it as a header.
+            console.print(f"  [{theme.WARN}]a key is plain ASCII with no spaces or "
+                          f"line breaks: paste it again[/]")
         elif problem := verify(value) if verify else None:
             console.print(f"  [{theme.WARN}]{problem}[/]")
         else:
@@ -720,7 +746,7 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
         creds = kc.load(cfg.kubeconfig, cfg.context)
         base = _name_for(creds.context) or "langsmith"
         name, n = base, 1
-        while name in target.connections:
+        while name in target.connections or target.file(name).exists():
             n += 1
             name = f"{base}-{n}"
         conn = Connection(kubeconfig=str(creds.file), context=creds.context,
@@ -732,7 +758,7 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
 
 def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
               open_url: Callable[[str], object] = webbrowser.open) -> bool:
-    """The dashboard's k: opens the install's settings page, asks for a workspace API key,
+    """The dashboard's K: opens the install's settings page, asks for a workspace API key,
     checks it with one call to the install, and saves it for this context. False when
     nothing was saved (canceled, or no LangSmith to ask). Called with the screen released."""
     client = next((p.client for p in rt.panels
@@ -1059,7 +1085,7 @@ def _shell(path: Path) -> None:
         print(f"couldn't start {shell}: {e.strerror}")
 
 
-def _fleet(args: argparse.Namespace, store: Store, console: Console, net: Net,
+def _fleet(args: argparse.Namespace, store: Store, console: Console, net: Net, secret: Ask,
            screen: menu.Screen | None = None, back: bool = False) -> str:
     """The fleet view of every connection in the folder; returns run_fleet's answer."""
     from . import demo
@@ -1083,7 +1109,8 @@ def _fleet(args: argparse.Namespace, store: Store, console: Console, net: Net,
 
     return run_fleet(names + (demo.names() if test else []), build, store.hidden(),
                      save_hidden, console=console, screen=screen,
-                     rate=max(2.0, args.interval) if args.interval else BASE_RATE, back=back)
+                     rate=max(2.0, args.interval) if args.interval else BASE_RATE, back=back,
+                     on_key=lambda rt: enter_key(rt, store, console, secret))
 
 
 class Status:
@@ -1257,8 +1284,8 @@ class ConfigMenu:
 
     def _step_fleet(self) -> str:
         try:
-            return _fleet(self.args, self.store, self.console, self.net, self.screen,
-                          back=True)
+            return _fleet(self.args, self.store, self.console, self.net, self.secret,
+                          self.screen, back=True)
         except StoreError as e:
             self.console.print(f"[{theme.FAIL}]error:[/] {e}")
             self._pause()

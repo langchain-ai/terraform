@@ -3,16 +3,20 @@ RKE2, kubeadm), AKS, and the base every cloud adapter adds its own metrics to.
 
   Kubernetes reads    the context's API server, signed as kubectl signs it
                       (kubeconfig.KubeAPI)
-  CPU and memory      metrics-server (metrics.k8s.io), which reports only the
-                      present: charts fill in from the samples taken since
-                      smithtop started
-  volumes             the kubelet's stats summary, through nodes/proxy (optional)
+  CPU, memory, network, volumes
+                      the cluster's Prometheus when there is one smithtop can read
+                      (services/proxy), with an hour of history from the first frame;
+                      else metrics-server (metrics.k8s.io), which reports only the
+                      present: charts fill in from the samples taken since smithtop
+                      started, and volumes come from the kubelet's stats summary,
+                      through nodes/proxy (optional)
   what pods are doing pods/log, a few lines from each running container
   log lines a minute  not available: Kubernetes keeps no counts without a log store
   datastores, buckets no cloud API to ask, so not matched
 
 Minimum access: the `view` ClusterRole bound cluster-wide, plus get/list on
-nodes and on pods and nodes in metrics.k8s.io (README "Minimum access").
+nodes and on pods and nodes in metrics.k8s.io (or services/proxy on the
+Prometheus Service) (README "Minimum access").
 """
 
 from __future__ import annotations
@@ -27,21 +31,24 @@ from typing import Any
 
 from .. import fmt
 from ..config import Config
-from ..errors import NoAccess, NotAvailable
+from ..errors import NoAccess, NotAvailable, PanelError
 from ..kube import parse_quantity
+from ..prometheus import PrometheusClient, find, proxied
 from . import podlogs
 from .base import CloudAdapter, ClusterResources, LogBatch, LogHistory, PodHistory, PodUsage, ResourceHistory
 from .kubeconfig import KubeAPI, KubeCredentials, load
+from .promsource import PromMetrics
 
 # Seconds between metrics-server reads, however many panels ask, and whatever the refresh
 # rate: metrics-server itself refreshes about every 15 s, so reading faster repeats numbers.
 SAMPLE_EVERY = 10.0
 KEEP = 2 * 3600           # seconds of samples kept for the charts
+LOOKUP_TTL = 300.0        # seconds a Prometheus lookup (found or not) is kept
 
 VIEW = ("the view ClusterRole bound cluster-wide, plus get/list on nodes "
         "(README \"Minimum access\")")
-METRICS = ("metrics-server in the cluster, and get/list on pods and nodes in "
-           "metrics.k8s.io (README \"Minimum access\")")
+METRICS = ("services/proxy get on the cluster's Prometheus Service, or else metrics-server in the "
+           "cluster and get/list on pods and nodes in metrics.k8s.io (README \"Minimum access\")")
 KUBELET = "nodes/proxy get, for the kubelet's volume stats (optional)"
 
 
@@ -73,6 +80,7 @@ class KubernetesAdapter(CloudAdapter):
         self.cfg = cfg
         self._api = api
         self._clock = clock
+        self._now: Callable[[], datetime] = lambda: datetime.fromtimestamp(self._clock(), UTC)
         self._api_lock = threading.Lock()
         self._sample_lock = threading.Lock()
         # (epoch, {(ns, pod): (cores, bytes)}), (epoch, {node: (cores, bytes)}),
@@ -82,6 +90,7 @@ class KubernetesAdapter(CloudAdapter):
         self._totals: deque = deque()
         self._sampled = 0.0
         self._allocatable: tuple[float | None, float | None] = (None, None)
+        self._looked: tuple[float, PrometheusClient | None, PanelError | None] | None = None
 
     # ------------------------------------------------------------- plumbing
 
@@ -98,7 +107,7 @@ class KubernetesAdapter(CloudAdapter):
 
     def describe(self) -> str:
         c = self.creds
-        return f"{c.context} · {c.server} · {c.login}"
+        return f"{c.context} · {c.server} · {c.login}" + (f" · metrics: {m}" if (m := self.metrics_source()) else "")
 
     def kube_get(self, path: str, what: str, params: dict | None = None) -> dict[str, Any]:
         return self.api.get(path, what, params)
@@ -108,6 +117,54 @@ class KubernetesAdapter(CloudAdapter):
             return podlogs.body(self.api.send(path, params), what, self.api.secrets())
         except NoAccess as e:
             raise self.api.refused(e) from None
+
+    # ------------------------------------------------------------ Prometheus
+
+    # Overridden where the Prometheus is known (OpenShift) and a failure to read it is the answer.
+    prometheus_fallback = True
+
+    def prometheus(self) -> PrometheusClient:
+        """The cluster's Prometheus through services/proxy, looked up at most every LOOKUP_TTL.
+        Raises why there is none: no Service, no access, or not reachable."""
+        now = self._clock()
+        if self._looked is None or now - self._looked[0] > LOOKUP_TTL:
+            try:
+                prom = find(self.kube_get)
+                self._looked = (now, proxied(self.kube_get, prom) if prom else None,
+                                None if prom else NotAvailable("no Prometheus Service found"))
+            except PanelError as e:
+                self._looked = (now, None, e)
+        _, client, why = self._looked
+        if client is None:
+            raise why or NotAvailable("no Prometheus")
+        return client
+
+    def metrics_source(self) -> str:
+        """What the metrics came from, once known: it is the header's and the check's answer
+        to "why are my charts empty at the start"."""
+        if self._looked is None:
+            return ""
+        return f"prometheus {self._looked[1].where}" if self._looked[1] else "metrics-server, since start"
+
+    def _prom_metrics(self) -> PromMetrics | None:
+        try:
+            run = self.prometheus().run
+        except PanelError:
+            if not self.prometheus_fallback:
+                raise
+            return None
+        return PromMetrics(run, self._now)
+
+    def _metric(self, name: str, *args: Any) -> Any:
+        """A metric from Prometheus, else (when it cannot be read) from metrics-server."""
+        if (metrics := self._prom_metrics()) is not None:
+            try:
+                return getattr(metrics, name)(*args)
+            except PanelError as e:
+                if not self.prometheus_fallback:
+                    raise
+                self._looked = (self._clock(), None, e)  # not again until the TTL: it costs a round trip
+        return getattr(self, f"_server_{name}")(*args)
 
     # ------------------------------------------------------- metrics-server
 
@@ -168,7 +225,7 @@ class KubernetesAdapter(CloudAdapter):
         self._allocatable = (cpu or None, mem or None)
         return sums["limits"][0], sums["limits"][1], sums["requests"][0], sums["requests"][1]
 
-    def cluster_resources(self, minutes: int = 60) -> ClusterResources:
+    def _server_cluster_resources(self, minutes: int = 60) -> ClusterResources:
         self._sample()
         since = _ago(minutes, self._clock())
         rows = [r for r in self._totals if r[0] >= since]
@@ -182,12 +239,12 @@ class KubernetesAdapter(CloudAdapter):
                               allocatable=self._allocatable[1])
         return ClusterResources(cpu, mem, minutes)
 
-    def pod_usage(self, namespaces: list[str]) -> dict[tuple[str, str], PodUsage]:
+    def _server_pod_usage(self, namespaces: list[str]) -> dict[tuple[str, str], PodUsage]:
         self._sample()
         latest = self._pods[-1][1] if self._pods else {}
         return {k: PodUsage(cpu, mem) for k, (cpu, mem) in latest.items() if k[0] in namespaces}
 
-    def pod_history(self, namespaces: list[str], minutes: int = 15) -> PodHistory:
+    def _server_pod_history(self, namespaces: list[str], minutes: int = 15) -> PodHistory:
         self._sample()
         since = _ago(minutes, self._clock())
         out = PodHistory()
@@ -201,7 +258,7 @@ class KubernetesAdapter(CloudAdapter):
                     out.memory.setdefault(k, []).append((stamp, mem))
         return out
 
-    def node_history(self, minutes: int = 30) -> dict[str, tuple[list, list]]:
+    def _server_node_history(self, minutes: int = 30) -> dict[str, tuple[list, list]]:
         self._sample()
         since = _ago(minutes, self._clock())
         out: dict[str, tuple[list, list]] = {}
@@ -215,7 +272,7 @@ class KubernetesAdapter(CloudAdapter):
                 mems.append((stamp, mem))
         return out
 
-    def volume_usage(self, namespaces: list[str]) -> dict[tuple[str, str], float]:
+    def _server_volume_usage(self, namespaces: list[str]) -> dict[tuple[str, str], float]:
         """The fullest persistent volume of each pod, from each node's kubelet."""
         out: dict[tuple[str, str], float] = {}
         nodes = self.kube_get("/api/v1/nodes", "Kubernetes nodes list")
@@ -243,6 +300,21 @@ class KubernetesAdapter(CloudAdapter):
                     used = (v.get("usedBytes") or 0) / v["capacityBytes"]
                     out[key] = max(out.get(key, 0.0), used)
         return out
+
+    def cluster_resources(self, minutes: int = 60) -> ClusterResources:
+        return self._metric("cluster_resources", minutes)
+
+    def pod_usage(self, namespaces: list[str]) -> dict[tuple[str, str], PodUsage]:
+        return self._metric("pod_usage", namespaces)
+
+    def pod_history(self, namespaces: list[str], minutes: int = 15) -> PodHistory:
+        return self._metric("pod_history", namespaces, minutes)
+
+    def node_history(self, minutes: int = 30) -> dict[str, tuple[list, list]]:
+        return self._metric("node_history", minutes)
+
+    def volume_usage(self, namespaces: list[str]) -> dict[tuple[str, str], float]:
+        return self._metric("volume_usage", namespaces)
 
     # ------------------------------------------------------------- logs
 

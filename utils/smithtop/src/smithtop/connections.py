@@ -88,12 +88,15 @@ class Connection:
 
     def matches(self, context: str, kubeconfig: Path) -> bool:
         """Whether this connection is for that context in that kubeconfig file. A k3s
-        kubeconfig's context is always `default`, so the file decides between them."""
-        if self.context and self.context != context:
+        kubeconfig's context is always `default`, so the file decides between them.
+        A connection without CONTEXT matches nothing here: after `kubectl config
+        use-context other` it would have sent this install's saved API key to another
+        install. It is reached by -C NAME only."""
+        if self.context != context:
             return False
         if self.kubeconfig:
             return Path(self.kubeconfig).expanduser().resolve() == kubeconfig.resolve()
-        return bool(self.context)
+        return True
 
     def settings(self) -> dict[str, str]:
         """The plain settings that are set; never the key itself."""
@@ -313,6 +316,7 @@ class Store:
         self.trusted = trusted
         self.connections: dict[str, Connection] = {}
         self.skipped: list[str] = []   # .env files that aren't connections
+        self.old_format: list[str] = []  # skipped files that set CLUSTER_ENDPOINT (before KUBECONFIG and CONTEXT)
         self._changed: set[str] = set()
         self._removed: set[str] = set()
         if self.path.is_dir():
@@ -327,6 +331,8 @@ class Store:
             conn = read(p) if p.is_file() and NAME.match(name) else None
             if conn is None:
                 self.skipped.append(p.name)
+                if p.is_file() and "CLUSTER_ENDPOINT" in parse(p.read_text(errors="replace")):
+                    self.old_format.append(p.name)
             else:
                 conn.trusted = self.trusted
                 self.connections[name] = conn
@@ -354,6 +360,10 @@ class Store:
         old = self.connections.get(name)
         if old is not None:
             conn.path = old.path
+        elif self.file(name).exists():
+            # An old-format file isn't loaded, so overwriting it silently dropped its saved key.
+            raise StoreError(f"{self.file(name)} exists but is not a connection (an old format "
+                             "or another tool's file): move or delete it, or pick another name")
         self.connections[name] = conn
         self._changed.add(name)
         self._removed.discard(name)

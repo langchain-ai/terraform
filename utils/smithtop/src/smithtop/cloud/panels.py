@@ -12,10 +12,11 @@ from rich.text import Text
 
 from .. import fmt, theme
 from ..activity import ActivityData, LogBook
-from ..core import CorePanel
+from ..deepdive import LangSmithDeepPanel
 from ..errors import NoAccess, NotAvailable, PanelError
 from ..kube import Discovery, list_autoscaling, list_nodes, list_pods, list_warning_events, list_workloads
 from ..panel import Panel, table
+from ..vitals import VitalsPanel
 from .base import CloudAdapter, ClusterResources, LogHistory, NodeInfo, PodHistory, starting, unhealthy
 
 # History each feed reads: the glance page's longest range (an hour) and a margin,
@@ -469,4 +470,4 @@ def build_cloud_panels(adapter: CloudAdapter, discovery: Discovery) -> list[Pane
                                                    WorkloadsPanel, ScalingPanel, EventsPanel,
                                                    DatastoresPanel,
                                                    ObjectStoragePanel)]
-            + [CorePanel(adapter, discovery)])
+            + [VitalsPanel(adapter, discovery), LangSmithDeepPanel(adapter, discovery)])

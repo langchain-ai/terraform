@@ -11,7 +11,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from importlib.util import find_spec
 from typing import Any
 
 from rich import box
@@ -20,6 +19,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.layout import Layout
 from rich.live import Live
 from rich.padding import Padding
+from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
@@ -27,8 +27,8 @@ from . import __version__, fmt, theme
 from .cloud import make_adapter
 from .cloud.base import CloudAdapter
 from .cloud.panels import build_cloud_panels
+from .cluster import ClusterPage, sections
 from .config import Config
-from .detail import DETAIL_ORDER, DetailPage
 from .glance import RANGES, GlancePage, Sort, View, range_action, sort_action, span_text
 from .kube import Discovery
 from .langsmith import Windowed, build_langsmith_panels
@@ -54,16 +54,19 @@ from .theme import (
     WARN,
 )
 
-# Each tab's page: the glance page, or the Detail page of the panels it doesn't show.
+# Each tab's page: everything at a glance, the infrastructure under the install, then
+# LangSmith and SmithDB in depth.
 TABS: list[tuple[str, str]] = [
-    ("Glance", "glance"),  # everything at once
-    ("Detail", "detail"),  # the rest, sized to their content
-    ("Core", "core"),      # LangSmith's and SmithDB's own metrics (core.render_core)
+    ("Glance", "glance"),
+    ("Cluster", "cluster"),
+    ("LangSmith", "langsmith"),
 ]
-TALL = (170, 50)  # columns and rows from which the header grows into the k9s-style block
+# Columns and rows from which the header grows into the k9s-style block with the mark. It
+# was 170 by 50, which no laptop terminal reaches: the logo header never showed.
+TALL = (120, 40)
 FACTS_WIDTH = 100  # the tall header's facts column: a long adapter line is cut, not the keys
-# Shown on the glance and core pages, so the Detail tab doesn't repeat them.
-GLANCE_KEYS = {"core", "cluster_resources", "nodes", "k8s_pods", "pod_metrics", "pod_activity", "log_rate",
+# Shown on the glance page, so the Cluster tab doesn't repeat them.
+GLANCE_KEYS = {"ls_vitals", "cluster_resources", "nodes", "k8s_pods", "pod_metrics", "pod_activity", "log_rate",
                "ls_health", "ls_rate", "ls_activity", "ls_errors", "datastores", "storage", "k8s_events",
                "k8s_scaling", "k8s_workloads"}
 
@@ -188,10 +191,6 @@ def rate_action(rate: float, action: str, rates: tuple[float, ...] = RATES) -> f
     return steps[(i + (1 if action == "rate:next" else -1)) % len(steps)]
 
 
-def _keys(page: str) -> list[str]:
-    return sorted(GLANCE_KEYS) if page == "glance" else list(DETAIL_ORDER)
-
-
 class _TabBar:
     """The tab bar, in the widest form that fits: full words, then shorter hints,
     then the keys alone, so the controls are never cut off."""
@@ -217,7 +216,7 @@ class _TabBar:
                 if level < 1 or r == self.span:
                     bar.append(f" {span_text(r)} ", style=CHIP if r == self.span else LABEL)
             bar.append(" t/T", style=LABEL)
-            bar.append("   ")
+            bar.append("   " if level < 1 else "  ")  # three tab names no longer fit 120 columns
             where = self.view.where() if self.view else None
             if where:
                 title, above, below = where
@@ -300,7 +299,19 @@ def where(cfg: Config, adapter: CloudAdapter | None) -> str:
     creds = getattr(adapter, "creds", None)
     if creds is None:
         return cfg.context or "current context"
+    # A connection named for its context read "reed-lab-nas  reed-lab-nas · priestess".
+    if creds.context == cfg.connection:
+        return creds.host_port[0]
     return f"{creds.context} · {creds.host_port[0]}"
+
+
+def kind(adapter: CloudAdapter) -> str:
+    """Which adapter reads the cluster and how it signs in, for the header's end: the
+    context and server are already at its start, so describe() would say them twice."""
+    creds = getattr(adapter, "creds", None)
+    if creds is None or not adapter.name:
+        return adapter.describe()
+    return f"{adapter.name} · {creds.login}"
 
 
 class _Screen:
@@ -316,28 +327,10 @@ class _Screen:
         big = (options.max_width >= TALL[0]
                and (options.height or options.max_height) >= TALL[1])
         screen = Layout()
-        screen.split_column(Layout(self.tall(), size=len(MARK)) if big
-                            else Layout(self.header, size=1),
-                            Layout(self.bar, size=1), Layout(self.body))
+        top = ([Layout(self.tall(), size=len(MARK)), Layout(Rule(style=FAINT, characters="─"), size=1)]
+               if big else [Layout(self.header, size=1)])
+        screen.split_column(*top, Layout(self.bar, size=1), Layout(self.body))
         yield from console.render(screen, options)
-
-
-class _Core:
-    """The Core tab, drawn by core.render_core once that module exists."""
-
-    def __init__(self, results: dict[str, PanelResult]):
-        self.results = results
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        render = None
-        if find_spec(f"{__package__}.core") is not None:  # absent, not broken: a broken one raises
-            from . import core
-            render = getattr(core, "render_core", None)
-        if render is None:
-            yield Text("core tab not built yet", style=LABEL)
-            return
-        height = options.height or options.max_height
-        yield from console.render(render(self.results, options.max_width, height), options)
 
 
 def _ls_version(cfg: Config, results: dict[str, PanelResult]) -> str:
@@ -379,15 +372,29 @@ def _tall_header(cfg: Config, adapter: CloudAdapter, results: dict[str, PanelRes
     for key, what in hints:
         keys.add_row(Text(f"<{key}>"), Text(what))
     mark = Text("\n".join(MARK), style=BRAND, no_wrap=True)
-    # Facts and keys side by side, the mark at the edge: a stretching facts column
-    # left 80 empty columns between the facts and the keys they go with.
-    grid = Table.grid(expand=True, padding=(0, 3))
-    grid.add_column(max_width=FACTS_WIDTH, no_wrap=True, overflow="ellipsis")
-    grid.add_column(width=34, no_wrap=True)
-    grid.add_column(ratio=1)
-    grid.add_column(width=MARK_WIDTH)
-    grid.add_row(Group(*facts), keys, Text(""), mark)
-    return grid
+    return _TallHeader(Group(*facts), keys, mark)
+
+
+KEYS_WIDTH = 30
+HEADER_GAP = 3
+
+
+class _TallHeader:
+    """Facts and keys side by side, the mark at the edge. Rich shrinks every column of a
+    grid that is too wide, the mark's and the keys' included: at 120 columns it cut the
+    mark. So the facts column takes only what the keys and the mark leave."""
+
+    def __init__(self, facts: RenderableType, keys: RenderableType, mark: RenderableType):
+        self.facts, self.keys, self.mark = facts, keys, mark
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        room = options.max_width - KEYS_WIDTH - MARK_WIDTH - 2 * HEADER_GAP
+        grid = Table.grid(expand=True, padding=(0, HEADER_GAP, 0, 0))
+        grid.add_column(width=max(20, min(FACTS_WIDTH, room)), no_wrap=True, overflow="ellipsis")
+        grid.add_column(ratio=1, min_width=KEYS_WIDTH, no_wrap=True)
+        grid.add_column(width=MARK_WIDTH)
+        grid.add_row(self.facts, self.keys, self.mark)
+        yield grid
 
 
 def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResult],
@@ -399,7 +406,7 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
     """One tab, filling the screen: a header, the tab bar, then the tab's panels.
 
     switcher, when several connections run, is each one's (name, style); the
-    shown one is cfg.connection. ask_key: k adds the API key, which is missing.
+    shown one is cfg.connection. ask_key: K adds the API key, which is missing.
     """
     rate = cfg.refresh_seconds if rate is None else rate
     by_key = {p.key: p for p in panels}
@@ -409,7 +416,7 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
     header = _header(cfg.connection, switcher, where(cfg, adapter))
     header.append(f" {datetime.fromtimestamp(now):%H:%M:%S} ", style=f"bold {TEXT}")
     header.append_text(_freshness(cfg, by_key, results, now, rate))
-    header.append(f"  {adapter.describe()}", style=LABEL)
+    header.append(f"  {kind(adapter)}", style=LABEL)
 
     def tall() -> RenderableType:
         return _tall_header(cfg, adapter, results, by_key, now, rate,
@@ -421,13 +428,29 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
                        _tab_bar(tab, span, rate, view, bool(switcher), back, ask_key),
                        GlancePage(results, now, sort, span, view, optional))
     bar = _tab_bar(tab, rate=rate, many=bool(switcher), back=back, ask_key=ask_key)
-    if spec == "core":
-        return _Screen(header, tall, bar, _Core(results))
-    # The Detail page: its own panels, then any panel no page names.
-    keys = [k for k in DETAIL_ORDER if k in by_key]
-    keys += [p.key for p in panels if p.key not in GLANCE_KEYS and p.key not in DETAIL_ORDER]
+    if spec == "langsmith":
+        return _Screen(header, tall, bar, _LangSmithTab(results))
     return _Screen(header, tall, bar,
-                   DetailPage([(by_key[k], results.get(k)) for k in keys]))
+                   ClusterPage(sections(panels, results, GLANCE_KEYS)))
+
+
+class _LangSmithTab:
+    """The LangSmith tab: deepdive.py draws it at the size the screen gives it. The module is
+    imported when drawn so the dashboard runs without it."""
+
+    def __init__(self, results: dict[str, PanelResult]):
+        self.results = results
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        try:
+            from .deepdive import render_langsmith
+        except ModuleNotFoundError as e:
+            if e.name != f"{__package__}.deepdive":
+                raise
+            yield Text("langsmith tab not built yet", style=LABEL)
+            return
+        yield render_langsmith(self.results, options.max_width,
+                               options.height or options.max_height)
 
 
 def _header(shown: str, switcher: list[tuple[str, str]] | None, at: str = "") -> Text:
@@ -554,7 +577,7 @@ def run_dashboard(runtimes: list[Runtime], *, once: bool = False, tab: int | Non
                   on_key: Callable[[Runtime], bool] | None = None) -> str:
     """Draws one or more connections; several share the screen, [ and ] switch.
 
-    on_key, when given, is what k does on the shown connection (ask for its API key);
+    on_key, when given, is what K does on the shown connection (ask for its API key);
     it runs with the screen released and says whether a key was saved.
 
     Returns "back" when q left it (back: a menu opened it, and q returns there)

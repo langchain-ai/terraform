@@ -9,12 +9,15 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any
 
-from rich.console import RenderableType
+from rich.box import ROUNDED
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
+from rich.panel import Panel as RichPanel
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
 from .errors import PanelError
-from .theme import FAIL, HEAD, LABEL, STATUS_STYLE, WARN
+from .theme import CHIP, FAIL, FAIL_EDGE, FAINT, HEAD, LABEL, STATUS_STYLE, WARN
 
 
 @dataclass
@@ -148,3 +151,35 @@ def table(*columns: tuple[str, str], header_style: str = HEAD, flex: int = 0) ->
         else:
             t.add_column(name, justify=justify, no_wrap=True, min_width=len(name))
     return t
+
+
+BOX_EDGE = {"ok": FAINT, "warn": WARN, "fail": FAIL_EDGE}
+
+
+def box(title: str, body: RenderableType, level: str = "ok", extra: Text | str = "", *,
+        height: int | None = None, focused: bool = False) -> RichPanel:
+    """A section in a rounded box, its title in the top border. The border says the
+    section's state (peach for warn, red for fail) so a failing block is found
+    without reading it: a failing install used to look like a healthy one with
+    different words in it. extra is the title's counts and hints; focused draws the
+    title as a chip while the section has the scroll keys."""
+    head = Text(no_wrap=True, overflow="ellipsis")
+    head.append(f" ▶ {title} " if focused else title,
+                style=CHIP if focused else HEAD)
+    if extra:
+        head.append(" ")
+        head.append_text(extra if isinstance(extra, Text) else Text(extra, style=LABEL))
+    return RichPanel(body, box=ROUNDED, title=head, title_align="left", padding=(0, 1),
+                     border_style=BOX_EDGE.get(level, FAINT), height=height)
+
+
+class Lines:
+    """Lines already drawn at their width, as a renderable a box can hold."""
+
+    def __init__(self, lines: list[list[Segment]]):
+        self.lines = lines
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        for segs in self.lines:
+            yield from segs
+            yield Segment.line()

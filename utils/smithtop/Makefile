@@ -26,7 +26,19 @@ screenshots: ## redraw the README's screenshots from the made-up clusters (docs/
 	SMITHTOP_THEME=dark uv run python scripts/screenshots.py docs/screenshots
 	SMITHTOP_THEME=light uv run python scripts/screenshots.py docs/screenshots
 
+CATALOG := src/smithtop/catalog
+CATALOG_PATH := charts/langsmith/examples/langsmith-observability
+
+catalog: ## refresh the vendored observability catalog from the chart; REF=<helm branch, tag or commit>
+	@test -n "$(REF)" || { echo "REF=<ref of langchain-ai/helm> is required" >&2; exit 1; }
+	@sha=$$(gh api repos/langchain-ai/helm/commits/$(REF) --jq .sha) && \
+	for f in signals.json grafana-dashboard.json; do \
+	  gh api -H "Accept: application/vnd.github.raw" "repos/langchain-ai/helm/contents/$(CATALOG_PATH)/$$f?ref=$$sha" > $(CATALOG)/$$f || exit 1; \
+	done && \
+	printf 'repo    langchain-ai/helm\npath    %s\ncommit  %s\nfiles   signals.json grafana-dashboard.json (unmodified; refresh with `make catalog REF=<ref>`)\n' "$(CATALOG_PATH)" "$$sha" > $(CATALOG)/SOURCE && \
+	echo "catalog at $$sha"
+
 run: ## the dashboard from this checkout; ARGS="-C prod --check" passes flags
 	uv run smithtop $(ARGS)
 
-.PHONY: help install uninstall setup check screenshots run
+.PHONY: help install uninstall setup check screenshots catalog run

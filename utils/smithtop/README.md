@@ -8,10 +8,10 @@ Author: Matthew Turner.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glance-light.svg">
-  <img alt="smithtop's Glance tab on a made-up cluster with two failing pods and a growing ingest queue" src="docs/screenshots/glance-dark.svg">
+  <img alt="smithtop's Glance tab on a made-up cluster with two failing pods, the ingest queue backed up and the chart's alerts firing" src="docs/screenshots/glance-dark.svg">
 </picture>
 
-The screenshots are drawn from the made-up clusters of `smithtop fleet --test` by `make screenshots`.
+The screenshots are drawn by `make screenshots` from the made-up clusters of `smithtop fleet --test`, here a staging cluster with failing pods and a growing ingest queue, on the brand's background. In a terminal, smithtop paints no background, so your own background, font and transparency show through, and a quiet cluster draws flat lines.
 
 ## Install
 
@@ -65,7 +65,17 @@ The fleet page, one card per saved connection:
 
 `--help` lists every flag. `--check` exits 0 when no panel says **no access** or **error**; **unavailable** and **not configured** do not fail it. Before drawing anything smithtop checks the login, that the API server answers and the CA bundle, and stops with the reason and a fix.
 
-Keys: `Left`/`Right` or `1` to `3` switch tabs (Glance, Detail, Core), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `K` adds the LangSmith API key (shown in the hints only while there is none), `q` quits.
+Three tabs, each a level deeper, every section a box whose border turns peach or red with its state:
+
+1. **Glance**: everything at a glance. A verdict leads STATUS (`✖ 2 pods failing · LangSmith alert: backlog age`), then nodes, pods with requests and limits, the LangSmith vitals, warning events and run errors.
+2. **Cluster**: the infrastructure and the install. The discovered install (URL, version, settings, Helm releases), nodes, deployments and statefulsets, autoscaling, data stores as Kubernetes sees them, events, and the catalog's Kubernetes signals (OOMKilled, pods that cannot start, restarts, autoscalers at max).
+3. **LangSmith**: LangSmith and SmithDB in depth, from the chart's catalog (below), and the workspace's projects, slowest runs, feedback and limits.
+
+On a terminal of at least 120x40 the header grows into a bar with the cluster's facts, the keys and the LangSmith mark.
+
+![smithtop's Cluster tab on a made-up cluster: the install, nodes, workloads, autoscaling and the Kubernetes signals in boxes](docs/screenshots/cluster-dark.svg)
+
+Keys: `Left`/`Right` or `1`, `2` and `3` switch tabs (Glance, Cluster, LangSmith), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `r` refreshes now, `[` and `]` switch between connections, `K` adds the LangSmith API key (shown in the hints only while there is none), `q` quits.
 
 Light or dark: smithtop matches the background it is drawn on. It asks the terminal for its background colour (most terminals answer, on macOS, Linux and Windows, and tmux answers for the terminal it runs in), so a terminal that follows the system's appearance is followed too. When the terminal doesn't say, it reads `COLORFGBG`, then the desktop's setting (macOS appearance; the freedesktop portal, GNOME or KDE on Linux; the Windows app theme), skipping the desktop over SSH, and otherwise draws dark. `SMITHTOP_THEME=light` or `dark` chooses for you; `NO_COLOR=1` turns colour off.
 
@@ -78,20 +88,32 @@ The adapter is detected from the cluster; `--cloud kubernetes|aws|gcp|openshift`
 | an `*.eks.amazonaws.com` server | EKS | Kubernetes, plus CloudWatch, RDS, ElastiCache and S3 metrics |
 | a `gke_` context name, `gke-gcloud-auth-plugin` or `*.gke.goog` | GKE | Kubernetes, plus Cloud Monitoring (CPU, memory, network, volumes, log counts), Cloud SQL, Memorystore and GCS |
 | `route.openshift.io` served | OpenShift | Kubernetes, plus the cluster's Prometheus |
-| anything else (bare metal, AKS) | generic Kubernetes | metrics-server CPU and memory, kubelet volume use through `nodes/proxy` (optional), pod logs |
+| anything else (bare metal, AKS) | generic Kubernetes | the cluster's Prometheus when it can read one (an hour of CPU, memory, network and volume history from the first frame), else metrics-server CPU and memory (history builds from the samples since smithtop started) and kubelet volume use through `nodes/proxy` (optional); pod logs |
 
 Pods, workloads, events, rollouts, install discovery and pod logs come from the Kubernetes API on every platform. A missing permission shows **no access** in that panel and the rest keep working.
 
-### Core tab
+### The LANGSMITH block
+
+The block under the pods shows LangSmith's vitals: ingest, trace reads, the ingest queue, SmithDB, Postgres and Redis, each with an hour-long sparkline, its value and a colour. Where they come from, in order:
+
+1. **The cluster's Prometheus.** smithtop finds the Service the Prometheus Operator or kube-prometheus-stack labels and reads it through the API server's `services/proxy`; nothing to configure. History is there from the first frame, and no key is needed. The heading says `(prometheus)`.
+2. **An instance admin's LangSmith key.** The install's own health API, as Settings > Instance shows it. The heading says `(admin API)`.
+3. Neither: one muted line says `vitals need the cluster's Prometheus or an instance admin key`. A workspace key still fills the runs, failures, projects and limits rows below it.
+
+Neither the queries nor the levels are smithtop's. The trends are the queries of the LangSmith chart's observability dashboard, and each row's value and colour come from the chart's signals (`signals.json`: the expression, the early level and the alert level). Both files are vendored unmodified in `src/smithtop/catalog`, pinned to the commit named in `SOURCE`, and refreshed with `make catalog REF=<ref of langchain-ai/helm>`. A row turns yellow at a signal's early level and red at its alert level; when the chart's own alert for the row's signals is firing or pending (read from the rules API, groups `langsmith-*`, by the rule's `signal` label) that wins: red for a firing critical alert, yellow for anything else. Firing alerts are named at the block's heading and in the Glance verdict. A series Prometheus does not have shows as `no data`, never zero, except where the chart says an empty result is a healthy zero (no 5xx at all). Postgres and Redis rows need the chart's exporters (`postgres-exporter`, `redis-exporter` in `SIGNALS.md`).
+
+The made-up clusters of `smithtop fleet --test` name their sources (`prometheus + workspace key`, `admin key, no prometheus`, `metrics-server only, no key`) and read their numbers through the same code from canned Prometheus responses.
+
+### The LangSmith tab
+
+Tab 3 is the deep dive the Glance block summarises: LangSmith and SmithDB health as a grid of rounded boxes, one per catalog tab (Write path, Read path, Compaction, Stores, Agents, Egress; a tab with many rows is split by its catalog sections). Each row is a catalog signal or a dashboard panel with an hour of trend, its value in the catalog's unit and its level word (`ok`, `warn 10m`, `crit 30m`). A firing alert of the chart is named on the row it concerns (`✖ BacklogAge`, in red, with the box's border red); a pending or warning one is `▲` in yellow. Resources and Scaling are on tab 2. Below the grid are the workspace's projects, slowest runs, recent feedback, objects, usage limits and instance health, laid out to the height left; what does not fit is named in one line.
+
+Everything comes from the cluster's Prometheus and the chart's catalog, as above: no query or level is smithtop's. A box appears only for components the install runs, learned from which catalog queries return series (no ClickHouse, no Agents box); a query Prometheus will not run is `no data`, never a healthy zero. Without Prometheus an instance admin key fills a summary from the admin API, else one line says what would fill the tab.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/core-light.svg">
-  <img alt="The Core tab: the chart's alert rules by group, a firing backlog first" src="docs/screenshots/core-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/langsmith-light.svg">
+  <img alt="smithtop's LangSmith tab on a made-up staging cluster: the ingest queue box red with BacklogAge firing, the workspace below" src="docs/screenshots/langsmith-dark.svg">
 </picture>
-
-Whether LangSmith and SmithDB themselves are healthy, not just the cluster under them. smithtop finds the cluster's own Prometheus (the Service the Prometheus Operator or kube-prometheus-stack labels, read through the API server's `services/proxy`, nothing to configure) and shows the alert rules the LangSmith chart installs, grouped as the chart groups them: what is firing, what is pending, the current value and the chart's own advice. Thresholds and waits come from the chart's rules, never from smithtop, so they stay current with the chart you run.
-
-With no Prometheus, no `services/proxy` permission, or no chart rules (install the chart's monitoring), the tab says so at its top and falls back to what Kubernetes alone can tell: pods OOMKilled in the last 30 minutes, CrashLoopBackOff and ImagePullBackOff, a crashing platform-backend (check the licence key), StatefulSets with no ready pod and autoscalers at their maximum. Every signal it cannot read shows as `no data`, never `ok`.
 
 ## Connections
 
@@ -142,7 +164,7 @@ rules:
 # - apiGroups: [""]
 #   resources: [nodes/proxy]
 #   verbs: [get]
-# optional, for the Core tab to read the cluster's Prometheus:
+# optional, for an hour of history from the first frame and LangSmith's vitals, from the cluster's Prometheus:
 # - apiGroups: [""]
 #   resources: [services/proxy]
 #   resourceNames: ["kube-prometheus-stack-prometheus:9090"]  # your Prometheus Service
@@ -157,6 +179,8 @@ subjects:
 ```
 
 Bind the built-in `view` ClusterRole to the same subject, cluster-wide: a `RoleBinding` is not enough, because smithtop lists pods in every namespace. `view` cannot read Secrets and smithtop never asks.
+
+`get` on `services/proxy` for the Prometheus Service (the optional rule in the ClusterRole above) is what fills LangSmith's vitals and gives CPU, memory, network and volume history from the first frame. Without it smithtop falls back to metrics-server (history builds from the samples since it started) and to an instance admin's key for the vitals, and says so in the header and the LANGSMITH block.
 
 | Platform | Kubernetes | Cloud metrics (optional, separate identity) |
 | --- | --- | --- |

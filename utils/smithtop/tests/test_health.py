@@ -118,7 +118,7 @@ def test_glance_shows_the_block_or_what_it_needs():
     assert "LANGSMITH" in drawn and "ingest queue" in drawn
     assert "ingest 40.0/s · queue 900" in text(glance.summary_lines(results, NOW))
 
-    # A workspace key: the same block, from its own projects, with no word about admin.
+    # A workspace key and no Prometheus: its own projects, and one line on what would fill the vitals.
     activity = {"projects": 3, "minutes": 60, "run_count": 1200, "error_rate": 0.02,
                 "latency_p50": 0.8, "latency_p99": 9.5, "first_token_p50": 0.3,
                 "total_tokens": 2_400_000, "total_cost": 4.2}
@@ -131,7 +131,7 @@ def test_glance_shows_the_block_or_what_it_needs():
             "ls_limits": PanelResult("ok", data={"in_reject_set": False})}
     _, wide = glance.blocks(mine, NOW)
     c = Console(record=True, width=150)
-    c.print(next(b for b in wide if b.key == "instance").draw(150, 12))
+    c.print(next(b for b in wide if b.key == "instance").draw(150, 14))
     drawn = c.export_text()
     # Live values and window totals never share a line: each sits under its heading.
     live, window = map(flat, drawn.split("LAST 1h"))
@@ -142,7 +142,8 @@ def test_glance_shows_the_block_or_what_it_needs():
     for want in ("runs 1.2k", "errors 2.0% of runs · 24",
                  "p50 800ms · p99 9.5s", "first token 300ms", "tokens 2.4M · $4.20"):
         assert want in window
-    assert "admin" not in drawn and "no access" not in drawn
+    assert "no access" not in drawn
+    assert "vitals need the cluster's Prometheus or an instance admin key" in drawn
     assert "runs    20.0/min · 0.5/min failing" in text(glance.summary_lines(mine, NOW))
 
     # An admin key gets both: the install's rows, then its workspace's.
@@ -151,11 +152,12 @@ def test_glance_shows_the_block_or_what_it_needs():
     c = Console(record=True, width=150)
     c.print(next(b for b in wide if b.key == "instance").draw(150, 30))
     drawn = c.export_text()
-    assert "whole install + this key's workspace" in drawn
+    assert "whole install (admin API) + this key's workspace" in drawn
     assert drawn.index("ingest queue") < drawn.index("1 of 3 sending")
     # Install and workspace trends start in one column.
+    inner = [line.removeprefix("│ ") for line in drawn.splitlines()]  # the box's border
     starts = {line.index(next(ch for ch in line[14:] if ch in "▁▂▃▄▅▆▇█"), 14)
-              for line in drawn.splitlines()
+              for line in inner
               if line.startswith(("ingest ", "runs ", "failing ")) and any(
                   ch in line for ch in "▁▂▃▄▅▆▇█")}
     assert len(starts) == 1, starts
@@ -166,7 +168,7 @@ def test_glance_shows_the_block_or_what_it_needs():
                     "last_run_start_time": "2026-12-16T09:00:00Z"}))
     _, wide = glance.blocks(idle, NOW)
     c = Console(record=True, width=150)
-    c.print(next(b for b in wide if b.key == "instance").draw(150, 12))
+    c.print(next(b for b in wide if b.key == "instance").draw(150, 14))
     assert "runs 0 · last run" in flat(c.export_text())
     assert "errors" not in c.export_text()
     assert "runs    0.0/min · last run" in text(glance.summary_lines(idle, NOW))

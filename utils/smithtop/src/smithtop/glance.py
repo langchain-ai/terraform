@@ -24,7 +24,6 @@ from typing import Any
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.segment import Segment
-from rich.style import Style
 from rich.text import Text
 
 from . import fmt, health
@@ -41,7 +40,7 @@ from .cloud.base import (
     starting,
     unhealthy,
 )
-from .panel import PanelResult, retry_note
+from .panel import Lines, PanelResult, box, retry_note
 from .rollout import Rollout, describe, pod_roles, rollouts
 from .theme import (
     ACCENT,
@@ -154,16 +153,17 @@ def range_action(span: float, action: str) -> float:
     return span
 
 
-def _chart(name: str, h: ResourceHistory, full: float | None, show: Callable, now: float,
-           span: float, height: int,
-           marks: Sequence[float | tuple[float, str]] = ()) -> RenderableType:
+def _chart_parts(h: ResourceHistory, full: float | None, show: Callable, now: float,
+                 span: float, height: int, marks: Sequence[float | tuple[float, str]] = ()
+                 ) -> tuple[Text, RenderableType, float | None]:
+    """(what the title says, the chart, percent of the nodes' room in use)."""
     usage = epoch_series(h.usage)
     req = h.requests[-1][1] if h.requests else None
     lim = h.limits[-1][1] if h.limits else None
     used = usage[-1][1] if usage else None
     full = full or h.allocatable or lim or 0
     title = Text(no_wrap=True, overflow="ellipsis")
-    title.append(f"{name} ", style="bold")
+    pct = None
     if used is not None and full:
         pct = used / full * 100
         title.append(f"{pct:.0f}%", style="bold " + level_style(pct))
@@ -176,9 +176,19 @@ def _chart(name: str, h: ResourceHistory, full: float | None, show: Callable, no
         title.append(f"  lim {show(lim)} {lim / full * 100:.0f}%",
                      style=LABEL if lim <= full else BOLD_WARN)
     refs = [(v, s) for v, s in ((req, MARK_REQUEST), (lim, MARK_LIMIT)) if v]
-    chart = TimeChart(usage, now=now, span=span, full=full, height=max(2, height - 1),
+    chart = TimeChart(usage, now=now, span=span, full=full, height=max(2, height),
                       refs=refs, marks=marks)
-    return Group(title, chart)
+    return title, chart, pct
+
+
+def _chart(name: str, h: ResourceHistory, full: float | None, show: Callable, now: float,
+           span: float, height: int) -> RenderableType:
+    title, chart, _ = _chart_parts(h, full, show, now, span, height - 1)
+    return Group(Text.assemble((f"{name} ", "bold"), title), chart)
+
+
+def _pct_level(pct: float | None) -> str:
+    return "ok" if pct is None else "fail" if pct >= 90 else "warn" if pct >= 70 else "ok"
 
 
 def cluster_charts(res: ClusterResources, nodes: list[NodeInfo] | None, now: float,
@@ -613,12 +623,12 @@ def plan(height: int, width: int, pods: int, grouped: int, events: int,
          top_max: int = 14, top_min: int = 6) -> Plan:
     """How the glance page fits: charts give way first, then two columns (wide
     terminals), then folded replicas, then events; pods that still don't fit
-    are counted on the last line."""
+    are counted on the last line. The pods sit in a box: two border rows."""
     events = min(events, 3)
 
     def fit(n: int, cols: int, ev: int) -> int | None:
         rows = -(-n // cols)
-        top = height - 1 - ev - rows
+        top = height - 3 - ev - rows
         return min(top, top_max) if top >= top_min else None
 
     options = [(pods, 1, False, events)]
@@ -632,9 +642,9 @@ def plan(height: int, width: int, pods: int, grouped: int, events: int,
     for n, cols, group, ev in options:
         top = fit(n, cols, ev)
         if top is not None:
-            return Plan(top, group, cols == 2, ev, height - 1 - ev - top)
+            return Plan(top, group, cols == 2, ev, height - 3 - ev - top)
     cols = 2 if width >= 230 else 1
-    return Plan(top_min, True, cols == 2, 0, max(0, height - 1 - top_min))
+    return Plan(top_min, True, cols == 2, 0, max(0, height - 3 - top_min))
 
 
 # ------------------------------------------------------------------ summary
@@ -709,8 +719,7 @@ def look(results: dict[str, PanelResult], now: float,
         out.append((f"{plural(failing, 'pod')} failing", "fail"))
     if down_nodes := sum(1 for n in _ok(r, "nodes") or [] if not n.ready):
         out.append((f"{plural(down_nodes, 'node')} not ready", "fail"))
-    ds = (_ok(r, "datastores") or {}).get("rows") or []
-    if down := sum(1 for d in ds if re.match(r"0/\d+ ready|down", str(d.get("state")))):
+    if down := stores_down(_ok(r, "datastores") or {}):
         out.append((f"{plural(down, 'store')} down", "fail"))
     if (_ok(r, "ls_limits") or {}).get("in_reject_set"):
         out.append(("INGEST REJECTED", "fail"))
@@ -720,6 +729,10 @@ def look(results: dict[str, PanelResult], now: float,
         out.append((f"{plural(len(broken), 'panel')} failing", "fail"))
     if queue_growing(_ok(r, "ls_instance")):
         out.append(("ingest queue growing", "warn"))
+    vitals = _ok(r, "ls_vitals")
+    for alert in vitals.firing if vitals is not None else []:
+        out.append((f"LangSmith alert: {alert.name}" + (" pending" if alert.state == "pending" else ""),
+                    "fail" if alert.level == "crit" else "warn"))
     err = (_ok(r, "ls_activity") or {}).get("error_rate")
     if err is not None and err >= 0.05:
         out.append((f"{health.ratio(err)} of runs failing", "warn"))
@@ -738,6 +751,16 @@ def look(results: dict[str, PanelResult], now: float,
 VERDICT_ITEMS = 2
 # metrics-server refreshes about every 15 s and cloud monitoring every 60 s; older is stale.
 METRICS_STALE = 180.0
+
+
+def _worst(items: list[tuple[str, str]]) -> str:
+    """The worst level among look()'s items that call for action: ok, warn or fail."""
+    levels = {lvl for _, lvl in items}
+    return "fail" if "fail" in levels else "warn" if "warn" in levels else "ok"
+
+
+def stores_down(ds: dict[str, Any]) -> int:
+    return sum(1 for d in ds.get("rows") or [] if re.match(r"0/\d+ ready|down", str(d.get("state"))))
 
 
 def verdict(results: dict[str, PanelResult], now: float,
@@ -916,7 +939,8 @@ def summary_lines(results: dict[str, PanelResult], now: float,
 
 # ------------------------------------------------------------------- blocks
 
-SIDE_W = 64        # width of a sidebar column
+BOX_W = 4          # a box's two borders and its two padding columns
+SIDE_W = 68        # width of a sidebar column: 64 columns of content in its box
 POD_MIN_W = 120    # narrowest pod column worth drawing
 POD_MAX_W = 200    # widest pod column worth drawing; more width goes to the sidebar
 PODS_MIN = 8  # lines the pods keep (header, a few rows, legend) when the blocks under them need room
@@ -991,9 +1015,9 @@ class Block:
     """A titled box of the sidebar or the space under the pods, drawn at any size."""
 
     key: str
-    draw: Callable[[int, int], RenderableType]  # (width, height) -> renderable, title included
-    natural: int        # lines it wants, title included
-    min: int = 2
+    draw: Callable[[int, int], RenderableType]  # (width, height) -> its box, borders included
+    natural: int        # lines it wants, its two border rows included
+    min: int = 3
     max: int = 0        # 0: natural is the most it can use
     optional: bool = False
     # Scrolling, for blocks whose lines can outnumber their room: the page sets
@@ -1005,6 +1029,7 @@ class Block:
     parts: list[Block] = field(default_factory=list)  # a pair: [left, *stacked right]
     want_w: int = 0     # columns its lines need, when it can say (0: as many as it gets)
     footer: Text | None = None  # a last line the block always keeps
+    level: str = "ok"   # ok, warn or fail: its border's colour
 
     @property
     def most(self) -> int:
@@ -1022,42 +1047,41 @@ def _heading(name: str, extra: Text | str = "") -> Text:
 
 def _scrolled(blk: Block, name: str, extra: Text | str, body: list[Text],
               h: int) -> RenderableType:
-    """A heading and as much of body as fits h lines, from blk.offset; sets blk.scroll_max.
+    """A box h rows tall holding as much of body as fits, from blk.offset; sets blk.scroll_max.
 
-    The heading gives its own counts (extra), then, when not everything fits,
-    which lines are showing and how many are above and below; it is drawn
-    inverted while the block has the scroll keys.
+    The title gives its own counts (extra), then, when not everything fits, which
+    lines are showing and how many are above and below; it is drawn as a chip
+    while the block has the scroll keys.
     """
-    room = max(0, h - 1)
+    room = max(0, h - 2)  # the two border rows
     tail = [blk.footer] if blk.footer is not None and room > 1 else []
     room -= len(tail)  # a sticky last line: what the layout dropped outranks one more row
     blk.scroll_max = max(0, len(body) - room) if room else 0
     off = min(blk.offset, blk.scroll_max)
-    head = Text(no_wrap=True, overflow="ellipsis")
     blk.title = name
-    head.append(f"▶ {name} " if blk.focused else name,
-                style=CHIP if blk.focused else HEAD)
+    head = Text(no_wrap=True, overflow="ellipsis")
     if extra:
-        head.append(" ")
         head.append_text(extra if isinstance(extra, Text) else Text(extra, style=LABEL))
     if blk.scroll_max:
         below = len(body) - off - room
-        head.append(f" · showing {off + 1}–{off + room}", style=HEAD)
+        head.append(f" · showing {off + 1}-{off + room}", style=HEAD)
         arrows = " ".join(a for a in (f"↑{off}" if off else "", f"↓{below}" if below else "") if a)
         head.append(f" {arrows}", style=HEAD)
         head.append("  ↑/↓ scroll" if blk.focused else "  Tab to scroll", style=LABEL)
-    return Group(head, *body[off: off + room], *tail)
+    return box(name, Group(*body[off: off + room], *tail), blk.level, head, height=h,
+               focused=blk.focused)
 
 
 def _text_block(key: str, name: str, lines: list[Text], extra: Text | str = "",
-                optional: bool = False, wrap: bool = False, most: int = 0) -> Block:
+                optional: bool = False, wrap: bool = False, most: int = 0,
+                level: str = "ok") -> Block:
     """most: the lines it shows at once, if capped; the rest scroll."""
     for t in lines:
         if not wrap:
             t.no_wrap, t.overflow = True, "ellipsis"
     shown = min(len(lines), most) if most else len(lines)
-    blk = Block(key, lambda w, h: Text(""), shown + 1, min=min(shown + 1, 3),
-                optional=optional)
+    blk = Block(key, lambda w, h: Text(""), shown + 2, min=min(shown + 2, 4),
+                optional=optional, level=level)
     blk.draw = lambda w, h: _scrolled(blk, name, extra, lines, h)
     return blk
 
@@ -1073,11 +1097,12 @@ def _status_line(results: dict[str, PanelResult], key: str) -> Text:
     return t
 
 
-def _chart_block(key: str, title: Callable[[int], Text],
-                 chart: Callable[[int], RenderableType], optional: bool = False) -> Block:
+def _chart_block(key: str, name: str, title: Text,
+                 chart: Callable[[int], RenderableType], level: str = "ok",
+                 optional: bool = False) -> Block:
     def draw(w: int, h: int) -> RenderableType:
-        return Group(title(w), chart(max(2, h - 1)))
-    return Block(key, draw, natural=9, min=5, max=14, optional=optional)
+        return box(name, chart(max(2, h - 2)), level, title, height=h)
+    return Block(key, draw, natural=10, min=6, max=15, optional=optional)
 
 
 def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
@@ -1085,7 +1110,8 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
     """(sidebar blocks in priority order, wide blocks for under the pods)."""
     r = results
     side: list[Block] = [_text_block("status", "STATUS", summary_lines(r, now),
-                                     verdict(r, now, optional))]
+                                     verdict(r, now, optional),
+                                     level=_worst(look(r, now, optional)))]
     nodes = _ok(r, "nodes")
     if nodes:
         side.append(_node_block(nodes, now, span))
@@ -1100,19 +1126,18 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
         for name, hist, full, show in (("CPU", res.cpu, cpu_full, fmt.cpu_short),
                                        ("MEM", res.memory, mem_full, fmt.bytes_short)):
             def draw(w: int, h: int, name=name, hist=hist, full=full, show=show):
-                return _chart(name, hist, full, show, now, span, h, marks)
-            side.append(Block(name.lower(), draw, natural=9, min=5, max=14))
+                title, chart, pct = _chart_parts(hist, full, show, now, span, h - 2, marks)
+                return box(name, chart, _pct_level(pct), title, height=h)
+            side.append(Block(name.lower(), draw, natural=10, min=6, max=15))
         if res.net_rx or res.net_tx:
             rx, tx = epoch_series(res.net_rx), epoch_series(res.net_tx)
             total = _sum_series([s for s in (rx, tx) if s]) if rx or tx else []
 
-            def net_title(w: int) -> Text:
-                t = _heading("NET")
-                t.append(f" ↓{fmt.bytes_short(rx[-1][1] if rx else None)}/s", style="bold")
-                t.append(f" ↑{fmt.bytes_short(tx[-1][1] if tx else None)}/s", style="bold")
-                t.append("  in+out, all nodes", style=LABEL)
-                return t
-            side.append(_chart_block("net", net_title, lambda h: TimeChart(
+            net = Text(no_wrap=True, overflow="ellipsis")
+            net.append(f"↓{fmt.bytes_short(rx[-1][1] if rx else None)}/s", style="bold")
+            net.append(f" ↑{fmt.bytes_short(tx[-1][1] if tx else None)}/s", style="bold")
+            net.append("  in+out, all nodes", style=LABEL)
+            side.append(_chart_block("net", "NET", net, lambda h: TimeChart(
                 total, now=now, span=span, full=None, height=h,
                 unit=fmt.bytes_short, color=CHART_NET, binary=True, marks=marks)))
     else:
@@ -1131,15 +1156,12 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
         log_lines = log_errs = []
         note = ""
     if log_lines:
-        def logs_title(w: int) -> Text:
-            t = _heading("LOGS")
-            last = log_lines[-1][1]
-            err = log_errs[-1][1] if log_errs else 0
-            t.append(f" {last:.0f}/min", style="bold")
-            t.append(f" · {err:.0f} errors/min", style=BOLD_FAIL if err else OK)
-            t.append(f"  {note}", style=LABEL)
-            return t
-        side.append(_chart_block("logs", logs_title, lambda h: TimeChart(
+        logs = Text(no_wrap=True, overflow="ellipsis")
+        err = log_errs[-1][1] if log_errs else 0
+        logs.append(f"{log_lines[-1][1]:.0f}/min", style="bold")
+        logs.append(f" · {err:.0f} errors/min", style=BOLD_FAIL if err else OK)
+        logs.append(f"  {note}", style=LABEL)
+        side.append(_chart_block("logs", "LOGS", logs, lambda h: TimeChart(
             log_lines, now=now, span=span, full=None, height=h,
             unit=lambda v: f"{v:.0f}", overlay=log_errs, color=ACCENT, marks=marks)))
 
@@ -1147,7 +1169,8 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
         side.append(ls_runs)
     ds = _ok(r, "datastores")
     if ds is not None:
-        side.append(_text_block("datastores", "DATASTORES", _datastore_lines(ds)))
+        side.append(_text_block("datastores", "DATASTORES", _datastore_lines(ds),
+                                level="fail" if stores_down(ds) else "ok"))
     else:
         side.append(_text_block("datastores", "DATASTORES", [_status_line(r, "datastores")]))
     st = _ok(r, "storage")
@@ -1155,9 +1178,11 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
         side.append(_text_block("storage", "BUCKETS", _bucket_lines(st), optional=True))
     wl = _ok(r, "k8s_workloads")
     if wl is not None:
-        side.append(_text_block("workloads", "WORKLOADS",
-                                _workload_lines(wl, _scalings(r, now, SCALE_RECENT), now),
-                                optional=True))
+        scalings = _scalings(r, now, SCALE_RECENT)
+        growing = {sc.target for sc in scalings if sc.up}
+        short = any(w.ready < w.desired and not w.rolling and w.name not in growing for w in wl)
+        side.append(_text_block("workloads", "WORKLOADS", _workload_lines(wl, scalings, now),
+                                optional=True, level="fail" if short else "ok"))
 
     # LangSmith first under the pods, then the cluster's warnings and the runs that
     # failed, each a few lines at a time (they scroll), so all three keep a place.
@@ -1176,7 +1201,7 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
             lines.append(t)
         wide.append(_text_block("events", "WARNING EVENTS", lines,
                                 f"{len(events)} total · kept ~1h",  # Kubernetes' event TTL
-                                most=FEW))
+                                most=FEW, level="warn"))
     errors = _ok(r, "ls_errors")
     if errors:
         lines = [Text.assemble((f"{fmt.ago(e.get('start_time'), when):>4} ", LABEL),
@@ -1187,7 +1212,8 @@ def blocks(results: dict[str, PanelResult], now: float, span: float = RANGES[0],
         m = (_ok(r, "ls_activity") or {}).get("minutes")
         wide.append(_text_block("run_errors", "RUN ERRORS", lines,
                                 f"latest {len(errors)} in the last {fmt.window(m)}" if m
-                                else f"latest {len(errors)} in the window", most=FEW))
+                                else f"latest {len(errors)} in the window", most=FEW,
+                                level="warn"))
     return side, wide
 
 
@@ -1223,7 +1249,8 @@ def _node_block(nodes: list[NodeInfo], now: float, span: float) -> Block:
         lines.append(t)
     m = span_text(span)
     head = Text(f"{len(nodes)} · cpu {m} · mem {m}, % of allocatable", style=LABEL)
-    return _text_block("nodes", "NODES", lines, head)
+    return _text_block("nodes", "NODES", lines, head,
+                       level="fail" if any(not n.ready for n in nodes) else "ok")
 
 
 RATE_HISTORY = 2 * 3600  # seconds of per-minute run rates kept (langsmith.RunRatePanel.HISTORY)
@@ -1252,22 +1279,27 @@ def window_head(minutes: int | None, note: str = "") -> Text:
                          no_wrap=True, overflow="ellipsis")
 
 
+VITALS_HINT = "vitals need the cluster's Prometheus or an instance admin key"
+
+
 @dataclass
 class LangSmithView:
     """LangSmith's health as this key sees it, split into what's live and what
     is totalled over the window, so the two are never mixed on one line.
 
-    live: with an instance admin's key the whole install's ingest, queues,
-    SmithDB, Postgres and Redis (each the latest minute's snapshot), then any
-    workspace key's runs and failures a minute, projects sending and limits.
+    live: the whole install's vitals (ingest, trace reads, the ingest queue, SmithDB, Postgres,
+    Redis) from the cluster's Prometheus, else from an instance admin's key, else one line
+    saying what would fill them; then any workspace key's runs and failures a minute, projects
+    sending and limits.
     window: the key's projects' root runs over the window, from /runs/stats."""
     install: list[health.Row]
     live: list[health.Row]
     window: list[health.Row]
     minutes: int | None   # the window those rows cover
-    scope: Text           # what the rows cover
+    scope: Text           # what the rows cover, where the vitals came from, the firing alerts
     why: Text | None      # when there are no rows: what's missing
     admin: bool           # the instance health API answered
+    hint: Text | None = None  # the vitals' absence, in one line
 
     def live_lines(self, now: float, span: float, width: int) -> list[Text]:
         """span is the trends' width: the instance rows read the last hour, and
@@ -1280,6 +1312,8 @@ class LangSmithView:
         if self.admin and not self.install:
             body.insert(0, Text("no snapshots in the last hour: is langsmith-queue running?",
                                 style=WARN))
+        if self.hint is not None:
+            body.insert(0, self.hint)
         return body
 
     def window_lines(self, width: int) -> list[Text]:
@@ -1298,47 +1332,69 @@ class LangSmithView:
         if self.why is not None:
             return 1
         return (1 + max(len(self.install), 1 if self.admin else 0) + len(self.live)
-                + (1 + len(self.window) if self.window else 0))
+                + (self.hint is not None) + (1 + len(self.window) if self.window else 0))
 
 
 def langsmith_view(r: dict[str, PanelResult], keyboard: bool = True) -> LangSmithView:
     """keyboard: the page has the K key; the fleet cards don't, and say where to find it."""
-    inst = _ok(r, "ls_instance")
+    vitals, inst = _ok(r, "ls_vitals"), _ok(r, "ls_instance")
     activity, rate, limits = _ok(r, "ls_activity"), _ok(r, "ls_rate"), _ok(r, "ls_limits")
-    install = health.rows(inst) if inst is not None else []
+    # Prometheus first: it has the hour behind it and needs no admin key.
+    install = vitals.rows if vitals is not None else health.rows(inst) if inst is not None else []
     live, window = health.workspace_rows(activity, rate, limits)
     why = None
-    if inst is None and not live and not window:
+    if vitals is None and inst is None and not live and not window:
         why = _status_line(r, "ls_activity" if "ls_activity" in r else "ls_rate")
         if "not configured" in why.plain or "ls_activity" not in r and "ls_rate" not in r:
             # Information, not a fault: the cluster side needs no key.
             why = Text("add a workspace API key: press K" if keyboard else
-                       "add a workspace API key: Enter to open it, then k", style=LABEL)
+                       "add a workspace API key: Enter to open it, then K", style=LABEL)
     scope = []
-    if inst is not None:
-        scope.append("whole install")
+    if vitals is not None:
+        scope.append("whole install (prometheus)")
+    elif inst is not None:
+        scope.append("whole install (admin API)")
     if live or window:
         n = (activity or {}).get("projects")
         scope.append(f"this key's workspace ({n} projects)" if n else "this key's workspace")
-    return LangSmithView(install, live, window, (activity or {}).get("minutes"),
-                         Text(" + ".join(scope), style=LABEL), why, inst is not None)
+    # The firing alerts lead: on a narrow block the heading is cut from the right.
+    head = Text()
+    for i, alert in enumerate(vitals.firing if vitals is not None else []):
+        head.append(("✖ " if i == 0 else ", ") + alert.name,
+                    style=BOLD_FAIL if alert.level == "crit" else BOLD_WARN)
+    head.append(("  " if head.plain else "") + " + ".join(scope), style=LABEL)
+    hint = None
+    if vitals is None and inst is None and why is None:
+        hint = Text(VITALS_HINT, style=LABEL)
+    return LangSmithView(install, live, window, (activity or {}).get("minutes"), head, why,
+                         inst is not None and vitals is None, hint)
+
+
+def _langsmith_level(r: dict[str, PanelResult]) -> str:
+    """The LANGSMITH block's border: only what is LangSmith's own (the verdict's
+    other items, pods and nodes, colour their own blocks)."""
+    own = [(text, lvl) for text, lvl in look(r, 0.0)
+           if lvl != "info" and (text.startswith(("LangSmith", "INGEST", "ingest queue"))
+                                 or "of runs failing" in text)]
+    return _worst(own)
 
 
 def _instance_block(r: dict[str, PanelResult], now: float, span: float) -> Block:
     """The LANGSMITH block: see LangSmithView."""
     view = langsmith_view(r)
+    level = _langsmith_level(r)
     if view.why is not None:
-        blk = _text_block("instance", "LANGSMITH", [view.why], optional=True)
-        blk.want_w = 60
+        blk = _text_block("instance", "LANGSMITH", [view.why], optional=True, level=level)
+        blk.want_w = 40  # the sentence in its box; the rest of the row goes to the events beside it
         return blk
 
     def draw(w: int, h_: int) -> RenderableType:
-        return _scrolled(blk, "LANGSMITH", view.scope, view.lines(now, span, w), h_)
+        return _scrolled(blk, "LANGSMITH", view.scope, view.lines(now, span, w - BOX_W), h_)
     count = view.count()
     # Not optional: with no room under the pods it goes into the sidebar, after the charts.
-    blk = Block("instance", draw, natural=max(count, 1) + 1, min=min(count + 1, 3),
-                want_w=max([t.cell_len for t in view.lines(now, span, PAIR_LEFT)]
-                           + [len("LANGSMITH ") + view.scope.cell_len]) + 1)
+    blk = Block("instance", draw, natural=max(count, 1) + 2, min=min(count + 2, 4), level=level,
+                want_w=max([t.cell_len for t in view.lines(now, span, PAIR_LEFT - BOX_W)]
+                           + [len("LANGSMITH ") + view.scope.cell_len]) + 1 + BOX_W)
     return blk
 
 
@@ -1491,27 +1547,28 @@ def choose_layout(width: int, height: int, pods: int, grouped: int, side_lines: 
     folded; in one column, or more when one would be wider than pod_max
     (pod_widths gives pod_min and pod_max for the names at hand). Only when
     pods can't use more columns does the sidebar take extra width."""
-    if width < SIDE_W + 1 + pod_min:
+    avail = width - BOX_W  # the pods' box takes its borders from what the pods can use
+    if avail < SIDE_W + 1 + pod_min:
         return None
     want = max(1, -(-side_lines // height))
     for group, n in ((False, pods), (True, grouped)):
         for k in (1, 2, 3):
             rows = -(-n // k)
-            if rows + 2 > height:  # header and legend
+            if rows + 4 > height:  # header, legend and the pods' box
                 continue
-            room = (width - (k * pod_min + k - 1)) // (SIDE_W + 1)
+            room = (avail - (k * pod_min + k - 1)) // (SIDE_W + 1)
             if room < 1:
                 break
             side = min(room, want)
-            pods_w = width - side * (SIDE_W + 1)
+            pods_w = avail - side * (SIDE_W + 1)
             more_cols = k < 3 and pods_w >= (k + 1) * (pod_min + 1) and n > 8 * (k + 1)
             if pods_w > k * (pod_max + 1) and more_cols:
                 continue  # use the width for another pod column
             if pods_w > k * (pod_max + 1):  # pods can't use it: more sidebar
-                side = min(room, -(-(width - k * (pod_max + 1)) // (SIDE_W + 1)))
+                side = min(room, -(-(avail - k * (pod_max + 1)) // (SIDE_W + 1)))
             return Layout(max(1, side), k, group, rows)
-    k = max(1, min(3, (width - SIDE_W - 1) // (pod_min + 1)))
-    return Layout(1, k, True, height - 2)
+    k = max(1, min(3, (avail - SIDE_W - 1) // (pod_min + 1)))
+    return Layout(1, k, True, height - 4)
 
 
 # --------------------------------------------------------------------- page
@@ -1601,31 +1658,29 @@ class GlancePage:
 
     def _pods(self, console, options, w: int, h: int, cols: int, group: bool, pods_data,
               pods, metrics, activity) -> list[list[Segment]]:
-        """The pod list in h lines. When it doesn't fit, a window onto it that the
-        scroll keys move, with a line saying which rows are showing."""
+        """The pods' box in h lines. When the list doesn't fit, a window onto it that
+        the scroll keys move, the rows showing named in the box's title."""
+        focused = getattr(self, "focus", "") == "pods"
         if pods_data is None:
-            return _render(console, options, Group(_heading("PODS"),
-                                                   _status_line(self.results, "k8s_pods")), w, 2)
-        col_w = (w - (cols - 1)) // cols
+            return _render(console, options, box(
+                "PODS", _status_line(self.results, "k8s_pods"), height=h), w, h)
+        iw, ih = w - BOX_W, h - 2
+        col_w = (iw - (cols - 1)) // cols
         header, rows = pod_lines(pods, metrics, activity, self.now, col_w, group=group,
                                  sort=self.sort, span=self.span, roles=_roles(self.results, self.now))
-        per = max(1, h - 2)  # less the header and the legend
+        per = max(1, ih - 2)  # less the header and the legend
         capacity = per * cols
+        extra = Text(no_wrap=True, overflow="ellipsis")
         if len(rows) > capacity:
-            page = max(1, capacity - 1)
-            top = len(rows) - page
-            self.view.record("pods", top, page, "PODS")
+            top = len(rows) - capacity
+            self.view.record("pods", top, capacity, "PODS")
             off = min(self.view.offsets.get("pods", 0), top)
-            focused = getattr(self, "focus", "") == "pods"
-            where = Text(no_wrap=True, overflow="ellipsis")
-            where.append(f"▶ PODS {off + 1}–{off + page} of {len(rows)} " if focused
-                         else f"pods {off + 1}–{off + page} of {len(rows)}",
-                         style=CHIP if focused else HEAD)
+            extra.append(f"{off + 1}-{off + capacity} of {len(rows)}", style=HEAD)
             if off == 0 and self.sort == Sort():
-                where.append(" · problems first", style=LABEL)
-            where.append("  ↑/↓ PgUp/PgDn scroll" if focused else "  Tab, then ↑/↓ to scroll",
+                extra.append(" · problems first", style=LABEL)
+            extra.append("  ↑/↓ PgUp/PgDn scroll" if focused else "  Tab, then ↑/↓ to scroll",
                          style=LABEL)
-            rows = rows[off: off + page] + [where]
+            rows = rows[off: off + capacity]
         used = -(-len(rows) // cols) if rows else 0
         out = []
         for i in range(used + 1):
@@ -1636,11 +1691,19 @@ class GlancePage:
                                               else Text(""))
                 if c:
                     line.append(Segment(" "))
-                cw = col_w if c < cols - 1 else w - (cols - 1) * (col_w + 1)
+                cw = col_w if c < cols - 1 else iw - (cols - 1) * (col_w + 1)
                 line.extend(_render(console, options, text, cw, 1)[0])
             out.append(line)
-        out += _render(console, options, self._legend(group), w, 1)
-        return out
+        out += _render(console, options, self._legend(group), iw, 1)
+        return _render(console, options, box("PODS", Lines(out), self._pods_level(), extra,
+                                             height=h, focused=focused), w, h)
+
+    def _pods_level(self) -> str:
+        pods = (_ok(self.results, "k8s_pods") or {}).get("pods") or []
+        young = [p for p in pods if starting(p, self.now)]
+        if any(unhealthy(p) and p not in young for p in pods):
+            return "fail"
+        return "warn" if young else "ok"
 
     def _legend(self, group: bool) -> Text:
         """One line under the pods, most important first, since narrow screens cut
@@ -1695,23 +1758,23 @@ class GlancePage:
         no room goes to the sidebar.
         """
         rows = len(_rows(pods, metrics, lay.group)) if pods_data else 1
-        pods_need = -(-rows // lay.pod_cols) + 2  # the header and the legend
-        want = sum(b.natural + 1 for b in wide)   # each with a blank line above
+        pods_need = -(-rows // lay.pod_cols) + 4  # header, legend and the box's borders
+        want = sum(b.natural for b in wide)
         room = H - pods_need
         if want > room:
             room = max(room, min(want, H - PODS_MIN))
         sizes: dict[str, int] = {}
         left = room
         for b in wide:  # first everyone's minimum, in order
-            if left >= b.min + 1:
+            if left >= b.min:
                 sizes[b.key] = b.min
-                left -= b.min + 1
+                left -= b.min
         for b in wide:  # then the rest of what each wants, in order
             if b.key in sizes:
                 more = min(b.natural - sizes[b.key], left)
                 sizes[b.key] += more
                 left -= more
-        used = sum(h + 1 for h in sizes.values())
+        used = sum(sizes.values())
         return max(3, H - used), sizes
 
     @staticmethod
@@ -1723,8 +1786,8 @@ class GlancePage:
         right = [b for b in wide if b is not left]
         if w < PAIR_W or left is None or not right:
             return wide
-        r_nat = sum(b.natural for b in right) + len(right) - 1
-        r_min = sum(b.min for b in right) + len(right) - 1
+        r_nat = sum(b.natural for b in right)
+        r_min = sum(b.min for b in right)
         return [Block("pair", lambda w_, h_: Text(""), max(left.natural, r_nat),
                       min=max(left.min, r_min), parts=[left, *right])]
 
@@ -1732,17 +1795,17 @@ class GlancePage:
                     ) -> list[list[Segment]]:
         """The pair's two columns, h lines; the right column's blocks share h as
         _split shares the space under the pods: each its minimum, then the rest
-        in order, a blank line between them."""
+        in order, no gap: each has its own border."""
         left, *right = pair.parts
         lw = min(left.want_w or PAIR_LEFT, PAIR_LEFT, w * 3 // 5)
-        rw = w - lw - 3
+        rw = w - lw - 1
         lines_l = _render(console, options, left.draw(lw, h), lw, h)
-        self.view.record(left.key, left.scroll_max, h - 1, left.title)
+        self.view.record(left.key, left.scroll_max, h - 2, left.title)
         sizes: dict[str, int] = {}
         room = h
         for b in right:
-            if room >= b.min + (1 if sizes else 0):
-                room -= b.min + (1 if sizes else 0)
+            if room >= b.min:
+                room -= b.min
                 sizes[b.key] = b.min
         for b in right:
             if b.key in sizes:
@@ -1753,12 +1816,10 @@ class GlancePage:
         for b in right:
             if b.key not in sizes:
                 continue
-            if lines_r:
-                lines_r.append([Segment(" " * rw)])
             lines_r += _render(console, options, b.draw(rw, sizes[b.key]), rw, sizes[b.key])
-            self.view.record(b.key, b.scroll_max, sizes[b.key] - 1, b.title)
+            self.view.record(b.key, b.scroll_max, sizes[b.key] - 2, b.title)
         blank_r = [Segment(" " * rw)]
-        return [lines_l[i] + [Segment(" │ ", style=_RULE)]
+        return [lines_l[i] + [Segment(" ")]
                 + (lines_r[i] if i < len(lines_r) else blank_r) for i in range(h)]
 
     def _wide(self, console, options, W, H, lay: Layout, side, wide, pods_data, pods, metrics,
@@ -1791,7 +1852,7 @@ class GlancePage:
             lines: list[list[Segment]] = []
             for b, h in column:
                 lines += _render(console, options, b.draw(SIDE_W, h), SIDE_W, h)
-                self.view.record(b.key, b.scroll_max, h - 1, b.title)
+                self.view.record(b.key, b.scroll_max, h - 2, b.title)
             side_cols.append(lines)
         pod_lines_ = self._pods(console, options, pods_w, pods_h, lay.pod_cols, lay.group,
                                 pods_data, pods, metrics, activity)
@@ -1799,12 +1860,11 @@ class GlancePage:
         for b in wide:
             if b.key in sizes:
                 h = sizes[b.key]
-                placed.append([Segment(" " * pods_w)])
                 if b.parts:
                     placed += self._pair_lines(console, options, b, pods_w, h)
                     continue
                 placed += _render(console, options, b.draw(pods_w, h), pods_w, h)
-                self.view.record(b.key, b.scroll_max, h - 1, b.title)
+                self.view.record(b.key, b.scroll_max, h - 2, b.title)
         left = pod_lines_ + placed
         out = []
         blank_side = [Segment(" " * SIDE_W)]
@@ -1812,7 +1872,7 @@ class GlancePage:
             line: list[Segment] = []
             for c in side_cols:
                 line.extend(c[i] if i < len(c) else blank_side)
-                line.append(Segment("│", style=_RULE))
+                line.append(Segment(" "))
             line.extend(left[i] if i < len(left) else [Segment(" " * pods_w)])
             out.append(line)
         return out
@@ -1839,19 +1899,16 @@ class GlancePage:
         parts: list[tuple[RenderableType, int]] = []
         for b, w in shown:
             parts += [(b.draw(w, top), w), (Text(" "), 1)]
-            self.view.record(b.key, b.scroll_max, top - 1, b.title)
+            self.view.record(b.key, b.scroll_max, top - 2, b.title)
         out = _hstack(console, options, parts, top) if parts else []
         out += self._pods(console, options, W, pods_h, 1, fit.group, pods_data, pods, metrics,
                           activity)
         for b in wide:  # under the pods; here there's no sidebar to fall back to
             if b.key in sizes:
-                out.append([Segment(" " * W)])
                 if b.parts:
                     out += self._pair_lines(console, options, b, W, sizes[b.key])
                     continue
                 out += _render(console, options, b.draw(W, sizes[b.key]), W, sizes[b.key])
-                self.view.record(b.key, b.scroll_max, sizes[b.key] - 1, b.title)
+                self.view.record(b.key, b.scroll_max, sizes[b.key] - 2, b.title)
         return out
 
-
-_RULE = Style(color=FAINT)

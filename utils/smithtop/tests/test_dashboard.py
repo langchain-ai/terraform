@@ -46,7 +46,6 @@ def test_screen_renders_with_per_panel_failures(cfg, tmp_path):
     assert "v0.13.4" in out                   # LangSmith reached at the discovered URL
     assert any(urlsplit(w.strip(" ,)")).hostname == "ls.example.test"
                for w in out.split() if w.startswith("https://"))  # discovery panel
-    assert "USAGE LIMITS  no access" in out   # refused panel marked, not fatal
     assert "frontend-6c-xyz" in out           # pods drawn without metrics
     assert "logs" in out and "needs roles/monitoring.viewer" in out  # logs come from pods
     assert "GKE proj/us-central1/prod" in out
@@ -54,7 +53,7 @@ def test_screen_renders_with_per_panel_failures(cfg, tmp_path):
 
 
 class Boom(Panel):
-    key, title = "boom", "Boom"
+    key, title, group = "boom", "Boom", "cloud"
 
     def fetch(self):
         return 1
@@ -67,7 +66,7 @@ def test_render_bug_is_contained(cfg, tmp_path):
     panels = [Boom()]
     out = all_tabs(console(), cfg, panels, run_panels(panels),
                    gcp_adapter(cfg, tmp_path, FakeSession()))
-    assert "render error: RuntimeError" in out  # a panel no tab names still shows
+    assert "render error: RuntimeError" in out  # a cloud panel no tab names still shows, in its own box
 
 
 def test_check_exit_codes(cfg, tmp_path):

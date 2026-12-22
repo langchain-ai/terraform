@@ -34,7 +34,9 @@ def body(send: Callable[[], Any], what: str, secrets: list[str | None]) -> str:
     if resp.status_code in (400, 404):
         raise Skipped
     check_status(resp, what, secrets)
-    return resp.text or ""
+    # pods/log is text/plain with no charset, so requests decodes it as Latin-1 and the
+    # 0x85 byte inside a UTF-8 "…" became a line break.
+    return resp.content.decode("utf-8", errors="replace")
 
 
 def read(get: KubeGet, text: KubeText, namespaces: list[str], since: str,

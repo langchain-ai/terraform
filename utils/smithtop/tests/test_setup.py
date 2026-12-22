@@ -276,3 +276,25 @@ def test_a_main_without_a_dashboard_never_asks_for_a_key(tmp_path, monkeypatch):
     monkeypatch.setattr("smithtop.cli.run_dashboard", lambda runtimes, **kw: seen.update(kw))
     assert run(tmp_path, "--once")[0] == 0
     assert callable(seen["on_key"])
+
+
+@pytest.mark.parametrize("bad", ["lsv2_pt_abc…", "lsv2_pt_“abc", "lsv2 pt abc"])
+def test_a_key_with_non_ascii_or_inner_spaces_is_refused_and_asked_again(bad):
+    from smithtop.cli import ask_key
+    answers = iter([bad, GOOD])
+    buf = io.StringIO()
+    assert ask_key(lambda _: next(answers), Console(file=buf, width=200)) == GOOD
+    assert "plain ASCII" in buf.getvalue() and bad not in buf.getvalue()
+
+
+def test_a_non_ascii_key_in_the_client_is_a_panel_error_not_a_traceback(ls_cfg):
+    from dataclasses import replace
+
+    from smithtop.config import Secret
+    from smithtop.errors import NotConfigured
+    from smithtop.langsmith import LangSmithClient
+    client = LangSmithClient(replace(ls_cfg, api_key=Secret("lsv2_pt_abc…")),
+                             lambda: "https://ls.example.test", session=FakeSession())
+    with pytest.raises(NotConfigured, match="ASCII") as e:
+        client.get("/api/v1/sessions")
+    assert "abc" not in str(e.value)

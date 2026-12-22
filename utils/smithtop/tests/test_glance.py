@@ -94,7 +94,7 @@ def test_plan_fits_in_order():
     assert (p.top, p.group, p.two, p.events) == (14, False, False, 3)
     # Charts shrink before anything else gives way.
     p = plan(40, 200, pods=25, grouped=12, events=5)
-    assert (p.top, p.group) == (11, False)
+    assert (p.top, p.group) == (9, False)
     # Then replicas fold (two columns need a wide terminal).
     p = plan(40, 200, pods=45, grouped=30, events=5)
     assert p.group and not p.two and p.top == 6 and p.rows == 30
@@ -102,7 +102,7 @@ def test_plan_fits_in_order():
     assert p.two and not p.group
     # Then events drop; what's left over is counted, never scrolled.
     p = plan(30, 120, pods=45, grouped=30, events=5)
-    assert p.group and p.events == 0 and p.rows == 23
+    assert p.group and p.events == 0 and p.rows == 21
 
 
 # ---------------------------------------------------------------- activity
@@ -233,10 +233,11 @@ def test_glance_page_fits_and_shows_each_pod():
     assert "CrashLoopBackOff" in out
     assert "GET / 1/m" in out and " 1h " in out
     assert re.search(r"200m +500m +1 ", out)  # used, requested, limit: their own columns
-    assert "LOGS 1500/min · 3 errors/min" in out
+    assert "LOGS 1500/min · 3 errors/min" in "\n".join(
+        lines_of(GlancePage(results, NOW), width=200, height=45))
 
     # Too short for every pod: healthy replicas fold into one line.
-    rows = lines_of(GlancePage(results, NOW), width=150, height=10)
+    rows = lines_of(GlancePage(results, NOW), width=150, height=13)
     out = "\n".join(rows)
     assert "web ×4" in out and re.search(r"800m +2 +4 ", out) and "db-0" in out
 
@@ -399,9 +400,9 @@ def test_blocks_under_the_pods_keep_room_and_each_section_scrolls():
     view = View()
     rows = lines_of(GlancePage(results, NOW, view=view), width=200, height=40)
     out = "\n".join(rows)
-    assert "WARNING EVENTS 30 total · kept ~1h · showing 1–5 ↓25  Tab to scroll" in out
+    assert "WARNING EVENTS 30 total · kept ~1h · showing 1-5 ↓25  Tab to scroll" in out
     assert "warning 0" in out and "warning 4" in out and "warning 5" not in out  # 5 at once
-    assert "pods 1–" in out and "of 60" in out
+    assert "PODS 1-" in out and "of 60" in out
     assert view.sections[-2:] == ["pods", "events"]
     assert out.index("LANGSMITH") < out.index("WARNING EVENTS")    # LangSmith comes first
     # With room, side by side: LangSmith on the left, events on the right of the same lines.

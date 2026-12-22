@@ -330,3 +330,41 @@ def test_the_cloud_setting_overrides_detection(tmp_path, cloud, kind):
     api = api_for(tmp_path, s, server="https://a.eks.amazonaws.com")
     a = make_adapter(Config(cloud=cloud), api)
     assert type(a) is kind and s.calls == []
+
+
+# ------------------------------------------------------------------ kubectl's other fields
+
+def test_impersonation_is_sent_as_kubectl_sends_it_each_group_its_own_header(tmp_path, monkeypatch):
+    import requests
+    from requests.adapters import HTTPAdapter
+
+    user = {"token": "t", "as": "jane", "as-groups": ["dev", "ops"], "as-uid": "42",
+            "as-user-extra": {"Scopes": ["a", "b"]}}
+    creds = load(str(write_kubeconfig(tmp_path / "kc", user=user)))
+    sent = []
+
+    def send(self, request, **kw):
+        sent.extend(request.headers.items())
+        r = requests.Response()
+        r.status_code, r._content = 200, b"{}"
+        return r
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    KubeAPI(creds).get("/api/v1/pods", "pods")
+    got = [(k.lower(), v) for k, v in sent if k.lower().startswith("impersonate")]
+    assert got == [("impersonate-user", "jane"), ("impersonate-group", "dev"),
+                   ("impersonate-group", "ops"), ("impersonate-uid", "42"),
+                   ("impersonate-extra-scopes", "a"), ("impersonate-extra-scopes", "b")]
+
+
+def test_the_clusters_proxy_url_is_used_for_its_requests(tmp_path):
+    f = write_kubeconfig(tmp_path / "kc", cluster={"proxy-url": "http://corp-proxy.example.test:8080"})
+    s = FakeSession().add("GET", "/api/v1/pods", (200, {"items": []}))
+    KubeAPI(load(str(f)), session=s).get("/api/v1/pods", "pods")
+    want = "http://corp-proxy.example.test:8080"
+    assert s.calls[0][2]["proxies"] == {"http": want, "https": want}
+
+
+def test_a_tls_server_name_is_refused_not_ignored(tmp_path):
+    f = write_kubeconfig(tmp_path / "kc", cluster={"tls-server-name": "api.internal"})
+    with pytest.raises(NotConfigured, match="tls-server-name"):
+        load(str(f))

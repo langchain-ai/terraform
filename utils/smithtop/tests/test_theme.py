@@ -7,7 +7,7 @@ from rich.console import Console
 
 from smithtop import demo, theme
 from smithtop.dashboard import Runtime, frame, render_screen, run_dashboard, splash
-from smithtop.glance import Sort, verdict
+from smithtop.glance import GlancePage, Sort, look, verdict
 from smithtop.panel import PanelResult, run_panels
 
 SRC = Path(__file__).parent.parent / "src" / "smithtop"
@@ -50,8 +50,10 @@ def test_the_tokens_are_the_brand_hexes_and_never_pure_black_or_white():
 
 
 def test_the_verdict_leads_with_the_worst_thing_in_its_own_color():
-    failing = verdict(ran("test-staging").results, time.time())
-    assert failing.plain.startswith("✖ 2 pods failing") and "ingest queue growing" in failing.plain
+    results = ran("test-staging").results
+    failing = verdict(results, time.time())
+    assert failing.plain.startswith("✖ 2 pods failing")
+    assert ("LangSmith alert: backlog age", "fail") in look(results, time.time())
     assert failing.spans[0].style == theme.BOLD_FAIL
     warn = verdict({"k8s_events": PanelResult("ok", data=[object(), object()])}, time.time())
     assert warn.plain == "▲ 2 warning events" and warn.spans[0].style == theme.BOLD_WARN
@@ -85,14 +87,17 @@ def test_the_splash_shows_until_a_panel_answers_and_never_under_once():
     assert "reading the cluster" in draw(splash(demo.runtime("test-dev")), 100, 30)
 
 
-def test_the_tall_header_costs_rows_only_from_170_by_50():
+def test_the_logo_header_shows_from_120_by_40_and_a_rule_closes_it():
     rt = ran("test-prod-us")
-    tall = screen(rt, 170, 50)
+    tall = screen(rt, 120, 40)
     assert "<1-3>" in tall and "▀▀█▀    ▀▀███▀▀" in tall and "context" in tall
-    assert tall.splitlines()[9].lstrip().startswith("1 Glance")  # the mark's 9 rows, then the tabs
-    for w, h in ((169, 50), (170, 49)):
+    rows = tall.splitlines()
+    assert set(rows[9].strip()) == {"─"}  # the mark's 9 rows, a rule, then the tabs
+    assert rows[10].lstrip().startswith("1 Glance")
+    for w, h in ((119, 40), (120, 39)):
         small = screen(rt, w, h)
-        assert "<1-3>" not in small and small.splitlines()[1].lstrip().startswith("1 Glance")
+        assert "<1-3>" not in small and "▀▀█▀" not in small
+        assert small.splitlines()[1].lstrip().startswith("1 G")
 
 
 def test_the_identity_outlasts_the_adapter_on_a_narrow_header():
@@ -101,7 +106,18 @@ def test_the_identity_outlasts_the_adapter_on_a_narrow_header():
     assert "smithtop" in first and "test-staging" in first and "staging" in first
 
 
-def test_the_core_tab_says_so_until_it_is_built(monkeypatch):
-    import smithtop.core as core
-    monkeypatch.delattr(core, "render_core", raising=False)
-    assert "core tab not built yet" in screen(ran("test-prod-us"), 120, 30, tab=2)
+def test_there_are_three_tabs():
+    from smithtop.dashboard import TABS
+    assert [t for t, _ in TABS] == ["Glance", "Cluster", "LangSmith"]
+
+
+def test_every_glance_box_fits_and_names_what_it_hid_at_any_laptop_size():
+    rt = ran("test-staging")
+    for w, h in ((100, 30), (140, 45), (200, 55)):
+        c = Console(width=w, height=h, record=True)
+        c.print(GlancePage(rt.results, time.time()), height=h, end="")
+        rows = c.export_text().splitlines()
+        assert len(rows) <= h and max(len(r) for r in rows) <= w, (w, h)
+        assert rows[0].lstrip().startswith("╭")  # every section is a box
+    small = screen(rt, 100, 30)
+    assert "hidden at this size" in small

@@ -63,7 +63,7 @@ from .theme import (
 )
 
 # The panels a card shows: no logs and no per-pod metrics, which cost the most.
-FLEET_KEYS = {"nodes", "k8s_pods", "k8s_workloads", "k8s_scaling", "ls_health", "ls_instance",
+FLEET_KEYS = {"nodes", "k8s_pods", "k8s_workloads", "k8s_scaling", "ls_health", "ls_instance", "ls_vitals",
               "ls_rate", "ls_activity", "ls_limits", "ls_errors", "datastores", "k8s_events",
               "cluster_resources"}
 CARD_W = 66   # the narrowest a card is drawn
@@ -430,7 +430,8 @@ def _terminal(fd: int | None) -> Keys:
 def run_fleet(names: list[str], build: Callable[[str], Runtime], hidden: set[str],
               save_hidden: Callable[[set[str]], None], *, console: Console | None = None,
               screen: menu.Screen | None = None, rate: float = BASE_RATE,
-              back: bool = False, keys: Keys | None = None) -> str:
+              back: bool = False, keys: Keys | None = None,
+              on_key: Callable[[Runtime], bool] | None = None) -> str:
     """Runs the fleet view until q ("back" when back, else "quit") or Ctrl-C ("quit").
 
     build makes a connection's runtime the first time it's shown; save_hidden
@@ -459,7 +460,7 @@ def run_fleet(names: list[str], build: Callable[[str], Runtime], hidden: set[str
                 return "back"
             if what == "open":
                 rt = runtimes[shown[at]]
-                if run_dashboard([rt], console=console, back=True) == "quit":
+                if run_dashboard([rt], console=console, back=True, on_key=on_key) == "quit":
                     return "quit"
             elif what == "pick":
                 items = [menu.Item(n, n, (f"{runtimes[n].cfg.cloud} · "

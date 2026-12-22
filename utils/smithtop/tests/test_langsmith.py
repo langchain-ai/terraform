@@ -328,3 +328,23 @@ def test_every_run_panel_follows_the_one_window(ls_cfg):
     assert len(starts) >= 4
     assert max(starts) - min(starts) < timedelta(seconds=30)
     assert abs((datetime.now(UTC) - min(starts)) - timedelta(minutes=360)) < timedelta(seconds=30)
+
+
+def test_a_loopback_install_never_goes_through_an_environment_proxy(ls_cfg, monkeypatch):
+    import requests
+    from requests.adapters import HTTPAdapter
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.setenv("http_proxy", "http://proxy.example.test:3128")
+    seen = []
+
+    def send(self, request, **kw):
+        seen.append(kw.get("proxies"))
+        r = requests.Response()
+        r.status_code, r._content = 200, b"{}"
+        return r
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    LangSmithClient(ls_cfg, lambda: "http://localhost:1984").get("/api/v1/sessions")
+    LangSmithClient(ls_cfg, lambda: "http://proxy-me.example.test").get("/api/v1/ok", auth=False)
+    assert not seen[0]  # no proxy at all for the port-forward, with the key
+    assert seen[1] == {"http": "http://proxy.example.test:3128"}  # others still use theirs

@@ -129,6 +129,7 @@ class Row:
     trend: list[tuple[float, float]]
     color: str = LABEL  # trends stay quiet unless the row is a warning
     full: float | None = None  # the trend's top; None scales to the series' peak
+    label_style: str = LABEL  # the label takes the row's state when an alert or a level says so
 
 
 def _worst(h: InstanceHealth, name: str) -> float | None:
@@ -330,7 +331,7 @@ def draw(rows_: list[Row], *, now: float, span: float, width: int,
     out = []
     for r in rows_:
         t = Text(no_wrap=True, overflow="ellipsis")
-        t.append(f"{r.label:<{label_w}}", style=LABEL)
+        t.append(f"{r.label:<{label_w}}", style=r.label_style)
         if tw:
             if len(r.trend) > 1:
                 t.append_text(spark_line(r.trend, now=now, span=span, width=tw,
