@@ -776,10 +776,33 @@ variable "product" {
   default     = ""
 }
 
+variable "branch" {
+  type        = string
+  description = "Branch or deployment tag. Make supplies the Git ref via TF_VAR_branch. Empty falls back to <name_prefix>-<environment>. Never used in resource names."
+  default     = ""
+  nullable    = false
+}
+
 variable "tags" {
   type        = map(string)
-  description = "Additional tags to apply to all resources."
+  description = "Additional AWS tags. A key here overrides the corresponding built-in tag, including branch."
   default     = {}
+  nullable    = false
+
+  # Controllers either overwrite these keys or reject the entire tag set.
+  validation {
+    condition = alltrue([
+      for k in keys(var.tags) :
+      !can(regex("^(?i:aws:)|^kubernetes\\.io|^ebs\\.csi\\.aws\\.com/|k8s\\.amazonaws\\.com|^k8s\\.io/cluster-autoscaler/", k)) &&
+      !contains([
+        "CSIVolumeName", "CSIVolumeSnapshotName", "eks:eks-cluster-name", "eks:eni:owner",
+        "eks:cluster-name", "eks:nodegroup-name",
+        "elbv2.k8s.aws/cluster", "elbv2.k8s.aws/resource", "ingress.k8s.aws/stack",
+        "ingress.k8s.aws/resource", "service.k8s.aws/stack", "service.k8s.aws/resource",
+      ], k)
+    ])
+    error_message = "Tag keys must not use the aws: prefix or keys reserved by EKS, Cluster Autoscaler, EBS CSI, VPC CNI or the AWS Load Balancer Controller."
+  }
 }
 
 #------------------------------------------------------------------------------

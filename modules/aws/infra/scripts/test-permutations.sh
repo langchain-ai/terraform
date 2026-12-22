@@ -50,6 +50,9 @@ AWS_DIR="$INFRA_DIR/.."
 HELM_DIR="$AWS_DIR/helm"
 source "$SCRIPT_DIR/_common.sh"
 
+: "${TF_VAR_branch:=$(bash "$SCRIPT_DIR/branch-tag.sh")}"
+export TF_VAR_branch
+
 OVERRIDE_FILE="$INFRA_DIR/permutation.auto.tfvars"
 LOG_DIR="$SCRIPT_DIR/../logs"
 SUMMARY_LOG="$LOG_DIR/summary.log"

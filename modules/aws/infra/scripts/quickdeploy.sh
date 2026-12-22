@@ -109,6 +109,10 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 _step 1 "$TOTAL_STEPS" "Running terraform apply..."
 
+# This script can also run directly, without Make.
+: "${TF_VAR_branch:=$(bash "$SCRIPT_DIR/branch-tag.sh")}"
+export TF_VAR_branch
+
 if ! bash "$SCRIPT_DIR/upgrade-guard.sh"; then
   printf "\n${RED}[ERROR]${NC} The upgrade checks refused this apply. Check output above.\n"
   printf "Fix the issue and re-run: ${CYAN}make quickdeploy${NC}\n"

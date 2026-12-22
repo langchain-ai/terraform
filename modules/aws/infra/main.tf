@@ -4,6 +4,18 @@
 # │  See terraform.tfvars.example for all available options.                   │
 # └─────────────────────────────────────────────────────────────────────────────┘
 
+module "common_tags" {
+  source = "./modules/common-tags"
+
+  name_prefix = var.name_prefix
+  environment = var.environment
+  branch      = coalesce(var.branch, local.base_name)
+  owner       = var.owner
+  cost_center = var.cost_center
+  product     = var.product
+  tags        = var.tags
+}
+
 provider "aws" {
   region = var.region
 
@@ -72,6 +84,19 @@ provider "kubectl" {
 
 resource "terraform_data" "validate_inputs" {
   lifecycle {
+    # Validate the merged tags, including the built-ins. The controllers use
+    # key=value flags. The load balancer chart also emits the flag as a plain
+    # YAML scalar, where a colon followed by whitespace ends the scalar.
+    precondition {
+      condition = local.common_tags.branch != "" && alltrue([
+        for k, v in local.common_tags :
+        can(regex("^[\\p{L}\\p{N} _.:/+@-]{1,128}$", k)) &&
+        can(regex("^[\\p{L}\\p{N} _.:/=+@-]{0,256}$", v)) &&
+        try(trimspace(k) == k && trimspace(v) == v && !strcontains(k, ": ") && !strcontains(v, ": ") && !endswith(v, ":"), false)
+      ])
+      error_message = "Tag keys must be 1–128 characters, values 0–256, and branch must not be empty. Use letters, numbers, internal spaces and _ . : / + @ - (also = in values). Avoid colon-space and trailing colons in values."
+    }
+
     precondition {
       condition     = var.postgres_password != ""
       error_message = "postgres_password is required. Run: source ./scripts/setup-env.sh, or set TF_VAR_postgres_password."

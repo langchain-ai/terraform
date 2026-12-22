@@ -130,9 +130,13 @@ check "backend.hcl deleted: passes" bc
 echo "make plan, apply and destroy: stop before terraform when backend.hcl is not in effect"
 MK="$TEST_TMP/mk"
 mkdir -p "$MK/infra/scripts" "$MK/bin"
-cp "$SCRIPT_DIR/backend-check.sh" "$MK/infra/scripts/"
+cp "$SCRIPT_DIR/backend-check.sh" "$SCRIPT_DIR/branch-tag.sh" "$MK/infra/scripts/"
 cp "$SCRIPT_DIR/../../Makefile" "$MK/Makefile"
-printf '#!/usr/bin/env bash\necho "$*" >> "$MK_TF_CALLS"\n' > "$MK/bin/terraform"
+cat > "$MK/bin/terraform" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$MK_TF_CALLS"
+echo "${TF_VAR_branch:-}" > "$MK_TF_CALLS.branch"
+EOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MK/infra/scripts/upgrade-guard.sh"
 chmod +x "$MK/bin/terraform"
 export MK_TF_CALLS="$TEST_TMP/mk-calls"
@@ -148,6 +152,33 @@ rm -f "$MK/infra/backend.hcl" "$MK_TF_CALLS"
 mk plan
 check "make plan without backend.hcl runs terraform" grep -q -- "plan" "$MK_TF_CALLS"
 
+echo "make exports the deployment tag to Terraform"
+unset TF_VAR_branch GITHUB_HEAD_REF GITHUB_REF_NAME CI_COMMIT_REF_NAME
+cat > "$MK/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  'rev-parse --abbrev-ref HEAD') echo "${TEST_REF:-HEAD}" ;;
+  'describe --tags --exact-match HEAD') echo "${TEST_TAG:?}" ;;
+  'rev-parse --short HEAD') echo "${TEST_SHA:?}" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$MK/bin/git"
+TEST_REF='feature/one,$two' mk plan
+check "sanitizes the current branch before Make exports it" test "$(cat "$MK_TF_CALLS.branch")" = 'feature/one--two'
+TEST_REF=$(printf '%0300d' 0) mk plan
+check "bounds the automatic tag to 256 characters" test "$(cat "$MK_TF_CALLS.branch")" = "$(printf '%0256d' 0)"
+TF_VAR_branch='custom deployment' TEST_REF=main mk apply
+check "keeps an explicit TF_VAR_branch" test "$(cat "$MK_TF_CALLS.branch")" = 'custom deployment'
+GITHUB_HEAD_REF=feat/pr GITHUB_REF_NAME=42/merge mk plan
+check "uses the PR source ref for detached CI builds" test "$(cat "$MK_TF_CALLS.branch")" = 'feat/pr'
+TEST_TAG=v0.18.0 TEST_SHA=abcd123 mk apply
+check "uses an exact release tag on detached HEAD" test "$(cat "$MK_TF_CALLS.branch")" = v0.18.0
+TEST_SHA=abcd123 mk tf
+check "uses the commit for other detached checkouts" test "$(cat "$MK_TF_CALLS.branch")" = abcd123
+mk plan
+check "leaves the fallback to Terraform without Git metadata" test -z "$(cat "$MK_TF_CALLS.branch")"
+
 # quickdeploy runs the whole script tree and sources the Helm scripts, so give it a private copy and a terraform
 # that fails on apply: the gate decides whether it ever gets that far, and nothing
 # after apply (aws, kubectl, helm) can run.
@@ -161,6 +192,7 @@ touch "$QD/infra/terraform.tfvars"
 cat > "$QD/bin/terraform" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$QD_TF_ARGS"
+echo "${TF_VAR_branch:-}" > "$QD_TF_ARGS.branch"
 case "$*" in *" state list"*) echo "No state file was found!" ;; esac
 exit 1
 EOF
@@ -198,9 +230,11 @@ check "goes on to terraform apply" grep -q "apply" "$QD_TF_ARGS"
 
 echo "quickdeploy: already initialized, no backend.hcl"
 qd_reset
-qd_run || true
+cp "$MK/bin/git" "$QD/bin/git"
+TEST_REF=feature/direct qd_run || true
 check "passes the init gate" grep -q "already initialized" "$TEST_TMP/qd.out"
 check "goes on to terraform apply" grep -q "apply" "$QD_TF_ARGS"
+check "direct quickdeploy exports the current branch" test "$(cat "$QD_TF_ARGS.branch")" = feature/direct
 
 echo
 if [[ "$failures" -ne 0 ]]; then

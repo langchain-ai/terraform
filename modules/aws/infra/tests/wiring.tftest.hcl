@@ -669,6 +669,16 @@ run "byo_custom_networking_uses_the_supplied_pod_subnets" {
     private_subnets    = ["subnet-00000000000000001", "subnet-00000000000000002"]
     public_subnets     = ["subnet-00000000000000003", "subnet-00000000000000004"]
     eks_pod_subnet_ids = ["subnet-00000000000000005"]
+    eks_addons = {
+      vpc-cni = {
+        configuration_values = jsonencode({
+          env = {
+            ENABLE_PREFIX_DELEGATION = "true"
+            ADDITIONAL_ENI_TAGS      = jsonencode({ network = "pods", branch = "stale" })
+          }
+        })
+      }
+    }
   }
 
   # One AZ for every subnet: a mock would invent a different one per subnet.
@@ -688,6 +698,22 @@ run "byo_custom_networking_uses_the_supplied_pod_subnets" {
   assert {
     condition     = local.pod_cidr_blocks == tolist(["100.64.0.0/18"])
     error_message = "a BYO VPC did not add the pod subnet CIDR to the security group rules"
+  }
+  assert {
+    condition = jsondecode(module.eks.controller_tag_inputs.vpc_cni_configuration_values) == {
+      env = {
+        ENABLE_PREFIX_DELEGATION           = "true"
+        ADDITIONAL_ENI_TAGS                = jsonencode(merge(local.common_tags, { network = "pods" }))
+        AWS_VPC_K8S_CNI_CUSTOM_NETWORK_CFG = "true"
+        ENI_CONFIG_LABEL_DEF               = "topology.kubernetes.io/zone"
+      }
+      eniConfig = {
+        create  = true
+        region  = "us-east-2"
+        subnets = { "us-east-2a" = { id = "subnet-00000000000000005" } }
+      }
+    }
+    error_message = "Custom networking must keep the supplied CNI settings and ENI-only tags alongside common tags and pod subnets."
   }
 }
 

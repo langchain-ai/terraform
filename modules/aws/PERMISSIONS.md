@@ -17,6 +17,7 @@ A custom policy needs these services. The **Required when** column is the config
 | Service | Actions | Needed for | Required when |
 |---------|---------|-----------|---------------|
 | EKS | `eks:*` | Cluster, managed node groups, add-ons, access entries | Always |
+| EC2 Auto Scaling | `autoscaling:DescribeTags`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags` | [Deployment tags](README.md#tagging) on Auto Scaling groups created by EKS | Managed node groups |
 | EC2 | `ec2:*` | VPC, subnets, NAT gateway, route tables, security groups, S3 gateway endpoint, launch templates | Always |
 | IAM | See [IAM actions](#iam-actions) | Service roles, IRSA roles, the cluster's OIDC provider | Always |
 | KMS | `kms:CreateKey`, `kms:CreateAlias`, `kms:PutKeyPolicy`, `kms:TagResource`, `kms:DescribeKey`, `kms:GetKeyPolicy`, `kms:ScheduleKeyDeletion` | The EKS secrets encryption key | Always |
@@ -112,7 +113,9 @@ Run `make preflight`. It confirms credentials with `aws sts get-caller-identity`
 | Route 53 | `route53:ListHostedZones` | Yes |
 | IAM | `iam:GetPolicy` on the Engine policy | Only when `enable_engine = true`. A missing policy stops the script. A denial warns only |
 
-A read-only call that succeeds does not prove the create action behind it is allowed. The read-only pass never tests `iam:PassRole`, KMS, CloudWatch Logs, SQS, or EventBridge, and never checks service quotas.
+A read-only call that succeeds does not prove the create action behind it is allowed. The read-only pass never tests `iam:PassRole`, Auto Scaling tags, KMS, CloudWatch Logs, SQS, or EventBridge, and never checks service quotas.
+
+The optional [deployment tag check](README.md#verify-deployment-tags) needs `tag:GetResources`. Terraform doesn't need that permission to set the tags.
 
 To test creation, pass `--create-test-resources`:
 

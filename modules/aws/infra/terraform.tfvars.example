@@ -79,16 +79,23 @@ langsmith_admin_email = "admin@example.com"
 #------------------------------------------------------------------------------
 # TAGGING — For cost tracking and ownership in AWS
 #------------------------------------------------------------------------------
-# These are applied as tags to every resource Terraform creates.
+# Terraform and the EKS controllers share these tags. Keep secrets out of
+# branch names and tags. See ../README.md#tagging for limits and verification.
+
+# Make supplies the Git ref via TF_VAR_branch. Direct Terraform runs without
+# an input use <name_prefix>-<environment>. Pin a stable value on shared stacks
+# to avoid retagging resources and rolling nodes when the checkout changes.
+# branch = "myco-dev"
 
 # Team or individual responsible for this deployment.
 owner = "platform-team"
 
-# Billing label — shows up in AWS Cost Explorer when you group by tag.
+# Billing labels. Empty values omit the cost-center and product tags.
 cost_center = "engineering"
+# product = "langsmith"
 
-# Additional custom tags. Add any your organization requires
-# (e.g. compliance tags, project codes, etc.).
+# Extra tags override built-ins, including branch. If you use QuickStart,
+# put these overrides in tags.auto.tfvars so the wizard won't overwrite them.
 tags = {
   # "department" = "engineering"
   # "project"    = "langsmith"

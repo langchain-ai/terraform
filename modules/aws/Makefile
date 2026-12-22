@@ -22,6 +22,12 @@
 INFRA_DIR := infra
 HELM_DIR  := helm
 
+# Resolve once per Make invocation, not when setup-env.sh is sourced. An
+# explicit TF_VAR_branch or a branch in tfvars takes precedence.
+ifndef TF_VAR_branch
+export TF_VAR_branch := $(shell bash $(INFRA_DIR)/scripts/branch-tag.sh)
+endif
+
 help: ## Show available targets
 	@echo ""
 	@echo "  \033[1mUsage:\033[0m make <target> [ARGS=\"<extra flags>\"]"
