@@ -222,9 +222,9 @@ output "enable_smithdb" {
   value       = var.enable_smithdb
 }
 
-# The applied LangSmith gates, read by init-values.sh: a gate left out of
-# terraform.tfvars takes its variable default, which the tfvars file cannot show.
-# A gate is on only with SmithDB on.
+# The ingest/query enablement gates as of the last apply.
+# init-values.sh reads them from the Terraform inputs, so turning one on or off needs no apply.
+# Each is on only with the SmithDB feature enablement gate (enable_smithdb) on.
 output "smithdb_ingestion_enabled" {
   description = "Whether LangSmith writes runs to SmithDB"
   value       = var.enable_smithdb && var.smithdb_ingestion_enabled
@@ -530,4 +530,9 @@ ACMDONE
 NODNS
 }
   EOT
+}
+
+output "addon_images" {
+  description = "The images KEDA, cert-manager, External Secrets Operator and Envoy Gateway pull, from their mirrors when set. Push these to a mirror, and check a plan against them."
+  value       = module.k8s_bootstrap.addon_images
 }

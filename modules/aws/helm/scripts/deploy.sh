@@ -36,10 +36,14 @@ _stop_if_nginx_applied || exit 1
 # Stop before anything touches the cluster: the 0.17 layout, a missing or
 # hand-edited values file, or one that make init-values wrote for other inputs.
 _values_check "$MODULE_DIR" "$VALUES_DIR" || exit 1
+_smithdb_gates=$(_smithdb_gates) || exit 1
+read -r _smithdb_ingestion_resolved _smithdb_query_resolved <<< "$_smithdb_gates"
 _values_stale=$(_values_resolved_drift "$ENV_FILE" \
   "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
   "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-  "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+  "enable_smithdb=$(_read_applied_flag enable_smithdb true)" \
+  "smithdb_ingestion_enabled=$_smithdb_ingestion_resolved" \
+  "smithdb_query_enabled=$_smithdb_query_resolved")
 if [[ -n "$_values_stale" ]]; then
   echo "ERROR: $_VALUES_OVERRIDES is out of date:" >&2
   sed 's/^/         /' <<< "$_values_stale" >&2
@@ -126,30 +130,6 @@ if [[ "$_chart_line" != "0.18" ]]; then
   echo "       These values require chart 0.18 (sandbox-host JuiceFS mounts, engineInsightsAgent)." >&2
   echo "       Leave CHART_VERSION unset to use the pin, or name a 0.18 patch explicitly:" >&2
   echo "         CHART_VERSION=0.18.5 make deploy" >&2
-  exit 1
-fi
-
-# Preflight: reject values still carrying the chart 0.15 schema. They can reach the
-# overrides file only from langsmith-values-local.yaml. The chart does reject them,
-# but its error names the key, not the file that carries it.
-_legacy_files=""
-for _vf in "$VALUES_DIR"/*.yaml; do
-  [[ -f "$_vf" ]] || continue
-  if awk '
-      /^[A-Za-z_]/ { top = $1; sub(":", "", top) }
-      top == "config"  && /^  (insights|polly):/ { found = 1 }
-      top == "backend" && /^  agentBootstrap:/   { found = 1 }
-      END { exit !found }
-    ' "$_vf"; then
-    _legacy_files+="         $(basename "$_vf")
-"
-  fi
-done
-if [[ -n "$_legacy_files" ]]; then
-  echo "ERROR: these values files use the chart 0.15 schema, which chart 0.16 rejects:" >&2
-  printf '%s' "$_legacy_files" >&2
-  echo "       config.insights, config.polly and backend.agentBootstrap were removed." >&2
-  echo "       Remove them from $_VALUES_LOCAL, then run 'make init-values'." >&2
   exit 1
 fi
 
@@ -632,14 +612,8 @@ if [[ -n "$_irsa_arn_pre" ]]; then
     eks.amazonaws.com/role-arn="$_irsa_arn_pre" --overwrite
 fi
 
-# Chart 0.16 removed the bundled agent-bootstrap Job. Helm no longer owns it, so an
-# upgrade from 0.15 strands the old Completed job in the namespace. Deleting it here
-# clears that orphan on the first 0.16 deploy and is a no-op on a fresh install.
-kubectl delete job "${RELEASE_NAME}-agent-bootstrap" -n "$NAMESPACE" \
-  --ignore-not-found=true 2>/dev/null || true
-
-# --devel is required for pre-release chart versions (e.g. 0.15.0-rc.14). Helm
-# silently skips any version tagged -rc./-alpha./-beta. without it.
+# --devel is required for pre-release chart versions (e.g. 0.18.0-rc.1).
+# Helm silently skips any version tagged -rc./-alpha./-beta. without it.
 _devel_flag=""
 if [[ -n "$CHART_VERSION" ]] && echo "$CHART_VERSION" | grep -qE '\-(rc|alpha|beta)\.'; then
   _devel_flag="--devel"
@@ -807,8 +781,7 @@ fi
 if [[ "$_enable_fleet" == "true" && "$_enable_deployments" != "true" ]]; then
   _core_deployments+=("${RELEASE_NAME}-host-backend")
 fi
-# Standalone agent features (chart v0.15+). Deployment names derive from
-# <release>-<namePrefix>-<component>; namePrefix is standalone-{fleet,polly,insights}.
+# Standalone agent features: Deployment names derive from <release>-<namePrefix>-<component>; namePrefix is standalone-{fleet,polly,insights}.
 [[ "$_enable_fleet" == "true" ]]               && _core_deployments+=("${RELEASE_NAME}-standalone-fleet-api-server")
 [[ "$_enable_polly" == "true" ]]               && _core_deployments+=("${RELEASE_NAME}-standalone-polly-api-server")
 [[ "$_enable_insights" == "true" || "$_enable_engine" == "true" ]] && _core_deployments+=("${RELEASE_NAME}-standalone-insights-api-server")

@@ -18,6 +18,7 @@ set -euo pipefail
 #   helm/values/langsmith-values*.yaml           — the values files make init-values wrote,
 #                                                  and your langsmith-values-local.yaml
 #   helm/values/langsmith-sandbox-values*.yaml   — generated runtime chart values (external runtime)
+#   ~/.kube/langsmith-<cluster>                  — the kubeconfig files the scripts write for the cluster and the sandbox cluster
 #
 # Does NOT remove:
 #   infra/terraform.tfvars.example      — template, keep it
@@ -68,7 +69,7 @@ echo "  LangSmith AWS — Clean local files"
 echo "══════════════════════════════════════════════════════"
 echo ""
 warn "This removes local generated files only; it does not delete AWS resources or SSM parameters."
-info "It removes terraform.tfvars, local Terraform state/backups, logs, and generated Helm values."
+info "It removes terraform.tfvars, local Terraform state/backups, logs, generated Helm values, and the cluster's kubeconfig files."
 echo ""
 
 if ! _has_local_artifacts; then
@@ -185,6 +186,12 @@ header "Helm values"
 # langsmith-sandbox-values*.yaml: the runtime chart's values (external runtime).
 for f in "$HELM_VALUES_DIR"/langsmith-values*.yaml "$HELM_VALUES_DIR"/langsmith-sandbox-values*.yaml; do
   [[ -f "$f" ]] && _rm "$f"
+done
+
+# ── Kubeconfig ────────────────────────────────────────────────────────────────
+header "Kubeconfig"
+for _cluster in "${_name_prefix}-${_environment}-eks" "${_name_prefix}-${_environment}-sandbox-eks"; do
+  _rm "$HOME/.kube/langsmith-${_cluster}"
 done
 
 header "Terraform config"
