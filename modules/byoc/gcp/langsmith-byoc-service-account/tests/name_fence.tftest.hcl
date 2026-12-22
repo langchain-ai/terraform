@@ -436,6 +436,52 @@ run "gar_image_mirror_repository_byo_iam" {
   }
 }
 
+run "gar_image_mirror_repository_same_project" {
+  command = plan
+
+  variables {
+    byo_iam                     = true
+    gar_image_mirror_repository = { project_id = "p", location = "us-central1", repository_id = "langsmith-mirror" }
+  }
+
+  assert {
+    condition     = length(google_artifact_registry_repository_iam_member.byo_iam_image_mirror_reader) == 0
+    error_message = "Node accounts already read every repository in project_id through their project role."
+  }
+}
+
+run "gar_image_mirror_repository_other_project" {
+  command = plan
+
+  variables {
+    byo_iam                     = true
+    gar_image_mirror_repository = { project_id = "registry", location = "us", repository_id = "langsmith-mirror" }
+  }
+
+  assert {
+    condition     = google_artifact_registry_repository_iam_member.byo_iam_image_mirror[0].project == "registry" && google_artifact_registry_repository_iam_member.byo_iam_image_mirror[0].role == "roles/artifactregistry.writer"
+    error_message = "The mirror service account is a writer on the repository in its own project."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_artifact_registry_repository_iam_member.byo_iam_image_mirror_reader)) == toset(["langsmith-node", "langsmith-sandbox-host"]) &&
+      alltrue([for m in google_artifact_registry_repository_iam_member.byo_iam_image_mirror_reader : m.project == "registry" && m.location == "us" && m.repository == "langsmith-mirror" && m.role == "roles/artifactregistry.reader"])
+    )
+    error_message = "Node and sandbox host accounts read the repository in the other project."
+  }
+}
+
+run "gar_image_mirror_repository_other_project_requires_byo_iam" {
+  command = plan
+
+  variables {
+    gar_image_mirror_repository = { project_id = "registry", location = "us-central1", repository_id = "langsmith-mirror" }
+  }
+
+  expect_failures = [var.gar_image_mirror_repository]
+}
+
 run "gar_image_mirror_repository_rejects_bad_id" {
   command = plan
 

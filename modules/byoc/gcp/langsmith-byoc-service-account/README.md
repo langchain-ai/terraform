@@ -249,7 +249,7 @@ Name your own Cloud SQL instances so they don't start with `lg-`. Before you set
 
 ## GAR image mirror repository
 
-`gar_image_mirror_repository` names a Google Artifact Registry (GAR) Docker repository in `project_id` that LangSmith copies its images into, so the data plane pulls them from your repository. It supports GAR only; other registries are not set up through this module. Create the repository first. LangSmith never deletes images from it.
+`gar_image_mirror_repository` names a Google Artifact Registry (GAR) Docker repository that LangSmith copies its images into, so the data plane pulls them from your repository. It supports GAR only; other registries are not set up through this module. Create the repository first. LangSmith never deletes images from it.
 
 ```hcl
 gar_image_mirror_repository = {
@@ -259,6 +259,16 @@ gar_image_mirror_repository = {
 ```
 
 With `byo_iam`, the module creates the `langsmith-image-mirror` service account with `roles/artifactregistry.writer` on that repository only. Without `byo_iam`, it changes nothing.
+
+The repository is in `project_id` unless you set its `project_id` to another project, which requires `byo_iam`. LangSmith grants nothing in that project. The module grants the writer role there, and `roles/artifactregistry.reader` on the repository to `langsmith-node` and `langsmith-sandbox-host`, so the data plane can pull from it. The identity that applies the module needs to set the repository's IAM policy in that project. The repository's location must be the data plane's region or the multi-region (`us`, `europe` or `asia`) that contains it.
+
+```hcl
+gar_image_mirror_repository = {
+  project_id    = "my-registry-project"
+  location      = "us-central1"
+  repository_id = "langsmith"
+}
+```
 
 To stop using the repository, have LangSmith remove it from every data plane in the project before you set `gar_image_mirror_repository` back to `null`. With `byo_iam`, that deletes the `langsmith-image-mirror` service account, and copies of later LangSmith releases fail for any data plane still using the repository.
 
@@ -278,7 +288,7 @@ To stop using the repository, have LangSmith remove it from every data plane in 
 | `dedicated_deployments` | Let LangSmith run dedicated deployments. Only changes anything with `byo_iam`. See [Dedicated deployments](#dedicated-deployments). | `false` |
 | `deployment_builds` | Let LangSmith turn on in-cluster deployment builds. Only changes anything with `byo_iam`. See [Deployment builds](#deployment-builds). | `false` |
 | `scale_to_zero` | Let LangSmith turn on scale-to-zero deployments. Only changes anything with `byo_iam`. See [Scale to zero](#scale-to-zero). | `false` |
-| `gar_image_mirror_repository` | The Google Artifact Registry repository in `project_id` that LangSmith copies its images into (`location`, `repository_id`). Only changes anything with `byo_iam`. See [GAR image mirror repository](#gar-image-mirror-repository). | `null` |
+| `gar_image_mirror_repository` | The Google Artifact Registry repository that LangSmith copies its images into (`location`, `repository_id`, and optionally `project_id` when it is in another project). Only changes anything with `byo_iam`. See [GAR image mirror repository](#gar-image-mirror-repository). | `null` |
 
 ## Outputs
 
