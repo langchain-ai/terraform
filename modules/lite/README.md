@@ -54,7 +54,7 @@ with a setting can be set back.
 | ingest-queue's queue weights | ingestion, feedback and upgrades 1 each, LangSmith's own | ingestion 6, feedback 1 | feedback sent as a trace ends reaches SmithDB before its run and is retried; at equal weights a backlog of it held box `s`'s runs behind it, lag p99 54 s. The sizing package's `configure.queue_priorities`, which `make check` holds this to | |
 | ingest-queue's workers | 16 at its 2-CPU limit, the service's own | 32 a CPU of its limit, 64 | 16 waiting on SmithDB's flush capped ingest at 78 runs/s on a third of a core | `ingest_workers_per_cpu` |
 | Insights, Polly, the operator, Fleet's tool and trigger servers | on | off | products beyond tracing | |
-| Playground, ace-backend | 1 replica each | 0; `code_evaluators = true` runs ace-backend | prompts against model providers and custom code evaluators, not tracing | `code_evaluators` |
+| Playground, ace-backend | 1 replica each | 0; `llm_evaluators = true` runs playground, `code_evaluators = true` ace-backend | the evaluators LangSmith runs itself, not tracing ([Which evaluations run](#which-evaluations-run)) | `llm_evaluators`, `code_evaluators` |
 | Postgres, Redis, object store | the chart's own Postgres and Redis | the bare-metal module's datastores chart beside it: Postgres, Redis (`noeviction`, RDB), RustFS 1.0.6 | stores on the tenant's own Retain volumes, sized from the plan; RustFS 1.0.1 kept its writes' memory until killed | |
 | Sign-in | basic auth off | basic auth on, a generated first admin's login (`make access`) | a login from the first apply, with no identity provider to set up | `admin_email` |
 | The frontend's Service | LoadBalancer | ClusterIP | reached through Lite's Traefik, `make access`, or the tenant's ingress | `access` |
@@ -140,6 +140,24 @@ traces load in time, nothing lost, ingestion kept up. For a large size's rating,
 carries, `sender = true` sends from a throwaway machine beside the box or a node in the cluster
 ([OPERATE.md, Sending from a sender](OPERATE.md#sending-from-a-sender)).
 
+## Which evaluations run
+
+Every evaluation the SDK runs works on Lite by default; the evaluators LangSmith runs itself need a switch each.
+Where an evaluator runs decides it, not whether it scores a dataset or live traces:
+
+| Evaluation | Where the evaluator runs | On Lite |
+|:--|:--|:--|
+| Offline, with the SDK: `evaluate()` over a dataset, with code, LLM-as-a-judge ([openevals](https://docs.langchain.com/langsmith/openevals)) or pairwise evaluators | your process; LangSmith keeps the dataset, the experiment, its feedback and the comparison view | yes, by default |
+| Human review: feedback from the SDK or the UI, annotation queues | people | yes, by default |
+| Datasets from traces: a rule that adds sampled runs to a dataset or an annotation queue | LangSmith's `queue` | yes, by default |
+| Custom code evaluators in the UI: online on a tracing project's runs, or bound to a dataset and run on each experiment | LangSmith's `ace-backend`, in Pyodide with its fixed packages and no network ([code evaluators](https://docs.langchain.com/langsmith/online-evaluations-code)) | `code_evaluators = true` |
+| LLM-as-a-judge in the UI: [online](https://docs.langchain.com/langsmith/online-evaluations-llm-as-judge) or [bound to a dataset](https://docs.langchain.com/langsmith/llm-as-judge); an experiment run from the [Playground](https://docs.langchain.com/langsmith/run-evaluation-from-playground) | LangSmith's `playground`, calling your model provider | `llm_evaluators = true`, with egress to the provider and its key in the workspace's secrets |
+| [Advanced code evaluators](https://docs.langchain.com/langsmith/advanced-code-evaluators) (packages, network); [trajectory model evaluators](https://docs.langchain.com/langsmith/online-evaluations-trajectory-model) | Sandboxes, which Lite does not run; LangSmith Cloud only | no |
+
+So an application that scores its own outputs with the SDK, as most CI and regression suites do, needs nothing
+turned on. The rules that run LangSmith's evaluators read runs from SmithDB, as every query in Lite does
+([SmithDB feature availability](https://docs.langchain.com/langsmith/self-host-smithdb-features)).
+
 ## Questions people ask
 
 **Is it a new chart or new images?** No. Lite installs the LangSmith chart from `langchain-ai/helm` and the images
@@ -160,8 +178,13 @@ and Lite makes the cluster or installs into yours, such as an AKS cluster with a
 with LangSmith's own dashboard and recommended SmithDB alerts; on a cluster it installs none, and the cluster's
 own monitoring scrapes each tenant ([ARCHITECTURE.md, Observability](ARCHITECTURE.md#observability-comes-from-upstream-at-the-installed-release)).
 
-**Can Postgres and the object store be outside?** Not in Lite today: each install keeps its stores beside it.
-LangSmith itself reaches an external Postgres and S3, which is the path for a tenant that needs managed stores.
+**Can Lite run evaluations?** Yes: every evaluation the SDK runs, by default, and the evaluators LangSmith runs
+itself with a switch each ([Which evaluations run](#which-evaluations-run)).
+
+**Can Postgres, Redis and the object store be outside?** Yes, each on its own: `stores` in a box's `lite` or a
+tenant's settings names a managed Postgres, Redis, or an S3 or Azure Blob store, and that store then leaves the
+install, its sizing and its backups ([OPERATE.md, Stores of your own](OPERATE.md#stores-of-your-own)). A store
+left out runs beside LangSmith as before.
 
 **Air-gapped?** No: an install pulls k3s, the charts and the images from the internet.
 
@@ -173,11 +196,13 @@ administrators, the license key and one Terraform state; never its processes, st
 
 - **Not highly available.** A box is one machine and one failure domain; its data survives through daily
   snapshots, not replicas.
-- **Not production stores.** Postgres, Redis and the object store run beside LangSmith on the same disk;
-  LangChain's docs call one in-cluster object store on one volume fit for proof and test ([Configure blob
-  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)).
-- **Not every product.** Tracing only: no playground, Insights, Polly, Fleet or LangGraph deployments. Custom
-  code evaluators run with `code_evaluators = true`.
+- **Not production stores, by default.** Postgres, Redis and the object store run beside LangSmith on the same
+  disk; LangChain's docs call one in-cluster object store on one volume fit for proof and test ([Configure blob
+  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)). For production, move Postgres and the
+  object store to managed ones with `stores` ([OPERATE.md, Stores of your own](OPERATE.md#stores-of-your-own)).
+- **Not every product.** Tracing and evaluation: no Insights, Polly, Fleet, Sandboxes or LangGraph deployments.
+  The evaluators LangSmith runs itself need a switch each, `code_evaluators` and `llm_evaluators` ([Which
+  evaluations run](#which-evaluations-run)).
 - **Not past `xl`.** Above 500 runs/s use a full deployment: [`../aws`](../aws), [`../gcp`](../gcp),
   [`../azure`](../azure) or [`../baremetal`](../baremetal). A Lite's data does not move to one in place.
 - **Not supported by LangChain as infrastructure.** LangChain supports the LangSmith application under your
