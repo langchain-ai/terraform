@@ -20,7 +20,13 @@ mkdir -p "$TEST_TMP/bin"
 # Outputs come from MOCK_TF_* variables; an unset one fails like a missing output.
 cat > "$TEST_TMP/bin/terraform" <<'EOF'
 #!/usr/bin/env bash
-key="${*: -1}"
+[[ "${1:-}" == -chdir=* ]] && shift
+case "${1:-}" in
+  # init-values.sh reads the ingestion and query defaults even with SmithDB off.
+  console) echo '"true true"'; exit 0 ;;
+  output) key="${*: -1}" ;;
+  *) exit 1 ;;
+esac
 case "$key" in
   bucket_name) echo "llmgw-test-bucket" ;;
   langsmith_irsa_role_arn) echo "$MOCK_IRSA_ARN" ;;
