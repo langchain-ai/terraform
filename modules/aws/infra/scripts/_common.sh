@@ -118,6 +118,26 @@ _read_applied_flag() {
   echo "$val"
 }
 
+# Prints the SmithDB ingest and query enablement gates as "<ingestion> <query>", each true or false, as Terraform resolves them for make plan.
+# Terraform reads TF_VAR_*, terraform.tfvars, and the *.auto.tfvars and .json files in its own order, so no script parses them.
+# A gate left out takes its variable default.
+# Prints Terraform's error and returns 1 when Terraform cannot read them, such as for a value that is not true or false.
+_smithdb_gates() {
+  local out
+  if ! out=$(echo 'format("%t %t", var.smithdb_ingestion_enabled, var.smithdb_query_enabled)' |
+    terraform -chdir="$INFRA_DIR" console -no-color 2>&1); then
+    echo "$out" >&2
+    return 1
+  fi
+  # Warnings come before the value, so only the last line is the answer.
+  out=$(tail -n 1 <<< "$out" | tr -d '"')
+  if [[ ! "$out" =~ ^(true|false)\ (true|false)$ ]]; then
+    echo "ERROR: terraform console answered \"$out\" for the SmithDB ingest and query enablement gates." >&2
+    return 1
+  fi
+  echo "$out"
+}
+
 # 0.18 removed NGINX ingress. An enable_nginx_ingress output of true, left in
 # the state by an earlier release's apply, means the install still serves
 # through ingress-nginx: init-values.sh would write routing for a mode Terraform

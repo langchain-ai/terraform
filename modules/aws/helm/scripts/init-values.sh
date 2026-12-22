@@ -86,8 +86,11 @@ _enable_istio_gateway=$(_read_applied_flag "enable_istio_gateway" false)
 
 # The defaults match variables.tf, for a run before the first apply.
 _enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
-_smithdb_ingestion_enabled=$(_read_applied_flag "smithdb_ingestion_enabled" true)
-_smithdb_query_enabled=$(_read_applied_flag "smithdb_query_enabled" true)
+# The ingest/query enablement gates change no infrastructure, so they come from the Terraform inputs, and changing one needs no apply.
+_smithdb_gates=$(_smithdb_gates) || exit 1
+read -r _smithdb_ingestion_resolved _smithdb_query_resolved <<< "$_smithdb_gates"
+_smithdb_ingestion_enabled=$_smithdb_ingestion_resolved
+_smithdb_query_enabled=$_smithdb_query_resolved
 _smithdb_metastore_use_ssl=$(_parse_tfvar "smithdb_metastore_use_ssl") || _smithdb_metastore_use_ssl="true"
 
 # The gates default to true and count only with SmithDB on (as in outputs.tf).
@@ -1137,7 +1140,7 @@ if [[ "$_enable_sso_oidc" == "true" ]]; then
 fi
 if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
-  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity, node group and gates from Terraform outputs"
+  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity and node group from Terraform outputs, and the ingest/query enablement gates from the Terraform inputs"
 fi
 if [[ "$_observability_collector" != "none" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-observability-${_observability_collector}.yaml"
@@ -1185,12 +1188,14 @@ _values_plan_tfvars name_prefix environment region tls_certificate_source acm_ce
   enable_deployments enable_insights enable_polly enable_usage_telemetry enable_fleet \
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \
   observability_collector engine_sandbox_tenant_id \
-  engine_intelligence_base_url enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled \
+  engine_intelligence_base_url enable_smithdb \
   smithdb_metastore_use_ssl smithdb_cache_storage \
   langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key
 _values_plan_resolved enable_envoy_gateway "$_enable_envoy_gateway"
 _values_plan_resolved enable_istio_gateway "$_enable_istio_gateway"
 _values_plan_resolved enable_smithdb "$_enable_smithdb"
+_values_plan_resolved smithdb_ingestion_enabled "$_smithdb_ingestion_resolved"
+_values_plan_resolved smithdb_query_enabled "$_smithdb_query_resolved"
 _values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh \
   helm/scripts/_addon-storage.sh infra/scripts/_smithdb.sh
 

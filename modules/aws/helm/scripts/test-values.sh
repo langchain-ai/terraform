@@ -85,6 +85,7 @@ STUB_BIN="$TEST_TMP/bin"
 mkdir -p "$STUB_BIN"
 # terraform -chdir=<infra> output -raw|-json <name> answers from <infra>/outputs/
 # and fails, as an empty state does, for a missing output or any other command.
+# terraform console answers with the line in <infra>/console, as Terraform prints a string, and fails with the line in <infra>/console.err.
 cat > "$STUB_BIN/terraform" <<'STUB'
 #!/usr/bin/env bash
 dir=""
@@ -95,6 +96,11 @@ for a in "$@"; do
     *) args+=("$a") ;;
   esac
 done
+if [[ "${args[0]:-}" == console ]]; then
+  [[ ! -f "$dir/console.err" ]] || { cat "$dir/console.err" >&2; exit 1; }
+  printf '"%s"\n' "$(cat "$dir/console")"
+  exit 0
+fi
 [[ "${args[0]:-}" == output ]] || exit 1
 case "${args[1]:-}" in
   -raw) file="$dir/outputs/${args[2]:-}" ;;
@@ -243,6 +249,8 @@ make_case() {
     [[ -n "$line" ]] || continue
     printf '%s' "${line#*=}" > "$dir/infra/outputs/${line%%=*}"
   done <<< "$(printf '%s\n' "$BASE_OUTPUTS"; case_outputs "$name")"
+  # BASE_TFVARS sets the query enablement gate, and the ingest one takes its default.
+  echo "true true" > "$dir/infra/console"
   local_values=$(case_local "$name")
   [[ -z "$local_values" ]] || printf '%s\n' "$local_values" > "$dir/values/$_VALUES_LOCAL"
 }
@@ -276,10 +284,14 @@ deploy_checks() (
   PATH="$STUB_BIN:$PATH"
   _stop_if_nginx_applied || exit 1
   _values_check "$MODULE_DIR" "$1/values" || exit 1
+  gates=$(_smithdb_gates) || exit 1
+  read -r ingestion query <<< "$gates"
   drift=$(_values_resolved_drift "$1/values/$_VALUES_OVERRIDES" \
     "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
     "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-    "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+    "enable_smithdb=$(_read_applied_flag enable_smithdb true)" \
+    "smithdb_ingestion_enabled=$ingestion" \
+    "smithdb_query_enabled=$query")
   [[ -z "$drift" ]] || { echo "$drift" >&2; exit 1; }
 )
 
@@ -773,6 +785,31 @@ grep -q 'langsmith-values-sizing-production.yaml .*no example of this name' "$di
 [[ ! -f "$dir/values/$_VALUES_OVERRIDES" ]] || problems+=("init-values.sh wrote the overrides file anyway")
 deploy_checks "$dir" 2> /dev/null && problems+=("deploy.sh's checks pass with 0.17 files in helm/values")
 report "files from the 0.17 layout stop init-values.sh and deploy.sh" ${problems[@]+"${problems[@]}"}
+
+problems=()
+dir="$TEST_TMP/smithdb-gates"
+make_case default "$dir"
+echo "true false" > "$dir/infra/console"
+if ! run_init "$dir"; then
+  problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+elif ! render "$dir" "$dir/render.yaml"; then
+  problems+=("the chart rejected the two files: $(head -1 "$dir/render.yaml.err")")
+else
+  config=$(manifest "$dir/render.yaml" ConfigMap langsmith-config)
+  grep -q '^  SMITHDB_QUERY_ENABLED: "false"$' <<< "$config" ||
+    problems+=("the query enablement gate is not the value Terraform resolves, while terraform.tfvars says true")
+  grep -q '^  SMITHDB_INGESTION_ENABLED: "true"$' <<< "$config" || problems+=("the ingest enablement gate is not the value Terraform resolves")
+  deploy_checks "$dir" 2> "$dir/check.err" || problems+=("deploy.sh's checks stop: $(head -1 "$dir/check.err")")
+  echo "true true" > "$dir/infra/console"
+  deploy_checks "$dir" 2> /dev/null && problems+=("deploy.sh's checks pass after Terraform resolves the query enablement gate to another value")
+fi
+dir="$TEST_TMP/smithdb-gate-error"
+make_case default "$dir"
+echo 'The argument "smithdb_query_enabled" was already set.' > "$dir/infra/console.err"
+run_init "$dir" && problems+=("init-values.sh ran on when Terraform could not read the ingest/query enablement gates")
+grep -q 'was already set' "$dir/init.log" || problems+=("the stop does not show Terraform's error")
+[[ -z "$(ls -A "$dir/values")" ]] || problems+=("init-values.sh wrote values files when Terraform could not read the gates")
+report "the ingest/query enablement gates are the values Terraform resolves, and make deploy stops when they change" ${problems[@]+"${problems[@]}"}
 
 # External ClickHouse: the details are asked for on the first run only, and a
 # kubectl failure is not a missing Secret.
