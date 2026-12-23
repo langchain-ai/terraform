@@ -560,11 +560,13 @@ variable "alb_existing_security_group_id" {
 # re-exposes the LangSmith API to anything running in the VPC, which is usually
 # the opposite of why alb_allowed_cidr_blocks was narrowed.
 #
+# Leave this false when Engine already adds the same addresses (see engine_alb_allow_nat_egress).
+#
 # Prefer alb_scheme = "internal", or terminate the sandbox callback on a
 # separate internal load balancer, and leave this false.
 variable "sandbox_alb_allow_nat_egress" {
   type        = bool
-  description = "Append the NAT gateway Elastic IPs to alb_allowed_cidr_blocks so separate-cluster sandboxes can reach the LangSmith API through an internet-facing ALB. Grants ALB access to every workload sharing the NAT gateway, including untrusted sandbox code. Prefer alb_scheme = 'internal'."
+  description = "Append the NAT gateway Elastic IPs to alb_allowed_cidr_blocks so separate-cluster sandboxes can reach the LangSmith API through an internet-facing ALB. Grants ALB access to every workload sharing the NAT gateway, including untrusted sandbox code. Not needed when Engine already adds them (engine_alb_allow_nat_egress). Prefer alb_scheme = 'internal'."
   default     = false
 }
 

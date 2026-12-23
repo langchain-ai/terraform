@@ -126,7 +126,7 @@ resource "terraform_data" "validate_inputs" {
         !local.external_sandbox_runtime
         || var.alb_scheme == "internal"
         || local.alb_allowlist_is_open
-        || var.sandbox_alb_allow_nat_egress
+        || length(local.alb_nat_egress_cidrs) > 0
       )
       error_message = "with sandbox_runtime_source = \"external\", sandboxes cannot reach the LangSmith API: alb_scheme is 'internet-facing' and alb_allowed_cidr_blocks is narrowed, so the sandbox cluster's callback (which egresses via the NAT gateway) is blocked. Preferred fix: set alb_scheme = 'internal'. Otherwise add your NAT egress address to alb_allowed_cidr_blocks, or set sandbox_alb_allow_nat_egress = true to add it automatically — note that this grants ALB access to everything sharing the NAT gateway, including untrusted sandbox code."
     }

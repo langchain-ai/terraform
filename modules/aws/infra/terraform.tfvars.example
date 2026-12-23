@@ -619,7 +619,7 @@ langsmith_namespace = "langsmith"
 #   With Engine enabled, a restricted internet-facing ALB security group managed by Terraform also allows the managed VPC's NAT public IPs as /32s.
 #   This admits every workload sharing those IPs, including sandbox code.
 #   Set engine_alb_allow_nat_egress = false to skip Engine's automatic additions if Engine and its sandboxes can reach LangSmith another way.
-#   The separate sandbox_alb_allow_nat_egress opt-in is unaffected.
+#   A separate sandbox cluster uses the same IPs, so it does not need sandbox_alb_allow_nat_egress when Engine adds them.
 #   For a BYO VPC or supplied ALB security group, manage access yourself.
 # engine_alb_allow_nat_egress = true
 #
@@ -649,9 +649,9 @@ langsmith_namespace = "langsmith"
 #     alb_allowed_cidr_blocks as much as you like. This is the recommended setup.
 #
 #   alb_scheme = "internet-facing"
-#     The call leaves via the NAT gateway and returns as public traffic, so only
-#     alb_allowed_cidr_blocks can match it. Either add your NAT egress address
-#     there yourself, or set the flag below to have Terraform add it.
+#     The call leaves via the NAT gateway and returns as public traffic, so only alb_allowed_cidr_blocks can match it.
+#     With Engine enabled, Terraform already adds the NAT address (see engine_alb_allow_nat_egress above).
+#     Without Engine, set the flag below to have Terraform add it.
 #
 # sandbox_alb_allow_nat_egress = true
 #   Appends the NAT gateway Elastic IPs to alb_allowed_cidr_blocks. Read this

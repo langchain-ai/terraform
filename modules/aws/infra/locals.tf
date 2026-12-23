@@ -218,7 +218,7 @@ locals {
   # Internet-facing ALB: requests that exit through the NAT gateway come back as public traffic.
   # An open allowlist already admits them.
   # With a restricted allowlist, Engine admits the NAT addresses unless engine_alb_allow_nat_egress is false.
-  # The separate sandbox runtime still needs its own opt-in, because the NAT is shared with untrusted workloads.
+  # Without them, the separate sandbox runtime needs its own opt-in (sandbox_alb_allow_nat_egress), because the NAT is shared with untrusted workloads.
   alb_allowlist_is_open = contains(var.alb_allowed_cidr_blocks, "0.0.0.0/0")
 
   alb_nat_egress_cidrs = (
