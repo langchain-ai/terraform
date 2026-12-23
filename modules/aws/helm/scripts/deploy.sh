@@ -31,7 +31,6 @@ source "$SCRIPT_DIR/_addon-storage.sh"
 source "$SCRIPT_DIR/_values.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
-_stop_if_nginx_applied || exit 1
 
 # Stop before anything touches the cluster: the 0.17 layout, a missing or
 # hand-edited values file, or one that make init-values wrote for other inputs.

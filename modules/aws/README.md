@@ -141,10 +141,7 @@ aws/
 │       ├── storage/        ← Platform S3 bucket, VPC Gateway Endpoint, bucket policy, TTL lifecycle (platform bucket only)
 │       ├── alb/            ← Application Load Balancer, security group, ACM integration
 │       ├── k8s-bootstrap/  ← Namespace, KEDA, cert-manager, ESO Helm release
-│       ├── bastion/        ← EC2 bastion host for private cluster access (optional)
-│       ├── cloudtrail/     ← CloudTrail trail to S3 (optional)
-│       ├── waf/            ← WAFv2 Web ACL attached to ALB (optional)
-│       └── firewall/       ← AWS Network Firewall, FQDN-based egress filtering (optional)
+│       └── waf/            ← WAFv2 Web ACL attached to ALB (optional)
 └── helm/                   ← Pass 2: script-driven Helm deploy
     ├── scripts/
     │   ├── deploy.sh               ← Helm deploy orchestrator (ESO wiring, values layering)
@@ -380,17 +377,15 @@ namespace and release name, `langsmith`.
 
 ### Keep the RDS PostgreSQL version
 
-0.17 defaulted `postgres_engine_version` to `16`, and 0.18 defaults it to `18`. RDS
-refuses a major version upgrade in place unless it is allowed, and the module does not
-allow it, so on an install that never set the variable the first 0.18 apply would fail
-partway, as would every apply after it. `make apply` stops on a 0.17 state until
-`terraform.tfvars` sets it. Read the version the instance runs:
+RDS refuses an in-place major upgrade unless it is explicitly allowed, and this
+module does not allow it. If an existing instance runs a different major version
+from the module default, read the running version before applying:
 
 ```bash
 aws rds describe-db-instances --query "DBInstances[?ends_with(DBInstanceIdentifier, '-pg')].[DBInstanceIdentifier,EngineVersion]" --output text
 ```
 
-and pin its major version, `16` unless you changed it:
+Then pin its major version, for example:
 
 ```hcl
 postgres_engine_version = "16"
@@ -518,7 +513,7 @@ networking settings. Treat the mode as fixed for the life of the cluster.
 ## Bring your own security groups
 
 By default, every module that needs one creates a dedicated security group: ALB,
-bastion, RDS PostgreSQL, ElastiCache Redis, and (when `enable_smithdb = true`) the
+RDS PostgreSQL, ElastiCache Redis, and (when `enable_smithdb = true`) the
 SmithDB metastore RDS instance. If your network team requires a pre-approved
 security group instead, for example one that already carries a compliance tag
 set or a mandated egress policy, supply its ID and Terraform skips creating its
@@ -526,7 +521,6 @@ own:
 
 ```hcl
 alb_existing_security_group_id               = "sg-0123456789abcdef0"
-bastion_existing_security_group_id           = "sg-0123456789abcdef1"
 postgres_existing_security_group_id          = "sg-0123456789abcdef2"
 redis_existing_security_group_id             = "sg-0123456789abcdef3"
 smithdb_metastore_existing_security_group_id = "sg-0123456789abcdef4"
@@ -547,8 +541,7 @@ table also needs the pod CIDRs (`eks_pod_cidr`, or the CIDRs of
 | Component | Your security group must allow |
 |-----------|-------------------------------|
 | ALB | Inbound tcp/80, and tcp/443 unless `tls_certificate_source = "none"`, from `alb_allowed_cidr_blocks` and, with custom networking, the pod CIDRs. Outbound to the VPC CIDR (to reach EKS pod IPs, target-type: ip) |
-| Bastion | Outbound to `0.0.0.0/0` (SSM agent, package installs, kubectl/helm/aws-cli). If you also set `bastion_enable_ssh = true`, inbound tcp/22 from `bastion_ssh_allowed_cidrs`; Terraform will **not** add this rule for a supplied group, so add it yourself first |
-| Postgres (RDS) | Inbound tcp/5432 from within the VPC CIDR. Outbound within the VPC CIDR. With `sandbox_runtime_source = "external"`, admit the LangSmith node security group (and the bastion's) instead of the VPC CIDR, which also contains the sandbox nodes |
+| Postgres (RDS) | Inbound tcp/5432 from within the VPC CIDR. Outbound within the VPC CIDR. With `sandbox_runtime_source = "external"`, admit the LangSmith node security group instead of the VPC CIDR, which also contains the sandbox nodes |
 | Redis (ElastiCache) | Inbound tcp/6379 from within the VPC CIDR. Outbound within the VPC CIDR. With an external sandbox runtime, the same narrowing as Postgres |
 | SmithDB metastore (RDS) | See below. This one component can have its ingress rule managed by Terraform |
 
@@ -644,9 +637,9 @@ The S3 bucket and the dedicated `noeviction` ElastiCache metadata store remain s
 
 - **TCP 19190 into the sandbox nodes** comes from two sources only, both named by security group: the LangSmith cluster's node security group (where `platform-backend` and `ingest-queue` run; pod ENIs carry the same group, with custom networking too) and the sandbox nodes themselves, which forward ingress requests, dial sandbox links and send live-migration streams to each other on that port. Nothing else opens 19190.
 - **That hop is plain HTTP** and carries sandbox commands, files and credentials. This example keeps it inside the VPC. If the two clusters are in different networks, or the traffic would leave a network you trust, enable the runtime chart's host ingress with TLS (`sandboxHost.ingress` in `langsmith-sandbox`) and set its `https://` origin as `sandboxes.external.hostIngressEndpoint` in the LangSmith values instead of widening 19190.
-- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address (see `sandbox_alb_allow_nat_egress` in `terraform.tfvars.example`); `terraform plan` fails otherwise. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself. With `create_firewall = true`, `langsmith_domain` is added to the allowed FQDNs.
+- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address (see `sandbox_alb_allow_nat_egress` in `terraform.tfvars.example`); `terraform plan` fails otherwise. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself.
 - **Sandbox nodes reach Redis and S3** inside the VPC: the JuiceFS Redis admits the VPC CIDR, and S3 goes through the VPC gateway endpoint.
-- **Sandbox nodes cannot reach the LangSmith Postgres or Redis.** The sandbox nodes share the private subnets, so in this mode the RDS and ElastiCache security groups admit the LangSmith node security group (which pod ENIs carry, with custom networking too) and the bastion's, not the VPC CIDR. Other clients in the VPC lose access to those databases in this mode. If one needs them, supply your own groups with `postgres_existing_security_group_id` and `redis_existing_security_group_id`; Terraform writes no rules on those, so keep the sandbox nodes out of them.
+- **Sandbox nodes cannot reach the LangSmith Postgres or Redis.** The sandbox nodes share the private subnets, so in this mode the RDS and ElastiCache security groups admit the LangSmith node security group (which pod ENIs carry, with custom networking too), not the VPC CIDR. Other clients in the VPC lose access to those databases in this mode. If one needs them, supply your own groups with `postgres_existing_security_group_id` and `redis_existing_security_group_id`; Terraform writes no rules on those, so keep the sandbox nodes out of them.
 
 #### Secrets
 
@@ -909,17 +902,6 @@ kubectl apply -f helm/values/dataplane-rbac.yaml
 
 The manifest grants the `langsmith-host-backend` ServiceAccount (in the `langsmith` namespace) read access to pods, pod logs, deployments, and ReplicaSets in the `langsmith-agents` namespace. Without this, agent run logs will not stream in the LangSmith UI.
 
-### Moving off NGINX ingress
-
-0.18 removed `enable_nginx_ingress`. Four checks stop an upgrade that would delete a running NGINX controller, or route traffic away from it, and leave LangSmith unreachable:
-
-- `enable_nginx_ingress = true` in `terraform.tfvars` fails at plan, however Terraform runs. The `false` that earlier QuickStart runs wrote still plans.
-- `make apply` and `make quickdeploy` refuse while the Terraform state still holds the NGINX controller, even when `terraform.tfvars` no longer mentions it (`infra/scripts/upgrade-guard.sh`).
-- `make init-values` and `make deploy` stop while the last apply still ran NGINX, so the Helm steps cannot write or apply routing for a mode Terraform has not built.
-- `make quickstart` in update mode stops on a `terraform.tfvars` that sets `enable_nginx_ingress = true`, instead of preselecting ALB.
-
-To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Envoy Gateway and Istio keep the Terraform ALB and its hostname. ALB mode moves traffic to an ALB that the AWS Load Balancer Controller owns, so point DNS at its hostname. Upgrade after the deploy finishes.
-
 ---
 
 ## LLM Gateway
@@ -1146,63 +1128,11 @@ install that does not set it sees no change. Audit policies often ask for 365 da
 
 ---
 
-## Private Cluster with Bastion Host
+## Private EKS API endpoint
 
-For customers who require a fully private EKS cluster (`enable_public_eks_cluster = false`), the EKS API endpoint is only reachable from within the VPC. A bastion host provides the access point.
-
-### How it works
-
-1. **First run from your workstation** — Deploy infrastructure with `create_bastion = true` and `enable_public_eks_cluster = true` (temporarily). This creates the bastion alongside everything else.
-2. **Switch to private** — Set `enable_public_eks_cluster = false` and re-apply. The EKS API endpoint becomes private-only.
-3. **All future work happens on the bastion** — SSM into the bastion, clone the repo, copy your `terraform.tfvars` and secrets, and run Pass 1/2 from there.
-
-### Setup
-
-```hcl
-# terraform.tfvars
-enable_public_eks_cluster = false   # private API endpoint
-create_bastion            = true    # bastion for access
-
-# Optional SSH (SSM is the default — no key needed):
-# bastion_key_name          = "my-keypair"
-# bastion_enable_ssh        = true
-# bastion_ssh_allowed_cidrs = ["203.0.113.0/24"]
-```
-
-### Connect via SSM Session Manager
-
-```bash
-# After terraform apply, the SSM command is in the outputs:
-terraform output bastion_ssm_command
-
-# Or connect directly:
-aws ssm start-session --target <instance-id> --region us-west-2
-```
-
-> **Prerequisite:** Install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
-
-### Working from the bastion
-
-The bastion comes pre-installed with kubectl, helm, terraform, git, and jq. Kubeconfig is pre-configured for the EKS cluster.
-
-```bash
-# After SSM-ing in:
-kubectl get nodes                        # verify cluster access
-git clone <your-repo-url>                # get the deployment code
-cd ps-control-plane/terraform/aws
-
-# Copy your terraform.tfvars and secrets, then run normally:
-source infra/scripts/setup-env.sh
-make plan
-make apply
-make deploy
-```
-
-### Important notes
-
-- The bastion's IAM role has `AmazonSSMManagedInstanceCore` attached, plus an inline policy that allows `eks:DescribeCluster` and `eks:ListClusters`. Add additional policies if you need the bastion to manage other AWS resources.
-- The bastion lives in a **public subnet** (for SSM agent connectivity). It does not need a public IP if your VPC has VPC endpoints for SSM (`ssm`, `ssmmessages`, `ec2messages`).
-- When the EKS API is private, `terraform plan/apply` targeting EKS resources **must** be run from within the VPC (i.e., the bastion). Running from your laptop will timeout.
+If you set `enable_public_eks_cluster = false`, run Terraform, Helm, and
+`kubectl` from a machine that can reach the EKS API endpoint in the VPC, for
+example through a VPN. Verify connectivity before disabling public access.
 
 ---
 
@@ -1728,7 +1658,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `postgres_storage_gb` | `10` | no | Initial RDS storage in GB |
 | `postgres_max_storage_gb` | `100` | no | Maximum RDS storage in GB (autoscaling) |
 | `postgres_username` | `langsmith` | no | RDS database username |
-| `postgres_engine_version` | `18` | no | PostgreSQL engine version for RDS. A 0.17 install sets the version it runs, `16` unless changed; see [Keep the RDS PostgreSQL version](#keep-the-rds-postgresql-version) |
+| `postgres_engine_version` | `18` | no | PostgreSQL engine version for RDS. Pin the major version of an existing instance if it differs from the default; see [Keep the RDS PostgreSQL version](#keep-the-rds-postgresql-version) |
 | `postgres_password` | `""` | when external | RDS password — use `TF_VAR_postgres_password` |
 | `postgres_iam_database_authentication_enabled` | `true` | no | Enable IAM database authentication on RDS |
 | `postgres_deletion_protection` | `true` | no | Enable deletion protection on RDS |
@@ -1756,24 +1686,9 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `langsmith_namespace` | `langsmith` | no | Kubernetes namespace for LangSmith |
 | `clickhouse_source` | `in-cluster` | no | `in-cluster` or `external` |
 | `alb_scheme` | `internet-facing` | no | ALB scheme: `internet-facing` or `internal` |
-| `alb_access_logs_enabled` | `false` | no | Enable ALB access logging to S3 |
 | `alb_existing_security_group_id` | `null` | no | Attach an existing SG to the ALB instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
-| `create_bastion` | `false` | no | Create EC2 bastion host for private cluster access (SSM or SSH) |
-| `bastion_instance_type` | `t3.micro` | no | EC2 instance type for bastion |
-| `bastion_key_name` | `null` | no | EC2 key pair for SSH (empty = SSM only) |
-| `bastion_enable_ssh` | `false` | no | Open port 22 on bastion security group |
-| `bastion_ssh_allowed_cidrs` | `[]` | no | CIDRs allowed to SSH to bastion |
-| `bastion_root_volume_size_gb` | `20` | no | Root EBS volume size for bastion |
-| `bastion_existing_security_group_id` | `null` | no | Attach an existing SG to the bastion instead of creating one. See [bring your own security groups](#bring-your-own-security-groups) |
-| `create_cloudtrail` | `false` | no | Create CloudTrail trail for AWS API audit |
-| `cloudtrail_multi_region` | `true` | no | Record API calls across all regions |
-| `cloudtrail_log_retention_days` | `365` | no | Days to retain CloudTrail logs |
 | `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
 | `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
-| `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
-| `create_firewall` | `false` | no | Deploy AWS Network Firewall for FQDN-based egress filtering. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB. |
-| `firewall_allowed_fqdns` | `["beacon.langchain.com"]` | no | Domains allowed for outbound internet traffic when `create_firewall = true`. Matched against TLS SNI (HTTPS) and HTTP Host header. All other destinations are dropped. |
-| `firewall_subnet_cidr` | `"10.0.64.0/21"` | no | CIDR for the firewall subnet. Must not overlap with private (10.0.0.0/21–10.0.32.0/21) or public (10.0.40.0/21–10.0.56.0/21) subnets. |
 | `enable_deployments` | `false` | no | Enable LangSmith Deployments (listener, operator, host-backend) |
 | `enable_fleet` | `false` | no | Enable Fleet and its required host-backend; full LangSmith Deployments is optional |
 | `enable_insights` | `false` | no | Enable AI-powered trace analysis |
@@ -1786,7 +1701,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `engine_intelligence_base_url` | `""` | no | Empty keeps the chart default (usage reporting only). `https://beacon.aws.langchain.com/intelligence` runs Engine's models on LangSmith Intelligence |
 | `enable_llm_gateway` | `false` | no | Enable the LLM Gateway (chart `agentGateway`, beta, chart 0.17). With Envoy Gateway, adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute. See [LLM Gateway](#llm-gateway) |
 | `enable_gateway_pii_redaction` | `false` | no | Add Presidio PII redaction for gateway traffic. Requires `enable_llm_gateway` |
-| `enable_smithdb` | `true` | no | Provision SmithDB PostgreSQL, S3 (no TTL rules on it; compaction handles retention, see [SMITHDB.md](SMITHDB.md#blob-storage)), IRSA, a managed node group, and EBS caches. An install upgraded from 0.17 without SmithDB sets `false` first. See [SMITHDB.md](SMITHDB.md). |
+| `enable_smithdb` | `true` | no | Provision SmithDB PostgreSQL, S3 (no TTL rules on it; compaction handles retention, see [SMITHDB.md](SMITHDB.md#blob-storage)), IRSA, a managed node group, and EBS caches. See [SMITHDB.md](SMITHDB.md). |
 | `smithdb_ingestion_enabled` | `true` | no | Write new runs to SmithDB. Counts only with `enable_smithdb = true` |
 | `smithdb_query_enabled` | `true` | no | Serve reads from SmithDB. An install with traces in ClickHouse keeps it `false` until they are migrated |
 | `smithdb_metastore_source` | `create` | no | Only `create` (dedicated RDS) from 0.18; `external` fails at plan. See [Move an external metastore to RDS](SMITHDB.md#move-an-external-metastore-to-rds) |
@@ -1807,6 +1722,65 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
 | `tags` | `{}` | no | Additional tags applied to all resources |
+
+---
+
+## Upgrading from 0.18
+
+0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
+
+0.19 also removes the `enable_nginx_ingress` input, which 0.18 accepted only as `false`.
+Remove it from `terraform.tfvars`. If it stays there, Terraform only warns.
+
+### Managed CloudTrail
+
+0.19 removes the `cloudtrail` module, its log bucket, and the `create_cloudtrail`, `cloudtrail_multi_region`, and `cloudtrail_log_retention_days` inputs.
+The upgrade guard checks the Terraform state for the managed trail and its log bucket.
+While the state still manages either one, `make apply` and `make quickdeploy` refuse, because applying could delete the trail and its audit logs.
+
+On 0.18, before you upgrade:
+
+1. Keep any logs you need.
+2. Move management of the trail and log bucket out of this Terraform state, or retire them.
+
+### Network Firewall
+
+0.19 removes the managed AWS Network Firewall: the `create_firewall`, `firewall_allowed_fqdns`, and `firewall_subnet_cidr` inputs and the routes that sent private-subnet traffic through it.
+The upgrade guard checks the Terraform state for any firewall resource or route, including a partial deployment.
+If it finds one, `make apply` and `make quickdeploy` refuse, because the apply could interrupt private-subnet egress or remove its filtering.
+Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading.
+
+### Managed WAF
+
+0.19 removes the `create_waf` input and the `waf` module that managed the web ACL and its ALB association.
+The upgrade guard refuses when the Terraform state still manages the web ACL or its association, because applying 0.19 would remove WAF protection from the ALB.
+On 0.18, move WAF management outside this Terraform root, or remove it if you no longer need it, before upgrading.
+
+### Managed bastion
+
+0.19 removes the managed bastion host and the `create_bastion` and `bastion_*` inputs.
+The upgrade guard refuses while the state still holds the bastion, so `make apply` and `make quickdeploy` cannot delete an instance you still use.
+On 0.18:
+
+1. Set up and verify another way to reach the private network.
+2. Set `create_bastion = false` and run `make apply`.
+3. Remove the bastion settings from `terraform.tfvars`.
+
+### ALB access logs
+
+0.19 removes the `alb_access_logs_enabled` input and the managed ALB access log bucket, its policy, and its public access block.
+The upgrade guard checks the state for those resources, and `make apply` and `make quickdeploy` refuse while it still holds them.
+Destroying the bucket deletes its logs, so before upgrading, on 0.18:
+
+1. Back up any logs you need.
+2. Set `alb_access_logs_enabled = false` and apply.
+3. Remove the `alb_access_logs_enabled` setting.
+
+### Installs still on 0.17
+
+0.19 supports upgrades from 0.18 only.
+`make apply` and `make quickdeploy` refuse a Terraform state that was last applied by 0.16 or 0.17.
+Upgrade to 0.18 first, with the steps under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs, and then to 0.19.
 
 ---
 

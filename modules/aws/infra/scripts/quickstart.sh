@@ -339,17 +339,6 @@ if [[ -f "$OUTPUT" && "$FRESH" == "false" ]]; then
   esac
 fi
 
-# 0.18 removed NGINX ingress. A terraform.tfvars that runs NGINX enables neither
-# Envoy nor Istio, so the menu below would preselect ALB, and the next apply
-# would delete the controller that serves the deployment today.
-if [[ "$UPDATE_MODE" == "true" ]] && _tfvar_is_true "enable_nginx_ingress"; then
-  echo ""
-  _red "ERROR"; printf ": %s sets enable_nginx_ingress = true, and 0.18 removed NGINX ingress.\n" "$OUTPUT_DISPLAY"
-  printf "  Keep the previous release until the deployment has moved to Envoy Gateway, Istio, or ALB.\n"
-  printf "  See README.md, \"Moving off NGINX ingress\". terraform.tfvars was not changed.\n"
-  exit 1
-fi
-
 # In update mode, check for conflicting values already in the file.
 if [[ "$UPDATE_MODE" == "true" ]]; then
   _validate_conflicts
@@ -528,21 +517,16 @@ EKS_VERSION="$_REPLY"
 
 _existing_eks_public=$(_existing "enable_public_eks_cluster" "true")
 _existing_eks_public_cidrs=$(_existing "eks_public_access_cidrs" "0.0.0.0/0")
-EKS_PUBLIC="$_existing_eks_public"; EKS_PUBLIC_CIDRS="$_existing_eks_public_cidrs"; CREATE_BASTION="false"
+EKS_PUBLIC="$_existing_eks_public"; EKS_PUBLIC_CIDRS="$_existing_eks_public_cidrs"
 
 if [[ "$PROFILE" == "prod" ]]; then
   _eks_access_default=1; [[ "$_existing_eks_public" == "false" ]] && _eks_access_default=2
   _ask_choice "$(_choice_arg "enable_public_eks_cluster")" "$_eks_access_default" "$(_numbered_prompt "4.2" "EKS API endpoint access:")" \
     "Public — accessible from the internet (restrict with CIDRs)" \
-    "Private — accessible only from within the VPC (bastion recommended)"
+    "Private: requires network access to the VPC"
   if [[ "$_CHOICE" == "2" ]]; then
     EKS_PUBLIC="false"
-    if [[ "$UPDATE_MODE" == "true" && "$_existing_eks_public" == "false" ]]; then
-      CREATE_BASTION="$(_existing "create_bastion" "false")"
-    else
-      CREATE_BASTION="true"
-      printf "\n  $(_dim "Bastion will be created for private cluster access via SSM.")\n"
-    fi
+    printf "\n  $(_dim "Run Terraform, Helm, and kubectl from a machine that can reach the private EKS endpoint.")\n"
   else
     EKS_PUBLIC="true"
     echo ""
@@ -596,8 +580,7 @@ fi
 PG_INSTANCE="$(_existing "postgres_instance_type" "$([[ "$PROFILE" == "prod" ]] && echo "db.r6g.xlarge" || echo "db.t3.large")")"
 PG_STORAGE="$(_existing "postgres_storage_gb" "$([[ "$PROFILE" == "prod" ]] && echo "50" || echo "20")")"
 PG_MAX_STORAGE="$(_existing "postgres_max_storage_gb" "$([[ "$PROFILE" == "prod" ]] && echo "500" || echo "100")")"
-# A 0.17 install pins its running major version, 16, because 0.18 defaults to 18
-# and RDS refuses that upgrade in place; dropping the pin would fail the next apply.
+# Keep an explicit engine version: dropping it can request an unsupported major upgrade.
 PG_ENGINE_HCL=""
 _ex_pg_engine=$(_existing "postgres_engine_version" "")
 [[ -z "$_ex_pg_engine" ]] || PG_ENGINE_HCL="postgres_engine_version      = \"${_ex_pg_engine}\""$'\n'
@@ -977,13 +960,8 @@ if [[ -z "${ALB_SCHEME:-}" ]]; then
   ALB_SCHEME="internet-facing"
   [[ "$PROFILE" == "dev" ]] && ALB_SCHEME="$(_existing "alb_scheme" "internet-facing")"
 fi
-ALB_LOGS="$(_existing "alb_access_logs_enabled" "false")"
-CREATE_CLOUDTRAIL="$(_existing "create_cloudtrail" "false")"
-CREATE_WAF="$(_existing "create_waf" "false")"
-CREATE_FIREWALL="$(_existing "create_firewall" "false")"
 # No SSO question: `make sso` turns it on after checking its prerequisites, so keep the existing value instead of dropping it.
 ENABLE_SSO_OIDC="$(_existing "enable_sso_oidc" "false")"
-[[ "$CREATE_VPC" == "false" ]] && CREATE_FIREWALL="false"
 
 if [[ "$PROFILE" == "prod" ]]; then
   if [[ "${ALB_SCHEME:-}" == "internal" ]]; then
@@ -993,25 +971,7 @@ if [[ "$PROFILE" == "prod" ]]; then
   fi
 
   echo ""
-  _ask_yn "$(_choice_arg "alb_access_logs_enabled")" "$(_numbered_prompt "10.2" "Enable ALB access logs?")" "$([[ "$(_existing "alb_access_logs_enabled" "false")" == "true" ]] && echo "y" || echo "n")" && ALB_LOGS="true" || ALB_LOGS="false"
-  echo ""
-  _ask_yn "$(_choice_arg "create_cloudtrail")" "$(_numbered_prompt "10.3" "Create CloudTrail?" " — skip if an organization-level trail exists")" "$([[ "$(_existing "create_cloudtrail" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_CLOUDTRAIL="true" || CREATE_CLOUDTRAIL="false"
-  echo ""
-  _ask_yn "$(_choice_arg "create_waf")" "$(_numbered_prompt "10.4" "Enable WAF on the ALB?" " — ~\$10/month")" "$([[ "$(_existing "create_waf" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_WAF="true" || CREATE_WAF="false"
-  echo ""
-  if [[ "$CREATE_VPC" == "true" ]]; then
-    _ask_yn "$(_choice_arg "create_firewall")" "$(_numbered_prompt "10.5" "Enable AWS Network Firewall?" " — FQDN egress filtering, ~\$0.40/hour")" "$([[ "$(_existing "create_firewall" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_FIREWALL="true" || CREATE_FIREWALL="false"
-  else
-    printf "  %s ${DIM}(unavailable: requires a Terraform-managed VPC)${RESET}\n" "$(_numbered_prompt "10.5" "AWS Network Firewall")"
-  fi
-  echo ""
-  if [[ "${CREATE_BASTION:-false}" != "true" ]]; then
-    _ask_yn "$(_choice_arg "create_bastion")" "$(_numbered_prompt "10.6" "Create a bastion host?")" "$([[ "$(_existing "create_bastion" "false")" == "true" ]] && echo "y" || echo "n")" && CREATE_BASTION="true" || CREATE_BASTION="${CREATE_BASTION:-false}"
-  else
-    printf "  %s ${DIM}(selected: yes)${RESET} — used for private EKS access\n" "$(_numbered_prompt "10.6" "Create a bastion host?")"
-  fi
 else
-  CREATE_BASTION="$(_existing "create_bastion" "false")"
   printf "  $(_dim "Dev profile: security add-ons skipped. Edit terraform.tfvars to enable.")\n"
 fi
 
@@ -1180,7 +1140,6 @@ _show_summary() {
   local eks_api_summary="public"
   if [[ "$EKS_PUBLIC" != "true" ]]; then
     eks_api_summary="private"
-    [[ "$CREATE_BASTION" == "true" ]] && eks_api_summary="private + bastion"
   fi
   _summary_row "EKS API:" "$eks_api_summary"
   [[ "$EKS_PUBLIC" == "true" && -n "$EKS_PUBLIC_CIDRS" ]] && _summary_row "EKS public CIDRs:" "$EKS_PUBLIC_CIDRS"
@@ -1225,11 +1184,6 @@ _show_summary() {
 
   _summary_section "10. Security & Access"
   _summary_row "ALB scheme:" "$ALB_SCHEME"
-  _summary_bool_row "ALB access logs:" "$ALB_LOGS"
-  _summary_bool_row "CloudTrail:" "$CREATE_CLOUDTRAIL"
-  _summary_bool_row "WAF:" "$CREATE_WAF"
-  _summary_bool_row "Network Firewall:" "$CREATE_FIREWALL"
-  _summary_bool_row "Bastion:" "$CREATE_BASTION"
   _summary_bool_row "SSO login:" "$ENABLE_SSO_OIDC"
 
   _summary_section "11. S3 Data Retention"
@@ -1423,11 +1377,6 @@ cat >> "$OUTPUT" << TFVARS
 # Security & Access
 #------------------------------------------------------------------------------
 alb_scheme              = "${ALB_SCHEME}"
-alb_access_logs_enabled = ${ALB_LOGS}
-create_cloudtrail       = ${CREATE_CLOUDTRAIL}
-create_waf              = ${CREATE_WAF}
-create_firewall         = ${CREATE_FIREWALL}
-create_bastion          = ${CREATE_BASTION}
 enable_sso_oidc         = ${ENABLE_SSO_OIDC}
 
 #------------------------------------------------------------------------------

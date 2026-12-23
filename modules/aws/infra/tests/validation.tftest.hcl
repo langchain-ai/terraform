@@ -67,32 +67,6 @@ run "enums_reject_an_unlisted_value" {
   ]
 }
 
-# 0.18 removed the NGINX path. Reject true at plan time rather than silently
-# deleting the controller on apply. Earlier QuickStart runs wrote false, which
-# must still plan without changing the derived ingress mode.
-run "enable_nginx_ingress_is_rejected_when_true" {
-  command = plan
-
-  variables {
-    enable_nginx_ingress = true
-  }
-
-  expect_failures = [var.enable_nginx_ingress]
-}
-
-run "enable_nginx_ingress_false_still_plans" {
-  command = plan
-
-  variables {
-    enable_nginx_ingress = false
-  }
-
-  assert {
-    condition     = output.enable_envoy_gateway == true
-    error_message = "enable_nginx_ingress = false changed the derived ingress mode"
-  }
-}
-
 # Presidio only serves the LLM Gateway, so redaction without it is refused, and
 # the pair together must still plan.
 run "gateway_pii_redaction_requires_the_gateway" {
@@ -211,14 +185,12 @@ run "cidrs_reject_a_non_cidr" {
   command = plan
 
   variables {
-    vpc_cidr_block       = "10.0.0.0"
-    firewall_subnet_cidr = "10.0.32.0"
-    eks_pod_cidr         = "100.64.0.0"
+    vpc_cidr_block = "10.0.0.0"
+    eks_pod_cidr   = "100.64.0.0"
   }
 
   expect_failures = [
     var.vpc_cidr_block,
-    var.firewall_subnet_cidr,
     var.eks_pod_cidr,
   ]
 }

@@ -56,8 +56,6 @@ if [[ ! -f "$INFRA_DIR/terraform.tfvars" ]]; then
   exit 1
 fi
 
-_stop_if_nginx_applied || exit 1
-
 if ! command -v helm >/dev/null 2>&1; then
   echo "ERROR: helm is not installed. init-values.sh merges the values files with it." >&2
   exit 1
@@ -98,8 +96,7 @@ if [[ "$_smithdb_ingestion_enabled" != "true" && "$_smithdb_query_enabled" == "t
   echo "ERROR: SmithDB queries require smithdb_ingestion_enabled = true." >&2
   exit 1
 fi
-# upgrade-guard.sh covers only make apply, and an unset query gate defaults to on,
-# so confirm it against the live release before writing it.
+# Confirm an implicit SmithDB query cutover against the live release before writing it.
 if [[ "$_smithdb_query_enabled" == "true" ]] && ! _tfvar_is_true "smithdb_query_enabled"; then
   _tf_release_name=$(_parse_tfvar "langsmith_release_name") || _tf_release_name="langsmith"
   _tf_namespace=$(_parse_tfvar "langsmith_namespace") || _tf_namespace="langsmith"
