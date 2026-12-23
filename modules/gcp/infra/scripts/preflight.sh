@@ -8,6 +8,7 @@
 #
 # Run this BEFORE 'terraform apply' to verify that your GCP credentials
 # have the permissions needed to provision all LangSmith infrastructure.
+# Run it before sourcing setup-env.sh too: it checks that no other deployment uses the same name.
 #
 # Usage (from modules/gcp/):
 #   make preflight                                        # read-only checks
@@ -359,6 +360,140 @@ fi
 warning "testIamPermissions does not check Organization Policy constraints (deny policies)."
 warning "If terraform apply fails with 'constraint violated', check your org policies."
 
+# ── Deployment name check ─────────────────────────────────────────────────────
+# The cluster, network, and service account names have no random suffix, so a second deployment with the same name fails partway through apply.
+# setup-env.sh is worse: it finds the first deployment's secrets under that name and loads them without an error.
+printf "\n"
+# Same order Terraform uses: terraform.tfvars, then TF_VAR_*, then the variables.tf default.
+NAME_PREFIX=$(_tfvar "name_prefix")
+NAME_PREFIX="${NAME_PREFIX:-${TF_VAR_name_prefix:-ls}}"
+ENVIRONMENT=$(_tfvar "environment")
+ENVIRONMENT="${ENVIRONMENT:-${TF_VAR_environment:-prod}}"
+BASE_NAME="${NAME_PREFIX}-${ENVIRONMENT}"
+info "Checking that the deployment name '$BASE_NAME' is free in project '$PROJECT_ID'..."
+
+# Prints "<type> <id>" for each resource this state manages now, leaving out data sources and deposed objects.
+# State holds credentials, so it is piped straight into the parser: it never reaches a shell variable, a temporary file, or a bash -x trace.
+_state_ids() {
+  terraform -chdir="$SCRIPT_DIR/.." state pull </dev/null 2>/dev/null | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+if raw.strip():
+    for resource in json.loads(raw)["resources"]:
+        if resource["mode"] != "managed":
+            continue
+        for instance in resource["instances"]:
+            value = (instance.get("attributes") or {}).get("id")
+            if value and not instance.get("deposed"):
+                print(resource["type"], value)
+' 2>/dev/null
+}
+
+# Empty output with exit 0 means nothing has been applied yet.
+# A failure means ownership is unknown: a remote backend before make init, state that does not parse, or no python3.
+STATE_READABLE=true
+if ! STATE_IDS=$(_state_ids); then
+  STATE_IDS=""
+  STATE_READABLE=false
+fi
+
+NAMES_TAKEN=0
+NAMES_OWNED=0
+NAMES_UNKNOWN=0
+
+# _report_taken <label> <name> <resource type> <id>
+# Compares the id because it also carries the project, so the same name elsewhere is not taken for this deployment's.
+_report_taken() {
+  if grep -qxF -- "$3 $4" <<< "$STATE_IDS"; then
+    success "$1 '$2' belongs to this deployment (tracked in Terraform state)"
+    NAMES_OWNED=$((NAMES_OWNED + 1))
+  elif [[ "$STATE_READABLE" == "false" ]]; then
+    warning "$1 '$2' already exists, and Terraform state could not be read to tell whether it is this deployment's."
+    NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+  else
+    error "$1 '$2' already exists and is not in this deployment's Terraform state."
+    NAMES_TAKEN=$((NAMES_TAKEN + 1))
+  fi
+}
+
+# _lookup <label> <not-found text> <gcloud args...>
+# Sets LOOKUP_OUT. Returns 0 when the call succeeded, 1 when gcloud says the resource does not exist, and 2 when the answer is unknown.
+LOOKUP_OUT=""
+_lookup() {
+  local label="$1" not_found="$2" errfile err rc=0
+  shift 2
+  errfile="$(mktemp)"
+  LOOKUP_OUT=$(CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API=false \
+    gcloud "$@" --project "$PROJECT_ID" --quiet 2>"$errfile") || rc=$?
+  err="$(cat "$errfile")"
+  rm -f "$errfile"
+  if [[ "$rc" -eq 0 ]]; then
+    # A list succeeds even when some zones did not answer, so what it returned counts but a missing name proves nothing.
+    if grep -qE 'did not respond|may be incomplete' <<< "$err"; then
+      warning "The $label lookup was incomplete: $(grep -m1 -E 'did not respond|may be incomplete' <<< "$err")"
+      NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+    fi
+    return 0
+  fi
+  if [[ -n "$not_found" ]] && grep -qF -- "$not_found" <<< "$err"; then
+    return 1
+  fi
+  # Disabling an API does not delete what it created, so this is not proof that the name is free.
+  if grep -qE 'SERVICE_DISABLED|has not been used in project|API \[[^]]*\] not enabled' <<< "$err"; then
+    warning "Could not check whether the $label name is free, because its API is disabled. Expected in a new project."
+  else
+    warning "Could not check whether the $label name is free: $(grep -m1 . <<< "$err" || echo "no error message")"
+  fi
+  NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+  return 2
+}
+
+# Lists every location, because the network and secrets are shared by the whole project.
+if _lookup "GKE cluster" "" container clusters list \
+  --filter="name=${BASE_NAME}-gke" --format="value(name,location)"; then
+  while read -r _name _location; do
+    [[ "$_name" == "${BASE_NAME}-gke" ]] || continue
+    _report_taken "GKE cluster" "$_name" google_container_cluster "projects/${PROJECT_ID}/locations/${_location}/clusters/${_name}"
+  done <<< "$LOOKUP_OUT"
+fi
+
+if _lookup "VPC network" "/global/networks/${BASE_NAME}-vpc' was not found" compute networks describe "${BASE_NAME}-vpc" --format="value(name)"; then
+  _report_taken "VPC network" "${BASE_NAME}-vpc" google_compute_network "projects/${PROJECT_ID}/global/networks/${BASE_NAME}-vpc"
+fi
+
+# This name leaves out the environment, so acme-dev and acme-prod in one project collide on it.
+if [[ "$(_tfvar "enable_gcp_iam_module")" != "false" ]]; then
+  _sa_email="${NAME_PREFIX}-langsmith@${PROJECT_ID}.iam.gserviceaccount.com"
+  if _lookup "service account" ") NOT_FOUND: Unknown service account" iam service-accounts describe "$_sa_email" --format="value(email)"; then
+    _report_taken "Service account" "${NAME_PREFIX}-langsmith" google_service_account "projects/${PROJECT_ID}/serviceAccounts/${_sa_email}"
+  fi
+fi
+
+# setup-env.sh writes these before the first apply, so finding them without any infrastructure is normal on a first run and only worth a warning.
+# Describe reads metadata only, never a secret value.
+if [[ "$NAMES_TAKEN" -eq 0 && "$NAMES_OWNED" -eq 0 ]]; then
+  for _key in postgres-password langsmith-license-key api-key-salt jwt-secret admin-password; do
+    _rc=0
+    _lookup "secret" ") NOT_FOUND: Secret" secrets describe "langsmith-${BASE_NAME}-${_key}" --format="value(name)" || _rc=$?
+    if [[ "$_rc" -eq 0 ]]; then
+      warning "Secret Manager already holds secrets named langsmith-${BASE_NAME}-*, and setup-env.sh will reuse them."
+      warning "  Expected if you already ran setup-env.sh for this deployment. Otherwise they are left over or belong to another one, so choose a different name_prefix."
+      NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+    fi
+    [[ "$_rc" -eq 1 ]] || break
+  done
+fi
+
+if [[ "$NAMES_TAKEN" -gt 0 ]]; then
+  error "  If it is another deployment: set a different name_prefix in terraform.tfvars. Changing only environment still collides on the service account."
+  error "  If it is this deployment: reconnect its original Terraform state and select the right workspace. For remote state, set infra/backend.tf and run make init. For local state, restore the original terraform.tfstate, because make init cannot recreate it."
+  error "  Do not source setup-env.sh until this is resolved: it would load the existing deployment's secrets."
+elif [[ "$STATE_READABLE" == "false" && "$NAMES_UNKNOWN" -gt 0 ]]; then
+  warning "  Run make init so Terraform can read its state, check that python3 is installed, then rerun make preflight."
+elif [[ "$NAMES_OWNED" -eq 0 && "$NAMES_UNKNOWN" -eq 0 ]]; then
+  success "Deployment name '$BASE_NAME' is free"
+fi
+
 # ── Quota check ───────────────────────────────────────────────────────────────
 printf "\n"
 info "Checking key service quotas in region '$REGION'..."
@@ -532,6 +667,10 @@ fi
 printf "\n"
 if [[ ${#DENIED[@]} -gt 0 ]]; then
   error "Preflight failed: ${#DENIED[@]} required IAM permission(s) missing. See the list above."
+  exit 1
+fi
+if [[ "$NAMES_TAKEN" -gt 0 ]]; then
+  error "Preflight failed: the deployment name '$BASE_NAME' is already in use. See the list above."
   exit 1
 fi
 if [[ "$CREATE_TEST_RESOURCES" == "false" ]]; then

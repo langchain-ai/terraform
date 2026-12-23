@@ -68,6 +68,8 @@ Terraform enables the rest: `container`, `compute`, `sqladmin`, `redis`, `storag
 
 Run `make preflight`. It reads `terraform.tfvars`, builds the permission list for your configuration, and tests it against the project with the Cloud Resource Manager `testIamPermissions` API. It also confirms billing is enabled on the project, and reports which APIs Terraform will enable. It exits 1 and lists the missing permissions when any are denied.
 
+It also exits 1 when the GKE cluster, VPC network, or service account name for your `name_prefix` and `environment` already exists in the project and is not in your Terraform state. The service account name uses only `name_prefix`, so each deployment in a project needs its own. A name it cannot look up is a warning, not a failure.
+
 The script always tests:
 
 ```text

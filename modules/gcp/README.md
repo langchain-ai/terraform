@@ -128,7 +128,7 @@ gcp/
 │       └── smithdb-nodes/  ← SmithDB cache + compute GKE node pools (optional)
 │   └── scripts/
 │       ├── _common.sh          ← Shared helpers (tfvar parser, color/status helpers)
-│       ├── preflight.sh        ← Pre-Terraform tooling/auth/API checks
+│       ├── preflight.sh        ← Pre-Terraform tooling/auth/API/name checks
 │       ├── quickstart.sh       ← Interactive setup wizard — generates terraform.tfvars
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
@@ -198,6 +198,8 @@ enable_langsmith_deployment = true
 
 ### Setup credentials
 
+Run `make preflight` first. It stops if another deployment in the project already uses your `name_prefix` and `environment`, because `setup-env.sh` would load that deployment's secrets.
+
 From `modules/gcp`, run `source infra/scripts/setup-env.sh` before planning or applying. Setup reads GCP Secret Manager first, then exports credentials to the shell. If Secret Manager confirms a secret resource is missing, setup uses an exported shell credential, prompts, or generates it as before, and persists it before continuing. It creates no separate local password backup files.
 
 Existing Secret Manager values replace shell values without displaying either credential. Read errors, disabled APIs, write errors, and concurrent creation also stop setup. An existing secret with an empty, disabled, destroyed, or missing latest version requires recovery; setup never adds a replacement version. Use `infra/scripts/manage-secrets.sh` for intentional changes.
@@ -225,6 +227,7 @@ Provisions: VPC, GKE cluster, Cloud SQL PostgreSQL, Memorystore Redis, GCS bucke
 # Recommended workflow
 cd gcp
 make preflight
+source infra/scripts/setup-env.sh
 make init
 make plan
 make apply

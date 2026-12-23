@@ -65,7 +65,8 @@ check_scripts() {
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-custom-ca.sh" || return $?
   check_values_helper || return $?
   bash "$REPO_ROOT/modules/aws/helm/scripts/test-init-values-llm-gateway.sh" || return $?
-  bash "$REPO_ROOT/modules/gcp/infra/scripts/test-setup-env-sm.sh"
+  bash "$REPO_ROOT/modules/gcp/infra/scripts/test-setup-env-sm.sh" || return $?
+  bash "$REPO_ROOT/modules/gcp/infra/scripts/test-preflight-names.sh"
 }
 
 # AWS, Azure and GCP write their two values files with one helper. Each module
