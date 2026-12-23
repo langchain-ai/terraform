@@ -66,6 +66,7 @@ check_scripts() {
   check_values_helper || return $?
   bash "$REPO_ROOT/modules/aws/helm/scripts/test-init-values-llm-gateway.sh" || return $?
   bash "$REPO_ROOT/modules/gcp/infra/scripts/test-setup-env-sm.sh" || return $?
+  bash "$REPO_ROOT/modules/aws/infra/scripts/test-preflight-names.sh" || return $?
   bash "$REPO_ROOT/modules/gcp/infra/scripts/test-preflight-names.sh"
 }
 

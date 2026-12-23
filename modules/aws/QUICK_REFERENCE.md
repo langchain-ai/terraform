@@ -19,6 +19,10 @@ cd modules/aws
 # 1. Generate terraform.tfvars (interactive wizard — region, node size, TLS, addons)
 make quickstart
 
+# 1a. Check permissions, and that the deployment name is not already in use
+#     Run it before setup-env.sh, which reuses any secrets it finds under that name
+make preflight
+
 # 2. Set up secrets in SSM Parameter Store — prompts for passwords + license key,
 #    auto-generates api_key_salt and jwt_secret, exports TF_VAR_* into your shell
 #    Must use `source` — Make runs in a subshell and cannot export to your shell
