@@ -72,6 +72,8 @@ class OpenShiftAdapter(KubernetesAdapter):
                 raise NotAvailable(f"the thanos-querier route's host {host} is not under the "
                                    f"cluster's apps domain ({domain or 'unknown'}), so the token "
                                    "was not sent")
+            if why := _not_served(route, host):
+                raise NotAvailable(f"the thanos-querier route {why}, so the token was not sent")
             self._prometheus = f"https://{host}"
         return self._prometheus
 
@@ -123,3 +125,20 @@ class OpenShiftAdapter(KubernetesAdapter):
                            "logs chart counts the pod logs read since smithtop started")
 
 
+def _not_served(route: dict[str, Any], host: str) -> str:
+    """Why the router may not send host's traffic to the thanos-querier Service, or "".
+
+    A host under the apps domain can still be claimed first by a route in another namespace:
+    the router then serves that route, and marks this one HostAlreadyClaimed. The router
+    writes status, and editing it needs routes/status, which the edit role doesn't grant.
+    """
+    to = (route.get("spec") or {}).get("to") or {}
+    if to.get("kind", "Service") != "Service" or to.get("name") != "thanos-querier":
+        return "does not point at the thanos-querier Service"
+    for ingress in (route.get("status") or {}).get("ingress") or []:
+        if str(ingress.get("host") or "").lower().rstrip(".") != host:
+            continue
+        if any(c.get("type") == "Admitted" and c.get("status") == "True"
+               for c in ingress.get("conditions") or []):
+            return ""
+    return f"is not admitted by the router for {host}"

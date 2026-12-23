@@ -24,9 +24,16 @@ def adapter(session, tmp_path, token=TOKEN):
     return OpenShiftAdapter(Config(cloud="openshift"), api, session=session, now=lambda: NOW)
 
 
+def route(host, to="thanos-querier", admitted="True", served_host=None):
+    """The thanos-querier route as the router leaves it: admitted for its host."""
+    return {"spec": {"host": host, "to": {"kind": "Service", "name": to}},
+            "status": {"ingress": [{"host": served_host or host, "routerName": "default",
+                                    "conditions": [{"type": "Admitted", "status": admitted}]}]}}
+
+
 def prometheus(session, results_by_query, host="thanos-querier-openshift-monitoring.apps.okd.test"):
     session.add("GET", "/ingresses/cluster", (200, {"spec": {"domain": "apps.okd.test"}}))
-    session.add("GET", "/routes/thanos-querier", (200, {"spec": {"host": host}}))
+    session.add("GET", "/routes/thanos-querier", (200, route(host)))
 
     def answer(method, url, kw):
         query = kw["params"]["query"]
@@ -85,6 +92,24 @@ def test_the_token_goes_only_to_a_route_under_the_clusters_apps_domain(tmp_path)
     with pytest.raises(NotAvailable, match="not under the cluster's apps domain"):
         a.prometheus().run("query", "up")
     assert not any("evil.example" in url for _, url, _ in s.calls)
+
+
+@pytest.mark.parametrize("served, why", [
+    (route("evil.apps.okd.test", admitted="False"), "not admitted by the router"),
+    (route("evil.apps.okd.test", served_host="thanos.apps.okd.test"), "not admitted by the router"),
+    ({"spec": {"host": "evil.apps.okd.test", "to": {"kind": "Service", "name": "thanos-querier"}}},
+     "not admitted by the router"),
+    (route("evil.apps.okd.test", to="mine"), "does not point at the thanos-querier Service"),
+])
+def test_the_token_goes_only_to_a_host_the_router_serves_from_thanos_querier(tmp_path, served,
+                                                                              why):
+    # A host in the apps domain claimed first by another namespace's route is served there:
+    # the router marks this route HostAlreadyClaimed (Admitted False).
+    s = prometheus(FakeSession(), {})
+    s.add("GET", "/routes/thanos-querier", (200, served))
+    with pytest.raises(NotAvailable, match=why):
+        adapter(s, tmp_path).prometheus().run("query", "up")
+    assert not any("evil.apps" in url for _, url, _ in s.calls)
 
 
 def test_without_the_ingress_config_the_api_servers_domain_is_used(tmp_path):
