@@ -404,11 +404,12 @@ def test_an_untrusted_install_asks_for_its_ca_until_it_verifies(tmp_path):
                     tls=lambda url, bundle: None if bundle == str(ca) else
                     "its TLS certificate isn't trusted (self-signed certificate in certificate chain)")
     code, out, asked = run(tmp_path, "add", net=net, answers=[
-        "", "", "dev", "", "", "", "", str(ca)])
+        "", "", "dev", "", "", "", "", "", str(ca)])  # "": send the key to the URL found
     assert code == 0
     assert "the install at https://ls.test: its TLS certificate isn't trusted" in out
     assert "TLS verified" in out
-    assert Store(tmp_path).get("dev").ca_bundle == str(ca)
+    saved = Store(tmp_path).get("dev")
+    assert (saved.ca_bundle, saved.langsmith_url) == (str(ca), "https://ls.test")
 
 
 def test_edit_changes_settings_given_on_the_command_line(tmp_path):

@@ -43,5 +43,4 @@ def test_the_settings_file_is_read_for_kubelet_stats_and_ignores_what_it_does_no
     assert not load_config(env=env).kubelet_stats
     (tmp_path / settings.FILE).write_text("KUBELET_STATS=on\nTHEME=purple\nOTHER=1\n")
     assert load_config(env=env).kubelet_stats
-    assert settings.load(env) == {"THEME": "auto", "KUBELET_STATS": "on", "INSECURE_TLS": "off",
-                                 "PINNED_URL": "off"}
+    assert settings.load(env) == {"THEME": "auto", "KUBELET_STATS": "on", "INSECURE_TLS": "off"}

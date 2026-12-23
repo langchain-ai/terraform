@@ -89,7 +89,8 @@ def test_rows_add_up_smithdb_components_and_flag_trouble():
 
 def test_panel_reads_the_last_hour_and_explains_refusals(ls_cfg):
     s = FakeSession().add("GET", "/instance-admin/health", (200, body()))
-    panel = InstanceHealthPanel(LangSmithClient(ls_cfg, lambda: LS_URL, session=s),
+    panel = InstanceHealthPanel(LangSmithClient(ls_cfg, lambda: LS_URL, session=s,
+                                                pinned=lambda: True),
                                 clock=lambda: NOW)
     r = run_panel(panel)
     assert r.ok and r.data.last("langsmith.ingest_requests.rate") == 40.0

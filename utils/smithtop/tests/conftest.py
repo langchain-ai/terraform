@@ -70,7 +70,8 @@ def ls_cfg() -> LangSmithConfig:
 @pytest.fixture
 def cfg(ls_cfg: LangSmithConfig) -> Config:
     return Config(cloud="gcp", context="gke_proj_us-central1_prod",
-                  service_account="dash@proj.iam.gserviceaccount.com", langsmith=ls_cfg)
+                  service_account="dash@proj.iam.gserviceaccount.com", langsmith=ls_cfg,
+                  langsmith_url="https://ls.example.test")
 
 
 def write_kubeconfig(path, server: str = "https://192.0.2.10:6443", context: str = "lab",

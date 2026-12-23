@@ -250,6 +250,17 @@ def test_a_bare_exec_command_is_left_to_the_path(tmp_path):
     assert run.calls[0][0][0] == "aws"
 
 
+def test_on_windows_a_plugin_not_on_the_path_is_refused_not_run_from_here(tmp_path, monkeypatch):
+    import os
+    run = Runner(credential())
+    api = exec_api(tmp_path, run)
+    monkeypatch.setenv("PATH", ".;tools")  # only relative entries: nothing to find
+    monkeypatch.setattr(os, "name", "nt")
+    with pytest.raises(NotConfigured, match="not on PATH"):
+        api.token()
+    assert run.calls == []
+
+
 def test_a_bare_plugin_name_is_found_only_in_absolute_path_entries(tmp_path, monkeypatch):
     from smithtop.cloud.kubeconfig import on_path
     # Windows would run a bare name from the working directory first: a cloned repo's aws.

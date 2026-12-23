@@ -354,10 +354,17 @@ class KubeAPI:
         KUBERNETES_EXEC_INFO saying so."""
         spec = self.creds.exec
         command = str(spec.get("command") or "")
-        if "/" in command and not Path(command).expanduser().is_absolute():
+        windows = os.name == "nt"
+        if ("/" in command or (windows and "\\" in command)) \
+                and not Path(command).expanduser().is_absolute():
             command = str(self.creds.base / command)  # kubectl: relative to the kubeconfig
-        elif os.name == "nt":
-            command = on_path(command) or command
+        elif windows and not Path(command).is_absolute():
+            # A bare name left to Windows runs from the working directory first.
+            found = on_path(command)
+            if not found:
+                raise NotConfigured(f"the kubeconfig's exec plugin {command!r} is not on "
+                                    "PATH: install it, or give its full path")
+            command = found
         info: dict[str, Any] = {"apiVersion": spec.get("apiVersion", ""),
                                 "kind": "ExecCredential", "spec": {"interactive": False}}
         if spec.get("provideClusterInfo"):

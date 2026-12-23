@@ -171,7 +171,7 @@ def runtime(tmp_path, connection=""):
     cfg.connection = connection
     cfg.langsmith.api_key = type(cfg.langsmith.api_key)(None)
     panels = build_langsmith_panels(cfg.langsmith, lambda: "https://ls.example.test",
-                                    session=ls_session())
+                                    session=ls_session(), pinned=lambda: bool(cfg.langsmith_url))
     return Runtime("lab", cfg, panels)
 
 
@@ -188,10 +188,11 @@ def keys(*answers):
     return secret
 
 
-def press(rt, store, secret):
+def press(rt, store, secret, confirm=""):
     opened: list[str] = []
     buf = io.StringIO()
-    done = enter_key(rt, store, Console(file=buf, width=200), secret, open_url=opened.append)
+    done = enter_key(rt, store, Console(file=buf, width=200), secret, open_url=opened.append,
+                     confirm=lambda prompt: confirm)
     return done, buf.getvalue(), opened
 
 
@@ -259,14 +260,26 @@ def test_k_in_a_folder_found_from_the_working_directory_saves_in_the_root_folder
 def test_k_without_a_known_url_skips_the_browser_and_says_so(tmp_path):
     rt = runtime(tmp_path)
     rt.panels[0].client._base_url = lambda: ""
-    done, out, opened = press(rt, Store(tmp_path / "root"), keys(""))
-    assert opened == [] and "no page was opened" in out and not done
+    done, out, opened = press(rt, Store(tmp_path / "root"), keys())
+    assert opened == [] and "set it with smithtop edit" in out and not done
+
+
+def test_k_sends_the_key_only_after_the_url_is_confirmed_and_saves_it(tmp_path):
+    rt = runtime(tmp_path)
+    store = Store(tmp_path / "root")
+    done, out, opened = press(rt, store, keys(), confirm="n")
+    assert not done and opened == [] and rt.panels[0].client.session.calls == []
+    assert rt.cfg.langsmith_url == "" and "canceled" in out
+    done, out, _ = press(rt, store, keys(GOOD))
+    assert done and "https://ls.example.test" in out
+    assert Store(tmp_path / "root").get("lab").langsmith_url == "https://ls.example.test"
 
 
 def test_the_key_check_refuses_plain_http_and_a_redirect_without_sending_it(tmp_path):
     rt = runtime(tmp_path)
     client = rt.panels[0].client
     client._base_url = lambda: "http://ls.example.test"
+    rt.cfg.langsmith_url = "http://ls.example.test"
     problem = client.check_key(GOOD)
     assert problem and "not https" in problem and GOOD not in problem
     assert client.session.calls == []
@@ -297,7 +310,8 @@ def test_a_non_ascii_key_in_the_client_is_a_panel_error_not_a_traceback(ls_cfg):
     from smithtop.errors import NotConfigured
     from smithtop.langsmith import LangSmithClient
     client = LangSmithClient(replace(ls_cfg, api_key=Secret("lsv2_pt_abc…")),
-                             lambda: "https://ls.example.test", session=FakeSession())
+                             lambda: "https://ls.example.test", session=FakeSession(),
+                             pinned=lambda: True)
     with pytest.raises(NotConfigured, match="ASCII") as e:
         client.get("/api/v1/sessions")
     assert "abc" not in str(e.value)

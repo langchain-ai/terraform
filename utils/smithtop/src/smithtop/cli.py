@@ -736,14 +736,24 @@ def ask_key(secret: Ask, console: Console, verify: Callable[[str], str | None] |
             return value
 
 
+def _confirm_url(url: str, ask: Ask, console: Console) -> bool:
+    """Asks whether the API key may go to the URL the cluster names. Anyone who can deploy
+    to the cluster could name one, so smithtop sends the key only to a URL confirmed here
+    (or set in the connection)."""
+    console.print(f"  the cluster names [bold]{url}[/] as LangSmith's URL")
+    return ask("  Send the API key to it? [Y/n] ").strip().lower() in ("", "y", "yes")
+
+
 def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
     """Writes key into the saved connection for cfg's context, making one (named for the
     context, in a folder trusted to hold its KUBECONFIG) when there is none. It replaces
     any other key source: a connection has one."""
     if cfg.connection in store.connections:
         name, target = cfg.connection, store
+        # An untrusted folder can't hold a URL (command_refusal): there it lasts this run.
+        url = cfg.langsmith_url if store.trusted else store.connections[name].langsmith_url
         conn = replace(store.connections[name], api_key=Secret(key), api_key_cmd="",
-                       api_key_env="")
+                       api_key_env="", langsmith_url=url)
     else:
         # A .smithtop/ found from the working directory may not name a kubeconfig to
         # run (connections.command_refusal), so the root folder holds the new one.
@@ -753,7 +763,7 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
             # The root folder may already hold this context's connection from an earlier K.
             name = found
             conn = replace(target.connections[name], api_key=Secret(key), api_key_cmd="",
-                           api_key_env="")
+                           api_key_env="", langsmith_url=cfg.langsmith_url)
             target.add(name, conn, replace=True)
             target.save()
             return name, target.file(name)
@@ -763,14 +773,16 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
             n += 1
             name = f"{base}-{n}"
         conn = Connection(kubeconfig=str(creds.file), context=creds.context,
-                          ca_bundle=cfg.langsmith.ca_bundle, api_key=Secret(key))
+                          ca_bundle=cfg.langsmith.ca_bundle, api_key=Secret(key),
+                          langsmith_url=cfg.langsmith_url)
     target.add(name, conn, replace=True)
     target.save()
     return name, target.file(name)
 
 
 def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
-              open_url: Callable[[str], object] = webbrowser.open) -> bool:
+              open_url: Callable[[str], object] = webbrowser.open,
+              confirm: Ask = input) -> bool:
     """The dashboard's K: opens the install's settings page, asks for a workspace API key,
     checks it with one call to the install, and saves it for this context. False when
     nothing was saved (canceled, or no LangSmith to ask). Called with the screen released."""
@@ -783,22 +795,29 @@ def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
         url = client.url()
     except PanelError:
         url = ""
-    if url:
+    if not url:
+        console.print(f"[{theme.WARN}]smithtop hasn't found the install's URL yet: set it "
+                      "with smithtop edit, then press K again[/]")
+        return False
+    was_url = rt.cfg.langsmith_url
+    try:
+        if not was_url and not _confirm_url(url, confirm, console):
+            console.print("canceled, nothing changed")
+            return False
+        rt.cfg.langsmith_url = url  # check_key sends the key only to a confirmed URL
         console.print(f"opening {url}/settings: make or copy a workspace API key there")
         open_url(f"{url}/settings")
-    else:
-        console.print(f"[{theme.WARN}]smithtop hasn't found the install's URL yet, so no page "
-                      "was opened: make a key in LangSmith under Settings > API Keys[/]")
-    try:
         key = ask_key(secret, console, client.check_key)
     except (EOFError, KeyboardInterrupt):
         key = None
     if key is None:
+        rt.cfg.langsmith_url = was_url
         console.print("canceled, nothing changed")
         return False
     try:
         name, path = _save_key(rt.cfg, store, key)
     except (StoreError, PanelError, OSError) as e:
+        rt.cfg.langsmith_url = was_url
         console.print(f"[{theme.FAIL}]the key works but couldn't be saved: "
                       f"{type(e).__name__}[/]")
         return False
@@ -909,6 +928,8 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
         except (PanelError, ConfigError, NotImplementedError, OSError) as e:
             console.print(f"  [{theme.WARN}]couldn't look: {e}[/]")
         else:
+            if found.url and not conn.langsmith_url and _confirm_url(found.url, ask, console):
+                conn.langsmith_url = found.url
             _trust(conn, found.url, q, console, net)
             _datastores(conn, was, found.hidden, q, console, net, pick)
     if conn.api_key_env == "LANGSMITH_API_KEY":
@@ -937,7 +958,7 @@ FIELDS = {
     "service_account": "Cloud identity (GCP service account / AWS profile)",
     "ca_bundle": "CA bundle",
     "langsmith_version": "LangSmith version",
-    "langsmith_url": "LangSmith URL (blank: from the cluster)",
+    "langsmith_url": "LangSmith URL, the only one the API key goes to",
     "api_key_env": "API key variable",
     "postgres": "LangSmith's Postgres",
     "redis": "LangSmith's Redis",
@@ -1222,7 +1243,6 @@ GENERAL_HINTS = {
     "THEME": f"{len(theme.PALETTES)} palettes, previewed as you scroll",
     "KUBELET_STATS": "only without Prometheus. Also allows exec in pods.",
     "INSECURE_TLS": "kubeconfigs with insecure-skip-tls-verify",
-    "PINNED_URL": "never to a URL the cluster names",
 }
 # What turning each risky setting on accepts, as the confirm button says it.
 ACCEPT = {"KUBELET_STATS": "Yes, turn it on: I accept that nodes/proxy allows exec",

@@ -91,9 +91,11 @@ def build_panels(cfg: Config, *, ls_session: Any = None,
         inst = discovery.peek()
         return inst.version if inst else ""
 
-    panels = build_langsmith_panels(cfg.langsmith, lambda: discovery.get().langsmith_url,
+    # cfg.langsmith_url is the URL the operator confirmed; K can set it while panels run.
+    panels = build_langsmith_panels(cfg.langsmith,
+                                    lambda: cfg.langsmith_url or discovery.get().langsmith_url,
                                     cluster_version, session=ls_session,
-                                    pinned=lambda: discovery.get().url_source == "connection")
+                                    pinned=lambda: bool(cfg.langsmith_url))
     return build_cloud_panels(adapter, discovery) + panels, adapter
 
 

@@ -50,7 +50,7 @@ LS_URL = "https://ls.example.test"
 
 
 def make(session, ls_cfg, url=LS_URL):
-    client = LangSmithClient(ls_cfg, lambda: url, session=session)
+    client = LangSmithClient(ls_cfg, lambda: url, session=session, pinned=lambda: True)
     return client, ProjectDirectory(client)
 
 
@@ -292,16 +292,15 @@ def test_api_key_is_never_sent_to_http_or_followed_across_a_redirect(ls_cfg):
     assert API_KEY not in r.message
 
 
-def test_with_the_setting_on_the_key_goes_only_to_a_url_the_connection_sets(ls_cfg):
-    from dataclasses import replace
-    cfg = replace(ls_cfg, pinned_url_only=True)
+def test_the_key_goes_only_to_a_url_the_operator_confirmed(ls_cfg):
+    # Anyone who can deploy to the cluster can name a URL: discovery alone never gets the key.
     s = base_session()
-    discovered = LangSmithClient(cfg, lambda: LS_URL, session=s)
+    discovered = LangSmithClient(ls_cfg, lambda: LS_URL, session=s)
     r = run_panel(ProjectsPanel(discovered, ProjectDirectory(discovered)))
-    assert r.status == "not configured" and "LANGSMITH_URL" in r.message
+    assert r.status == "not configured" and "URL you confirm" in r.message
     assert not any("sessions" in url for _, url, _ in s.calls)
     assert run_panel(HealthPanel(discovered)).ok  # health sends no key
-    pinned = LangSmithClient(cfg, lambda: LS_URL, session=s, pinned=lambda: True)
+    pinned = LangSmithClient(ls_cfg, lambda: LS_URL, session=s, pinned=lambda: True)
     assert run_panel(ProjectsPanel(pinned, ProjectDirectory(pinned))).ok
 
 
@@ -363,7 +362,8 @@ def test_a_loopback_install_never_goes_through_an_environment_proxy(ls_cfg, monk
         r.status_code, r._content = 200, b"{}"
         return r
     monkeypatch.setattr(HTTPAdapter, "send", send)
-    LangSmithClient(ls_cfg, lambda: "http://localhost:1984").get("/api/v1/sessions")
+    LangSmithClient(ls_cfg, lambda: "http://localhost:1984",
+                    pinned=lambda: True).get("/api/v1/sessions")
     LangSmithClient(ls_cfg, lambda: "http://proxy-me.example.test").get("/api/v1/ok", auth=False)
     assert not seen[0]  # no proxy at all for the port-forward, with the key
     assert seen[1]["http"] == "http://proxy.example.test:3128"  # others still use theirs

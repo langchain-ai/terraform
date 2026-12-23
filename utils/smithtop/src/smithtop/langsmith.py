@@ -97,9 +97,11 @@ class LangSmithClient:
             if not self._key:
                 raise NotConfigured(f"optional: add a workspace API key (K in the dashboard, "
                                     f"or {self.cfg.key_hint()}) to see this panel")
-            if self.cfg.pinned_url_only and not self._pinned():
-                raise NotConfigured("the API key goes only to a URL you set (smithtop config "
-                                    "> Settings): set LANGSMITH_URL in the connection")
+            if not self._pinned():
+                # Anyone who can deploy to the cluster can name a URL, so the key goes only
+                # to one the operator confirmed (add, edit or K save it in the connection).
+                raise NotConfigured("the API key goes only to a URL you confirm: press K, or "
+                                    "set the LangSmith URL with smithtop edit")
             if not base.startswith("https://") and not _loopback(base):
                 raise PanelFailed(f"{method} {path.split('?')[0]}: the LangSmith URL is not "
                                   "https, so the API key was not sent")
