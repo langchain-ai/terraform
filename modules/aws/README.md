@@ -6,6 +6,19 @@ Self-hosted LangSmith on Amazon EKS, managed with Terraform.
 
 ---
 
+## Will be removed in 0.19
+
+If you already run LangSmith with this module, read [0.19 is a new baseline](../../README.md#019-is-a-new-baseline) first.
+
+Avoid turning these on for a new install:
+
+- CloudTrail (`create_cloudtrail`)
+- Network Firewall (`create_firewall`)
+- WAF (`create_waf`)
+- ALB access logs (`alb_access_logs_enabled`)
+
+---
+
 ## Overview
 
 This directory contains the Terraform configuration to deploy LangSmith on AWS. Deployment is split into two passes:

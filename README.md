@@ -13,6 +13,13 @@ LangSmith is LangChain's observability, evaluation, and prompt-engineering platf
 > For self-hosted bugs and feature requests, use the [customer support channels](#support) below instead of GitHub issues.
 > Review and test changes in your environment before applying them to production.
 
+## 0.19 is a new baseline
+
+0.19 is designed for new installs.
+It has several breaking changes for existing installs.
+If you already run LangSmith with these modules, create your own branch from the release tag you use today and maintain it there.
+Use the `v0.19.*` tags as a reference for what to bring over.
+
 ## Who this is for
 
 Enterprise customers running LangSmith in their own cloud account or OpenShift cluster. If you are evaluating Self-Hosted or standing up a production deployment, start here.
@@ -105,7 +112,7 @@ GitHub generates these archives on request, so don't pin a checksum of one; clon
 What this means for you:
 
 - Pin to a tag for reproducible infrastructure; re-run the command above to move to a newer patch within the line as fixes land.
-- Moving to a new chart line is an explicit switch to the matching tag series (`git tag -l 'v0.19.*'`).
+- A new chart line has its own tag series, and moving to it can break an existing install. Before you move to 0.19, read [0.19 is a new baseline](#019-is-a-new-baseline).
 - **Staying on the previous line is supported.** `0.17` is maintained on the `release/0.17` branch and still receives `v0.17.*` tags, so you can take fixes without moving to `0.18`. See [Maintenance branches](#maintenance-branches).
 - Browse all releases in [GitHub Releases](https://github.com/langchain-ai/terraform/releases).
 - Advanced override: set the `CHART_VERSION` environment variable to pin an exact chart patch.
