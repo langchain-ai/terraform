@@ -8,9 +8,9 @@ Self-hosted LangSmith on Amazon EKS, managed with Terraform.
 
 ## Will be removed in 0.19
 
-If you already run LangSmith with this module, read [0.19 is a new baseline](../../README.md#019-is-a-new-baseline) first.
+If you already run LangSmith with this module, please read [0.19 is a new baseline](../../README.md#019-is-a-new-baseline) first.
 
-Avoid turning these on for a new install:
+For a new install, we recommend leaving these off:
 
 - CloudTrail (`create_cloudtrail`)
 - Network Firewall (`create_firewall`)

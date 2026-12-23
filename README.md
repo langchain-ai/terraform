@@ -15,10 +15,14 @@ LangSmith is LangChain's observability, evaluation, and prompt-engineering platf
 
 ## 0.19 is a new baseline
 
-0.19 is designed for new installs.
-It has several breaking changes for existing installs.
-If you already run LangSmith with these modules, create your own branch from the release tag you use today and maintain it there.
-Use the `v0.19.*` tags as a reference for what to bring over.
+Our next version, 0.19, is being designed as a fresh starting point for new installs, so it will include several breaking changes for existing ones.
+
+**If you already run LangSmith with these modules:**
+
+- **Today:** there's nothing you need to do. You can stay on the `v0.18.*` tags, which will keep getting fixes after 0.19 is released.
+- **Once 0.19 is released:** we recommend not switching an existing install straight to it. Instead, please create your own branch from the release tag you're using, and use 0.19 as a reference for any changes you'd like to add.
+
+If you have any questions, please reach out through the [customer support channels](#support).
 
 ## Who this is for
 
@@ -112,7 +116,7 @@ GitHub generates these archives on request, so don't pin a checksum of one; clon
 What this means for you:
 
 - Pin to a tag for reproducible infrastructure; re-run the command above to move to a newer patch within the line as fixes land.
-- A new chart line has its own tag series, and moving to it can break an existing install. Before you move to 0.19, read [0.19 is a new baseline](#019-is-a-new-baseline).
+- A new chart line has its own tag series, and moving to it may need changes to an existing install. If you're considering 0.19, please read [0.19 is a new baseline](#019-is-a-new-baseline) first.
 - **Staying on the previous line is supported.** `0.17` is maintained on the `release/0.17` branch and still receives `v0.17.*` tags, so you can take fixes without moving to `0.18`. See [Maintenance branches](#maintenance-branches).
 - Browse all releases in [GitHub Releases](https://github.com/langchain-ai/terraform/releases).
 - Advanced override: set the `CHART_VERSION` environment variable to pin an exact chart patch.
