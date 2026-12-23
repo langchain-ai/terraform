@@ -14,12 +14,12 @@
 #
 #   NAME      namespace, service account and binding prefix (default smithtop-reader)
 #   LABEL     optional key=value put on everything created
-#   OUTPUT    kubeconfig to write (default ~/.kube/$NAME)
+#   OUTPUT    kubeconfig to write (default ~/.kube/langsmith-$NAME)
 #   DURATION  token lifetime (default 720h; the cluster may cap it lower)
 set -euo pipefail
 
 name="${NAME:-smithtop-reader}"
-out="${1:-$HOME/.kube/$name}"
+out="${1:-$HOME/.kube/langsmith-$name}"
 duration="${2:-720h}"
 
 label() {  # kind name [namespace]
@@ -40,7 +40,26 @@ for role in cluster-reader cluster-monitoring-view; do
 done
 
 server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
-ca="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')"
+# A cluster entry holds its CA as data, as a file path, or not at all (insecure-skip-tls-verify).
+# Writing an empty CA used to look like success and fail at the first read.
+cluster_field() {
+  kubectl config view --raw --minify -o jsonpath="{.clusters[0].cluster.$1}"
+}
+ca="$(cluster_field certificate-authority-data)"
+if [ -z "$ca" ]; then
+  ca_file="$(cluster_field certificate-authority)"
+  [ -z "$ca_file" ] || ca="$(base64 <"$ca_file" | tr -d '\n')"
+fi
+tls="certificate-authority-data: $ca"
+if [ -z "$ca" ]; then
+  insecure="$(cluster_field insecure-skip-tls-verify)"
+  if [ "$insecure" != "true" ]; then
+    echo "error: the current kubeconfig cluster has no CA (certificate-authority-data, certificate-authority or insecure-skip-tls-verify); fix the admin kubeconfig and run again" >&2
+    exit 1
+  fi
+  echo "warning: the admin kubeconfig skips TLS verification; the new kubeconfig will too" >&2
+  tls="insecure-skip-tls-verify: true"
+fi
 token="$(kubectl -n "$name" create token "$name" --duration "$duration")"
 
 umask 077
@@ -52,7 +71,7 @@ clusters:
 - name: $name
   cluster:
     server: $server
-    certificate-authority-data: $ca
+    $tls
 users:
 - name: $name
   user:
@@ -63,4 +82,5 @@ contexts:
 current-context: $name
 EOF
 echo "wrote $out (a token for $name, valid for up to $duration)"
-echo "next: smithtop add   (cloud openshift, API server ${server#https://}, kubeconfig $out)"
+echo "next: export KUBECONFIG=$out"
+echo "      smithtop"

@@ -9,11 +9,15 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any
 
-from rich.console import RenderableType
+from rich.box import ROUNDED
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
+from rich.panel import Panel as RichPanel
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
 from .errors import PanelError
+from .theme import CHIP, FAIL, FAIL_EDGE, FAINT, HEAD, LABEL, STATUS_STYLE, WARN
 
 
 @dataclass
@@ -106,34 +110,27 @@ def run_panels(panels: list[Panel], timeout: float = 30.0,
             pool.shutdown(wait=False, cancel_futures=True)
 
 
-STATUS_STYLE = {
-    "ok": "green",
-    "no access": "bold yellow",
-    "unavailable": "dim",
-    "not configured": "dim",
-    "error": "bold red",
-}
-
-
 def status_text(result: PanelResult, needs: str = "") -> Text:
-    style = STATUS_STYLE.get(result.status, "red")
+    style = STATUS_STYLE.get(result.status, FAIL)
     t = Text(result.status.upper(), style=style)
     if result.message:
-        t.append("\n" + result.message, style="dim")
+        t.append("\n" + result.message, style=LABEL)
     if result.status == "no access" and needs:
-        t.append(f"\nneeds: {needs}", style="yellow")
+        t.append(f"\nneeds: {needs}", style=WARN)
     if note := retry_note(result):
-        t.append(f"\n{note}", style="dim")
+        t.append(f"\n{note}", style=LABEL)
     return t
 
 
 class _FlexTable(Table):
-    """A table whose flex column's cells are cut with … rather than wrapped."""
+    """A table whose flex column's cells are cut with … rather than wrapped, and
+    whose strings are literal text: a run named "[/INST] step" raised MarkupError
+    at render time when a plain str cell was parsed as Rich markup."""
 
     flex = 0
 
     def add_row(self, *cells: Any, **kwargs: Any) -> None:
-        cells = list(cells)
+        cells = [Text(c) if isinstance(c, str) else c for c in cells]
         if self.flex < len(cells) and isinstance(cells[self.flex], (str, Text)):
             cell = cells[self.flex]
             cell = cell.copy() if isinstance(cell, Text) else Text(cell)
@@ -142,7 +139,7 @@ class _FlexTable(Table):
         super().add_row(*cells, **kwargs)
 
 
-def table(*columns: tuple[str, str], header_style: str = "bold cyan", flex: int = 0) -> Table:
+def table(*columns: tuple[str, str], header_style: str = HEAD, flex: int = 0) -> Table:
     """A borderless table at its natural width, so its numbers sit next to their
     names. When the width runs short, only the flex column (by default the first,
     a name) gives way; the others are never cut."""
@@ -154,3 +151,35 @@ def table(*columns: tuple[str, str], header_style: str = "bold cyan", flex: int 
         else:
             t.add_column(name, justify=justify, no_wrap=True, min_width=len(name))
     return t
+
+
+BOX_EDGE = {"ok": FAINT, "warn": WARN, "fail": FAIL_EDGE}
+
+
+def box(title: str, body: RenderableType, level: str = "ok", extra: Text | str = "", *,
+        height: int | None = None, focused: bool = False) -> RichPanel:
+    """A section in a rounded box, its title in the top border. The border says the
+    section's state (peach for warn, red for fail) so a failing block is found
+    without reading it: a failing install used to look like a healthy one with
+    different words in it. extra is the title's counts and hints; focused draws the
+    title as a chip while the section has the scroll keys."""
+    head = Text(no_wrap=True, overflow="ellipsis")
+    head.append(f" ▶ {title} " if focused else title,
+                style=CHIP if focused else HEAD)
+    if extra:
+        head.append(" ")
+        head.append_text(extra if isinstance(extra, Text) else Text(extra, style=LABEL))
+    return RichPanel(body, box=ROUNDED, title=head, title_align="left", padding=(0, 1),
+                     border_style=BOX_EDGE.get(level, FAINT), height=height)
+
+
+class Lines:
+    """Lines already drawn at their width, as a renderable a box can hold."""
+
+    def __init__(self, lines: list[list[Segment]]):
+        self.lines = lines
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        for segs in self.lines:
+            yield from segs
+            yield Segment.line()

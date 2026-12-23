@@ -26,6 +26,7 @@ from smithtop.glance import (
 )
 from smithtop.kube import parse_pod, parse_quantity
 from smithtop.panel import PanelResult
+from smithtop.theme import FAIL, WARN
 
 NOW = 1_800_000_000.0  # an epoch second
 
@@ -79,8 +80,8 @@ def test_resource_bar():
     assert plain(None, 0.5, 1.0) == "░░░░░·····"
     assert plain(0.6, 0.5, None).endswith("›")         # no limit
     assert plain(0.1, None, None).strip() == "no req/lim"
-    assert "red" in str(resource_bar(0.95, 0.5, 1.0, 10).spans[0].style)
-    assert "yellow" in str(resource_bar(0.6, 0.5, 1.0, 10).spans[0].style)
+    assert FAIL in str(resource_bar(0.95, 0.5, 1.0, 10).spans[0].style)
+    assert WARN in str(resource_bar(0.6, 0.5, 1.0, 10).spans[0].style)
 
 
 # -------------------------------------------------------------------- plan
@@ -93,7 +94,7 @@ def test_plan_fits_in_order():
     assert (p.top, p.group, p.two, p.events) == (14, False, False, 3)
     # Charts shrink before anything else gives way.
     p = plan(40, 200, pods=25, grouped=12, events=5)
-    assert (p.top, p.group) == (11, False)
+    assert (p.top, p.group) == (9, False)
     # Then replicas fold (two columns need a wide terminal).
     p = plan(40, 200, pods=45, grouped=30, events=5)
     assert p.group and not p.two and p.top == 6 and p.rows == 30
@@ -101,7 +102,7 @@ def test_plan_fits_in_order():
     assert p.two and not p.group
     # Then events drop; what's left over is counted, never scrolled.
     p = plan(30, 120, pods=45, grouped=30, events=5)
-    assert p.group and p.events == 0 and p.rows == 23
+    assert p.group and p.events == 0 and p.rows == 21
 
 
 # ---------------------------------------------------------------- activity
@@ -232,10 +233,11 @@ def test_glance_page_fits_and_shows_each_pod():
     assert "CrashLoopBackOff" in out
     assert "GET / 1/m" in out and " 1h " in out
     assert re.search(r"200m +500m +1 ", out)  # used, requested, limit: their own columns
-    assert "LOGS 1500/min · 3 errors/min" in out
+    assert "LOGS 1500/min · 3 errors/min" in "\n".join(
+        lines_of(GlancePage(results, NOW), width=200, height=45))
 
     # Too short for every pod: healthy replicas fold into one line.
-    rows = lines_of(GlancePage(results, NOW), width=150, height=10)
+    rows = lines_of(GlancePage(results, NOW), width=150, height=13)
     out = "\n".join(rows)
     assert "web ×4" in out and re.search(r"800m +2 +4 ", out) and "db-0" in out
 
@@ -357,7 +359,7 @@ def test_errors_over_a_full_area_keep_the_area_color_beneath():
     c.print(TimeChart(lines, now=NOW, span=600, full=None, height=5, unit=str, overlay=errs),
             end="")
     bottom = [seg for seg in c._record_buffer if seg.text in "▁▂▃▄▅▆▇" and seg.style
-              and seg.style.color and seg.style.color.name == "red"]
+              and seg.style.color and seg.style.color.name == FAIL.lower()]
     assert bottom and all(seg.style.bgcolor is not None for seg in bottom)
     # full cells are painted background, not █, so rows meet without a seam
     assert not any("█" in seg.text for seg in c._record_buffer)
@@ -398,9 +400,9 @@ def test_blocks_under_the_pods_keep_room_and_each_section_scrolls():
     view = View()
     rows = lines_of(GlancePage(results, NOW, view=view), width=200, height=40)
     out = "\n".join(rows)
-    assert "WARNING EVENTS 30 total · kept ~1h · showing 1–5 ↓25  Tab to scroll" in out
+    assert "WARNING EVENTS 30 total · kept ~1h · showing 1-5 ↓25  Tab to scroll" in out
     assert "warning 0" in out and "warning 4" in out and "warning 5" not in out  # 5 at once
-    assert "pods 1–" in out and "of 60" in out
+    assert "PODS 1-" in out and "of 60" in out
     assert view.sections[-2:] == ["pods", "events"]
     assert out.index("LANGSMITH") < out.index("WARNING EVENTS")    # LangSmith comes first
     # With room, side by side: LangSmith on the left, events on the right of the same lines.
@@ -455,3 +457,45 @@ def test_window_pick_reads_nothing_until_enter():
         w.act("window:pick")
     assert w.act("enter") == "held"                      # back where it was: no new read
     assert WindowPick(30).act("window:pick") == "held"   # a connection's own 30m steps to 1h
+
+
+def _page_rows(pods, roles_results=None, w=120, h=10, cols=2):
+    page = GlancePage({"k8s_pods": PanelResult("ok", {"pods": pods}), **(roles_results or {})}, NOW)
+    c = Console(width=w, color_system=None)
+    segs = page._pods(c, c.options, w, h, cols, False, {"pods": pods}, pods, None, None)
+    return ["".join(s.text for s in line) for line in segs]
+
+
+def test_two_column_pod_list_shows_every_pod_when_it_fits():
+    # 9 pods in 2 columns at h=10 take 5 lines each; indexing by the 8 lines
+    # of room dropped pods 5-7.
+    pods = [PodInfo(f"svc{i}-0", "Running", 1, 1, 0, namespace="ls") for i in range(9)]
+    out = "\n".join(_page_rows(pods))
+    for i in range(9):
+        assert f"svc{i}-0" in out
+
+
+def test_crashlooping_new_pod_in_a_rollout_counts_as_failing(monkeypatch):
+    from smithtop import glance
+    old = PodInfo("web-aaaaaaaaaa-aaaaa", "Running", 1, 1, 0, namespace="ls")
+    new = PodInfo("web-bbbbbbbbbb-bbbbb", "Running", 0, 1, 3, namespace="ls",
+                  reason="CrashLoopBackOff")
+    pulling = PodInfo("web-bbbbbbbbbb-ccccc", "Pending", 0, 1, 0, namespace="ls",
+                      reason="ContainerCreating")
+    roles = {("ls", old.name): "old", ("ls", new.name): "new", ("ls", pulling.name): "new"}
+    monkeypatch.setattr(glance, "_roles", lambda results, now=None: roles)
+    results = {"k8s_pods": PanelResult("ok", {"pods": [old, new, pulling]})}
+    text = "\n".join(t.plain for t in glance.summary_lines(results, NOW, False, False))
+    assert "1 failing" in text and "2 in rollout" in text  # the crasher is not "in rollout"
+    assert glance._glyph(new, "new").plain == "✖"
+    assert glance._glyph(pulling, "new").plain == "◌"
+
+
+def test_run_errors_say_they_are_only_the_latest_page():
+    pods = [PodInfo("a-0", "Running", 1, 1, 0, namespace="ls")]
+    errs = [{"start_time": iso(NOW - 5), "name": "[/INST] step", "error_preview": "boom"}]
+    results = {"k8s_pods": PanelResult("ok", {"pods": pods}),
+               "ls_errors": PanelResult("ok", errs),
+               "ls_activity": PanelResult("ok", {"minutes": 60})}
+    out = "\n".join(lines_of(GlancePage(results, NOW), width=200, height=40))
+    assert "RUN ERRORS latest 1 in the last 1h" in out and "[/INST] step" in out

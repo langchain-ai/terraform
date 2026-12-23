@@ -16,7 +16,16 @@ class FakeResponse:
         self.status_code = status
         self._body = body
         self.content = b"" if body is None else json.dumps(body).encode()
-        self.text = self.content.decode()
+
+    # A real response's text and content are one body; a fake with only .text set made the
+    # pod-log reader, which decodes content as UTF-8, read every log as empty.
+    @property
+    def text(self) -> str:
+        return self.content.decode("utf-8", errors="replace")
+
+    @text.setter
+    def text(self, value: str) -> None:
+        self.content = value.encode()
 
     def json(self) -> Any:
         if self._body is None:
@@ -60,5 +69,29 @@ def ls_cfg() -> LangSmithConfig:
 
 @pytest.fixture
 def cfg(ls_cfg: LangSmithConfig) -> Config:
-    return Config(cloud="gcp", cluster_endpoint="10.0.0.1",
+    return Config(cloud="gcp", context="gke_proj_us-central1_prod",
                   service_account="dash@proj.iam.gserviceaccount.com", langsmith=ls_cfg)
+
+
+def write_kubeconfig(path, server: str = "https://192.0.2.10:6443", context: str = "lab",
+                     user: dict | None = None, current: bool = True, cluster: dict | None = None):
+    """A one-context kubeconfig file; user defaults to a bearer token."""
+    import yaml
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({
+        "apiVersion": "v1", "kind": "Config",
+        "current-context": context if current else "",
+        "clusters": [{"name": f"{context}-cluster", "cluster": {"server": server, **(cluster or {})}}],
+        "users": [{"name": f"{context}-user", "user": user or {"token": "t0ken-abcdef"}}],
+        "contexts": [{"name": context, "context": {"cluster": f"{context}-cluster",
+                                                     "user": f"{context}-user"}}],
+    }))
+    path.chmod(0o600)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _no_real_home(tmp_path, monkeypatch):
+    """Discovery reads ~/.kube: no test may reach the real one."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home-guard"))

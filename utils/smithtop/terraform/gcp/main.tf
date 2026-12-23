@@ -1,5 +1,6 @@
-# A read-only service account for langsmith-dash, with the minimum roles, that
-# the listed identities may impersonate.
+# A read-only service account for smithtop's cloud metrics (Cloud Monitoring and the optional
+# Cloud SQL and Memorystore lookups), that the listed identities may impersonate. Kubernetes
+# access comes from the kubeconfig, and pod logs from the cluster.
 
 terraform {
   required_providers {
@@ -18,7 +19,7 @@ variable "project" {
 variable "name" {
   description = "Service account ID."
   type        = string
-  default     = "langsmith-dash-reader"
+  default     = "smithtop-reader"
 }
 
 variable "impersonators" {
@@ -32,26 +33,19 @@ variable "match_managed_datastores" {
   default     = false
 }
 
-variable "read_logs" {
-  description = "Also grant logging.viewer, so the dashboard can show what each pod is doing. It reads every log in the project, not just the cluster's."
-  type        = bool
-  default     = true
-}
-
 provider "google" {
   project = var.project
 }
 
 resource "google_service_account" "reader" {
   account_id   = var.name
-  display_name = "langsmith-dash read-only"
+  display_name = "smithtop read-only"
 }
 
 locals {
   roles = concat(
-    ["roles/container.viewer", "roles/monitoring.viewer"],
+    ["roles/monitoring.viewer"],
     var.match_managed_datastores ? ["roles/cloudsql.viewer", "roles/redis.viewer"] : [],
-    var.read_logs ? ["roles/logging.viewer"] : [],
   )
 }
 
@@ -70,6 +64,6 @@ resource "google_service_account_iam_member" "impersonate" {
 }
 
 output "service_account" {
-  description = "Pass this as --sa."
+  description = "Pass this as SERVICE_ACCOUNT in the connection, or --sa."
   value       = google_service_account.reader.email
 }

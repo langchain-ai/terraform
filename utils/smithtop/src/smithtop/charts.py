@@ -22,13 +22,15 @@ from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 
+from .theme import CHART_CPU, FAIL, FAINT, LABEL, MARK_REQUEST, MARK_ROLLOUT, OK, WARN
+
 BLOCKS = " ▁▂▃▄▅▆▇█"
 SPARKS = "▁▂▃▄▅▆▇█"
 Series = Sequence[tuple[float, float]]  # (epoch seconds, value), oldest first
 
 
 def level_style(pct: float, warn: float = 70, crit: float = 90) -> str:
-    return "red" if pct >= crit else ("yellow" if pct >= warn else "green")
+    return FAIL if pct >= crit else (WARN if pct >= warn else OK)
 
 
 def sample_step(series: Series, default: float = 60.0) -> float:
@@ -99,7 +101,7 @@ class TimeChart:
     refs are horizontal markers, (value, style), drawn where the area is empty,
     e.g. the sum of requests. Rows above 70% and 90% of full turn yellow and red.
     marks are moments, e.g. a rollout starting, drawn as a dotted line through
-    the empty part of their column: epoch seconds (magenta), or (seconds, color).
+    the empty part of their column: epoch seconds (a rollout), or (seconds, color).
     """
 
     AXIS = 5
@@ -107,7 +109,7 @@ class TimeChart:
     def __init__(self, series: Series, *, now: float, span: float, full: float | None,
                  height: int | None = None, refs: Sequence[tuple[float, str]] = (),
                  unit: Callable[[float], str] | None = None,
-                 overlay: Series = (), color: str = "cyan", binary: bool = False,
+                 overlay: Series = (), color: str = CHART_CPU, binary: bool = False,
                  marks: Sequence[float | tuple[float, str]] = ()):
         """span is the seconds across the chart. full=None scales to the data,
         rounded up to a round number. With unit, the axis shows values, not
@@ -140,11 +142,11 @@ class TimeChart:
         last = max((c for c, v in enumerate(values) if v is not None), default=-1)
         marked: dict[int, Style] = {}
         for m in self.marks:  # a rollout wins a column it shares with a scaling
-            t, color = m if isinstance(m, tuple) else (m, "magenta")
+            t, color = m if isinstance(m, tuple) else (m, MARK_ROLLOUT)
             c = column_of(t, now=self.now, span=self.span, cols=cols)
-            if c not in marked or color == "magenta":
+            if c not in marked or color == MARK_ROLLOUT:
                 marked[c] = Style(color=color)
-        axis = Style(color="grey42")
+        axis = Style(color=FAINT)
         for r in range(rows):
             if r == 0:
                 label = self.unit(top) if self.unit else f"{top / full * 100:.0f}%"
@@ -158,7 +160,7 @@ class TimeChart:
             floor = (rows - 1 - r) * cell
             band = Style(color=self.color if self.unit
                          else level_style((floor + cell / 2) / full * 100))
-            red = Style(color="red")
+            red = Style(color=FAIL)
             ref = Style.parse(ref_rows[r]) if r in ref_rows else None
             for c, v in enumerate(values):
                 eighths = 0 if v is None else max(0, min(8, int(round((v - floor) / cell * 8))))
@@ -167,9 +169,9 @@ class TimeChart:
                 if o_eighths and eighths == 8 and o_eighths < 8:
                     # errors under a full cell of the area: red on the area's color,
                     # so the area doesn't look cut off above the red
-                    yield Segment(BLOCKS[o_eighths], Style(color="red", bgcolor=band.color))
+                    yield Segment(BLOCKS[o_eighths], Style(color=FAIL, bgcolor=band.color))
                 elif o_eighths == 8:
-                    yield Segment(" ", Style(bgcolor="red"))
+                    yield Segment(" ", Style(bgcolor=FAIL))
                 elif o_eighths:
                     yield Segment(BLOCKS[o_eighths], red)
                 elif eighths == 8:
@@ -181,7 +183,7 @@ class TimeChart:
                 elif c in marked:
                     yield Segment("┊", marked[c])
                 elif v is None and c > last and r == rows - 1:
-                    yield Segment("·", Style(color="grey30"))  # not reported yet
+                    yield Segment("·", Style(color=FAINT))  # not reported yet
                 elif ref:
                     yield Segment("╌", ref)
                 else:
@@ -211,7 +213,7 @@ def resource_bar(used: float | None, request: float | None, limit: float | None,
     """
     bar = Text()
     if not limit and not request:
-        return Text("no req/lim".center(width)[:width], style="grey42")
+        return Text("no req/lim".center(width)[:width], style=FAINT)
     unlimited = not limit
     scale = limit or max(used or 0, request or 0) * 2 or 1.0
     cells = width - (1 if unlimited else 0)
@@ -220,20 +222,20 @@ def resource_bar(used: float | None, request: float | None, limit: float | None,
         u = 1
     q = 0 if not request else min(cells, round(request / scale * cells))
     if used is None:
-        color = "grey42"
+        color = FAINT
     elif limit and used >= 0.9 * limit:
-        color = "red"
+        color = FAIL
     elif request and used > request:
-        color = "yellow"
+        color = WARN
     else:
-        color = "green"
+        color = OK
     for i in range(cells):
         if i < u:
             bar.append("█", style=color)
         elif i < q:
-            bar.append("░", style="cyan")
+            bar.append("░", style=MARK_REQUEST)
         else:
-            bar.append("·", style="grey30")
+            bar.append("·", style=FAINT)
     if unlimited:
-        bar.append("›", style="grey50")
+        bar.append("›", style=LABEL)
     return bar

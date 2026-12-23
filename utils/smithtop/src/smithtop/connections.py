@@ -1,26 +1,37 @@
-"""Saved connections: a folder of NAME.env files, one per install.
+"""Saved connections: a folder of NAME.env files, one per install, as k9s keeps
+its settings per context.
 
-Each file holds what identifies an install and how to reach it, as KEY=VALUE
-lines:
+Each file names a kubeconfig context and holds what smithtop can't learn from
+the cluster, as KEY=VALUE lines:
 
-    CLOUD=gcp                         required
-    CLUSTER_ENDPOINT=x.x.x.x         required
-    SERVICE_ACCOUNT=, KUBECONFIG=, CA_BUNDLE=, LANGSMITH_VERSION=,
+    KUBECONFIG=~/.kube/langsmith-prod  the kubeconfig file (default $KUBECONFIG)
+    CONTEXT=prod                       the context in it (default its current-context)
+    CLOUD=, SERVICE_ACCOUNT=, CA_BUNDLE=, LANGSMITH_VERSION=,
     POSTGRES=, REDIS=, SMITHDB_POSTGRES=, TUNNEL=, REFRESH_SECONDS=
     LANGSMITH_API_KEY=lsv2_...        this install's key, or
     LANGSMITH_API_KEY_CMD=...         a command that prints it, or
     LANGSMITH_API_KEY_ENV=NAME        the environment variable that holds it
 
-A file counts as a connection only when it sets CLOUD and CLUSTER_ENDPOINT, so
-other files in the folder are left alone. Relative paths are relative to the
-file's folder. The files are read as data: nothing is put in the environment,
-and the tunnel command is only shown, never run.
+A file counts as a connection only when it sets KUBECONFIG or CONTEXT, so other
+files in the folder are left alone. Relative paths are relative to the file's
+folder. The files are read as data: nothing is put in the environment.
+
+`smithtop` alone reads the context kubectl points at, and uses the settings of
+the saved connection for that context, if there is one. `smithtop -C NAME` and
+the fleet view read saved connections by name.
+
+Three settings choose a command smithtop runs: LANGSMITH_API_KEY_CMD at startup,
+TUNNEL (in a terminal, when the cluster doesn't answer) and KUBECONFIG (whose
+exec plugin signs in). So they are honoured only from a trusted folder: the root
+folder, or one named with --dir. A .smithtop/ found by walking up from the
+working directory is not trusted, because a cloned repository could carry one.
+Even then, the file and its folder must be owned by the current user and not
+writable by group or others.
 
 Which folder: --dir PATH, else the nearest .smithtop/ at or above the working
 directory, else the root folder ($SMITHTOP_HOME, else
-$XDG_CONFIG_HOME/smithtop, else ~/.config/smithtop). The active connection's
-name is in the folder's `active` file, and the connections `smithtop fleet`
-leaves out are in its `fleet-hidden` file.
+$XDG_CONFIG_HOME/smithtop, else ~/.config/smithtop). The connections `smithtop
+fleet` leaves out are in the folder's `fleet-hidden` file.
 
 A file that holds a key must be private, as ssh insists for its keys: readable
 by its owner only, and, inside a git work tree, ignored by git.
@@ -33,7 +44,7 @@ import re
 import shlex
 import shutil
 import subprocess
-import tomllib
+import tempfile
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -41,11 +52,9 @@ from .config import Secret
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 SUFFIX = ".env"
-ACTIVE = "active"
 HIDDEN = "fleet-hidden"      # connections the fleet view leaves out, one name a line
 LOCAL = ".smithtop"          # a project's own folder of connections
 MARKER = ".smithtop-dir"     # makes any folder acceptable to --dir
-OLD_FILE = "connections.toml"
 # The line that sets each setting, where it isn't the setting's name in capitals.
 KEYS = {"api_key": "LANGSMITH_API_KEY", "api_key_cmd": "LANGSMITH_API_KEY_CMD",
         "api_key_env": "LANGSMITH_API_KEY_ENV"}
@@ -59,22 +68,35 @@ class StoreError(Exception):
 
 @dataclass
 class Connection:
-    cloud: str
-    cluster_endpoint: str
-    service_account: str = ""    # GCP: acted as; AWS: a profile name or role ARN
-    kubeconfig: str = ""         # OpenShift: where its credentials are
+    kubeconfig: str = ""         # the kubeconfig file; blank: $KUBECONFIG, then ~/.kube/config
+    context: str = ""            # the context in it; blank: its current-context
+    cloud: str = ""              # kubernetes, aws, gcp or openshift; blank: detected
+    service_account: str = ""    # cloud metrics: the GCP SA to act as; the AWS profile or role ARN
     ca_bundle: str = ""          # PEM file for an install whose certificate is from a private CA
     langsmith_version: str = ""
     api_key_env: str = ""  # the variable holding this install's key, when the file has none
     postgres: str = ""     # namespace/name in the cluster, or a host
     redis: str = ""        # namespace/name in the cluster, or a host
     smithdb_postgres: str = ""  # SmithDB's metastore: namespace/name, or a host
-    tunnel: str = ""       # the command that opens a tunnel to the cluster (shown, never run)
+    tunnel: str = ""       # the command that opens a tunnel to the cluster (run in a terminal, trusted folders only)
     refresh_seconds: str = ""  # the dashboard's starting refresh rate (u/U change it live)
     api_key_cmd: str = ""  # a command that prints this install's key
     api_key: Secret = field(default_factory=lambda: Secret(None), compare=False)
     path: Path | None = field(default=None, repr=False, compare=False)
     ignored: list[str] = field(default_factory=list, repr=False, compare=False)
+    trusted: bool = field(default=True, repr=False, compare=False)  # its folder may run commands
+
+    def matches(self, context: str, kubeconfig: Path) -> bool:
+        """Whether this connection is for that context in that kubeconfig file. A k3s
+        kubeconfig's context is always `default`, so the file decides between them.
+        A connection without CONTEXT matches nothing here: after `kubectl config
+        use-context other` it would have sent this install's saved API key to another
+        install. It is reached by -C NAME only."""
+        if self.context != context:
+            return False
+        if self.kubeconfig:
+            return Path(self.kubeconfig).expanduser().resolve() == kubeconfig.resolve()
+        return True
 
     def settings(self) -> dict[str, str]:
         """The plain settings that are set; never the key itself."""
@@ -89,7 +111,7 @@ class Connection:
         return f"${self.api_key_env or 'LANGSMITH_API_KEY'}"
 
 
-SETTINGS = [f.name for f in fields(Connection) if f.name not in ("api_key", "path", "ignored")]
+SETTINGS = [f.name for f in fields(Connection) if f.name not in ("api_key", "path", "ignored", "trusted")]
 
 
 def line_key(setting: str) -> str:
@@ -126,10 +148,50 @@ def find_dir(given: str | None = None, cwd: Path | None = None,
     return root
 
 
+def trusted_folder(folder: Path, given: str | None, env: dict[str, str] | None = None) -> bool:
+    """Whether a folder may supply commands to run: named with --dir, or the root.
+
+    A .smithtop/ found by walking up from the working directory is not, since
+    cloning a repository would otherwise run whatever its TUNNEL or
+    LANGSMITH_API_KEY_CMD says.
+    """
+    return bool(given) or folder.resolve() == config_dir(env).resolve()
+
+
+def command_refusal(conn: Connection) -> str | None:
+    """Why this connection's commands (TUNNEL, LANGSMITH_API_KEY_CMD, and the exec plugin
+    of the KUBECONFIG it names) may not run, or None."""
+    which = [k for k, v in (("LANGSMITH_API_KEY_CMD", conn.api_key_cmd),
+                            ("TUNNEL", conn.tunnel), ("KUBECONFIG", conn.kubeconfig)) if v]
+    if not which:
+        return None
+    where = conn.path or Path("this connection")
+    named = " and ".join(which)
+    if not conn.trusted:
+        return (f"{where} sets {named}, which choose a command to run, and its folder was found "
+                f"from the working directory, not chosen: pass --dir '{where.parent}' to "
+                "trust it, or move the connection to the root folder")
+    if conn.path is not None:
+        for p in (conn.path, conn.path.parent):
+            try:
+                st = p.stat()
+            except OSError as e:
+                return f"can't read {p}: {e.strerror}"
+            if st.st_uid != os.getuid() or st.st_mode & 0o022:
+                return (f"{conn.path} sets {named}, which choose a command to run, but {p} is "
+                        "not owned by you or is writable by others: chmod go-w it")
+    return None
+
+
 def _unquote(raw: str) -> str:
-    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
-        body = raw[1:-1]
-        return body if raw[0] == "'" else re.sub(r"\\(.)", r"\1", body)
+    if raw[:1] in ("'", '"'):
+        quote, i = raw[0], 1
+        while i < len(raw) and raw[i] != quote:
+            i += 2 if quote == '"' and raw[i] == "\\" else 1
+        # Only a comment may follow the closing quote; else it isn't a quoted value.
+        if i < len(raw) and re.fullmatch(r"\s*(#.*)?", raw[i + 1:]):
+            body = raw[1:i]
+            return body if quote == "'" else re.sub(r"\\(.)", r"\1", body)
     return re.sub(r"\s+#.*$", "", raw)  # an unquoted value ends at a comment
 
 
@@ -152,11 +214,11 @@ def parse(text: str) -> dict[str, str]:
 
 
 def read(path: Path) -> Connection | None:
-    """The connection in a file, or None when it doesn't set CLOUD and CLUSTER_ENDPOINT."""
+    """The connection in a file, or None when it sets neither KUBECONFIG nor CONTEXT."""
     values = parse(path.read_text(errors="replace"))
-    if not values.get("CLOUD") or not values.get("CLUSTER_ENDPOINT"):
+    if not values.get("KUBECONFIG") and not values.get("CONTEXT"):
         return None
-    conn = Connection(cloud="", cluster_endpoint="", path=path)
+    conn = Connection(path=path)
     for key, value in values.items():
         setting = _BY_LINE.get(key)
         if setting is None:
@@ -232,30 +294,33 @@ def run_key_command(cmd: str, cwd: Path | None = None, timeout: float = 30) -> s
 
 
 def _private_write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    # A fixed temp name opened with O_TRUNC followed a planted symlink and wrote the
+    # key through it; mkstemp creates a new 0600 file exclusively.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 class Store:
     """The folder of NAME.env files. Changes are written by save()."""
 
-    def __init__(self, directory: Path | None = None):
+    def __init__(self, directory: Path | None = None, trusted: bool = True):
+        """trusted: whether the folder may supply commands; main() passes False for a
+        .smithtop/ found by walking up (see trusted_folder)."""
         self.path = directory or config_dir()
-        self.active: str = ""
+        self.trusted = trusted
         self.connections: dict[str, Connection] = {}
         self.skipped: list[str] = []   # .env files that aren't connections
-        self.migrated: list[str] = []
+        self.old_format: list[str] = []  # skipped files that set CLUSTER_ENDPOINT (before KUBECONFIG and CONTEXT)
         self._changed: set[str] = set()
         self._removed: set[str] = set()
-        self._active_changed = False
         if self.path.is_dir():
             self._load()
-        if not self.connections and (self.path / OLD_FILE).is_file():
-            self._migrate()
 
     def file(self, name: str) -> Path:
         return self.path / f"{name}{SUFFIX}"
@@ -266,34 +331,19 @@ class Store:
             conn = read(p) if p.is_file() and NAME.match(name) else None
             if conn is None:
                 self.skipped.append(p.name)
+                if p.is_file() and "CLUSTER_ENDPOINT" in parse(p.read_text(errors="replace")):
+                    self.old_format.append(p.name)
             else:
+                conn.trusted = self.trusted
                 self.connections[name] = conn
-        try:
-            self.active = (self.path / ACTIVE).read_text().strip()
-        except OSError:
-            self.active = ""
-        if self.active not in self.connections:
-            self.active = ""
 
-    def _migrate(self) -> None:
-        """Turns the old connections.toml into NAME.env files, keeping it as .bak."""
-        old = self.path / OLD_FILE
-        try:
-            data = tomllib.loads(old.read_text())
-        except tomllib.TOMLDecodeError as e:
-            raise StoreError(f"{old}: {e}") from None
-        for name, body in (data.get("connections") or {}).items():
-            body = {k: str(v) for k, v in body.items() if k in SETTINGS}
-            if not NAME.match(name) or not body.get("cloud") or not body.get("cluster_endpoint"):
-                continue
-            self.connections[name] = Connection(**body)
-            self._changed.add(name)
-            self.migrated.append(name)
-        active = str(data.get("active") or "")
-        if active in self.connections:
-            self.active, self._active_changed = active, True
-        self.save()
-        old.replace(old.with_name(OLD_FILE + ".bak"))
+    def for_context(self, context: str, kubeconfig: Path) -> str:
+        """The saved connection for that context in that file, or "" when none is."""
+        found = [n for n, c in sorted(self.connections.items()) if c.matches(context, kubeconfig)]
+        if len(found) > 1:
+            raise StoreError(f"{', '.join(found)} are all for context {context}: pick one with "
+                             "-C NAME, or set KUBECONFIG in them to tell them apart")
+        return found[0] if found else ""
 
     def get(self, name: str) -> Connection:
         if name not in self.connections:
@@ -310,23 +360,19 @@ class Store:
         old = self.connections.get(name)
         if old is not None:
             conn.path = old.path
+        elif self.file(name).exists():
+            # An old-format file isn't loaded, so overwriting it silently dropped its saved key.
+            raise StoreError(f"{self.file(name)} exists but is not a connection (an old format "
+                             "or another tool's file): move or delete it, or pick another name")
         self.connections[name] = conn
         self._changed.add(name)
         self._removed.discard(name)
-        if not self.active:
-            self.use(name)
-
-    def use(self, name: str) -> None:
-        self.get(name)
-        self.active, self._active_changed = name, True
 
     def remove(self, name: str) -> None:
         self.get(name)
         del self.connections[name]
         self._changed.discard(name)
         self._removed.add(name)
-        if self.active == name:
-            self.active, self._active_changed = "", True
 
     def _make_dir(self) -> None:
         new = not self.path.is_dir()
@@ -338,7 +384,7 @@ class Store:
             (self.path / ".gitignore").write_text("# smithtop connections hold API keys\n*\n")
 
     def save(self) -> None:
-        if self._changed or self._active_changed:
+        if self._changed:
             self._make_dir()
         for name in sorted(self._changed):
             target = self.file(name)
@@ -347,14 +393,8 @@ class Store:
             self.connections[name].path = target
         for name in self._removed:
             self.file(name).unlink(missing_ok=True)
-        if self._active_changed:
-            if self.active:
-                (self.path / ACTIVE).write_text(self.active + "\n")
-            else:
-                (self.path / ACTIVE).unlink(missing_ok=True)
         self._changed.clear()
         self._removed.clear()
-        self._active_changed = False
 
     def hidden(self) -> set[str]:
         """The connections the fleet view leaves out. New ones are shown."""

@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import base64
 
-from .conftest import FakeResponse, FakeSession
+from smithtop.cloud.kubeconfig import KubeAPI, load
+
+from .conftest import FakeResponse, FakeSession, write_kubeconfig
 
 K8S = "https://10.0.0.1"
 NS = "ls"
+
+
+def kube_api(tmp_path, session, server=K8S, context="lab", user=None) -> KubeAPI:
+    """A KubeAPI for a one-context kubeconfig, reading through the fake session."""
+    path = write_kubeconfig(tmp_path / "kubeconfig", server, context, user)
+    return KubeAPI(load(str(path)), session=session)
 
 
 def pod(name, ns=NS, image="docker.io/langchain/langsmith-backend:0.13.4", ready=True,

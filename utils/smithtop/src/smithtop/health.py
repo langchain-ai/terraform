@@ -22,6 +22,7 @@ from rich.text import Text
 
 from . import fmt
 from .charts import SPARKS, columns
+from .theme import BOLD_FAIL, BOLD_WARN, FAIL, LABEL, OK, WARN
 
 NOT_SMITHDB = {"langsmith", "postgres", "redis", "clickhouse", "migration"}
 
@@ -126,8 +127,9 @@ class Row:
     label: str
     parts: list[tuple[str, str]]   # (text, style)
     trend: list[tuple[float, float]]
-    color: str = "grey50"  # trends stay quiet unless the row is a warning
+    color: str = LABEL  # trends stay quiet unless the row is a warning
     full: float | None = None  # the trend's top; None scales to the series' peak
+    label_style: str = LABEL  # the label takes the row's state when an alert or a level says so
 
 
 def _worst(h: InstanceHealth, name: str) -> float | None:
@@ -143,13 +145,13 @@ def _total(h: InstanceHealth, name: str) -> float | None:
 def rows(h: InstanceHealth) -> list[Row]:
     """What the glance page shows, most important first; series an install lacks are left out."""
     out: list[Row] = []
-    dim = "grey62"
+    dim = LABEL
 
     def latency(prefix: str) -> list[tuple[str, str]]:
         p50, p99 = h.last(f"{prefix}.p50"), h.last(f"{prefix}.p99")
         shown = " ".join(f"{q} {fmt.secs(v)}" for q, v in (("p50", p50), ("p99", p99))
                          if v is not None)
-        return [(f" · {shown}", "yellow" if (p99 or 0) >= 5 else dim)] if shown else []
+        return [(f" · {shown}", WARN if (p99 or 0) >= 5 else dim)] if shown else []
 
     for prefix, label in (("langsmith.ingest_requests", "ingest"),
                           ("langsmith.read_requests", "trace reads")):
@@ -162,9 +164,9 @@ def rows(h: InstanceHealth) -> list[Row]:
         before = next((v for t, v in reversed(pts) if t <= pts[-1][0] - 600), None)
         growing = before is not None and now > max(before * 1.5, before + 100)
         out.append(Row("ingest queue", [
-            (f"{fmt.num(now)} pending", "bold yellow" if growing else "bold"),
-            (" · growing" if growing else "", "yellow")], pts,
-            "yellow" if growing else "grey50"))
+            (f"{fmt.num(now)} pending", BOLD_WARN if growing else "bold"),
+            (" · growing" if growing else "", WARN)], pts,
+            WARN if growing else LABEL))
 
     if ids := h.smithdb("requests.rate"):
         err = _worst(h, "requests.error_rate")
@@ -172,12 +174,12 @@ def rows(h: InstanceHealth) -> list[Row]:
         up = h.up()
         parts = [(per_second(_total(h, "requests.rate")), "bold")]
         if err is not None:
-            parts.append((f" · {ratio(err)} errors", "bold red" if err >= 0.01 else dim))
+            parts.append((f" · {ratio(err)} errors", BOLD_FAIL if err >= 0.01 else dim))
         if p99 is not None:
             parts.append((f" · p99 {fmt.secs(p99)}", dim))
         if up:
             parts.append((f" · {up[0]}/{up[1]} pods up",
-                          dim if up[0] == up[1] else "bold red"))
+                          dim if up[0] == up[1] else BOLD_FAIL))
         out.append(Row("smithdb", parts, h.combined(ids)))
     if ids := h.smithdb("ingest_batch.rate"):
         p99 = _worst(h, "ingest_batch.p99")
@@ -192,9 +194,9 @@ def rows(h: InstanceHealth) -> list[Row]:
         queued = _total(h, "admission_queue_length") or 0
         rejected = _total(h, "admission_rejections.rate") or 0
         out.append(Row("  queries", [
-            (f"{fmt.num(queued)} waiting", "bold yellow" if queued else "bold"),
+            (f"{fmt.num(queued)} waiting", BOLD_WARN if queued else "bold"),
             (f" · {per_second(rejected)} rejected" if rejected else "",
-             "bold red")], h.combined(ids), "yellow" if queued else "grey50"))
+             BOLD_FAIL)], h.combined(ids), WARN if queued else LABEL))
     if ids := h.smithdb("queue_jobs"):
         oldest = _worst(h, "oldest_pending_age_seconds")
         failing = _total(h, "job_failures.rate") or 0
@@ -202,11 +204,11 @@ def rows(h: InstanceHealth) -> list[Row]:
         parts = [(f"{fmt.num(_total(h, 'queue_jobs'))} queued", "bold")]
         if oldest:
             parts.append((f" · oldest {fmt.ago_seconds(oldest)}",
-                          "yellow" if oldest >= 600 else dim))
+                          WARN if oldest >= 600 else dim))
         if failing:
-            parts.append((f" · {per_second(failing)} failing", "bold red"))
+            parts.append((f" · {per_second(failing)} failing", BOLD_FAIL))
         if used is not None:
-            parts.append((f" · workers {ratio(used)} busy", "yellow" if used >= 0.9 else dim))
+            parts.append((f" · workers {ratio(used)} busy", WARN if used >= 0.9 else dim))
         out.append(Row("  compaction", parts, h.combined(ids)))
 
     if "postgres.connections_ratio" in h.points or "postgres.size_bytes" in h.points:
@@ -214,7 +216,7 @@ def rows(h: InstanceHealth) -> list[Row]:
         parts = []
         if conns is not None:
             parts.append((f"{ratio(conns)} of connections",
-                          "bold yellow" if conns >= 0.8 else "bold"))
+                          BOLD_WARN if conns >= 0.8 else "bold"))
         if (size := h.last("postgres.size_bytes")) is not None:
             parts.append(((" · " if parts else "") + f"{fmt.bytes_short(size)}", dim))
         out.append(Row("postgres", parts, h.points.get("postgres.connections_ratio")
@@ -226,13 +228,13 @@ def rows(h: InstanceHealth) -> list[Row]:
         refused = h.last("redis.rejected_connections.rate") or 0
         parts = [(f"{ratio(mem)} of maxmemory" if mem is not None
                   else fmt.bytes_short(h.last("redis.memory_bytes")),
-                  "bold yellow" if (mem or 0) >= 0.8 else "bold")]
+                  BOLD_WARN if (mem or 0) >= 0.8 else "bold")]
         if (cmds := h.last("redis.commands.rate")) is not None:
             parts.append((f" · {per_second(cmds)} commands", dim))
         if evicted:
-            parts.append((f" · {per_second(evicted)} evicted", "bold yellow"))
+            parts.append((f" · {per_second(evicted)} evicted", BOLD_WARN))
         if refused:
-            parts.append((f" · {per_second(refused)} refused", "bold red"))
+            parts.append((f" · {per_second(refused)} refused", BOLD_FAIL))
         out.append(Row("redis", parts, h.points.get("redis.commands.rate")
                        or h.points.get("redis.memory_used_ratio")
                        or h.points.get("redis.memory_bytes", [])))
@@ -249,7 +251,7 @@ def workspace_rows(activity: dict[str, Any] | None, rate: dict[str, Any] | None,
     from /runs/stats: how many, how many failed, latency, tokens and cost."""
     live: list[Row] = []
     window: list[Row] = []
-    dim = "grey62"
+    dim = LABEL
     a = activity or {}
     history = (rate or {}).get("history") or []
     count = a.get("run_count")
@@ -259,9 +261,9 @@ def workspace_rows(activity: dict[str, Any] | None, rate: dict[str, Any] | None,
         live.append(Row("runs", [(f"{now_rate:.1f}/min", "bold")],
                         [(t, r) for t, r, _ in history]))
     if now_rate is not None or errs_now is not None:
-        live.append(Row("failing", [(f"{errs_now or 0:.1f}/min", "bold red" if errs_now
+        live.append(Row("failing", [(f"{errs_now or 0:.1f}/min", BOLD_FAIL if errs_now
                                      else "bold")],
-                        [(t, e) for t, _, e in history], "red" if errs_now else "grey50"))
+                        [(t, e) for t, _, e in history], FAIL if errs_now else LABEL))
     rows_ = (rate or {}).get("rows") or []
     if a.get("projects") or rows_:
         busy = [r for r in rows_ if r[1]]
@@ -271,12 +273,12 @@ def workspace_rows(activity: dict[str, Any] | None, rate: dict[str, Any] | None,
         live.append(Row("projects", parts, []))
     if limits is not None:
         if limits.get("in_reject_set"):
-            live.append(Row("limits", [("INGEST REJECTED", "bold red"),
+            live.append(Row("limits", [("INGEST REJECTED", BOLD_FAIL),
                                        (f" · {limits.get('usage_limit_type') or 'limit'} hit",
-                                        "red")], [], "red"))
+                                        FAIL)], [], FAIL))
         else:
             cap = limits.get("tenant_limit")
-            live.append(Row("limits", [("within limits", "green")]
+            live.append(Row("limits", [("within limits", OK)]
                             + ([(f" · cap {fmt.num(cap)}", dim)] if cap is not None else []),
                             []))
 
@@ -288,12 +290,12 @@ def workspace_rows(activity: dict[str, Any] | None, rate: dict[str, Any] | None,
     err = a.get("error_rate")
     if err is not None and count:
         bad = err >= 0.05
-        window.append(Row("errors", [(f"{ratio(err)} of runs", "bold red" if bad else "bold"),
+        window.append(Row("errors", [(f"{ratio(err)} of runs", BOLD_FAIL if bad else "bold"),
                                      (f" · {fmt.num(round(err * count))}", dim)], []))
     p50, p99, ttft = a.get("latency_p50"), a.get("latency_p99"), a.get("first_token_p50")
     if p50 is not None or p99 is not None:
         parts = [(" · ".join(f"{q} {fmt.secs(v)}" for q, v in (("p50", p50), ("p99", p99))
-                             if v is not None), "bold yellow" if (p99 or 0) >= 30 else "bold")]
+                             if v is not None), BOLD_WARN if (p99 or 0) >= 30 else "bold")]
         if ttft is not None:
             parts.append((f" · first token {fmt.secs(ttft)}", dim))
         window.append(Row("latency", parts, []))
@@ -329,7 +331,7 @@ def draw(rows_: list[Row], *, now: float, span: float, width: int,
     out = []
     for r in rows_:
         t = Text(no_wrap=True, overflow="ellipsis")
-        t.append(f"{r.label:<{label_w}}", style="grey62")
+        t.append(f"{r.label:<{label_w}}", style=r.label_style)
         if tw:
             if len(r.trend) > 1:
                 t.append_text(spark_line(r.trend, now=now, span=span, width=tw,

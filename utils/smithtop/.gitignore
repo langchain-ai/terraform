@@ -2,7 +2,6 @@
 __pycache__/
 *.egg-info/
 .pytest_cache/
-config.toml
 .terraform/
 .terraform.lock.hcl
 *.tfstate*
@@ -10,10 +9,8 @@ terraform.tfvars
 dist/
 
 # Local connections and credentials
-smithtop.toml
 .smithtop/
 *.env
-connections.toml*
 .kube/
 kubeconfig
 kubeconfig.*

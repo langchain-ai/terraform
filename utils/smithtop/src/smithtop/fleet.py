@@ -10,7 +10,6 @@ shown, and the choice is saved in the folder (see Store.hidden).
 from __future__ import annotations
 
 import os
-import re
 import select
 import time
 from collections.abc import Callable
@@ -24,29 +23,47 @@ from rich.rule import Rule
 from rich.segment import Segment
 from rich.text import Text
 
-from . import fmt, menu
+from . import fmt, menu, theme
 from . import health as health_mod
 from .cloud.base import unhealthy
 from .dashboard import BASE_RATE, Runtime, _raw_keys, every, rate_action, rate_text, run_dashboard
+from .dashboard import where as cluster_where
 from .glance import (
     RANGES,
-    SCALE_RECENT,
     WindowPick,
     _allocatable,
     _cell,
     _ok,
-    _rollouts,
-    _scalings,
     _status,
     langsmith_view,
     live_head,
+    look,
     summary_lines,
     window_head,
 )
 from .panel import run_panel
+from .theme import (
+    ACCENT,
+    BOLD_FAIL,
+    BOLD_OK,
+    CHIP,
+    CHIP_WARN,
+    FAIL,
+    FAIL_EDGE,
+    FAINT,
+    G_FAIL,
+    G_OK,
+    HEAD,
+    KEY,
+    LABEL,
+    LEVEL_GLYPH,
+    LEVEL_STYLE,
+    TEXT,
+    WARN,
+)
 
 # The panels a card shows: no logs and no per-pod metrics, which cost the most.
-FLEET_KEYS = {"nodes", "k8s_pods", "k8s_workloads", "k8s_scaling", "ls_health", "ls_instance",
+FLEET_KEYS = {"nodes", "k8s_pods", "k8s_workloads", "k8s_scaling", "ls_health", "ls_instance", "ls_vitals",
               "ls_rate", "ls_activity", "ls_limits", "ls_errors", "datastores", "k8s_events",
               "cluster_resources"}
 CARD_W = 66   # the narrowest a card is drawn
@@ -60,19 +77,19 @@ def _usage(rt: Runtime) -> Text:
     """CPU and memory in use, as a share of what the ready nodes can give."""
     res = _ok(rt.results, "cluster_resources")
     t = Text(no_wrap=True, overflow="ellipsis")
-    t.append(f"{'usage':<8}", style="bold cyan")
+    t.append(f"{'usage':<8}", style=LABEL)
     if res is None:
         r = rt.results.get("cluster_resources")
-        t.append("loading" if r is None else r.status, style="dim")
+        t.append("loading" if r is None else r.status, style=LABEL)
         return t
     cpu_full, mem_full = _allocatable(_ok(rt.results, "nodes"))
     cpu = res.cpu.usage[-1][1] if res.cpu.usage else None
     mem = res.memory.usage[-1][1] if res.memory.usage else None
     t.append(f"cpu {_percent(cpu, cpu_full)}", style="bold")
-    t.append(f" of {fmt.cpu_short(cpu_full)}" if cpu_full else "", style="grey62")
+    t.append(f" of {fmt.cpu_short(cpu_full)}" if cpu_full else "", style=LABEL)
     t.append(" · ")
     t.append(f"mem {_percent(mem, mem_full)}", style="bold")
-    t.append(f" of {fmt.bytes_short(mem_full)}" if mem_full else "", style="grey62")
+    t.append(f" of {fmt.bytes_short(mem_full)}" if mem_full else "", style=LABEL)
     return t
 
 
@@ -86,108 +103,68 @@ class _LangSmith:
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         r = self.rt.results
-        view = langsmith_view(r)
+        view = langsmith_view(r, keyboard=False)
         if self.part == "window":
             yield from view.window_lines(options.max_width)
             errors = _ok(r, "ls_errors")
             if errors:
                 e = errors[0]
                 t = Text(no_wrap=True, overflow="ellipsis")
-                t.append(f"{'latest error':<14}", style="grey62")
-                t.append(f"{fmt.ago(e.get('start_time'))} ago ", style="grey62")
+                t.append(f"{'latest error':<14}", style=LABEL)
+                t.append(f"{fmt.ago(e.get('start_time'))} ago ", style=LABEL)
                 t.append(f"{e.get('project', '?')}/{e.get('name', '?')}: ", style="bold")
                 t.append(" ".join(str(e.get("error_preview") or e.get("error") or "").split()),
-                         style="red")
+                         style=FAIL)
                 yield t
             elif view.window:
-                yield Text(f"{'latest error':<14}none", style="grey62")
+                yield Text(f"{'latest error':<14}none", style=LABEL)
             return
         head = Text(no_wrap=True, overflow="ellipsis")
-        head.append("LANGSMITH", style="bold cyan")
+        head.append("LANGSMITH", style=HEAD)
         h = _ok(r, "ls_health")
         if h is None:
             s = _status(r, "ls_health")
-            head.append(f" {s}", style="dim" if s in ("loading", "not configured") else "yellow")
+            head.append(f" {s}", style=LABEL if s in ("loading", "not configured") else WARN)
             yield head
             return
         up = bool(h.get("ok"))
-        head.append(" ● up" if up else " ● DOWN", style="bold green" if up else "bold red")
+        head.append(f" {G_OK} up" if up else f" {G_FAIL} DOWN", style=BOLD_OK if up else BOLD_FAIL)
         head.append(f" {h.get('ms', 0):.0f}ms", style="")
-        head.append(f" v{(h.get('info') or {}).get('version') or '?'}", style="grey62")
+        head.append(f" v{(h.get('info') or {}).get('version') or '?'}", style=LABEL)
         if view.scope.plain:
             head.append("  ")
             head.append_text(view.scope)
         yield head
         if h.get("tls") is False:
-            yield Text("TLS not verified: the connection needs a CA bundle", style="yellow")
+            yield Text("TLS not verified: trust the install's CA on this machine (the browser's store), or set CA_BUNDLE", style=WARN)
         yield from view.live_lines(self.now, RANGES[0], options.max_width)
 
 
 def _section(title: Text) -> Rule:
-    return Rule(title, align="left", style="grey35")
-
-
-# What needs a look, by how much: red is broken, yellow worth a look, info neither.
-LOOK = {"red": "bold red", "yellow": "yellow", "info": "cyan"}
-LEVEL_STYLE = {"red": "bold red", "yellow": "bold yellow", "green": "green", "grey50": "grey50"}
+    return Rule(title, align="left", style=FAINT)
 
 
 def needs_a_look(rt: Runtime, now: float) -> list[tuple[str, str]]:
-    """What a connection's status shows that needs a look: (text, red|yellow|info),
-    worst first."""
-    r = rt.results
-    out: list[tuple[str, str]] = []
+    """What a connection's status shows that needs a look: (text, fail|warn|info),
+    worst first (see glance.look)."""
     if rt.error:
-        return [(rt.error[0], "red")]
-    h = _ok(r, "ls_health")
-    if h is not None and not h.get("ok"):
-        out.append(("LangSmith down", "red"))
-    pods = (_ok(r, "k8s_pods") or {}).get("pods") or []
-    failing = sum(1 for p in pods if unhealthy(p))
-    if failing:
-        out.append((f"{failing} pod{'s' if failing > 1 else ''} failing", "red"))
-    nodes = _ok(r, "nodes") or []
-    down_nodes = sum(1 for n in nodes if not n.ready)
-    if down_nodes:
-        out.append((f"{down_nodes} node{'s' if down_nodes > 1 else ''} not ready", "red"))
-    ds = (_ok(r, "datastores") or {}).get("rows") or []
-    down = sum(1 for d in ds if re.match(r"0/\d+ ready|down", str(d.get("state"))))
-    if down:
-        out.append((f"{down} store{'s' if down > 1 else ''} down", "red"))
-    if (_ok(r, "ls_limits") or {}).get("in_reject_set"):
-        out.append(("INGEST REJECTED", "red"))
-    broken = [k for k, res in r.items() if res.status in ("error", "no access")
-              and not next((p.optional for p in rt.panels if p.key == k), False)]
-    if broken:
-        out.append((f"{len(broken)} panel{'s' if len(broken) > 1 else ''} failing", "red"))
-    inst = _ok(r, "ls_instance")
-    if inst is not None and any(row.label == "ingest queue" and row.color == "yellow"
-                                for row in health_mod.rows(inst)):
-        out.append(("ingest queue growing", "yellow"))
-    err = (_ok(r, "ls_activity") or {}).get("error_rate")
-    if err is not None and err >= 0.05:
-        out.append((f"{health_mod.ratio(err)} of runs failing", "yellow"))
-    for sc in _scalings(r, now, SCALE_RECENT)[:1]:
-        out.append((f"scaled {sc.target.removeprefix('langsmith-')} →{sc.to}", "yellow"))
-    events = _ok(r, "k8s_events")
-    if events:
-        out.append((f"{len(events)} warning event{'s' if len(events) > 1 else ''}", "yellow"))
-    for ro in _rollouts(r, now)[:1]:
-        if ro.rolling:
-            out.append((f"rollout {len(ro.workloads) - len(ro.rolling)}/"
-                        f"{len(ro.workloads)}", "info"))
-    return out
+        return [(rt.error[0], "fail")]
+    return look(rt.results, now, frozenset(p.key for p in rt.panels if p.optional))
 
 
 def attention(rt: Runtime, now: float) -> str:
-    """One word for how a connection is doing: red, yellow, green, or grey50 while
+    """One word for how a connection is doing: fail, warn, ok, or idle while
     nothing has come back."""
     levels = {level for _, level in needs_a_look(rt, now)}
-    if "red" in levels:
-        return "red"
+    if "fail" in levels:
+        return "fail"
     if not rt.results:
-        return "grey50"
-    return "yellow" if "yellow" in levels else "green"
+        return "idle"
+    return "warn" if "warn" in levels else "ok"
+
+
+def where(rt: Runtime) -> str:
+    return cluster_where(rt.cfg, rt.adapter)
 
 
 def card(rt: Runtime, now: float, selected: bool) -> Box:
@@ -195,38 +172,38 @@ def card(rt: Runtime, now: float, selected: bool) -> Box:
     page's status rows. The dot and border take the color of the worst thing."""
     level = attention(rt, now)
     title = Text()
-    title.append("● ", style=LEVEL_STYLE[level])
-    title.append(f" {rt.name} ", style="bold black on cyan" if selected else "bold white on grey30")
+    title.append(f"{LEVEL_GLYPH[level]} ", style=LEVEL_STYLE[level])
+    title.append(f" {rt.name} ", style=CHIP if selected else f"bold {TEXT} on {FAINT}")
     if rt.cfg is not None:
-        title.append(f"  {rt.cfg.cloud} · {rt.cfg.cluster_endpoint}", style="grey62")
+        title.append(f"  {rt.cfg.cloud} · {where(rt)}", style=LABEL)
     title.append(" ")
     fetched = [r.fetched_at for r in rt.results.values()]
     age = Text("not running · Enter for why" if rt.error
                else f"updated {fmt.ago_seconds(now - max(fetched))} ago" if fetched
-               else "connecting…", style="grey50")
-    look = Text(no_wrap=True, overflow="ellipsis")
+               else "connecting…", style=LABEL)
+    attn = Text(no_wrap=True, overflow="ellipsis")
     for i, (text, lvl) in enumerate(needs_a_look(rt, now)):
         if i:
-            look.append(" · ", style="grey50")
-        elif level in ("red", "yellow"):  # a rollout alone is news, not a warning
-            look.append("⚠ ", style=LEVEL_STYLE[level])
-        look.append(text, style=LOOK[lvl])
+            attn.append(" · ", style=LABEL)
+        elif level in ("fail", "warn"):  # a rollout alone is news, not a warning
+            attn.append(f"{LEVEL_GLYPH[level]} ", style=LEVEL_STYLE[level])
+        attn.append(text, style=LEVEL_STYLE[lvl])
     if rt.error:
-        body: RenderableType = Group(*[Text(line, style="red" if i == 0 else "")
+        body: RenderableType = Group(*[Text(line, style=FAIL if i == 0 else "")
                                        for i, line in enumerate(rt.error)])
     else:
         # What's happening now, then what was totalled over the window, so a
         # number is never read as the other kind.
-        top = [look] if look.plain else []
-        view = langsmith_view(rt.results)
+        top = [attn] if attn.plain else []
+        view = langsmith_view(rt.results, keyboard=False)
         later = ([_section(window_head(view.minutes, "LangSmith runs · T to change")),
                   _LangSmith(rt, now, "window")]
                  if view.window or _ok(rt.results, "ls_errors") else [])
         body = Group(*top, _section(live_head(RANGES[0])), _usage(rt),
                      *summary_lines(rt.results, now, logs=False, langsmith=False),
                      _LangSmith(rt, now), *later)
-    border = ("bold cyan" if selected else "red" if level == "red"
-              else "yellow" if level == "yellow" else "grey35")
+    border = (ACCENT if selected else FAIL_EDGE if level == "fail"
+              else WARN if level == "warn" else FAINT)
     return Box(body, title=title, title_align="left", subtitle=age, subtitle_align="right",
                box=box.HEAVY if selected else box.ROUNDED, border_style=border,
                padding=(0, 1))
@@ -236,30 +213,31 @@ def _short(rt: Runtime) -> list[Text]:
     """One connection as the compact view's cells: name, cluster, pods, LangSmith,
     runs, and what needs a look."""
     r, now = rt.results, time.time()
-    name = Text.assemble(("● ", LEVEL_STYLE[attention(rt, now)]), (rt.name, "bold"))
+    level = attention(rt, now)
+    name = Text.assemble((f"{LEVEL_GLYPH[level]} ", LEVEL_STYLE[level]), (rt.name, "bold"))
     if rt.error:
-        return [name, Text(rt.cfg.cloud if rt.cfg else "", style="grey62"),
-                Text(rt.error[0], style="red"), Text(), Text(), Text(), Text()]
-    cloud = Text(rt.cfg.cloud if rt.cfg else "", style="grey62")
+        return [name, Text(rt.cfg.cloud if rt.cfg else "", style=LABEL),
+                Text(rt.error[0], style=FAIL), Text(), Text(), Text(), Text()]
+    cloud = Text(rt.cfg.cloud if rt.cfg else "", style=LABEL)
 
     use = _usage(rt)
     cluster = use[8:]  # without its "usage" label
 
     pods = (_ok(r, "k8s_pods") or {}).get("pods")
     if pods is None:
-        pod_text = Text(_status(r, "k8s_pods"), style="dim")
+        pod_text = Text(_status(r, "k8s_pods"), style=LABEL)
     else:
         bad = sum(1 for p in pods if unhealthy(p))
         pod_text = Text.assemble((f"{len(pods)} pods", ""),
-                                 (f" · {bad} failing", "bold red") if bad else ("", ""))
+                                 (f" · {bad} failing", BOLD_FAIL) if bad else ("", ""))
 
     h = _ok(r, "ls_health")
     if h is None:
-        ls = Text(_status(r, "ls_health"), style="dim")
+        ls = Text(_status(r, "ls_health"), style=LABEL)
     else:
         up = bool(h.get("ok"))
-        ls = Text.assemble(("● up" if up else "● DOWN", "bold green" if up else "bold red"),
-                           (f" v{(h.get('info') or {}).get('version') or '?'}", "grey62"))
+        ls = Text.assemble((f"{G_OK} up" if up else f"{G_FAIL} DOWN", BOLD_OK if up else BOLD_FAIL),
+                           (f" v{(h.get('info') or {}).get('version') or '?'}", LABEL))
 
     rate, act = _ok(r, "ls_rate") or {}, _ok(r, "ls_activity") or {}
     if rate.get("total") is not None or act:
@@ -270,23 +248,23 @@ def _short(rt: Runtime) -> list[Text]:
         if err is not None or act.get("latency_p99") is not None:
             # The window's totals, marked as such so they aren't read as live.
             runs.append(f"{' · ' if runs.plain else ''}{fmt.window(act.get('minutes'))}:",
-                        style="cyan")
+                        style=ACCENT)
         if err is not None:
             runs.append(f" {health_mod.ratio(err)} err",
-                        style="red" if err >= 0.05 else "grey62")
+                        style=FAIL if err >= 0.05 else LABEL)
         if act.get("latency_p99") is not None:
-            runs.append(f" p99 {fmt.secs(act['latency_p99'])}", style="grey62")
+            runs.append(f" p99 {fmt.secs(act['latency_p99'])}", style=LABEL)
         if not act.get("run_count") and act.get("last_run_start_time"):
             runs = Text(f"idle · last run {fmt.ago(act['last_run_start_time'])} ago",
-                        style="grey62")
+                        style=LABEL)
     else:
         s = _status(r, "ls_activity" if "ls_activity" in r else "ls_rate")
-        runs = Text("no API key" if s == "not configured" else s, style="dim")
+        runs = Text("no API key" if s == "not configured" else s, style=LABEL)
 
-    notes = [(text, LOOK[level]) for text, level in needs_a_look(rt, now)]
+    notes = [(text, LEVEL_STYLE[level]) for text, level in needs_a_look(rt, now)]
     note = Text()
     for i, (text, style) in enumerate(notes):
-        note.append(" · " if i else "", style="grey50")
+        note.append(" · " if i else "", style=LABEL)
         note.append(text, style=style)
     return [name, cloud, cluster, pod_text, ls, runs, note]
 
@@ -299,7 +277,7 @@ def _line(rt: Runtime, selected: bool, every_rt: list[Runtime], width: int) -> l
     wide = width >= 150
     if not wide:
         ls = ls[:4]  # "● up" without the version
-    cols = [(Text("❯ " if selected else "  ", style="bold cyan"), 2),
+    cols = [(Text("❯ " if selected else "  ", style=HEAD), 2),
             (name, name_w)] + ([(cloud, 10)] if wide else [])
     if rt.error:
         cols.append((cluster, max(10, width - sum(w for _, w in cols))))
@@ -371,19 +349,18 @@ class FleetPage:
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         height = options.height or console.size.height
         head = Text(no_wrap=True, overflow="ellipsis")
-        head.append(" smithtop fleet ", style="bold black on cyan")
+        head.append(" smithtop fleet ", style=CHIP)
         head.append(f" {len(self.runtimes)} shown", style="bold")
         if self.hidden:
-            head.append(f" · {self.hidden} hidden", style="grey62")
+            head.append(f" · {self.hidden} hidden", style=LABEL)
         head.append(f"  {time.strftime('%H:%M:%S', time.localtime(self.now))}  ", style="bold")
-        head.append(" every ", style="grey50")
-        head.append(f" {rate_text(self.rate)} ", style="bold black on yellow" if self.rate <= 0
-                    else "bold black on magenta")
+        head.append(" every ", style=LABEL)
+        head.append(f" {rate_text(self.rate)} ", style=CHIP_WARN if self.rate <= 0 else CHIP)
         head.append_text(self.window.chip())
         if not self.runtimes:
             yield head
             yield self._keys(False)
-            yield Text("\n  every connection is hidden: press v to show some", style="yellow")
+            yield Text("\n  every connection is hidden: press v to show some", style=WARN)
             return
         lines, spans = self._lines(console, options)
         top, room, self.overflows = _scroll(len(lines), spans[self.selected], height - 2)
@@ -394,21 +371,21 @@ class FleetPage:
         yield self._keys(self.overflows or self.compact)
         if self.overflows:
             yield Text(f"  ↑ {above} more {noun}{'s' if above != 1 else ''} above" if above
-                       else "", style="grey50")
+                       else "", style=LABEL)
         for line in lines[top:top + room]:
             yield from line
             yield Segment.line()
         if self.overflows and below:
             yield Text(f"  ↓ {below} more {noun}{'s' if below != 1 else ''} below",
-                       style="grey50")
+                       style=LABEL)
 
     def _keys(self, view_key: bool) -> Text:
         """The keys, with c only when switching views would help."""
-        keys = Text(no_wrap=True, overflow="ellipsis", style="grey42")
+        keys = Text(no_wrap=True, overflow="ellipsis", style=LABEL)
         keys.append(" ←/→/↑/↓ pick · Enter open its dashboard · v show/hide connections · ")
         if view_key:
-            keys.append("c ", style="bold")
-            keys.append("cards" if self.compact else "compact view", style="grey62")
+            keys.append("c ", style=KEY)
+            keys.append("cards" if self.compact else "compact view", style=LABEL)
             keys.append(" · ")
         keys.append(f"T LangSmith window · u/U rate · r refresh · "
                     f"q {'menu' if self.back else 'quit'}")
@@ -453,7 +430,8 @@ def _terminal(fd: int | None) -> Keys:
 def run_fleet(names: list[str], build: Callable[[str], Runtime], hidden: set[str],
               save_hidden: Callable[[set[str]], None], *, console: Console | None = None,
               screen: menu.Screen | None = None, rate: float = BASE_RATE,
-              back: bool = False, keys: Keys | None = None) -> str:
+              back: bool = False, keys: Keys | None = None,
+              on_key: Callable[[Runtime], bool] | None = None) -> str:
     """Runs the fleet view until q ("back" when back, else "quit") or Ctrl-C ("quit").
 
     build makes a connection's runtime the first time it's shown; save_hidden
@@ -470,7 +448,7 @@ def run_fleet(names: list[str], build: Callable[[str], Runtime], hidden: set[str
             shown = [n for n in names if n not in hidden]
             for n in shown:
                 if n not in runtimes:
-                    console.print(f"[dim]connecting to {n}...[/]")
+                    console.print(f"[{theme.LABEL}]connecting to {n}...[/]")
                     runtimes[n] = build(n)
             what, at, rate, compact = _loop([runtimes[n] for n in shown], pool, console,
                                             selected, rate, len(hidden), back, keys, compact,
@@ -482,15 +460,15 @@ def run_fleet(names: list[str], build: Callable[[str], Runtime], hidden: set[str
                 return "back"
             if what == "open":
                 rt = runtimes[shown[at]]
-                if run_dashboard([rt], console=console, back=True) == "quit":
+                if run_dashboard([rt], console=console, back=True, on_key=on_key) == "quit":
                     return "quit"
             elif what == "pick":
                 items = [menu.Item(n, n, (f"{runtimes[n].cfg.cloud} · "
-                                          f"{runtimes[n].cfg.cluster_endpoint}"
+                                          f"{where(runtimes[n])}"
                                           if n in runtimes and runtimes[n].cfg else ""))
                          for n in names]
                 ticked = screen.tick("[bold]Connections the fleet view shows[/] "
-                                     "[grey62](saved for next time)[/]", items,
+                                     f"[{LABEL}](saved for next time)[/]", items,
                                      {i for i, n in enumerate(names) if n not in hidden},
                                      footer="Space show/hide · a all/none · Enter save · "
                                             "Esc back")

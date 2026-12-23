@@ -1,15 +1,16 @@
-from smithtop.cloud.gcp import GcpAdapter
+from smithtop.cloud.kubernetes import KubernetesAdapter
 from smithtop.kube import Discovery, discover
 
-from .fake_cluster import cluster_session
+from .fake_cluster import cluster_session, kube_api
 
 
-def adapter(cfg, session=None):
-    return GcpAdapter(cfg, session=session or cluster_session())
+def adapter(cfg, tmp_path, session=None):
+    s = session or cluster_session()
+    return KubernetesAdapter(cfg, kube_api(tmp_path, s))
 
 
-def test_discovers_install_from_cluster(cfg):
-    inst = discover(adapter(cfg).kube_get)
+def test_discovers_install_from_cluster(cfg, tmp_path):
+    inst = discover(adapter(cfg, tmp_path).kube_get)
     assert inst.namespaces == ["ls"]  # the namespace running langsmith-backend, not "other"
     assert (inst.version, inst.version_source) == ("0.13.4", "backend image tag")
     # The public API endpoint from the ConfigMap wins over LANGSMITH_URL.
@@ -30,23 +31,23 @@ def test_discovers_install_from_cluster(cfg):
     assert (proxy.where, proxy.instance) == ("managed", "proj:us-west2:ls-pg")
 
 
-def test_version_override(cfg):
-    inst = discover(adapter(cfg).kube_get, version_override="0.12.0")
+def test_version_override(cfg, tmp_path):
+    inst = discover(adapter(cfg, tmp_path).kube_get, version_override="0.12.0")
     assert (inst.version, inst.version_source) == ("0.12.0", "config")
 
 
-def test_no_langsmith_in_cluster(cfg):
+def test_no_langsmith_in_cluster(cfg, tmp_path):
     s = cluster_session().add("GET", "https://10.0.0.1/api/v1/pods", (200, {"items": []}))
     from smithtop.cloud.panels import DiscoveryPanel
     from smithtop.panel import run_panel
-    a = adapter(cfg, s)
+    a = adapter(cfg, tmp_path, s)
     r = run_panel(DiscoveryPanel(a, Discovery(a.kube_get)))
     assert r.status == "unavailable" and "no LangSmith backend pods" in r.message
 
 
-def test_discovery_is_cached(cfg):
+def test_discovery_is_cached(cfg, tmp_path):
     s = cluster_session()
-    a = adapter(cfg, s)
+    a = adapter(cfg, tmp_path, s)
     d = Discovery(a.kube_get)
     d.get()
     n = len(s.calls)
@@ -118,14 +119,32 @@ def test_a_service_without_a_selector_points_outside_the_cluster():
     assert (ref.where, ref.namespace, ref.selector) == ("in-cluster", "db", {"app": "cache"})
 
 
-def test_a_named_datastore_replaces_the_hidden_one_and_others_get_a_guess(cfg):
-    get = with_extra(adapter(cfg).kube_get, SERVICES)
+def test_a_named_datastore_replaces_the_hidden_one_and_others_get_a_guess(cfg, tmp_path):
+    get = with_extra(adapter(cfg, tmp_path).kube_get, SERVICES)
     inst = discover(get)
     hidden = next(d for d in inst.datastores if d.purpose == "LangSmith" and d.kind == "postgres")
     assert hidden.where == "hidden" and hidden.guess == "db/pg"
 
-    inst = discover(with_extra(adapter(cfg).kube_get, {
+    inst = discover(with_extra(adapter(cfg, tmp_path).kube_get, {
         **SERVICES, "/api/v1/namespaces/db/services/pg": svc("db", "pg", 5432, {"app": "pg"})}),
         located={"postgres": "db/pg"})
     pg = [d for d in inst.datastores if d.kind == "postgres" and d.purpose == "LangSmith"]
     assert [(d.where, d.namespace, d.workload) for d in pg] == [("in-cluster", "db", "pg")]
+
+
+def _init_pod(init_state, restarts=0):
+    return {"metadata": {"name": "p"}, "spec": {"containers": [{}]}, "status": {
+        "phase": "Pending",
+        "initContainerStatuses": [{"restartCount": restarts, "state": init_state}],
+        "containerStatuses": [{"restartCount": 0, "state": {
+            "waiting": {"reason": "PodInitializing"}}}]}}
+
+
+def test_a_crashing_init_container_shows_as_init_and_counts_its_restarts():
+    from smithtop.kube import parse_pod
+    p = parse_pod(_init_pod({"waiting": {"reason": "CrashLoopBackOff"}}, restarts=4))
+    assert (p.reason, p.restarts) == ("Init:CrashLoopBackOff", 4)
+    p = parse_pod(_init_pod({"terminated": {"reason": "Error", "exitCode": 1}}))
+    assert p.reason == "Init:Error"
+    p = parse_pod(_init_pod({"terminated": {"reason": "Completed", "exitCode": 0}}))
+    assert p.reason == "PodInitializing"

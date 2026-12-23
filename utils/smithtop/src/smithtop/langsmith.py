@@ -20,6 +20,7 @@ import time
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,13 +30,28 @@ from rich.table import Table
 from rich.text import Text
 from urllib3.exceptions import InsecureRequestWarning
 
-from . import fmt
-from .config import LangSmithConfig
+from . import fmt, theme
+from .config import LangSmithConfig, Secret
 from .errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed, TlsError, request_json
 from .health import InstanceHealth
 from .panel import Panel, table
 
 VIEWER = "LangSmith workspace Viewer"
+
+
+def _loopback(url: str) -> bool:
+    """A port-forward or tunnel ends on this machine, so plain http there never
+    crosses a network: the one place the key may go without TLS."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class LangSmithClient:
@@ -45,9 +61,30 @@ class LangSmithClient:
         self.cfg = cfg
         self._base_url = base_url
         self.session = session or requests.Session()
-        self._key = cfg.api_key.get()
         # None until the first call; False when only unverified TLS worked.
         self.tls_verified: bool | None = None
+
+    @property
+    def _key(self) -> str | None:
+        # Read each call: pressing K in the dashboard puts a key in cfg while panels run.
+        return self.cfg.api_key.get()
+
+    def url(self) -> str:
+        """The install's URL as the cluster shows it; raises PanelError when it doesn't yet."""
+        return (self._base_url() or "").rstrip("/")
+
+    def check_key(self, key: str) -> str | None:
+        """Why this install won't take the key, or None: one authenticated read through
+        the same call as every panel, so the https and no-redirect rules still hold."""
+        probe = LangSmithClient(replace(self.cfg, api_key=Secret(key)), self._base_url,
+                                session=self.session)
+        try:
+            probe.get("/api/v1/sessions", params={"limit": 1})
+        except NoAccess:
+            return "LangSmith refused that key: is it a workspace key from this install?"
+        except PanelError as e:
+            return str(e)  # request_json already took the key out of it
+        return None
 
     def call(self, method: str, path: str, *, auth: bool = True, **kwargs: Any) -> Any:
         base = (self._base_url() or "").rstrip("/")
@@ -56,9 +93,23 @@ class LangSmithClient:
         headers = {"accept": "application/json"}
         if auth:
             if not self._key:
-                raise NotConfigured(f"optional: set {self.cfg.key_hint()} to a workspace "
-                                    "Viewer key to see this panel")
+                raise NotConfigured(f"optional: add a workspace API key (K in the dashboard, "
+                                    f"or {self.cfg.key_hint()}) to see this panel")
+            if not base.startswith("https://") and not _loopback(base):
+                raise PanelFailed(f"{method} {path.split('?')[0]}: the LangSmith URL is not "
+                                  "https, so the API key was not sent")
+            if not self._key.isascii():
+                # requests encodes headers as Latin-1: a pasted "…" or smart quote raised
+                # UnicodeEncodeError and the dashboard exited with a traceback.
+                raise NotConfigured("the API key has characters outside ASCII (a pasted … or "
+                                    "a curly quote?): set it again with K")
             headers["x-api-key"] = self._key
+            kwargs["allow_redirects"] = False
+        if _loopback(base):
+            # requests honours HTTP_PROXY even for localhost, and a port-forwarded http://
+            # install would hand its x-api-key to the proxy in the clear. A None entry
+            # survives requests' merge with the environment and removes the proxy.
+            kwargs["proxies"] = {"http": None, "https": None}
         what = f"{method} {path.split('?')[0]}"
 
         def send(verify: bool | str) -> Any:
@@ -75,7 +126,8 @@ class LangSmithClient:
             if auth:
                 # The handshake failed before any header was sent; never retry with the key.
                 raise TlsError(f"{what}: TLS certificate not trusted, so the API key was not "
-                               "sent; give the connection the install's CA bundle") from None
+                               "sent; trust the install's CA on this machine (the browser's store), "
+                               "or give the connection a CA_BUNDLE") from None
         # Unauthenticated health reads only: fall back to an unverified connection.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", InsecureRequestWarning)
@@ -118,15 +170,21 @@ class ProjectDirectory:
         self._lock = threading.Lock()
         self._cached: list[dict[str, Any]] | None = None
         self._at = 0.0
+        # The API returns no total, so a full page is the only sign of projects left out.
+        self.truncated = False
 
     def list(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._cached is not None and time.monotonic() - self._at < self.ttl:
                 return self._cached
+            limit = max(1, min(self.client.cfg.max_projects, 100))
+            # Sorted explicitly: without sort_by the API's default order decided,
+            # silently, which ten projects were shown.
             found = self.client.get("/api/v1/sessions", params={
-                "limit": max(1, min(self.client.cfg.max_projects, 100)),
-                "reference_free": "true",
+                "limit": limit, "reference_free": "true",
+                "sort_by": "last_run_start_time", "sort_by_desc": "true",
             }) or []
+            self.truncated = len(found) >= limit
             self._cached = [{"id": p["id"], "name": p.get("name") or p["id"],
                              "last_run": p.get("last_run_start_time")}
                             for p in found if p.get("id")]
@@ -166,7 +224,7 @@ class Windowed:
 
 
 def _table(*columns: tuple[str, str], flex: int = 0) -> Table:
-    return table(*columns, header_style="bold cyan", flex=flex)
+    return table(*columns, flex=flex)
 
 
 # ---------------------------------------------------------------- panels
@@ -189,30 +247,31 @@ class HealthPanel(Panel):
     def render(self, data: dict[str, Any]) -> RenderableType:
         info = data["info"]
         t = Text()
-        t.append("UP ", style="bold green")
-        t.append(f"{data['ms']:.0f}ms  ", style="dim")
+        t.append("UP ", style=theme.BOLD_OK)
+        t.append(f"{data['ms']:.0f}ms  ", style=theme.LABEL)
         api_version = info.get("version", "?")
         t.append(f"version {api_version}", style="bold")
         cv = data.get("cluster_version")
         if cv and cv not in ("unknown", api_version):
-            t.append(f"  (cluster images: {cv})", style="yellow")
+            t.append(f"  (cluster images: {cv})", style=theme.WARN)
         exp = info.get("license_expiration_time")
         if exp:
             t.append(f"  license until {exp[:10]}")
         if data.get("tls") is False:
-            t.append("\nTLS not verified: give the connection the install's CA bundle",
-                     style="yellow")
+            t.append("\nTLS not verified: trust the install's CA on this machine (the browser's store), or set CA_BUNDLE",
+                     style=theme.WARN)
         flags = info.get("instance_flags") or {}
         on = sorted(k for k, v in flags.items() if v is True)
         if on:
             t.append("\nflags: " + ", ".join(on[:10]) + (" …" if len(on) > 10 else ""),
-                     style="dim")
+                     style=theme.LABEL)
         return t
 
 
-class ProjectsPanel(Panel):
+class ProjectsPanel(Windowed, Panel):
     key, title = "ls_projects", "Projects (root runs in window)"
     needs = f"projects:read + runs:read ({VIEWER})"
+    base_interval = None  # the refresh rate, until a window is set
 
     SELECT = ["run_count", "error_rate", "latency_p50", "latency_p99", "total_tokens",
               "total_cost"]
@@ -220,9 +279,9 @@ class ProjectsPanel(Panel):
     def __init__(self, client: LangSmithClient, projects: ProjectDirectory):
         self.client, self.projects = client, projects
 
-    def fetch(self) -> list[dict[str, Any]]:
+    def fetch(self) -> dict[str, Any]:
         projects = self.projects.list()
-        start = _window_start(self.client.cfg)
+        start = _window_start(self.client.cfg, self.minutes)
 
         def one(p: dict[str, Any]) -> dict[str, Any]:
             try:
@@ -236,19 +295,20 @@ class ProjectsPanel(Panel):
             # Every project failed: show that as the panel's own status.
             raise rows[0]["exc"]
         rows.sort(key=lambda r: -((r.get("stats") or {}).get("run_count") or 0))
-        return rows
+        return {"rows": rows, "more": self.projects.truncated}
 
-    def render(self, rows: list[dict[str, Any]]) -> RenderableType:
+    def render(self, data: dict[str, Any]) -> RenderableType:
         """Projects with runs (or a failed read) get a row; the idle ones share a line."""
+        rows = data["rows"]
         if not rows:
-            return Text("no tracing projects", style="dim")
+            return Text("no tracing projects", style=theme.LABEL)
         t = _table(("project", "left"), ("runs", "right"), ("err%", "right"),
                    ("p50", "right"), ("p99", "right"), ("tokens", "right"), ("cost", "right"))
         idle = []
         for r in rows:
             s = r.get("stats")
             if s is None:
-                t.add_row(r["name"], Text(r.get("error", "error"), style="yellow"),
+                t.add_row(r["name"], Text(r.get("error", "error"), style=theme.WARN),
                           "", "", "", "", "")
                 continue
             if not s.get("run_count"):
@@ -256,15 +316,18 @@ class ProjectsPanel(Panel):
                 continue
             err = s.get("error_rate")
             t.add_row(r["name"], fmt.num(s.get("run_count")),
-                      Text(fmt.pct(err), style="red" if (err or 0) > 0.05 else ""),
+                      Text(fmt.pct(err), style=theme.FAIL if (err or 0) > 0.05 else ""),
                       fmt.secs(s.get("latency_p50")), fmt.secs(s.get("latency_p99")),
                       fmt.num(s.get("total_tokens")), fmt.money(s.get("total_cost")))
         parts: list[RenderableType] = [t] if t.row_count else [
-            Text("no runs in the window", style="dim")]
+            Text("no runs in the window", style=theme.LABEL)]
         if idle:
-            line = Text(f"{len(idle)} idle: ", style="grey50")
-            line.append(", ".join(idle), style="grey62")
+            line = Text(f"{len(idle)} idle: ", style=theme.LABEL)
+            line.append(", ".join(idle), style=theme.LABEL)
             parts.append(line)
+        if data["more"]:
+            parts.append(Text(f"showing the {len(rows)} most recently active projects; "
+                              "there may be more (max_projects)", style=theme.WARN))
         return Group(*parts)
 
 
@@ -327,10 +390,10 @@ class RunRatePanel(Panel):
         total = data["total"]
         head = Text()
         if total is None:
-            head.append("warming up: rates appear after the second refresh", style="dim")
+            head.append("warming up: rates appear after the second refresh", style=theme.LABEL)
         else:
             head.append(f"{total:.1f}", style="bold")
-            head.append(" root runs/min across shown projects", style="dim")
+            head.append(" root runs/min across shown projects", style=theme.LABEL)
         t = _table(("project", "left"), ("/min", "right"), ("since start", "right"))
         for name, rate, count in data["rows"][:8]:
             t.add_row(name, "-" if rate is None else f"{rate:.1f}", fmt.num(count))
@@ -412,18 +475,19 @@ class RecentErrorsPanel(Windowed, Panel):
 
     def render(self, items: list[dict[str, Any]]) -> RenderableType:
         if not items:
-            return Text("no errors in window", style="green")
+            return Text("no errors in window", style=theme.OK)
         t = _table(("ago", "right"), ("project", "left"), ("run", "left"), ("error", "left"),
                    flex=3)
         for it in items:
             t.add_row(fmt.ago(it.get("start_time")), it["project"], fmt.short(it.get("name"), 24),
-                      Text(fmt.short(it.get("error_preview") or it.get("error"), 80), style="red"))
+                      Text(fmt.short(it.get("error_preview") or it.get("error"), 80), style=theme.FAIL))
         return t
 
 
-class SlowestRunsPanel(Panel):
+class SlowestRunsPanel(Windowed, Panel):
     key, title = "ls_slow", "Slowest root runs (latest page in window)"
     needs = f"runs:read ({VIEWER})"
+    base_interval = None  # the refresh rate, until a window is set
 
     def __init__(self, client: LangSmithClient, projects: ProjectDirectory,
                  sample: int = 200, limit: int = 8):
@@ -436,7 +500,7 @@ class SlowestRunsPanel(Panel):
             return []
         # v2 returns runs newest first with no latency sort, so take the latest
         # page and sort it here.
-        items = self.client.query_runs(list(names), _window_start(self.client.cfg),
+        items = self.client.query_runs(list(names), _window_start(self.client.cfg, self.minutes),
                                        selects=SLOW_SELECTS, is_root=True,
                                        page_size=self.sample)
         items = [i for i in items if i.get("latency_seconds") is not None]
@@ -447,14 +511,14 @@ class SlowestRunsPanel(Panel):
 
     def render(self, items: list[dict[str, Any]]) -> RenderableType:
         if not items:
-            return Text("no finished root runs in window", style="dim")
+            return Text("no finished root runs in window", style=theme.LABEL)
         t = _table(("latency", "right"), ("project", "left"), ("run", "left"),
                    ("status", "left"), ("ago", "right"), flex=1)
         for it in items:
             st = (it.get("status") or "").lower()
             t.add_row(fmt.secs(it["latency_seconds"]), it["project"],
                       fmt.short(it.get("name"), 30),
-                      Text(st, style="red" if st == "error" else ""),
+                      Text(st, style=theme.FAIL if st == "error" else ""),
                       fmt.ago(it.get("start_time")))
         return t
 
@@ -480,7 +544,7 @@ class FeedbackPanel(Panel):
 
     def render(self, items: list[dict[str, Any]]) -> RenderableType:
         if not items:
-            return Text("no feedback", style="dim")
+            return Text("no feedback", style=theme.LABEL)
         t = _table(("ago", "right"), ("project", "left"), ("key", "left"), ("score", "right"),
                    ("comment", "left"), flex=4)
         for f in items:
@@ -513,11 +577,11 @@ class WorkspacePanel(Panel):
                            ("dashboards", "dashboards_count"), ("evaluators", "evaluator_count")):
             if key in s:
                 if t:
-                    t.append(" · ", style="grey35")
+                    t.append(" · ", style=theme.FAINT)
                 n = s[key] or 0
-                t.append(fmt.num(n), style="bold" if n else "grey50")
-                t.append(f" {label}", style="" if n else "grey50")
-        return t or Text("none", style="dim")
+                t.append(fmt.num(n), style="bold" if n else theme.LABEL)
+                t.append(f" {label}", style="" if n else theme.LABEL)
+        return t or Text("none", style=theme.LABEL)
 
 
 class UsageLimitsPanel(Panel):
@@ -533,15 +597,15 @@ class UsageLimitsPanel(Panel):
     def render(self, s: dict[str, Any]) -> RenderableType:
         t = Text()
         if s.get("in_reject_set"):
-            t.append("INGEST REJECTED", style="bold red")
+            t.append("INGEST REJECTED", style=theme.BOLD_FAIL)
             t.append(f"\nlimit hit: {s.get('usage_limit_type') or '?'}")
             if s.get("tenant_limit") is not None:
                 t.append(f" ({fmt.num(s['tenant_limit'])})")
         else:
-            t.append("within limits", style="green")
+            t.append("within limits", style=theme.OK)
             if s.get("tenant_limit") is not None:
                 t.append(f"\nlimit: {fmt.num(s['tenant_limit'])} "
-                         f"({s.get('usage_limit_type') or 'unspecified'})", style="dim")
+                         f"({s.get('usage_limit_type') or 'unspecified'})", style=theme.LABEL)
         return t
 
 
@@ -587,7 +651,7 @@ class InstanceHealthPanel(Panel):
             t.add_row(name + (f" ({label[1]})" if len(label) > 1 else ""),
                       f"{data.last(sid):.4g}", unit)
         return t if data.points else Text("no snapshots in the window: is the "
-                                          "langsmith-queue running?", style="yellow")
+                                          "langsmith-queue running?", style=theme.WARN)
 
 
 def build_langsmith_panels(cfg: LangSmithConfig, base_url: Callable[[], str],

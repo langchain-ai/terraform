@@ -26,6 +26,8 @@ from rich.console import Console, Group, RenderableType
 from rich.live import Live
 from rich.text import Text
 
+from .theme import ACCENT, FAINT, HEAD, LABEL, WARN
+
 # question, options, default index -> chosen index
 Pick = Callable[[str, list[str], int], int]
 
@@ -291,25 +293,25 @@ def _menu(title: str, items: list[Item], current: int, footer: str, note: str = 
     for i, it in enumerate(items):
         line = Text(no_wrap=True, overflow="ellipsis")
         on = i == current
-        line.append(" ❯ " if on else "   ", style="bold cyan")
+        line.append(" ❯ " if on else "   ", style=HEAD)
         if not it.enabled:
-            line.append(it.label, style="grey42")
+            line.append(it.label, style=FAINT)
             lines.append(line)
             continue
         if any(x.dot is not None for x in items):
             line.append("● " if it.dot is not None else "  ", style=it.dot or "")
-        line.append(it.label, style="bold underline cyan" if on
-                    else "grey62" if it.dim else "bold")
+        line.append(it.label, style=f"underline {HEAD}" if on
+                    else LABEL if it.dim else "bold")
         line.append(" " * (width - len(it.label)))
         if it.detail:
-            line.append("   " + it.detail.ljust(detail), style="" if on else "grey70")
+            line.append("   " + it.detail.ljust(detail), style="" if on else LABEL)
         if it.hint:
-            line.append("   " + it.hint, style="grey50")
+            line.append("   " + it.hint, style=LABEL)
         if it.more:
-            line.append("  →", style="cyan" if on else "grey42")
+            line.append("  →", style=ACCENT if on else FAINT)
         lines.append(line)
     lines.append(Text())
     if note:
-        lines.append(Text(" " + note, style="yellow"))
-    lines.append(Text(" " + footer, style="grey50"))
+        lines.append(Text(" " + note, style=WARN))
+    lines.append(Text(" " + footer, style=LABEL))
     return Group(*lines)

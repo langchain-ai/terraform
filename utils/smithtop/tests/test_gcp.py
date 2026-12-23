@@ -1,65 +1,93 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from smithtop.cloud.gcp import GcpAdapter
 from smithtop.cloud.panels import DatastoresPanel, EventsPanel, ObjectStoragePanel, PodsPanel, WorkloadsPanel
+from smithtop.errors import NoAccess, NotAvailable, NotConfigured
 from smithtop.kube import Discovery
 from smithtop.panel import run_panel
 
 from .conftest import FakeResponse, FakeSession
-from .fake_cluster import K8S, cluster_session, monitoring, ts
+from .fake_cluster import K8S, cluster_session, kube_api, monitoring, ts
 from .test_langsmith import text_of
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 POD_LABELS = {"namespace_name": "ls"}
 
 
-def setup(cfg, session):
-    a = GcpAdapter(cfg, session=session, now=lambda: NOW)
+def setup(cfg, session, tmp_path, context=None, **kw):
+    """The context defaults to cfg's, which gcloud named: project proj, cluster prod."""
+    api = kube_api(tmp_path, session, context=context or cfg.context)
+    a = GcpAdapter(cfg, api, session=session, now=lambda: NOW, **kw)
     return a, Discovery(a.kube_get)
 
 
-def test_resolves_cluster_from_endpoint_and_sa_project(cfg):
+def test_gcloud_context_name_gives_project_and_cluster_without_a_call(cfg, tmp_path):
     s = cluster_session()
-    a, _ = setup(cfg, s)
-    a.kube_get("/api/v1/pods", "pods")
-    # The project comes from the service account's email.
+    a, _ = setup(cfg, s, tmp_path)
+    a._resolve()
+    assert (a.project, a.cluster) == ("proj", {"location": "us-central1", "name": "prod"})
+    assert not any("container.googleapis.com" in url for _, url, _ in s.calls)
+    assert "GKE proj/us-central1/prod" in a.describe()
+
+
+def test_other_contexts_find_the_cluster_by_the_servers_host(cfg, tmp_path):
+    s = cluster_session()
+    a, _ = setup(cfg, s, tmp_path, context="lab")
+    a._resolve()
+    # The project comes from the service account's email; 10.0.0.1 is c1's private endpoint.
     assert "projects/proj/locations/-/clusters" in s.calls[0][1]
-    # 10.0.0.1 is c1's private endpoint: calls go there, trusting the cluster CA.
-    k8s = next(kw for _, url, kw in s.calls if url.startswith(K8S))
-    assert str(k8s["verify"]).endswith(".crt")
-    assert "c1" in a.describe() and "private endpoint" in a.describe()
+    assert (a.project, a.cluster["name"], a.cluster["location"]) == ("proj", "c1", "us-west2")
 
 
-def test_unknown_endpoint(cfg):
-    cfg.cluster_endpoint = "198.51.100.4"
-    a, d = setup(cfg, cluster_session())
-    r = run_panel(PodsPanel(a, d))
-    assert r.status == "unavailable" and "198.51.100.4" in r.message
-
-
-def test_project_from_adc_without_sa(cfg):
-    cfg.service_account = ""
+def test_no_cluster_has_the_servers_host(cfg, tmp_path):
     s = cluster_session()
-    a = GcpAdapter(cfg, session=s, adc_project="proj")
-    a.kube_get("/api/v1/pods", "pods")
-    assert "as own ADC credentials" in a.describe()
+    api = kube_api(tmp_path, s, server="https://198.51.100.4", context="lab")
+    a = GcpAdapter(cfg, api, session=s)
+    with pytest.raises(NotAvailable, match="198.51.100.4"):
+        a._resolve()
 
 
-def test_no_container_access(cfg):
+def test_project_from_adc_without_sa(cfg, tmp_path):
+    cfg.service_account = ""
+    a, _ = setup(cfg, cluster_session(), tmp_path, context="lab", adc_project="proj")
+    a._resolve()
+    assert "own ADC credentials" in a.describe()
+
+
+def test_no_project_to_list_clusters_in_says_what_to_give(cfg, tmp_path):
+    cfg.service_account = ""
+    a, _ = setup(cfg, cluster_session(), tmp_path, context="lab")
+    with pytest.raises(NotConfigured, match="service account email"):
+        a._resolve()
+
+
+def test_no_container_access(cfg, tmp_path):
     s = FakeSession().add("GET", "container.googleapis.com",
                           (403, {"error": {"message": "Required container.clusters.list"}}))
-    a, d = setup(cfg, s)
-    assert run_panel(WorkloadsPanel(a, d)).status == "no access"
+    a, _ = setup(cfg, s, tmp_path, context="lab")
+    with pytest.raises(NoAccess):
+        a.pod_usage(["ls"])
 
 
-def test_disabled_api_is_unavailable(cfg):
+def test_disabled_api_is_unavailable(cfg, tmp_path):
     s = FakeSession().add("GET", "container.googleapis.com", (403, {"error": {
         "message": "Kubernetes Engine API has not been used in project 1 before or it is disabled"}}))
-    a, d = setup(cfg, s)
-    assert run_panel(PodsPanel(a, d)).status == "unavailable"
+    a, _ = setup(cfg, s, tmp_path, context="lab")
+    with pytest.raises(NotAvailable):
+        a.pod_usage(["ls"])
 
 
-def test_pods_with_usage(cfg):
+def test_kubernetes_reads_never_wait_on_the_cloud(cfg, tmp_path):
+    # Cloud APIs refused, as when only a kubeconfig is at hand: workloads still read.
+    s = cluster_session().add("GET", "container.googleapis.com", (403, {"error": {"message": "no"}}))
+    a, d = setup(cfg, s, tmp_path, context="lab")
+    r = run_panel(WorkloadsPanel(a, d))
+    assert r.ok, r.message
+
+
+def test_pods_with_usage(cfg, tmp_path):
     s = cluster_session().add("GET", "monitoring.googleapis.com", monitoring({
         "kubernetes.io/container/cpu/core_usage_time": [
             ts({**POD_LABELS, "pod_name": "ls-backend-7d-abc"}, 0.25),
@@ -67,7 +95,7 @@ def test_pods_with_usage(cfg):
         "kubernetes.io/container/memory/used_bytes": [
             ts({**POD_LABELS, "pod_name": "ls-backend-7d-abc"}, 512 * 1024 * 1024)],
     }))
-    a, d = setup(cfg, s)
+    a, d = setup(cfg, s, tmp_path)
     panel = PodsPanel(a, d)
     r = run_panel(panel)
     assert r.ok, r.message
@@ -76,14 +104,14 @@ def test_pods_with_usage(cfg):
     assert "someone-else" not in out  # other namespaces are not LangSmith's
     assert out.index("backend") < out.index("frontend")  # unhealthy first
     params = next(kw["params"] for _, url, kw in s.calls if "monitoring" in url)
-    assert 'resource.labels.cluster_name="c1"' in params["filter"]
+    assert 'resource.labels.cluster_name="prod"' in params["filter"]
     assert params["aggregation.groupByFields"] == ["resource.label.namespace_name",
                                                    "resource.label.pod_name"]
 
 
-def test_pods_without_monitoring_access_still_show(cfg):
+def test_pods_without_monitoring_access_still_show(cfg, tmp_path):
     s = cluster_session().add("GET", "monitoring.googleapis.com", (403, {"error": {"message": "no"}}))
-    a, d = setup(cfg, s)
+    a, d = setup(cfg, s, tmp_path)
     panel = PodsPanel(a, d)
     r = run_panel(panel)
     assert r.ok
@@ -91,8 +119,8 @@ def test_pods_without_monitoring_access_still_show(cfg):
     assert "ls-frontend-6c-xyz" in out and "no access" in out and "roles/monitoring.viewer" in out
 
 
-def test_workloads_and_events(cfg):
-    a, d = setup(cfg, cluster_session())
+def test_workloads_and_events(cfg, tmp_path):
+    a, d = setup(cfg, cluster_session(), tmp_path)
     w = run_panel(WorkloadsPanel(a, d))
     out = text_of(WorkloadsPanel(a, d).render(w.data))
     assert "1/3" in out and "sts/ls-redis" in out
@@ -100,7 +128,7 @@ def test_workloads_and_events(cfg):
     assert [x.reason for x in e.data] == ["FailedScheduling", "BackOff"]
 
 
-def test_datastores(cfg):
+def test_datastores(cfg, tmp_path):
     s = cluster_session()
     s.add("GET", "monitoring.googleapis.com", monitoring({
         "kubernetes.io/container/cpu/core_usage_time": [ts({**POD_LABELS, "pod_name": "ls-redis-0"}, 0.1)],
@@ -114,7 +142,7 @@ def test_datastores(cfg):
         {"name": "unrelated", "ipAddresses": [{"ipAddress": "10.1.1.1"}]}]}))
     s.add("GET", "sqladmin.googleapis.com/v1/projects/proj/instances/ls-pg",
           (200, {"name": "ls-pg", "state": "RUNNABLE"}))
-    a, d = setup(cfg, s)
+    a, d = setup(cfg, s, tmp_path)
     panel = DatastoresPanel(a, d)
     r = run_panel(panel)
     assert r.ok, r.message
@@ -132,7 +160,7 @@ def test_datastores(cfg):
     assert flts and all('database_id="proj:ls-pg"' in f for f in flts)
 
 
-def test_external_redis_matched_to_memorystore(cfg):
+def test_external_redis_matched_to_memorystore(cfg, tmp_path):
     from smithtop.kube import DatastoreRef
     iid = "projects/proj/locations/us-west2/instances/ls-cache"
     s = cluster_session()
@@ -142,7 +170,7 @@ def test_external_redis_matched_to_memorystore(cfg):
     s.add("GET", "monitoring.googleapis.com", monitoring({
         "redis.googleapis.com/clients/connected": [ts({"instance_id": iid}, 12)],
         "redis.googleapis.com/stats/memory/usage_ratio": [ts({"instance_id": iid}, 0.2)]}))
-    a, _ = setup(cfg, s)
+    a, _ = setup(cfg, s, tmp_path)
     name, m = a.managed_datastore(DatastoreRef("redis", "LangSmith", "external", host="10.2.2.2"))
     assert name == "Memorystore ls-cache" and m["conns"] == "12" and m["mem"] == "20.0%"
     assert m["state"] == "ok"
@@ -151,14 +179,14 @@ def test_external_redis_matched_to_memorystore(cfg):
     assert m["state"] == "maintenance"
 
 
-def test_buckets(cfg):
+def test_buckets(cfg, tmp_path):
     s = cluster_session().add("GET", "monitoring.googleapis.com", monitoring({
         "storage.googleapis.com/storage/total_bytes": [ts({"bucket_name": "traces-bucket"}, 2.0 * 1024**3)],
         "storage.googleapis.com/api/request_count": [
             ts({"bucket_name": "traces-bucket"}, 90, {"response_code": "OK"}),
             ts({"bucket_name": "traces-bucket"}, 10, {"response_code": "NOT_FOUND"})],
     }))
-    a, d = setup(cfg, s)
+    a, d = setup(cfg, s, tmp_path)
     panel = ObjectStoragePanel(a, d)
     r = run_panel(panel)
     assert r.data["metrics"]["traces-bucket"] == {"size": "2.0GiB", "req": "100", "err": "10.0%"}
@@ -170,18 +198,18 @@ def test_buckets(cfg):
                for f in flts)
 
 
-def test_monitoring_pagination(cfg):
+def test_monitoring_pagination(cfg, tmp_path):
     pages = iter([{"timeSeries": [ts({"pod_name": "a"}, 1.0)], "nextPageToken": "t"},
                   {"timeSeries": [ts({"pod_name": "b"}, 2.0)]}])
     s = cluster_session().add("GET", "monitoring.googleapis.com",
                               lambda m, u, kw: FakeResponse(200, next(pages)))
-    a, _ = setup(cfg, s)
+    a, _ = setup(cfg, s, tmp_path)
     out = a.series("x/y", "k8s_container", aligner="ALIGN_MEAN",
                    group_by=["resource.label.pod_name"])
     assert out == {("a",): 1.0, ("b",): 2.0}
 
 
-def test_cluster_resources_history(cfg):
+def test_cluster_resources_history(cfg, tmp_path):
     from .fake_cluster import monitoring
 
     def pt(minute, value):
@@ -200,17 +228,17 @@ def test_cluster_resources_history(cfg):
         "kubernetes.io/container/memory/used_bytes": series(pt(1, 1.0)),
         "kubernetes.io/container/memory/limit_bytes": series(pt(1, 2.0)),
     }))
-    res = GcpAdapter(cfg, session=s).cluster_resources(60)
+    res = setup(cfg, s, tmp_path)[0].cluster_resources(60)
     assert [v for _, v in res.cpu.percent_of_limits()] == [25.0, 50.0]  # oldest first
     assert res.cpu.allocatable == 3.0
     assert res.memory.percent_of_limits()[-1][1] == 50.0
     assert res.memory.allocatable is None
     filters = [kw["params"]["filter"] for m, u, kw in s.calls if "timeSeries" in u]
-    assert all('cluster_name="c1"' in f for f in filters)
+    assert all('cluster_name="prod"' in f for f in filters)
     assert any('memory_type="non-evictable"' in f for f in filters)
 
 
-def test_pod_history_and_logs(cfg):
+def test_pod_history_and_logs(cfg, tmp_path):
     def series(pod, *values):
         return {"resource": {"labels": {"namespace_name": "ls", "pod_name": pod}},
                 "points": [{"interval": {"endTime": f"2026-12-18T10:0{i}:00Z"},
@@ -225,21 +253,25 @@ def test_pod_history_and_logs(cfg):
             {**series("a", 10.0, 20.0), "metric": {"labels": {"severity": "INFO"}}},
             {**series("a", 0.5, 0.0), "metric": {"labels": {"severity": "ERROR"}}}],
     }))
-    s.add("POST", "logging.googleapis.com/v2/entries:list", (200, {"entries": [
-        {"timestamp": "2026-12-18T10:00:01Z", "severity": "INFO", "insertId": "x",
-         "resource": {"labels": {"namespace_name": "ls", "pod_name": "a",
-                                 "container_name": "web"}},
-         "jsonPayload": {"event": "hello"}}]}))
-    a, _ = setup(cfg, s)
+    a, _ = setup(cfg, s, tmp_path)
     h = a.pod_history(["ls"], 15)
     assert [v for _, v in h.cpu[("ls", "a")]] == [0.1, 0.2] and h.rx[("ls", "a")] == 100.0
     flt = next(kw["params"]["filter"] for _, u, kw in s.calls if "timeSeries" in u)
-    assert 'namespace_name=one_of("ls")' in flt and 'cluster_name="c1"' in flt
+    assert 'namespace_name=one_of("ls")' in flt and 'cluster_name="prod"' in flt
     rate = a.log_history(["ls"], 65)
     assert [v for _, v in rate.lines] == [630.0, 1200.0]   # a minute, every severity
     assert [v for _, v in rate.errors] == [30.0, 0.0]
+
+
+def test_pod_logs_come_from_the_kubernetes_api_not_cloud_logging(cfg, tmp_path):
+    # Cloud Logging needed its own role and lagged; pods/log is what the view role has.
+    s = cluster_session()
+    s.add("GET", f"{K8S}/api/v1/namespaces/ls/pods", (200, {"items": [
+        {"metadata": {"name": "a"}, "spec": {"containers": [{"name": "web"}]}}]}))
+    r = FakeResponse(200)
+    r.text = "2026-12-18T10:00:01Z hello\n"
+    s.add("GET", "/pods/a/log", r)
+    a, _ = setup(cfg, s, tmp_path)
     logs = a.recent_logs(["ls"], "2026-12-18T10:00:00Z")
-    assert logs[0].pod == "a" and logs[0].json == {"event": "hello"} and logs.complete
-    body = next(kw["json"] for m, u, kw in s.calls if "entries:list" in u)
-    assert body["resourceNames"] == ["projects/proj"] and body["orderBy"] == "timestamp desc"
-    assert 'namespace_name=("ls")' in body["filter"] and 'timestamp>"2026-12-18T10:00:00Z"' in body["filter"]
+    assert logs[0].pod == "a" and logs[0].container == "web" and logs.complete
+    assert not any("logging.googleapis.com" in url for _, url, _ in s.calls)

@@ -7,6 +7,7 @@ from smithtop.cloud.base import PodInfo, WorkloadInfo, starting
 from smithtop.glance import _workload_lines, summary_lines
 from smithtop.kube import list_autoscaling
 from smithtop.panel import PanelResult
+from smithtop.theme import MARK_ROLLOUT, MARK_SCALE
 
 NOW = 1_800_000_000.0
 NS = "langsmith"
@@ -87,8 +88,8 @@ def test_a_scaling_explains_its_new_pod_in_the_summary_and_charts():
 
     series = [(NOW - 600 + i * 60, 10.0) for i in range(11)]
     chart = TimeChart(series, now=NOW, span=600, full=100, height=4,
-                      marks=[(NOW - 300, "yellow"), NOW - 120])
+                      marks=[(NOW - 300, MARK_SCALE), NOW - 120])
     c = Console(width=45)
     colors = {seg.style.color.name for seg in c.render(chart)
                if seg.text == "┊" and seg.style and seg.style.color}
-    assert colors == {"yellow", "magenta"}   # a scaling, and a rollout, each in its color
+    assert colors == {MARK_SCALE.lower(), MARK_ROLLOUT.lower()}   # a scaling, and a rollout, each in its color

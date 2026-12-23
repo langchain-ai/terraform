@@ -35,17 +35,6 @@ PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
 Probe = Callable[[str, int], "str | None"]
 
 
-def endpoint(cloud: str, cluster_endpoint: str) -> tuple[str, int]:
-    """The API server's host and port: OpenShift listens on 6443, GKE and EKS on 443."""
-    value = cluster_endpoint.removeprefix("https://").removeprefix("http://").rstrip("/")
-    default = 6443 if cloud == "openshift" else 443
-    if value.startswith("["):  # [ipv6]:port
-        host, _, rest = value[1:].partition("]")
-        return host, int(rest[1:]) if rest.startswith(":") and rest[1:].isdigit() else default
-    host, _, port = value.partition(":")
-    return host, int(port) if port.isdigit() else default
-
-
 def problem(host: str, port: int, timeout: float = 3.0,
             env: dict[str, str] | None = None) -> str | None:
     """Why host:port can't be reached, or None if it answered (or a proxy decides)."""

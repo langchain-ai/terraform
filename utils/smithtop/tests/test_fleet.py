@@ -13,7 +13,7 @@ from smithtop.langsmith import Windowed
 from smithtop.panel import Panel, PanelResult, run_panels
 
 from .conftest import API_KEY
-from .fake_cluster import cluster_session
+from .fake_cluster import cluster_session, kube_api
 from .test_dashboard import langsmith_ok
 
 
@@ -23,24 +23,26 @@ def render(page, width=160) -> str:
     return c.export_text()
 
 
-def live_runtime(cfg, name="prod") -> Runtime:
+def live_runtime(cfg, tmp_path, name="prod") -> Runtime:
     cfg.connection = name
-    panels, adapter = build_panels(cfg, ls_session=langsmith_ok(),
-                                   adapter=GcpAdapter(cfg, session=cluster_session()))
+    session = cluster_session()
+    panels, adapter = build_panels(
+        cfg, ls_session=langsmith_ok(),
+        adapter=GcpAdapter(cfg, kube_api(tmp_path, session, context=cfg.context), session=session))
     rt = Runtime(name, cfg, panels, adapter)
     rt.results = run_panels(panels, timeout=10)
     return rt
 
 
-def test_each_connection_is_a_card_with_its_status(cfg):
+def test_each_connection_is_a_card_with_its_status(cfg, tmp_path):
     down = Runtime("staging", None, error=["can't reach the cluster: timed out"])
-    rt = live_runtime(cfg)
+    rt = live_runtime(cfg, tmp_path)
     rt.results["ls_errors"] = PanelResult("ok", data=[{
         "start_time": "1970-01-01T00:00:00Z", "project": "chat", "name": "agent",
         "error_preview": "ValueError:\n  bad tool call"}])
     out = render(FleetPage([rt, down], 0, 10.0, 1, 0.0))
     assert "smithtop fleet" in out and "2 shown · 1 hidden" in out
-    assert "prod" in out and "gcp · 10.0.0.1" in out and "staging" in out
+    assert "prod" in out and "gcp · gke_proj_us-central1_prod · 10.0.0.1" in out and "staging" in out
     assert "can't reach the cluster: timed out" in out
     assert "usage" in out and "nodes" in out and "3 · 1 failing" in out and "● up" in out
     assert "not running" in out
@@ -67,7 +69,7 @@ def test_with_everything_hidden_it_says_how_to_show_some():
 
 def test_v_picks_the_connections_shown_and_saves_them(tmp_path):
     for n in ("a", "b"):
-        (tmp_path / f"{n}.env").write_text(f"CLOUD=gcp\nCLUSTER_ENDPOINT={n}.example\n")
+        (tmp_path / f"{n}.env").write_text(f"CONTEXT={n}\n")
     store = Store(tmp_path)
     built = []
 
@@ -106,7 +108,7 @@ def test_enter_opens_the_full_dashboard_and_q_there_comes_back(monkeypatch):
 
 
 def test_hidden_names_ignore_connections_that_are_gone(tmp_path):
-    (tmp_path / "a.env").write_text("CLOUD=gcp\nCLUSTER_ENDPOINT=x\n")
+    (tmp_path / "a.env").write_text("CONTEXT=x\n")
     (tmp_path / "fleet-hidden").write_text("a\ngone\n")
     s = Store(tmp_path)
     assert s.hidden() == {"a"}
@@ -124,18 +126,18 @@ def test_test_clusters_show_every_state_a_card_can_be_in():
     out = render(FleetPage(rts, 0, 10.0, 0, __import__("time").time()), width=200)
     for want in ("whole install", "rollout helm langsmith 0.18.30", "2 failing",
                  "ingest queue", "INGEST REJECTED", "scaled  ingest-queue 4→6",
-                 "set an API key", "can't reach the cluster", "latest error"):
+                 "add a workspace API key", "can't reach the cluster", "latest error"):
         assert want in out, want
 
     # One color per card, from the worst thing it shows; a rollout alone isn't a warning.
     from smithtop.fleet import attention, needs_a_look
     now = __import__("time").time()
     levels = {rt.name: attention(rt, now) for rt in rts}
-    assert levels == {"test-prod-us": "green", "test-prod-eu": "green", "test-staging": "red",
-                      "test-eu-limits": "red", "test-dev": "red", "test-edge": "red"}
+    assert levels == {"test-prod-us": "ok", "test-prod-eu": "ok", "test-staging": "fail",
+                      "test-eu-limits": "fail", "test-dev": "fail", "test-edge": "fail"}
     staging = dict(needs_a_look(rts[2], now))
-    assert staging["2 pods failing"] == "red" and staging["ingest queue growing"] == "yellow"
-    assert "⚠ 2 pods failing" in out and "⚠ rollout" not in out
+    assert staging["2 pods failing"] == "fail" and staging["LangSmith alert: backlog age"] == "fail"
+    assert "✖ 2 pods failing" in out and "▲ rollout" not in out and "✖ rollout" not in out
 
 
 def test_too_many_cards_scroll_to_the_selected_one_and_offer_the_compact_view():
@@ -156,22 +158,22 @@ def test_too_many_cards_scroll_to_the_selected_one_and_offer_the_compact_view():
     assert "c compact view" in top and "more cards below" in top and "above" not in top.splitlines()[2]
     last = draw(FleetPage(rts, 11, 10.0, 0, now))
     # The selected card shows whole; other columns may still run on below it.
-    assert "more cards above" in last and "┏━ ●  test-edge " in last
+    assert "more cards above" in last and "┏━ ✖  test-edge " in last
     edge = last.splitlines()
-    top_line = next(i for i, line in enumerate(edge) if "┏━ ●  test-edge " in line)
+    top_line = next(i for i, line in enumerate(edge) if "┏━ ✖  test-edge " in line)
     assert any("┗━" in line for line in edge[top_line:])
     assert len(last.splitlines()) <= 50
 
     compact = FleetPage(rts, 3, 10.0, 0, now, compact=True)
     out = draw(compact)
     assert "c cards" in out and not compact.overflows
-    lines = [line for line in out.splitlines() if "● test-" in line]
-    assert len(lines) == 12 and lines[3].startswith("❯ ● test-eu-limits")
+    lines = [line for line in out.splitlines() if re.search(r"[●▲✖] test-", line)]
+    assert len(lines) == 12 and lines[3].startswith("❯ ✖ test-eu-limits")
     assert "INGEST REJECTED" in lines[3] and "can't reach the cluster" in lines[5]
     assert compact.columns(200) == 1  # ↑/↓ move a line at a time
     # A short screen scrolls the compact list too.
     short = draw(FleetPage(rts, 11, 10.0, 0, now, compact=True), height=8)
-    assert "more lines above" in short and "❯ ● test-edge" in short
+    assert "more lines above" in short and "❯ ✖ test-edge" in short
 
 
 def test_scroll_shows_the_selected_card_with_as_little_scrolling_as_it_can():
@@ -188,7 +190,7 @@ def test_fleet_test_adds_them_without_saving_them(tmp_path, monkeypatch):
     from smithtop.connections import Connection
 
     store = Store(tmp_path)
-    store.add("real", Connection("gcp", "203.0.113.1"))
+    store.add("real", Connection(context="real"))
     seen = {}
 
     def fake_run_fleet(names, build, hidden, save_hidden, **kw):
@@ -237,3 +239,30 @@ def test_the_header_shows_the_window_and_what_enter_would_do():
     assert "LangSmith  1h" in render(page)
     page.window.act("window:pick")
     assert "1h → 6h  Enter apply · Esc cancel" in render(page)
+
+
+def test_a_lone_connection_that_cant_start_is_a_card_not_the_end_of_the_fleet(
+        tmp_path, monkeypatch):
+    from smithtop import cli
+    from smithtop.connections import Connection
+
+    store = Store(tmp_path)
+    store.add("only", Connection(context="only", tunnel="make t"))
+    store.connections["only"].trusted = False   # load_config refuses it
+    built = {}
+    monkeypatch.setattr("smithtop.fleet.run_fleet", lambda names, build, *a, **kw: (
+        built.update(rt=build("only")), "quit")[1])
+    assert cli.main(["fleet"], store=store) == 0
+    assert built["rt"].cfg is None and "TUNNEL" in built["rt"].error[0]
+
+
+def test_a_card_opened_from_the_fleet_gets_the_key_action(monkeypatch):
+    got = {}
+    monkeypatch.setattr("smithtop.fleet.run_dashboard",
+                        lambda runtimes, **kw: got.update(kw) or "back")
+    presses = iter([["enter"], ["q"]])
+    on_key = lambda rt: True  # noqa: E731
+    run_fleet(["a"], lambda n: Runtime(n, None, error=["x"]), set(), lambda h: None,
+              console=Console(file=io.StringIO(), width=160),
+              keys=lambda timeout: next(presses, ["q"]), back=True, on_key=on_key)
+    assert got["on_key"] is on_key

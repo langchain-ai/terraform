@@ -94,7 +94,8 @@ class LogHistory:
 
 class LogBatch(list):
     """Log entries, and whether they are all there were (False: cut at a page limit,
-    so only the newest were read)."""
+    so only the newest were read, or a container's log could not be read). A container
+    the API refuses a log for (400, 404) is left out without making it incomplete."""
 
     complete: bool = True
 

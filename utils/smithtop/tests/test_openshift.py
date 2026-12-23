@@ -3,68 +3,25 @@ from datetime import UTC, datetime
 
 import pytest
 
-from smithtop.cloud.kubeconfig import KubeCredentials, load
 from smithtop.cloud.openshift import OpenShiftAdapter
 from smithtop.config import Config
-from smithtop.errors import NoAccess, NotAvailable, NotConfigured
+from smithtop.errors import NoAccess, NotAvailable
 from smithtop.kube import list_workloads
 
 from .conftest import FakeResponse, FakeSession
+from .fake_cluster import kube_api
 
 TOKEN = "sha256~test-token-do-not-print"
 SERVER = "https://api.okd.example.test:6443"
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
 
 
-def kubeconfig(tmp_path, user: str) -> str:
-    ca = base64.b64encode(b"-----BEGIN CERTIFICATE-----\n").decode()
-    path = tmp_path / "kubeconfig"
-    path.write_text(f"""
-clusters:
-- name: gke
-  cluster: {{server: https://203.0.113.23}}
-- name: okd
-  cluster: {{server: {SERVER}, certificate-authority-data: {ca}}}
-contexts:
-- name: gke-ctx
-  context: {{cluster: gke, user: someone}}
-- name: okd-ctx
-  context: {{cluster: okd, user: reader}}
-users:
-- name: someone
-  user: {{token: other}}
-- name: reader
-  user: {user}
-""")
-    return str(path)
-
-
-def test_the_context_for_the_endpoint_is_chosen(tmp_path):
-    creds = load("api.okd.example.test:6443", kubeconfig(tmp_path, f"{{token: {TOKEN}}}"))
-    assert (creds.context, creds.token, creds.server) == ("okd-ctx", TOKEN, SERVER)
-    assert open(creds.verify).read().startswith("-----BEGIN CERTIFICATE")  # CA data to a file
-    assert TOKEN not in repr(creds)
-    assert load("api.okd.example.test", kubeconfig(tmp_path, f"{{token: {TOKEN}}}")).token
-
-
-@pytest.mark.parametrize("user,match", [
-    ("{exec: {command: oc}}", "plugin"),
-    ("{}", "no token or client certificate"),
-])
-def test_unusable_credentials_say_why(tmp_path, user, match):
-    with pytest.raises(NotConfigured, match=match):
-        load("api.okd.example.test:6443", kubeconfig(tmp_path, user))
-
-
-def test_no_context_for_the_endpoint(tmp_path):
-    with pytest.raises(NotConfigured, match="no context"):
-        load("api.other.test:6443", kubeconfig(tmp_path, f"{{token: {TOKEN}}}"))
-
-
-def adapter(session, token=TOKEN):
-    cfg = Config(cloud="openshift", cluster_endpoint="api.okd.example.test:6443")
-    creds = KubeCredentials(server=SERVER, context="okd", user="reader", verify=True, token=token)
-    return OpenShiftAdapter(cfg, credentials=creds, session=session, now=lambda: NOW)
+def adapter(session, tmp_path, token=TOKEN):
+    # No token: a client-certificate login, as the installer's kubeconfig has.
+    pem = base64.b64encode(b"-----BEGIN CERTIFICATE-----\n").decode()
+    user = {"token": token} if token else {"client-certificate-data": pem, "client-key-data": pem}
+    api = kube_api(tmp_path, session, server=SERVER, context="okd", user=user)
+    return OpenShiftAdapter(Config(cloud="openshift"), api, session=session, now=lambda: NOW)
 
 
 def prometheus(session, results_by_query):
@@ -81,21 +38,21 @@ def prometheus(session, results_by_query):
     return session
 
 
-def test_cluster_charts_come_from_prometheus():
+def test_cluster_charts_come_from_prometheus(tmp_path):
     t0 = NOW.timestamp() - 120
     usage = [{"metric": {}, "values": [[t0, "1.5"], [t0 + 60, "2.0"], [t0 + 120, "NaN"]]}]
     s = prometheus(FakeSession(), {
         "container_cpu_usage_seconds_total": usage,
         'kube_node_status_allocatable{resource="cpu"}': [{"metric": {}, "value": [t0, "12"]}],
     })
-    res = adapter(s).cluster_resources(10)
+    res = adapter(s, tmp_path).cluster_resources(10)
     assert res.cpu.usage == [("2026-12-18T14:58:00Z", 1.5), ("2026-12-18T14:59:00Z", 2.0)]
     assert res.cpu.allocatable == 12.0
     prom_calls = [kw for _, url, kw in s.calls if "/api/v1/" in url]
     assert prom_calls and all("thanos" in url for _, url, _ in s.calls if "/api/v1/q" in url)
 
 
-def test_pod_history_is_keyed_by_namespace_and_pod():
+def test_pod_history_is_keyed_by_namespace_and_pod(tmp_path):
     t0 = NOW.timestamp() - 60
     s = prometheus(FakeSession(), {
         "container_cpu_usage_seconds_total": [
@@ -103,17 +60,17 @@ def test_pod_history_is_keyed_by_namespace_and_pod():
         "container_network_receive": [
             {"metric": {"namespace": "langsmith", "pod": "backend-1"}, "value": [t0, "2048"]}],
     })
-    h = adapter(s).pod_history(["langsmith"], 15)
+    h = adapter(s, tmp_path).pod_history(["langsmith"], 15)
     assert h.cpu[("langsmith", "backend-1")] == [("2026-12-18T14:59:00Z", 0.25)]
     assert h.rx[("langsmith", "backend-1")] == 2048.0
 
 
-def test_prometheus_needs_a_token():
+def test_prometheus_needs_a_token(tmp_path):
     with pytest.raises(NoAccess, match="bearer tokens"):
-        adapter(prometheus(FakeSession(), {}), token=None).cluster_resources(10)
+        adapter(prometheus(FakeSession(), {}), tmp_path, token=None).cluster_resources(10)
 
 
-def test_pod_logs_become_log_entries():
+def test_pod_logs_become_log_entries(tmp_path):
     s = FakeSession()
     s.add("GET", "/namespaces/langsmith/pods", (200, {"items": [
         {"metadata": {"name": "backend-1"}, "spec": {"containers": [{"name": "app"}]}}]}))
@@ -124,7 +81,7 @@ def test_pod_logs_become_log_entries():
                   "2026-12-18T14:59:02.5Z plain line\n")
         return r
     s.add("GET", "/pods/backend-1/log", logs)
-    batch = adapter(s).recent_logs(["langsmith"], "2026-12-18T14:58:00Z")
+    batch = adapter(s, tmp_path).recent_logs(["langsmith"], "2026-12-18T14:58:00Z")
     assert [e.time for e in batch] == ["2026-12-18T14:59:02.500000Z", "2026-12-18T14:59:01.123456Z"]
     assert batch[1].json == {"level": "info", "msg": "GET /ok 200"} and batch[0].text == "plain line"
     assert batch.complete
@@ -132,13 +89,46 @@ def test_pod_logs_become_log_entries():
     assert log_call["params"]["sinceTime"] == "2026-12-18T14:58:00Z"
 
 
-def test_kube_reads_go_to_the_api_server_and_the_rest_report_unavailable():
+def test_kube_reads_go_to_the_api_server_and_the_rest_report_unavailable(tmp_path):
     s = FakeSession()
     s.add("GET", "/apis/apps/v1/namespaces/langsmith/deployments", (200, {"items": []}))
     s.add("GET", "/apis/apps/v1/namespaces/langsmith/statefulsets", (200, {"items": []}))
-    a = adapter(s)
+    a = adapter(s, tmp_path)
     assert list_workloads(a.kube_get, ["langsmith"]) == []
     assert s.calls[0][1].startswith(SERVER)
     with pytest.raises(NotAvailable):
         a.log_history(["langsmith"])
     assert a.bucket_metrics([]) == {}
+
+
+def test_a_401_says_the_token_expired(tmp_path):
+    s = FakeSession().add("GET", "/api/v1/pods", (401, {"message": "Unauthorized"}))
+    with pytest.raises(NoAccess, match="oc login"):
+        adapter(s, tmp_path).kube_get("/api/v1/pods", "pods")
+    s = FakeSession().add("GET", "/api/v1/pods", (403, {"message": "forbidden"}))
+    with pytest.raises(NoAccess) as e:
+        adapter(s, tmp_path).kube_get("/api/v1/pods", "pods")
+    assert "oc login" not in str(e.value)
+
+
+def test_one_container_refused_a_log_does_not_lose_the_rest(tmp_path):
+    s = FakeSession()
+    s.add("GET", "/namespaces/langsmith/pods", (200, {"items": [
+        {"metadata": {"name": "backend-1"},
+         "spec": {"containers": [{"name": "app"}, {"name": "sidecar"}]}}]}))
+
+    def logs(method, url, kw):
+        if kw["params"]["container"] == "sidecar":
+            return FakeResponse(400, {"message": "container not started"})
+        r = FakeResponse(200)
+        r.text = "2026-12-18T14:59:02Z plain line\n"
+        return r
+    s.add("GET", "/pods/backend-1/log", logs)
+    batch = adapter(s, tmp_path).recent_logs(["langsmith"], "2026-12-18T14:58:00Z")
+    assert len(batch) == 1 and batch.complete
+
+
+def test_a_401_from_prometheus_says_the_token_expired(tmp_path):
+    s = prometheus(FakeSession(), {}).add("GET", "thanos-querier-openshift-monitoring", (401, {}))
+    with pytest.raises(NoAccess, match="oc login"):
+        adapter(s, tmp_path).cluster_resources(10)
