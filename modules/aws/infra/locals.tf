@@ -201,10 +201,9 @@ locals {
   sandbox_juicefs_bucket_url = "https://${module.storage.bucket_name}.s3.${var.region}.amazonaws.com"
 
   # ── Sandbox cluster reachability to the LangSmith API ───────────────────────
-  # With the in-cluster runtime the sandbox host talks to the platform backend over
-  # in-cluster Service DNS, so none of this applies. With an external runtime it
-  # calls https://<langsmith_domain>/api, which is fronted by the ALB, and the
-  # route in depends on the ALB scheme.
+  # With the in-cluster runtime the sandbox host talks to the platform backend over in-cluster Service DNS, so it needs none of this.
+  # Engine is the exception: its pods and sandboxes call the LangSmith hostname with either runtime.
+  # With an external runtime the sandbox host calls https://<langsmith_domain>/api, which is fronted by the ALB, and the route in depends on the ALB scheme.
   #
   # Internal ALB: the request stays inside the VPC and keeps its source security
   # group, so we can name the sandbox node group directly. This is the tight,
