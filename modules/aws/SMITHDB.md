@@ -300,94 +300,10 @@ kubectl exec -n langsmith deploy/langsmith-smithdb-query -- df -h /data
 
 ## Upgrading from 0.17
 
-For version upgrades, follow the [official LangSmith upgrade guide](https://docs.langchain.com/langsmith/self-host-upgrades) and contact [LangChain Support](https://support.langchain.com) for assistance. The Terraform module also requires the settings below.
-
-**Metastore settings.** `smithdb_metastore_source = "external"` fails at plan,
-because Terraform always creates the metastore. Move the data first, as in
-[Move an external metastore to RDS](#move-an-external-metastore-to-rds).
-`smithdb_existing_metastore_security_group_id` and
-`smithdb_manage_byo_security_group_rules` are renamed to
-`smithdb_metastore_existing_security_group_id` and
-`smithdb_metastore_manage_existing_security_group_rules`, and the old names fail
-at plan.
+0.19 supports upgrades from 0.18 only, so upgrade to 0.18 first.
+The SmithDB steps are under [Upgrading from 0.17](https://github.com/langchain-ai/terraform/blob/v0.18.29/modules/aws/SMITHDB.md#upgrading-from-017) in the 0.18 docs.
 
 ### Move an external metastore to RDS
 
-From 0.18 the module always creates the SmithDB metastore as a dedicated RDS
-instance, and `smithdb_metastore_source = "external"` fails at plan. Move the data
-before the first 0.18 apply. That apply points the `smithdb-local` Secret at a new,
-empty RDS instance. Writes made after the dump are not copied, so stop sending
-traces until the move is done. The commands use the default namespace, `langsmith`.
-
-1. Save this pod as `smithdb-pg.yaml`. It reads the metastore connection from
-   `smithdb-local` when it starts: before the apply, that is the external
-   metastore, and after it, the new RDS instance. Use the image for your RDS engine
-   version (`smithdb_metastore_engine_version`, default `18`):
-
-   ```yaml
-   apiVersion: v1
-   kind: Pod
-   metadata:
-     name: smithdb-pg
-     namespace: langsmith
-   spec:
-     restartPolicy: Never
-     containers:
-       - name: smithdb-pg
-         image: postgres:18
-         command: ["sleep", "3600"]
-         env:
-           - name: PGHOST
-             valueFrom:
-               secretKeyRef:
-                 name: smithdb-local
-                 key: smithdb_metastore_db_host
-           - name: PGDATABASE
-             valueFrom:
-               secretKeyRef:
-                 name: smithdb-local
-                 key: smithdb_metastore_db_name
-           - name: PGUSER
-             valueFrom:
-               secretKeyRef:
-                 name: smithdb-local
-                 key: smithdb_metastore_db_username
-           - name: PGPASSWORD
-             valueFrom:
-               secretKeyRef:
-                 name: smithdb-local
-                 key: smithdb_metastore_db_password
-   ```
-
-   The Secret holds no port. If the external metastore does not listen on 5432,
-   add a `PGPORT` variable with its port for the dump.
-
-2. Dump the external metastore to your machine:
-
-   ```bash
-   kubectl apply -f smithdb-pg.yaml
-   kubectl wait -n langsmith --for=condition=Ready pod/smithdb-pg --timeout=180s
-   kubectl exec -n langsmith smithdb-pg -- pg_dump -Fc > smithdb-metastore.dump
-   kubectl delete pod -n langsmith smithdb-pg
-   ```
-
-3. Remove `smithdb_metastore_source = "external"` and the
-   `smithdb_external_metastore_*` lines from `infra/terraform.tfvars`, and unset
-   `TF_VAR_smithdb_external_metastore_password`. Run `make apply`. It creates the
-   RDS instance and points `smithdb-local` at it.
-4. Restore the dump before `make deploy`, which runs the metastore migration Job.
-   Start the pod again, so that it reads the new connection:
-
-   ```bash
-   kubectl apply -f smithdb-pg.yaml
-   kubectl wait -n langsmith --for=condition=Ready pod/smithdb-pg --timeout=180s
-   kubectl cp smithdb-metastore.dump langsmith/smithdb-pg:/tmp/smithdb-metastore.dump
-   kubectl exec -n langsmith smithdb-pg -- \
-     sh -c 'pg_restore --no-owner --no-privileges -d "$PGDATABASE" /tmp/smithdb-metastore.dump'
-   kubectl delete pod -n langsmith smithdb-pg
-   ```
-
-5. Run `make init-values` and `make deploy`.
-6. Keep the external database and `smithdb-metastore.dump` until LangSmith shows
-   your traces. Terraform does not manage the external database, so delete it
-   yourself.
+This is a step of the upgrade to 0.18.
+Follow [Move an external metastore to RDS](https://github.com/langchain-ai/terraform/blob/v0.18.29/modules/aws/SMITHDB.md#move-an-external-metastore-to-rds) in the 0.18 docs.

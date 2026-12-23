@@ -129,7 +129,7 @@ For version upgrades, follow the [official LangSmith upgrade guide](https://docs
 
 An install that moves from a `v0.17.*` tag to `v0.18.*` also has Terraform changes to make. Each provider documents its own:
 
-- AWS: [Move from the 0.17 values layout](modules/aws/README.md#move-from-the-017-values-layout), [Moving from a 0.17 sizing profile](modules/aws/helm/values/examples/SIZING.md#moving-from-a-017-sizing-profile), [Move an in-cluster PostgreSQL to RDS](modules/aws/README.md#move-an-in-cluster-postgresql-to-rds), [Move an in-cluster Redis to ElastiCache](modules/aws/README.md#move-an-in-cluster-redis-to-elasticache), [Move Fleet, Chat or Insights data to RDS](modules/aws/README.md#move-fleet-chat-or-insights-data-to-rds), and [SmithDB: Upgrading from 0.17](modules/aws/SMITHDB.md#upgrading-from-017).
+- AWS: the steps are under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs. AWS 0.19 supports upgrades from 0.18 only.
 - Azure: [Upgrading an existing deployment](modules/azure/README.md#upgrading-an-existing-deployment), [Move from the 0.17 values layout](modules/azure/README.md#move-from-the-017-values-layout), and [INGRESS_CONTROLLERS.md](modules/azure/INGRESS_CONTROLLERS.md) for a deployment that runs ingress-nginx.
 - GCP: [Move from the 0.17 values layout](modules/gcp/README.md#move-from-the-017-values-layout) and [SmithDB version upgrades](modules/gcp/SMITHDB.md#version-upgrades).
 

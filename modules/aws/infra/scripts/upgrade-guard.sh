@@ -8,6 +8,8 @@
 # make apply and make quickdeploy run it before terraform apply.
 # It refuses:
 #
+# - any apply while the state was last applied by 0.16 or 0.17.
+#   0.19 supports upgrades from 0.18 only, so the apply could delete a running NGINX controller or the Karpenter nodes under SmithDB.
 # - any apply while the state still holds the managed CloudTrail trail or its log bucket.
 #   0.19 removed them, so the apply would delete the trail and its audit logs.
 # - any apply while the state still holds AWS Network Firewall resources or routes.
@@ -41,6 +43,15 @@ _refuse() {
 if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
   grep -q "No state file was found" <<< "$_state" && exit 0
   _refuse "could not read the Terraform state, so the upgrade checks cannot run: $_state"
+fi
+
+# 0.16 and 0.17 write an enable_nginx_ingress output, and a full 0.18 apply removes it.
+# This check comes first, because the checks below say to stay on 0.18.
+_outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \
+  || _refuse "could not read the Terraform outputs, so the upgrade checks cannot run: $_outputs"
+if grep -q '"enable_nginx_ingress"' <<< "$_outputs"; then
+  _refuse "0.17 or earlier last applied this state, and 0.19 supports upgrades from 0.18 only.
+       Check out the latest v0.18.* tag and upgrade to 0.18 first, as described under \"Version upgrades\" in its root README.md. Then upgrade to 0.19."
 fi
 
 if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(_[[:alnum:]_]+)?\.cloudtrail)(\[[0-9]+\])?$' <<< "$_state"; then

@@ -1729,6 +1729,9 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 
 0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
 
+0.19 also removes the `enable_nginx_ingress` input, which 0.18 accepted only as `false`.
+Remove it from `terraform.tfvars`. If it stays there, Terraform only warns.
+
 ### Managed CloudTrail
 
 0.19 removes the `cloudtrail` module, its log bucket, and the `create_cloudtrail`, `cloudtrail_multi_region`, and `cloudtrail_log_retention_days` inputs.
@@ -1775,10 +1778,9 @@ Destroying the bucket deletes its logs, so before upgrading, on 0.18:
 
 ### Installs still on 0.17
 
-No guard checks this.
 0.19 supports upgrades from 0.18 only.
-A 0.17 install upgrades to 0.18 first, following the 0.18 release's own upgrade docs, and then to 0.19.
-0.19 also removed `enable_nginx_ingress`, so remove it from `terraform.tfvars`.
+`make apply` and `make quickdeploy` refuse a Terraform state that was last applied by 0.16 or 0.17.
+Upgrade to 0.18 first, with the steps under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs, and then to 0.19.
 
 ---
 

@@ -51,6 +51,7 @@ run() {
 }
 
 R='region = "us-west-2"\n'
+V017='{"enable_nginx_ingress":{"value":false}}'
 V018='{"smithdb_query_enabled":{"value":true}}'
 
 run "a new install with no state passes" 0 "" "$R" "NOSTATE"
@@ -62,6 +63,7 @@ run "data-only CloudTrail state and unrelated trails pass" 0 "" "$R" 'module.clo
 run "an empty state passes" 0 "" "$R" ""
 run "readable state with no release-marker output passes" 0 "" "$R" 'module.eks.x'
 run "readable state with existing outputs passes" 0 "" "$R" 'module.eks.x' "$V018"
+run "0.17 state refuses before the checks that say to stay on 0.18" 1 "supports upgrades from 0.18 only" "$R" 'module.eks.x\nmodule.cloudtrail[0].aws_cloudtrail.this' "$V017"
 run "0.18 state with only the WAF ACL refuses even without create_waf" 1 "still manages AWS WAF" "$R" 'module.eks.x\nmodule.waf[0].aws_wafv2_web_acl.this' "$V018"
 run "0.18 state with only the WAF association under a wrapper refuses" 1 "still manages AWS WAF" "$R" 'module.install.module.waf[0].aws_wafv2_web_acl_association.this' "$V018"
 run "0.18 state with a separately managed WAF passes" 0 "" "$R" 'module.edge.aws_wafv2_web_acl.this\nmodule.waf[0].data.aws_wafv2_web_acl.this' "$V018"
