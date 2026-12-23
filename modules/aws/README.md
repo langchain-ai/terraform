@@ -540,7 +540,7 @@ table also needs the pod CIDRs (`eks_pod_cidr`, or the CIDRs of
 
 | Component | Your security group must allow |
 |-----------|-------------------------------|
-| ALB | Inbound tcp/80, and tcp/443 unless `tls_certificate_source = "none"`, from `alb_allowed_cidr_blocks` and, with custom networking, the pod CIDRs. Outbound to the VPC CIDR (to reach EKS pod IPs, target-type: ip) |
+| ALB | Inbound tcp/80, and tcp/443 unless `tls_certificate_source = "none"`, from `alb_allowed_cidr_blocks` and, with custom networking, the pod CIDRs. With Engine or a separate sandbox cluster behind an internet-facing ALB, also from the public egress addresses of the nodes, such as the NAT gateway's (see [Restricted ALB](ENGINE.md#restricted-alb)). Outbound to the VPC CIDR (to reach EKS pod IPs, target-type: ip) |
 | Postgres (RDS) | Inbound tcp/5432 from within the VPC CIDR. Outbound within the VPC CIDR. With `sandbox_runtime_source = "external"`, admit the LangSmith node security group instead of the VPC CIDR, which also contains the sandbox nodes |
 | Redis (ElastiCache) | Inbound tcp/6379 from within the VPC CIDR. Outbound within the VPC CIDR. With an external sandbox runtime, the same narrowing as Postgres |
 | SmithDB metastore (RDS) | See below. This one component can have its ingress rule managed by Terraform |
@@ -637,7 +637,7 @@ The S3 bucket and the dedicated `noeviction` ElastiCache metadata store remain s
 
 - **TCP 19190 into the sandbox nodes** comes from two sources only, both named by security group: the LangSmith cluster's node security group (where `platform-backend` and `ingest-queue` run; pod ENIs carry the same group, with custom networking too) and the sandbox nodes themselves, which forward ingress requests, dial sandbox links and send live-migration streams to each other on that port. Nothing else opens 19190.
 - **That hop is plain HTTP** and carries sandbox commands, files and credentials. This example keeps it inside the VPC. If the two clusters are in different networks, or the traffic would leave a network you trust, enable the runtime chart's host ingress with TLS (`sandboxHost.ingress` in `langsmith-sandbox`) and set its `https://` origin as `sandboxes.external.hostIngressEndpoint` in the LangSmith values instead of widening 19190.
-- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address (see `sandbox_alb_allow_nat_egress` in `terraform.tfvars.example`); `terraform plan` fails otherwise. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself.
+- **Sandbox nodes reach the LangSmith API** at the runtime chart's `config.endpoint` (`<config.hostname>[/<basePath>]/api`) through the ALB. With `alb_scheme = "internal"` Terraform adds an ALB rule for the sandbox node security group. With an internet-facing ALB the call leaves through the NAT gateway, so a narrowed `alb_allowed_cidr_blocks` must admit the NAT address: Engine adds it by default (`engine_alb_allow_nat_egress`), and without Engine you set `sandbox_alb_allow_nat_egress = true`. `terraform plan` fails when neither adds it. With `alb_existing_security_group_id`, Terraform writes no rules on your group: allow the `sandbox_node_security_group_id` output on the ALB's ports yourself.
 - **Sandbox nodes reach Redis and S3** inside the VPC: the JuiceFS Redis admits the VPC CIDR, and S3 goes through the VPC gateway endpoint.
 - **Sandbox nodes cannot reach the LangSmith Postgres or Redis.** The sandbox nodes share the private subnets, so in this mode the RDS and ElastiCache security groups admit the LangSmith node security group (which pod ENIs carry, with custom networking too), not the VPC CIDR. Other clients in the VPC lose access to those databases in this mode. If one needs them, supply your own groups with `postgres_existing_security_group_id` and `redis_existing_security_group_id`; Terraform writes no rules on those, so keep the sandbox nodes out of them.
 
@@ -1634,7 +1634,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_public_eks_cluster` | `true` | no | Enable public EKS API endpoint |
 | `eks_public_access_cidrs` | `["0.0.0.0/0"]` | no | CIDRs allowed to reach the public EKS API endpoint |
 | `eks_cluster_version` | `1.34` | no | EKS Kubernetes version |
-| `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups |
+| `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups. They use the private subnets unless this sets `subnet_ids` |
 | `eks_managed_node_groups` | `{default: m5.4xlarge}` | no | Managed node group definitions |
 | `eks_network_mode` | `node-subnet` | no | `node-subnet` or `custom-networking` (pods on dedicated pod subnets). See [pod networking](#pod-networking) |
 | `eks_pod_cidr` | `100.64.0.0/16` | no | Secondary VPC CIDR split into the pod subnets (custom networking with `create_vpc = true`) |
@@ -1649,7 +1649,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `sandbox_namespace` | `langsmith-sandbox` | separate cluster | Namespace for the standalone sandbox runtime |
 | `sandbox_service_account_name` | `sandbox-host` | no | ServiceAccount trusted by the sandbox IRSA role. `init-values.sh` writes it into `sandboxHost.serviceAccount.name`, so change it here rather than in the values file |
 | `sandbox_runtime_secret_revision` | `1` | no | Increment to rewrite the write-only runtime Secret in the sandbox cluster |
-| `sandbox_alb_allow_nat_egress` | `false` | no | Separate cluster with an internet-facing ALB: append the NAT gateway addresses to the ALB allowlist. Admits everything behind the NAT, sandboxes included; prefer an internal ALB |
+| `sandbox_alb_allow_nat_egress` | `false` | no | Separate cluster with an internet-facing ALB: append the NAT gateway addresses to the ALB allowlist. Not needed when Engine already adds them. Admits everything behind the NAT, sandboxes included; prefer an internal ALB |
 | `sandbox_host_node_count` | `1` | when enabled | Fixed number of KVM-capable sandbox nodes |
 | `sandbox_host_instance_types` | `["m5d.metal"]` | when enabled | KVM-capable EC2 instance types for sandbox-host |
 | `langsmith_helm_chart_version` | `""` | separate cluster | Exact 0.18.x chart version; empty deploys the latest 0.18.x. An external sandbox runtime requires an exact version |
@@ -1696,6 +1696,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_usage_telemetry` | `false` | no | Enable extended usage telemetry reporting |
 | `observability_collector` | `none` | no | `none`, `prometheus`, or `datadog`: scrape annotations for your own collector on the SmithDB, ingest-queue, and platform-backend pods. See [Observability](#observability) |
 | `enable_engine` | `false` | no | Enable Engine (chart 0.17+). Requires `enable_sandboxes`. Creates the Engine IRSA role with Amazon Bedrock Mantle access. See [ENGINE.md](ENGINE.md) |
+| `engine_alb_allow_nat_egress` | `true` | no | With Engine on and a narrowed `alb_allowed_cidr_blocks`, add the created VPC's NAT gateway address to the internet-facing ALB. Admits everything behind the NAT, sandboxes included. See [Restricted ALB](ENGINE.md#restricted-alb) |
 | `engine_bedrock_policy_arn` | `""` | no | IAM policy for the Engine role. Empty uses the AWS managed policy `AmazonBedrockMantleInferenceAccess` in the current partition |
 | `engine_sandbox_tenant_id` | `""` | when the shared organization has more than one workspace | Workspace ID that owns Engine's sandboxes |
 | `engine_intelligence_base_url` | `""` | no | Empty keeps the chart default (usage reporting only). `https://beacon.aws.langchain.com/intelligence` runs Engine's models on LangSmith Intelligence |
@@ -1781,6 +1782,28 @@ Destroying the bucket deletes its logs, so before upgrading, on 0.18:
 0.19 supports upgrades from 0.18 only.
 `make apply` and `make quickdeploy` refuse a Terraform state that was last applied by 0.16 or 0.17.
 Upgrade to 0.18 first, with the steps under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs, and then to 0.19.
+
+### What the first 0.19 apply changes
+
+The upgrade guard does not stop these changes.
+
+**Node groups are replaced.**
+0.19 places the main cluster's node groups in the private subnets only. On 0.18 they could also use the public subnets.
+Terraform creates each new group first, then EKS drains and deletes the old one.
+Before you apply:
+
+1. Plan a maintenance window. Every pod in the main cluster moves to a new node, and running sandboxes can be interrupted.
+2. Check that the private subnets have free IP addresses, and that the account has EC2 quota, for the old and new nodes together.
+3. If the cluster autoscaler has added nodes to a group, set its `desired_size` to the current count (`smithdb_node_min_count` for SmithDB). Without it, the new group starts at its minimum size.
+4. On an existing VPC, check that `private_subnets` cover every availability zone where a pod has an EBS volume. A pod whose volume is in another zone stays Pending.
+
+To keep the nodes where they are, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
+A separate sandbox cluster reads the same defaults, so for that one also set `subnet_ids` to the private subnets in `sandbox_host_node_group_overrides`.
+Do not do this with Engine behind a restricted ALB: nodes in a public subnet leave with their own addresses, which the ALB blocks.
+
+**Engine's NAT address is added to a restricted ALB.**
+This happens with Engine on, an internet-facing ALB in a VPC that Terraform created, and a narrowed `alb_allowed_cidr_blocks`.
+To keep the address out, set `engine_alb_allow_nat_egress = false` before you apply. See [Restricted ALB](ENGINE.md#restricted-alb).
 
 ---
 

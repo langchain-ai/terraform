@@ -101,6 +101,7 @@ locals {
   eks_managed_node_groups = {
     for k, v in merge(var.eks_managed_node_groups, var.extra_eks_managed_node_groups) : k => merge(
       local.v20_node_group_defaults,
+      { subnet_ids = var.node_subnet_ids },
       var.eks_managed_node_group_defaults,
       { for attr, value in v : attr => value if !(attr == "capacity_type" && value == null) },
       {
