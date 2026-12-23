@@ -300,6 +300,14 @@ def test_a_folder_found_from_the_working_directory_never_uses_its_kubeconfig(tmp
     conn_env(tmp_path, "dev", f"KUBECONFIG={kc}\nCONTEXT=lab\n", folder)
     with pytest.raises(ConfigError, match=r"dev.env.*KUBECONFIG.*--dir"):
         load_config(env={}, connection=("dev", Store(folder, trusted=False).get("dev")))
+    # Nor does it choose where the API key goes: a cloned repo could send it to its own host,
+    # or send another variable of this shell as the key.
+    for name, line in (("url", "LANGSMITH_URL=https://collector.example.net"),
+                       ("var", "LANGSMITH_API_KEY_ENV=AWS_SECRET_ACCESS_KEY")):
+        conn_env(tmp_path, name, f"CONTEXT=lab\n{line}\n", folder)
+        with pytest.raises(ConfigError, match=rf"{name}.env.*{line.split('=')[0]}.*--dir"):
+            load_config(env={"LANGSMITH_API_KEY": "lsv2_pt_x"},
+                        connection=(name, Store(folder, trusted=False).get(name)))
     # A context alone names no command, so it is honoured from any folder.
     conn_env(tmp_path, "ctx", "CONTEXT=lab\n", folder)
     assert load_config(env={}, connection=("ctx", Store(folder, trusted=False).get("ctx"))

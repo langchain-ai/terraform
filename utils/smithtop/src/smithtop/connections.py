@@ -21,8 +21,10 @@ the saved connection for that context, if there is one. `smithtop -C NAME` and
 the fleet view read saved connections by name.
 
 Two settings choose a command smithtop runs: LANGSMITH_API_KEY_CMD at startup and
-KUBECONFIG (whose exec plugin signs in). So they are honoured only from a trusted
-folder: the root folder, or one named with --dir. TUNNEL is never run, only shown
+KUBECONFIG (whose exec plugin signs in). Two more choose where an API key goes:
+LANGSMITH_URL (the host it is sent to) and LANGSMITH_API_KEY_ENV (which variable
+of this shell is sent). So all four are honoured only from a trusted folder: the
+root folder, or one named with --dir. TUNNEL is never run, only shown
 when the cluster doesn't answer, so it may come from any folder. A .smithtop/ found by walking up from the
 working directory is not trusted, because a cloned repository could carry one.
 Even then, the file and its folder must be owned by the current user and not
@@ -160,17 +162,28 @@ def trusted_folder(folder: Path, given: str | None, env: dict[str, str] | None =
     return bool(given) or folder.resolve() == config_dir(env).resolve()
 
 
+_CHOOSES = {"LANGSMITH_API_KEY_CMD": "chooses a command to run",
+            "KUBECONFIG": "chooses a command to run (its exec plugin)",
+            "LANGSMITH_URL": "chooses where the API key is sent",
+            "LANGSMITH_API_KEY_ENV": "chooses which variable is sent as the API key"}
+
+
 def command_refusal(conn: Connection) -> str | None:
-    """Why this connection's commands (LANGSMITH_API_KEY_CMD, and the exec plugin of the
-    KUBECONFIG it names) may not run, or None."""
+    """Why this connection's trusted settings may not be used, or None: the commands
+    (LANGSMITH_API_KEY_CMD, and the exec plugin of the KUBECONFIG it names) and where an
+    API key goes (LANGSMITH_URL, LANGSMITH_API_KEY_ENV)."""
     which = [k for k, v in (("LANGSMITH_API_KEY_CMD", conn.api_key_cmd),
-                            ("KUBECONFIG", conn.kubeconfig)) if v]
+                            ("KUBECONFIG", conn.kubeconfig),
+                            ("LANGSMITH_URL", conn.langsmith_url),
+                            ("LANGSMITH_API_KEY_ENV", conn.api_key_env)) if v]
     if not which:
         return None
     where = conn.path or Path("this connection")
     named = " and ".join(which)
+    what = ("choose a command to run or where an API key goes"
+            if len(which) > 1 else _CHOOSES[which[0]])
     if not conn.trusted:
-        return (f"{where} sets {named}, which choose a command to run, and its folder was found "
+        return (f"{where} sets {named}, which {what}, and its folder was found "
                 f"from the working directory, not chosen: pass --dir '{where.parent}' to "
                 "trust it, or move the connection to the root folder")
     if conn.path is not None:
@@ -180,7 +193,7 @@ def command_refusal(conn: Connection) -> str | None:
             except OSError as e:
                 return f"can't read {p}: {e.strerror}"
             if st.st_uid != os.getuid() or st.st_mode & 0o022:
-                return (f"{conn.path} sets {named}, which choose a command to run, but {p} is "
+                return (f"{conn.path} sets {named}, which {what}, but {p} is "
                         "not owned by you or is writable by others: chmod go-w it")
     return None
 
