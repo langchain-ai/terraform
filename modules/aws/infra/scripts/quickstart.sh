@@ -526,30 +526,12 @@ echo ""
 _ask "$(_choice_arg "eks_cluster_version")" "$(_numbered_prompt "4.1" "EKS Kubernetes version")" "$(_existing "eks_cluster_version" "1.34")"
 EKS_VERSION="$_REPLY"
 
-_existing_eks_public=$(_existing "enable_public_eks_cluster" "true")
-_existing_eks_public_cidrs=$(_existing "eks_public_access_cidrs" "0.0.0.0/0")
-EKS_PUBLIC="$_existing_eks_public"; EKS_PUBLIC_CIDRS="$_existing_eks_public_cidrs"
+EKS_PUBLIC_CIDRS="$(_existing "eks_public_access_cidrs" "0.0.0.0/0")"
 
 if [[ "$PROFILE" == "prod" ]]; then
-  _eks_access_default=1; [[ "$_existing_eks_public" == "false" ]] && _eks_access_default=2
-  _ask_choice "$(_choice_arg "enable_public_eks_cluster")" "$_eks_access_default" "$(_numbered_prompt "4.2" "EKS API endpoint access:")" \
-    "Public — accessible from the internet (restrict with CIDRs)" \
-    "Private: requires network access to the VPC"
-  if [[ "$_CHOICE" == "2" ]]; then
-    EKS_PUBLIC="false"
-    printf "\n  $(_dim "Run Terraform, Helm, and kubectl from a machine that can reach the private EKS endpoint.")\n"
-  else
-    EKS_PUBLIC="true"
-    echo ""
-    _ask "$(_choice_arg "eks_public_access_cidrs")" "$(_numbered_prompt "4.3" "Restrict EKS API to specific CIDRs?" " — comma-separated")" "$(_existing "eks_public_access_cidrs" "0.0.0.0/0")"
-    EKS_PUBLIC_CIDRS="$_REPLY"
-  fi
-else
-  if [[ "$UPDATE_MODE" == "true" ]]; then
-    printf "  $(_dim "Dev profile: keeping the current EKS API endpoint access and CIDRs.")\n"
-  else
-    printf "  $(_dim "Dev profile: EKS API endpoint will be public.")\n"
-  fi
+  echo ""
+  _ask "$(_choice_arg "eks_public_access_cidrs")" "$(_numbered_prompt "4.3" "Restrict EKS API to specific CIDRs?" " (comma-separated)")" "$EKS_PUBLIC_CIDRS"
+  EKS_PUBLIC_CIDRS="$_REPLY"
 fi
 
 NODE_INSTANCE="$(_existing "instance_types" "m6a.2xlarge")"
@@ -1149,12 +1131,7 @@ _show_summary() {
 
   _summary_section "4. EKS Cluster"
   _summary_row "Kubernetes version:" "$EKS_VERSION"
-  local eks_api_summary="public"
-  if [[ "$EKS_PUBLIC" != "true" ]]; then
-    eks_api_summary="private"
-  fi
-  _summary_row "EKS API:" "$eks_api_summary"
-  [[ "$EKS_PUBLIC" == "true" && -n "$EKS_PUBLIC_CIDRS" ]] && _summary_row "EKS public CIDRs:" "$EKS_PUBLIC_CIDRS"
+  [[ -n "$EKS_PUBLIC_CIDRS" ]] && _summary_row "EKS public CIDRs:" "$EKS_PUBLIC_CIDRS"
   _summary_row "Node instance type:" "$NODE_INSTANCE"
   _summary_row "Node minimum:" "$NODE_MIN"
   _summary_row "Node maximum:" "$NODE_MAX"
@@ -1283,8 +1260,7 @@ cat >> "$OUTPUT" << TFVARS
 #------------------------------------------------------------------------------
 # EKS
 #------------------------------------------------------------------------------
-eks_cluster_version       = "${EKS_VERSION}"
-enable_public_eks_cluster = ${EKS_PUBLIC}
+eks_cluster_version = "${EKS_VERSION}"
 TFVARS
 
 [[ -n "$EKS_PUBLIC_CIDRS" ]] && echo "eks_public_access_cidrs = $(_tf_list "$EKS_PUBLIC_CIDRS")" >> "$OUTPUT"

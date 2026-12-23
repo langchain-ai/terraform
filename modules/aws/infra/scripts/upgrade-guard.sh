@@ -18,6 +18,8 @@
 #   0.19 removed it, so the apply would delete an instance operators may still use for access.
 # - any apply while the state still holds the ALB access log bucket.
 #   0.19 removed it, and destroying the bucket deletes its logs.
+# - any apply of an existing install whose terraform.tfvars still sets enable_public_eks_cluster = false, or whose state shows a private-only EKS API endpoint or cannot confirm public access.
+#   0.19 removed the private-only option, so the apply would open the API on the public endpoint.
 # - any apply while the state still holds the NGINX ingress controller.
 #   0.18 removed enable_nginx_ingress, so the apply would delete the controller, its TargetGroupBinding and its ALB rule, and leave the ALB with nothing behind it.
 #   The variable's validation catches a terraform.tfvars that still sets it; this catches one that no longer does.
@@ -48,9 +50,38 @@ _refuse() {
   exit 1
 }
 
+_check_eks_api_access() {
+  local state="$1" cluster cluster_state doc migration
+  doc='README.md, "Upgrading from 0.18"'
+  migration='Stay on 0.18 if you require private-only API access.
+       Otherwise, migrate the existing clusters on 0.18 to public API access restricted to trusted eks_public_access_cidrs, and remove enable_public_eks_cluster from your inputs before upgrading.'
+  if grep -Eq '^[[:space:]]*enable_public_eks_cluster[[:space:]]*=[[:space:]]*(false|"false")[[:space:]]*($|#|//|/\*)' "$INFRA_DIR/terraform.tfvars" 2>/dev/null; then
+    _refuse "terraform.tfvars still sets enable_public_eks_cluster = false, which 0.19 no longer supports.
+       $migration" "$doc"
+  fi
+
+  while IFS= read -r cluster; do
+    [[ "$cluster" =~ (^|\.)module\.(eks|sandbox_eks(\[[0-9]+\])?)\.module\.eks\.aws_eks_cluster\.this(\[[0-9]+\])?$ ]] || continue
+    if ! cluster_state=$(terraform -chdir="$INFRA_DIR" state show -no-color "$cluster" 2>/dev/null); then
+      _refuse "could not verify public access for $cluster in Terraform state.
+       Refusing to change EKS API access." "$doc"
+    fi
+    if grep -Eq '^[[:space:]]*endpoint_public_access[[:space:]]*=[[:space:]]*false[[:space:]]*$' <<< "$cluster_state"; then
+      _refuse "$cluster still has a private-only EKS API endpoint.
+       $migration" "$doc"
+    fi
+    if ! grep -Eq '^[[:space:]]*endpoint_public_access[[:space:]]*=[[:space:]]*true[[:space:]]*$' <<< "$cluster_state"; then
+      _refuse "could not verify public access for $cluster in Terraform state.
+       Refusing to change EKS API access." "$doc"
+    fi
+  done <<< "$state"
+}
+
 if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
   grep -q "No state file was found" <<< "$_state" && exit 0
   _refuse "could not read the Terraform state, so the upgrade checks cannot run: $_state"
+elif [[ -n "$_state" ]]; then
+  _check_eks_api_access "$_state"
 fi
 
 if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(_[[:alnum:]_]+)?\.cloudtrail)(\[[0-9]+\])?$' <<< "$_state"; then

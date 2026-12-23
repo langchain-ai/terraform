@@ -85,16 +85,6 @@ variable "vpc_cidr_block" {
   }
 }
 
-variable "enable_public_eks_cluster" {
-  type        = bool
-  description = <<-EOT
-    Whether to enable public access to the EKS cluster API endpoint.
-    Defaults to true for ease of initial setup.
-    For production, set to false only if the machine running Terraform and Helm can reach the endpoint in the VPC.
-  EOT
-  default     = true
-}
-
 variable "eks_public_access_cidrs" {
   type        = list(string)
   description = "CIDRs allowed to reach the public EKS API endpoint. Defaults to unrestricted (0.0.0.0/0). Set to your corporate VPN egress CIDRs to lock down access while keeping the endpoint public."

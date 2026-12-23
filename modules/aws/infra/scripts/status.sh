@@ -503,7 +503,7 @@ if [[ -n "${_sandbox_cluster_name:-}" ]]; then
       action "aws eks describe-cluster --name ${_sandbox_cluster_name} --region ${_region}"
     elif ! KUBECONFIG="$_sbx_kubeconfig" _kubectl cluster-info --request-timeout=5s &>/dev/null; then
       fail "kubectl cannot reach the sandbox cluster"
-      info "If its API endpoint is private or narrowed, check eks_public_access_cidrs or your VPC access"
+      info "Check eks_public_access_cidrs for public access, or verify connectivity from the VPC"
     else
       pass "kubectl can reach the sandbox cluster"
 

@@ -1141,11 +1141,9 @@ install that does not set it sees no change. Audit policies often ask for 365 da
 
 ---
 
-## Private EKS API endpoint
+## EKS API access
 
-If you set `enable_public_eks_cluster = false`, run Terraform, Helm, and
-`kubectl` from a machine that can reach the EKS API endpoint in the VPC, for
-example through a VPN. Verify connectivity before disabling public access.
+The main and optional dedicated sandbox EKS clusters have in-VPC and public API endpoints. Public access requires authentication and can be restricted with `eks_public_access_cidrs`.
 
 ---
 
@@ -1644,7 +1642,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `private_subnets` | `[]` | when !create_vpc | Existing private subnet IDs |
 | `public_subnets` | `[]` | when !create_vpc | Existing public subnet IDs |
 | `vpc_cidr_block` | `null` | when !create_vpc | Existing VPC CIDR block |
-| `enable_public_eks_cluster` | `true` | no | Enable public EKS API endpoint |
 | `eks_public_access_cidrs` | `["0.0.0.0/0"]` | no | CIDRs allowed to reach the public EKS API endpoint |
 | `eks_cluster_version` | `1.34` | no | EKS Kubernetes version |
 | `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups |
@@ -1785,6 +1782,17 @@ Destroying the bucket deletes its logs, so before upgrading, on 0.18:
 1. Back up any logs you need.
 2. Set `alb_access_logs_enabled = false` and apply.
 3. Remove the `alb_access_logs_enabled` setting.
+
+### Private-only EKS API
+
+0.19 removes `enable_public_eks_cluster`. The main and sandbox clusters always enable the public API endpoint, restricted by `eks_public_access_cidrs`.
+
+The guard refuses while `terraform.tfvars` still sets the input to `false`, while either cluster's endpoint is private-only, or when the state cannot show that public access is on. `make apply` and `make quickdeploy` both refuse.
+
+Stay on 0.18 if you need a private-only API. Otherwise, on 0.18:
+
+1. Move the clusters to public access restricted to trusted `eks_public_access_cidrs`.
+2. Remove `enable_public_eks_cluster` from `terraform.tfvars`.
 
 ---
 
