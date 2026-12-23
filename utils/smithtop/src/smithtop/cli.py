@@ -104,7 +104,9 @@ def _look(conn: Connection) -> Found:
     adapter = make_adapter(cfg)
     get = adapter.kube_get
     inst = kube.discover(get, url_override=conn.langsmith_url)
-    hidden = sorted({kube.location_key(d) for d in inst.datastores if d.where == "hidden"}
+    # Merged guesses are still guesses: add asks about them too.
+    hidden = sorted({kube.location_key(d) for d in inst.datastores
+                     if d.where == "hidden" or d.unconfirmed}
                     - {""})
     found = [(c.kind, c.location) for c in kube.suggest_datastores(get)] if hidden else []
     if hidden:

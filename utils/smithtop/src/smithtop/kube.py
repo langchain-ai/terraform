@@ -46,6 +46,9 @@ class DatastoreRef:
     instance: str = ""  # managed instance id, e.g. a Cloud SQL "project:region:instance"
     note: str = ""
     guess: str = ""     # hidden: where it probably is (a namespace/Service), unconfirmed
+    # in-cluster: the purpose this store probably serves, from a hidden one merged into it.
+    # Still unconfirmed, so `smithtop add` asks about it as it does a hidden one.
+    unconfirmed: str = ""
 
 
 @dataclass
@@ -419,7 +422,7 @@ LOCATIONS = {
 def location_key(ref: DatastoreRef) -> str:
     """The connection setting that names this datastore, or ""."""
     return next((k for k, (kind, purpose, _) in LOCATIONS.items()
-                 if ref.kind == kind and ref.purpose == purpose), "")
+                 if ref.kind == kind and (ref.unconfirmed or ref.purpose) == purpose), "")
 
 
 @dataclass
@@ -560,7 +563,7 @@ def _guess_hidden(get: KubeGet, inst: Install) -> None:
             continue
         row = listed.get((d.kind, mine[0])) if len(mine) == 1 else None
         if row is not None:
-            row.purpose = f"{d.purpose} ({row.workload})?"
+            row.purpose, row.unconfirmed = f"{d.purpose} ({row.workload})?", d.purpose
             row.note = f"{d.note}: probably this one"
             inst.datastores.remove(d)
         else:

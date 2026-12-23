@@ -84,7 +84,7 @@ def test_discovery_is_cached(cfg, tmp_path):
 # ------------------------------------------- datastores named by the connection
 
 from smithtop.errors import NotAvailable  # noqa: E402
-from smithtop.kube import locate, parse_location, suggest_datastores  # noqa: E402
+from smithtop.kube import locate, location_key, parse_location, suggest_datastores  # noqa: E402
 
 
 def with_extra(get, extra):
@@ -173,11 +173,15 @@ def test_an_in_cluster_guess_merges_and_a_cloud_sign_in_metastore_is_not_guessed
         "/apis/apps/v1/namespaces/ls/statefulsets": {"items": STATEFULSETS + [pg]},
         "/api/v1/services": {"items": [svc("ls", "ls-postgres", 5432, {"app": "ls-postgres"}),
                                        svc("ls", "ls-redis", 6379, {"app": "ls-redis"})]}})
-    stores = [(d.kind, d.purpose, d.where, d.guess) for d in discover(get).datastores
+    found = discover(get).datastores
+    stores = [(d.kind, d.purpose, d.where, d.guess) for d in found
               if d.kind == "postgres" and "proxy" not in d.purpose]
     # One row for the in-cluster Postgres, named as LangSmith's (unconfirmed), not two.
     assert ("postgres", "LangSmith (ls-postgres)?", "in-cluster", "") in stores
     assert not any(p == "LangSmith" for _, p, _, _ in stores)
+    # It is still a guess: `smithtop add` asks for LangSmith's Postgres about that row.
+    merged = next(d for d in found if d.purpose == "LangSmith (ls-postgres)?")
+    assert merged.unconfirmed and location_key(merged) == "postgres"
     # The metastore is not guessed to be that Postgres.
     assert ("postgres", "SmithDB metastore", "hidden", "a managed database (azure sign-in)") \
         in stores
