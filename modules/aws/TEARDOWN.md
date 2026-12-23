@@ -20,7 +20,7 @@ Both follow the same reverse-dependency order. Pick the section that matches you
 
 ## Pre-Teardown Checklist
 
-Before starting, confirm:
+Before starting, from the `aws` directory, confirm:
 
 ```bash
 # Verify AWS identity and region
@@ -86,7 +86,8 @@ DELETE_DATA_PVCS=true ./scripts/uninstall.sh
 **Separate sandbox cluster:** with `sandbox_runtime_source = "external"`, the script first uninstalls the `langsmith-sandbox` release from the sandbox cluster (the `sandbox_cluster_name` output), then removes the `langsmith` release, the reverse of the install order. If Terraform output cannot name the sandbox cluster, the script says so before it asks to proceed; uninstall the runtime from that cluster yourself first:
 
 ```bash
-source infra/scripts/set-kubeconfig.sh <name_prefix>-<environment>-sandbox-eks <region>
+source ../infra/scripts/set-kubeconfig.sh <name_prefix>-<environment>-sandbox-eks <region>
+kubectl config current-context
 helm uninstall langsmith-sandbox -n langsmith-sandbox --wait --timeout 15m
 ```
 
@@ -344,15 +345,16 @@ Same as Option A, but since there's no Terraform to clean up k8s-bootstrap resou
 1. Delete ingress resources *before* uninstalling the ALB controller
 2. Uninstall KEDA *after* deleting namespaces that contain ScaledObjects, OR delete ScaledObjects first
 
-With a separate sandbox cluster (`sandbox_runtime_source = "external"`), remove the runtime from it first. `uninstall.sh` cannot find that cluster without Terraform output:
+With a separate sandbox cluster (`sandbox_runtime_source = "external"`), run from the `aws` directory to remove the runtime from it first (`uninstall.sh` cannot find that cluster without Terraform output):
 
 ```bash
 source infra/scripts/set-kubeconfig.sh $PREFIX-sandbox-eks $REGION
+kubectl config current-context
 helm uninstall langsmith-sandbox -n langsmith-sandbox --wait --timeout 15m
 kubectl delete namespace langsmith-sandbox
 ```
 
-Then point kubectl at the LangSmith cluster, since there is no Terraform output to resolve it:
+Then, still from the `aws` directory, point kubectl at the LangSmith cluster, since there is no Terraform output to resolve it:
 
 ```bash
 source infra/scripts/set-kubeconfig.sh <cluster-name> $REGION
@@ -360,13 +362,14 @@ kubectl config current-context
 ```
 
 ```bash
-# Uninstall LangSmith app. Use the script rather than `helm uninstall` directly:
+# Uninstall LangSmith app from the aws/helm directory. Use the script rather than `helm uninstall` directly:
 # on chart 0.16 the JuiceFS CSI driver ships in this release, so removing the
 # release first strands mount pods on juicefs.com/finalizer with no controller left
 # to clear them. The script deletes sandbox-host and the JuiceFS claims while the driver
 # is still up, and works without Terraform state (it falls back to the active
 # kubectl context). Add DELETE_DATA_PVCS=true to also reclaim the ClickHouse EBS
 # volume, which Terraform does not track.
+cd helm
 DELETE_DATA_PVCS=true ./scripts/uninstall.sh
 
 # Delete the retained LGP CRD
