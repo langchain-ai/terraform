@@ -1738,56 +1738,6 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 
 ---
 
-## Upgrading from 0.18
-
-0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
-
-### Managed CloudTrail
-
-0.19 removes the `cloudtrail` module, its log bucket, and the `create_cloudtrail`, `cloudtrail_multi_region`, and `cloudtrail_log_retention_days` inputs.
-The upgrade guard checks the Terraform state for the managed trail and its log bucket.
-While the state still manages either one, `make apply` and `make quickdeploy` refuse, because applying could delete the trail and its audit logs.
-
-On 0.18, before you upgrade:
-
-1. Keep any logs you need.
-2. Move management of the trail and log bucket out of this Terraform state, or retire them.
-
-### Network Firewall
-
-0.19 removes the managed AWS Network Firewall: the `create_firewall`, `firewall_allowed_fqdns`, and `firewall_subnet_cidr` inputs and the routes that sent private-subnet traffic through it.
-The upgrade guard checks the Terraform state for any firewall resource or route, including a partial deployment.
-If it finds one, `make apply` and `make quickdeploy` refuse, because the apply could interrupt private-subnet egress or remove its filtering.
-Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading.
-
-### Managed WAF
-
-0.19 removes the `create_waf` input and the `waf` module that managed the web ACL and its ALB association.
-The upgrade guard refuses when the Terraform state still manages the web ACL or its association, because applying 0.19 would remove WAF protection from the ALB.
-On 0.18, move WAF management outside this Terraform root, or remove it if you no longer need it, before upgrading.
-
-### Managed bastion
-
-0.19 removes the managed bastion host and the `create_bastion` and `bastion_*` inputs.
-The upgrade guard refuses while the state still holds the bastion, so `make apply` and `make quickdeploy` cannot delete an instance you still use.
-On 0.18:
-
-1. Set up and verify another way to reach the private network.
-2. Set `create_bastion = false` and run `make apply`.
-3. Remove the bastion settings from `terraform.tfvars`.
-
-### ALB access logs
-
-0.19 removes the `alb_access_logs_enabled` input and the managed ALB access log bucket, its policy, and its public access block.
-The upgrade guard checks the state for those resources, and `make apply` and `make quickdeploy` refuse while it still holds them.
-Destroying the bucket deletes its logs, so before upgrading, on 0.18:
-
-1. Back up any logs you need.
-2. Set `alb_access_logs_enabled = false` and apply.
-3. Remove the `alb_access_logs_enabled` setting.
-
----
-
 ## Teardown
 
 ### Uninstall the Helm release
