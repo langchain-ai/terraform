@@ -75,24 +75,6 @@ variable "tags" {
   default     = {}
 }
 
-variable "access_logs_enabled" {
-  type        = bool
-  description = "Enable ALB access logging to S3. Creates a dedicated S3 bucket with the required ELB delivery policy."
-  default     = false
-}
-
-variable "access_logs_prefix" {
-  type        = string
-  description = "S3 key prefix for ALB access log objects"
-  default     = "alb"
-}
-
-variable "bucket_suffix" {
-  type        = string
-  description = "Random suffix appended to S3 bucket names to ensure global uniqueness"
-  default     = ""
-}
-
 variable "enable_envoy_gateway" {
   type        = bool
   description = "When true, provisions a target group for the Envoy Gateway proxy and sets the ALB listener default action to forward to it. ALB becomes the external entry point; Envoy proxy NLB stays internal."

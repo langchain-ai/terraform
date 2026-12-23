@@ -60,9 +60,25 @@ R='region = "us-west-2"\n'
 V018='{"smithdb_query_enabled":{"value":true}}'
 
 run "a new install with no state passes" 0 "" "$R" "NOSTATE"
+
+run "0.18 state with CloudTrail refuses even without its tfvars" 1 "still manages CloudTrail" "$R" 'module.eks.x\nmodule.cloudtrail[0].aws_cloudtrail.this' "$V018"
+run "a CloudTrail log bucket left under a wrapper module refuses" 1 "still manages CloudTrail" "$R" 'module.langsmith.module.cloudtrail[0].aws_s3_bucket.cloudtrail' "$V018"
+run "a counted CloudTrail lifecycle rule left alone refuses" 1 "still manages CloudTrail" "$R" 'module.cloudtrail[0].aws_s3_bucket_lifecycle_configuration.cloudtrail[0]' "$V018"
+run "data-only CloudTrail state and unrelated trails pass" 0 "" "$R" 'module.cloudtrail_external[0].aws_cloudtrail.this\naws_cloudtrail.external\nmodule.cloudtrail[0].data.aws_caller_identity.current' "$V018"
 run "an empty state passes" 0 "" "$R" ""
+run "0.18 state with only the WAF ACL refuses even without create_waf" 1 "still manages AWS WAF" "$R" 'module.eks.x\nmodule.waf[0].aws_wafv2_web_acl.this' "$V018"
+run "0.18 state with only the WAF association under a wrapper refuses" 1 "still manages AWS WAF" "$R" 'module.install.module.waf[0].aws_wafv2_web_acl_association.this' "$V018"
+run "0.18 state with a separately managed WAF passes" 0 "" "$R" 'module.edge.aws_wafv2_web_acl.this\nmodule.waf[0].data.aws_wafv2_web_acl.this' "$V018"
 run "an unreadable state refuses" 1 "could not read the Terraform state" "$R" "BROKEN"
 run "0.18 state with settings left to their defaults passes" 0 "" "$R" 'module.eks.x' "$V018"
+run "0.18 state that still uses Network Firewall refuses without a tfvar" 1 "still has AWS Network Firewall" "$R" 'module.firewall[0].aws_networkfirewall_firewall.this' "$V018"
+run "a leftover Network Firewall route under a wrapper module refuses even with the flag off" 1 "still has AWS Network Firewall" "${R}create_firewall = false\n" 'module.langsmith.module.firewall[0].aws_route.private_to_firewall["rtb-00000000000000001"]' "$V018"
+run "ordinary NAT routing does not trip the Network Firewall guard" 0 "" "$R" 'module.vpc[0].module.vpc.aws_route.private_nat_gateway[0]' "$V018"
+run "0.18 state with the bastion still in use refuses" 1 "still manages the AWS bastion" "${R}create_bastion = true\n" 'module.bastion[0].aws_instance.bastion' "$V018"
+run "removing the bastion setting does not bypass the state check" 1 "still manages the AWS bastion" "$R" 'module.langsmith["prod"].module.bastion[0].aws_instance.bastion' "$V018"
+run "unrelated EC2 access hosts do not trip the bastion check" 0 "" "$R" 'module.access.aws_instance.bastion\nmodule.bastion_other[0].aws_instance.bastion' "$V018"
+# A state that still runs NGINX refuses whatever terraform.tfvars says, before
+# the early exit a state with the 0.18 outputs takes.
 N='module.k8s_bootstrap.helm_release.nginx_ingress[0]\nmodule.k8s_bootstrap.terraform_data.nginx_target_group_binding[0]\naws_vpc_security_group_ingress_rule.alb_to_nginx[0]'
 run "0.17 state that runs NGINX refuses" 1 "still runs the NGINX ingress controller" "$R" "module.eks.x\n$N"
 run "state with the 0.18 outputs that runs NGINX refuses" 1 "still runs the NGINX ingress controller" "$R" "module.eks.x\n$N" "$V018"
@@ -101,6 +117,11 @@ nginx_stop "the Helm steps stop on a state last applied with NGINX" 1 "true" "$R
 nginx_stop "the Helm steps continue on a state last applied without NGINX" 0 "false" "$R"
 nginx_stop "the Helm steps continue on a 0.18 state and the false QuickStart wrote" 0 "" "${R}enable_nginx_ingress = false\n"
 nginx_stop "the Helm steps stop with no output and true in terraform.tfvars" 1 "" "${R}enable_nginx_ingress = true\n"
+
+run "0.18 state with the ALB access log bucket refuses" 1 "still has Terraform-managed ALB access logs" "$R" 'module.alb.aws_s3_bucket.access_logs[0]' "$V018"
+run "the ALB access log policy still refuses with the old option set to false" 1 "still has Terraform-managed ALB access logs" "${R}alb_access_logs_enabled = false\n" 'module.alb.aws_s3_bucket_policy.access_logs[0]' "$V018"
+run "ALB access log public access block under a wrapper module refuses" 1 "still has Terraform-managed ALB access logs" "$R" 'module.langsmith.module.alb.aws_s3_bucket_public_access_block.access_logs[0]' "$V018"
+run "0.18 state with a regular ALB and shared storage passes" 0 "" "$R" 'module.alb.aws_lb.this\nmodule.storage.aws_s3_bucket.bucket\nmodule.other.aws_s3_bucket.access_logs[0]' "$V018"
 
 echo ""
 echo "passed=$PASS failed=$FAIL"

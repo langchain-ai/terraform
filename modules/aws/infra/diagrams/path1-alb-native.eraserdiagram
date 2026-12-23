@@ -41,7 +41,6 @@ LangChain Beacon [icon: globe, color: orange] {
 AWS Account [icon: aws, color: orange] {
 
   // ── Account-level services ──────────────────
-  CloudTrail [icon: aws-cloudtrail, color: gray]
   CloudWatch Logs [icon: aws-cloudwatch, color: orange]
   SSM Parameter Store [icon: aws-systems-manager, color: gray]
   AWS Secrets Manager [icon: aws-systems-manager, color: gray]
@@ -214,7 +213,6 @@ NAT Gateway --> beacon.langchain.com: :443 HTTPS (required)
 backend --> CloudWatch Logs: :443 HTTPS
 ingestQueue --> CloudWatch Logs: :443 HTTPS
 AWS LB Controller --> CloudWatch Logs: :443 HTTPS
-CloudTrail --> CloudWatch Logs: API audit trail
 
 // ─────────────────────────────────────────────
 // Legend

@@ -327,20 +327,14 @@ Error: Kubernetes cluster unreachable: Get "https://<cluster-id>.gr7.<region>.ek
        dial tcp 10.0.3.234:443: i/o timeout
 ```
 
-**Cause:** The EKS API endpoint is private-only. The `kubernetes` and `helm` providers run wherever Terraform runs, so the address in the error is a private VPC IP with no route from outside. You must run commands from within the VPC — via the bastion host or a VPN connection — or expose the endpoint.
+**Cause:** The EKS API endpoint is private-only. The `kubernetes` and `helm` providers run wherever Terraform runs, so the address in the error is a private VPC IP with no route from outside. Run commands from a host that can reach the endpoint in the VPC, for example through a VPN, or enable public endpoint access.
 
-**Fix — from inside the VPC:**
+**Fix from a host with access to the VPC:**
 
 ```bash
-# If bastion was provisioned (create_bastion = true):
-aws ssm start-session --target <bastion-instance-id>
-
-# From the bastion, update kubeconfig and proceed normally:
 aws eks update-kubeconfig --region <region> --name <cluster-name>
 kubectl get nodes
 ```
-
-If the bastion wasn't provisioned, set `create_bastion = true` and re-apply.
 
 **Fix — from a workstation outside the VPC:** expose the API endpoint and restrict it to your address:
 
@@ -600,29 +594,6 @@ aws s3api put-public-access-block \
 ```
 
 **Fix — fall back to local state:** delete `infra/backend.hcl` (or remove the backend block you added to `backend.tf`) and run `make init`. Terraform then writes `terraform.tfstate` into `infra/`. Acceptable for single-operator testing only, since the state file is not shared, locked, or versioned.
-
----
-
-### Issue #22 — Bastion instance create fails: root volume smaller than AMI snapshot
-
-**Symptom:**
-```
-Error: creating EC2 Instance: operation error EC2: RunInstances, ...
-  api error InvalidBlockDeviceMapping: Volume of size 20GB is smaller than snapshot 'snap-...',
-  expect size >= 30GB
-
-  with module.bastion[0].aws_instance.bastion,
-```
-
-**Cause:** The bastion root volume defaults to 20 GB (`bastion_root_volume_size_gb` in `infra/variables.tf`, `root_volume_size_gb` in `infra/modules/bastion/variables.tf`) while the AMI in use has a 30 GB root snapshot. EC2 rejects `RunInstances` when the requested volume is smaller than the source snapshot.
-
-**Fix:** Override the size in `terraform.tfvars` and re-apply:
-
-```hcl
-bastion_root_volume_size_gb = 30   # 40 leaves headroom for kubectl and helm caches, and logs
-```
-
-If the bastion is not needed — for example when the EKS endpoint is public with an IP allowlist (Issue #13) — set `create_bastion = false` instead.
 
 ---
 

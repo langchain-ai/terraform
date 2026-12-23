@@ -219,8 +219,11 @@ has_line "reuse choice survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "dns_create_zone        = false"
 has_line "existing zone ID survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "dns_existing_zone_id   = \"Z1ABCDEF123456\""
-has_line "SSO setting survives rerun" "$REUSE_INFRA/terraform.tfvars" \
-  "enable_sso_oidc         = true"
+if grep -Eq '^enable_sso_oidc[[:blank:]]*=[[:blank:]]*true$' "$REUSE_INFRA/terraform.tfvars"; then
+  ok "SSO setting survives rerun"
+else
+  bad "SSO setting survives rerun (missing enable_sso_oidc = true)"
+fi
 has_line "admin email survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "langsmith_admin_email = \"admin@example.com\""
 has_line "update mode keeps SmithDB on" "$REUSE_INFRA/terraform.tfvars" \

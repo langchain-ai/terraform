@@ -98,12 +98,12 @@ root=$(new_tree alb-merge 'enable_llm_gateway = true')
 cat > "$root/helm/values/examples/langsmith-values.yaml" <<'EOF'
 ingress:
   annotations:
-    alb.ingress.kubernetes.io/load-balancer-attributes: "access_logs.s3.enabled=true"
+    alb.ingress.kubernetes.io/load-balancer-attributes: "routing.http2.enabled=true"
 EOF
 if ! run_init "$root" false; then
   fail "ALB merge run failed: $(tail -5 "$root/out.log")"
 else
-  [[ "$(lb_attributes "$root/helm/values/langsmith-values-overrides.yaml")" == "access_logs.s3.enabled=true,idle_timeout.timeout_seconds=900" ]] \
+  [[ "$(lb_attributes "$root/helm/values/langsmith-values-overrides.yaml")" == "routing.http2.enabled=true,idle_timeout.timeout_seconds=900" ]] \
     || fail "overrides file dropped the base values' ALB attributes"
 fi
 

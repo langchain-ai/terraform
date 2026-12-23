@@ -28,8 +28,6 @@ locals {
   bucket_name                            = "${local.base_name}-traces-${random_id.bucket_suffix.hex}"
   postgres_name                          = "${local.base_name}-pg"
   alb_name                               = "${local.base_name}-alb"
-  bastion_name                           = "${local.base_name}-bastion"
-  firewall_name                          = "${local.base_name}-fw"
 
   common_tags = merge(
     {
@@ -72,16 +70,11 @@ locals {
   # (see below).
   alb_ingress_cidr_blocks = distinct(concat(var.alb_allowed_cidr_blocks, local.pod_cidr_blocks, local.sandbox_nat_egress_cidrs))
 
-  # Who reaches the LangSmith Postgres and Redis. Separate-cluster sandbox nodes
-  # share the private subnets, so a CIDR rule would admit them: those stores
-  # admit the LangSmith node security group instead, which pod ENIs carry too
-  # (see the ENIConfig in modules/eks), and the bastion's. The sandbox JuiceFS
-  # Redis keeps the CIDR rule, because the sandbox nodes are its clients.
-  data_store_ingress_cidrs = local.external_sandbox_runtime ? [] : concat([local.vpc_cidr_block], local.pod_cidr_blocks)
-  data_store_ingress_security_group_ids = !local.external_sandbox_runtime ? [] : concat(
-    [module.eks.node_security_group_id],
-    var.create_bastion ? [module.bastion[0].security_group_id] : [],
-  )
+  # Who reaches the LangSmith Postgres and Redis.
+  # Separate-cluster sandbox nodes share the private subnets, so a CIDR rule would admit them: those stores admit the LangSmith node security group instead, which pod ENIs carry too (see the ENIConfig in modules/eks).
+  # The sandbox JuiceFS Redis keeps the CIDR rule, because the sandbox nodes are its clients.
+  data_store_ingress_cidrs              = local.external_sandbox_runtime ? [] : concat([local.vpc_cidr_block], local.pod_cidr_blocks)
+  data_store_ingress_security_group_ids = local.external_sandbox_runtime ? [module.eks.node_security_group_id] : []
 
   # Envoy Gateway is the default ingress mode, but a bare default of `true` would
   # silently add a second gateway controller to every existing Istio tfvars
@@ -237,12 +230,4 @@ locals {
     && var.sandbox_alb_allow_nat_egress
     && var.create_vpc
   ) ? [for ip in module.vpc[0].nat_public_ips : "${ip}/32"] : []
-
-  # Egress filtering is FQDN-based and applies to the shared private route tables,
-  # so the sandbox cluster's callback is dropped unless the LangSmith hostname is
-  # allowed explicitly.
-  firewall_allowed_fqdns = distinct(concat(
-    var.firewall_allowed_fqdns,
-    local.external_sandbox_runtime && var.langsmith_domain != "" ? [var.langsmith_domain] : [],
-  ))
 }

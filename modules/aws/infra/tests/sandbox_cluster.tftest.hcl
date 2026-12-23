@@ -249,48 +249,6 @@ run "external_runtime_iam_and_network_are_scoped" {
   }
 }
 
-run "external_runtime_data_stores_admit_the_bastion" {
-  command = plan
-
-  variables {
-    create_bastion = true
-  }
-
-  override_module {
-    target = module.eks
-    outputs = {
-      cluster_name                       = "plantest-dev-eks"
-      cluster_endpoint                   = "https://0123456789ABCDEF.gr7.us-east-2.eks.amazonaws.com"
-      cluster_certificate_authority_data = "ZmFrZS1jYS1mb3ItcGxhbi10ZXN0cw=="
-      oidc_provider                      = "oidc.eks.us-east-2.amazonaws.com/id/0123456789ABCDEF"
-      oidc_provider_arn                  = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-2.amazonaws.com/id/0123456789ABCDEF"
-      langsmith_irsa_role_arn            = "arn:aws:iam::123456789012:role/plantest-dev-eks-irsa-role"
-      langsmith_irsa_role_name           = "plantest-dev-eks-irsa-role"
-      node_security_group_id             = "sg-00000000000000001"
-      eks_managed_node_group_inputs      = {}
-    }
-  }
-
-  override_module {
-    target = module.bastion
-    outputs = {
-      instance_id               = "i-00000000000000003"
-      public_ip                 = null
-      security_group_id         = "sg-00000000000000003"
-      iam_role_arn              = "arn:aws:iam::123456789012:role/plantest-dev-bastion"
-      ssm_start_session_command = "aws ssm start-session --target i-00000000000000003 --region us-east-2"
-    }
-  }
-
-  assert {
-    condition = (
-      length(local.data_store_ingress_cidrs) == 0 &&
-      jsonencode(local.data_store_ingress_security_group_ids) == jsonencode(["sg-00000000000000001", "sg-00000000000000003"])
-    )
-    error_message = "with a bastion, the LangSmith Postgres and Redis must admit the LangSmith nodes and the bastion only"
-  }
-}
-
 run "an_internal_alb_admits_the_sandbox_nodes" {
   command = plan
 
