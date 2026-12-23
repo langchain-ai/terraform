@@ -170,7 +170,7 @@ The deployment creates the following roles. IRSA roles trust the cluster's OIDC 
 | `<sandbox-cluster-name>-irsa-role` | The sandbox-host service account in the separate sandbox cluster | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` under the JuiceFS prefix, `s3:ListBucket` limited to that prefix, plus `kms:Decrypt` and `kms:GenerateDataKey` when `s3_kms_key_arn` is set | `sandbox_runtime_source = "external"` |
 | `<name>-bastion`, with an instance profile | `ec2.amazonaws.com` | `AmazonSSMManagedInstanceCore`, plus `eks:DescribeCluster` and `eks:ListClusters` | `create_bastion = true` |
 
-The LangSmith role also gets `rds-db:connect` for one database user when `postgres_iam_database_user` is set.
+The LangSmith role also gets `rds-db:connect` for one database user when `postgres_iam_database_user` is set. With `enable_bedrock_access = true`, it also gets Bedrock `InvokeModel` and model-listing permissions; when `enable_llm_gateway = true` is set as well, it gets a separate `langsmith-llm-gateway-bedrock-access` inline policy with `bedrock:CallWithBearerToken`, `bedrock-mantle:CallWithBearerToken` (`*`), and `bedrock-mantle:Get*`, `bedrock-mantle:List*`, `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:*:<account-id>:project/*`.
 
 `create_langsmith_irsa_role = false` is not a way to deploy without creating IAM. No variable accepts an existing role in its place, and `make init-values` annotates the LangSmith service accounts with this role's ARN. The module has no bring-your-own path for any of the roles above.
 

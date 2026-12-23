@@ -1035,9 +1035,16 @@ To deploy it:
 After the deploy, an organization admin turns the gateway on for workspaces, adds provider secrets, and grants access, as
 in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
-- **IRSA.** `init-values.sh` writes the gateway into `langsmith-values-overrides.yaml`, with the LangSmith IRSA role on
-  the gateway's service account. The role already trusts every service account in the namespace; when
-  `enable_bedrock_access = true`, Terraform also attaches the gateway Bedrock policy to that role on `make apply`.
+- **IRSA and Bedrock access.** `init-values.sh` writes the gateway into `langsmith-values-overrides.yaml`, with the LangSmith IRSA role on
+  the gateway's service account. The role already trusts every service account in the namespace. When
+  `enable_bedrock_access = true` and `enable_llm_gateway = true`, Terraform also attaches a separate `langsmith-llm-gateway-bedrock-access`
+  policy to that shared role (never to the Engine role) so the gateway can call Amazon Bedrock without stored credentials, per the
+  [Bedrock IAM role docs](https://docs.langchain.com/langsmith/llm-gateway-provider-authentication#use-an-iam-role). In addition to the
+  `InvokeModel` actions from `enable_bedrock_access`, that policy grants:
+  - `bedrock:CallWithBearerToken` and `bedrock-mantle:CallWithBearerToken` on `*` (short-term Bedrock API keys)
+  - `bedrock-mantle:Get*`, `bedrock-mantle:List*`, and `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:*:<account-id>:project/*` (read and inference only, without Mantle project management)
+
+  If you manage the role yourself outside `enable_bedrock_access`, attach those two statements to it.
 - **Timeouts.** The chart's frontend allows 900 s on `/gateway` for long model calls. In front of it:
   - Envoy Gateway: Terraform adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute, which removes Envoy's 15 s
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
