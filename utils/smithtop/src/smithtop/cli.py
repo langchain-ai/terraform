@@ -824,8 +824,9 @@ def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
         name, path = _save_key(rt.cfg, store, key)
     except (StoreError, PanelError, OSError) as e:
         rt.cfg.langsmith_url = was_url
+        # The key is never in these: StoreError and OSError name the file and the fix.
         console.print(f"[{theme.FAIL}]the key works but couldn't be saved: "
-                      f"{type(e).__name__}[/]")
+                      f"{escape(str(e))}[/]")
         return False
     ls = rt.cfg.langsmith
     ls.api_key, ls.api_key_source, ls.key_file = Secret(key), path.name, str(path)
@@ -842,7 +843,7 @@ def _save_url(rt: Runtime, store: Store, console: Console, was_url: str) -> bool
         name, path = _save_key(rt.cfg, store, None)
     except (StoreError, PanelError, OSError) as e:
         rt.cfg.langsmith_url = was_url
-        console.print(f"[{theme.FAIL}]the URL couldn't be saved: {e}[/]")
+        console.print(f"[{theme.FAIL}]the URL couldn't be saved: {escape(str(e))}[/]")
         return False
     rt.cfg.connection = name
     source = rt.cfg.langsmith.api_key_source or "your key"

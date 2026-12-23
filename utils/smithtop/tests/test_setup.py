@@ -282,6 +282,21 @@ def test_k_with_a_key_already_set_saves_only_the_url_and_keeps_the_key_source(tm
     assert saved.api_key_cmd == "op read op://vault/ls/key" and not saved.api_key.get()
 
 
+def test_k_says_why_a_working_key_could_not_be_saved(tmp_path):
+    import subprocess
+
+    from smithtop.connections import Connection
+    rt = runtime(tmp_path, connection="lab")
+    store = Store(tmp_path / "root")
+    store.add("lab", Connection(kubeconfig=rt.cfg.kubeconfig, context="lab"))
+    store.save()
+    subprocess.run(["git", "init", "-q", str(tmp_path / "root")], check=True)
+    done, out, _ = press(rt, store, keys(GOOD))
+    out = " ".join(out.split())  # the console wraps long lines
+    assert not done and "git doesn't ignore it" in out and "StoreError" not in out
+    assert GOOD not in out and rt.cfg.langsmith_url == ""
+
+
 def test_k_sends_the_key_only_after_the_url_is_confirmed_and_saves_it(tmp_path):
     rt = runtime(tmp_path)
     store = Store(tmp_path / "root")

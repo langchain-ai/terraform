@@ -49,26 +49,47 @@ made() {  # kind name [namespace]: label what was just created
 }
 
 if [ "${REMOVE:-}" = "1" ]; then
+  # --ignore-not-found tells "not there" from a failed read: an expired login, an
+  # unreachable API or a refusal stops the script (set -e) instead of looking like
+  # nothing to remove.
+  context="$(kubectl config current-context)"
+  server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+  echo "removing $name from $server (context $context)"
+  removed="" kept=""
   # Bindings first: they name the account by namespace and name, so they would grant
   # their roles to the next namespace of that name.
   for role in cluster-reader cluster-monitoring-view; do
     binding="$name-$role"
-    if ! kubectl get clusterrolebinding "$binding" >/dev/null 2>&1; then
-      continue
-    elif ours clusterrolebinding "$binding"; then
+    found="$(kubectl get clusterrolebinding "$binding" --ignore-not-found -o name)"
+    [ -n "$found" ] || continue
+    if ours clusterrolebinding "$binding"; then
       kubectl delete clusterrolebinding "$binding"
+      removed="$removed cluster role binding $binding,"
     else
       echo "warning: kept cluster role binding $binding: not made by this script (no $mark label)" >&2
+      kept=1
     fi
   done
-  if kubectl get namespace "$name" >/dev/null 2>&1; then
+  found="$(kubectl get namespace "$name" --ignore-not-found -o name)"
+  if [ -n "$found" ]; then
     if ours namespace "$name"; then
       kubectl delete namespace "$name" --wait=false
+      removed="$removed namespace $name (its service account and token with it),"
     else
       echo "warning: kept namespace $name: not made by this script (no $mark label)" >&2
+      kept=1
     fi
   fi
-  echo "removed what this script made for $name. The token in $out no longer works: delete that file too"
+  if [ -z "$removed" ]; then
+    echo "error: removed nothing: $server has nothing this script made named $name." >&2
+    echo "       Is KUBECONFIG pointing at the right cluster, and NAME the one you used?" >&2
+    exit 1
+  fi
+  echo "removed:${removed%,}"
+  case "$removed" in
+    *namespace*) echo "the token in $out no longer works: delete that file too" ;;
+  esac
+  [ -z "$kept" ] || exit 1
   exit 0
 fi
 
