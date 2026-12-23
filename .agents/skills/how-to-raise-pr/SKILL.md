@@ -1,6 +1,6 @@
 ---
 name: how-to-raise-pr
-description: Write a commit message or draft, edit, or open a pull request. Use for Conventional Commit titles, PR bodies, choosing the base branch, sharing work in progress, and the review workflow.
+description: Write a commit message or draft, edit, or open a pull request. Use for Conventional Commit titles, PR bodies, choosing the base branch, and the review workflow.
 ---
 
 # How to raise a PR
@@ -37,6 +37,5 @@ Bullets only when there are two or more distinct changes.
 
 1. Confirm the target branch and read its `AGENTS.md`. Current Helm chart line work goes to `main`; next-line work is staged on `cutover/<line>`. For a maintenance backport, follow the target branch's backport rules.
 2. Run the checks for the files you changed, found from the target branch's CI workflows and scripts. Do not copy check commands into docs or skills; they change with the branch.
-3. Share work in progress as a pushed branch with a draft PR, not as a zip or patch in Slack, so others can read the diff, comment on lines and build on it.
-4. Follow the requester's confirmation and draft preferences and the tools' authorization rules. Use the agreed remote and explicit branch refs, and do not force-push by default.
-5. Verify the PR's base, head and changed files before sharing its URL. Leave draft readiness and merging to the author, and do not request review on a draft.
+3. Follow the requester's confirmation and draft preferences and the tools' authorization rules. Use the agreed remote and explicit branch refs, and do not force-push by default.
+4. Verify the PR's base, head and changed files before sharing its URL. Leave draft readiness and merging to the author, and do not request review on a draft.
