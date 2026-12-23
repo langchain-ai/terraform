@@ -46,6 +46,14 @@ def stores(p: dict) -> None:
     where = f"a data disk of {disks['data_gi']} GiB at {disks['data_mount']}" if disks["data_separate"] else f"the system's {p['machine']['disk_gi']} GiB disk"
     snap = f"; daily snapshots kept {disks['snapshot_days']} days" if disks["snapshot_days"] else ""
     field("disk", f"on {where}, {disks['used_pct']}% used{snap}")
+    # A store of the operator's own (lite.stores) is sized by its provider: the plan gives the bound to size it to.
+    own = p["stores"]["own"]
+    if own:
+        field("your stores", f"{', '.join(own)}: no volume here; size and back them up at the provider  {DIM}(OPERATE.md, Stores of your own){OFF}")
+    # RustFS expired the blobs itself; a store of your own keeps them until its own rules do.
+    if "object_store" in own:
+        ret = p["retention"]
+        field("blob expiry", f"{YELLOW}yours to set{OFF}: on the blobs bucket, expire ttl_s/ after {ret['short_days']} days and ttl_l/ after {ret['long_days']}")
     field("redis", f"{data['redis_maxmemory_mi'] / 1024:.1f} GiB maxmemory: a record a run for {data['redis_expiry_hours']} h, "
           f"and {data['redis_stall_hours']} h of {data['kb_a_run']['redis']} KB payloads at the peak if ingest stalls")
     field("postgres", f"max_connections {data['postgres_max_connections']}")
