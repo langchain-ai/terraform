@@ -1044,7 +1044,7 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
   - `bedrock:CallWithBearerToken` and `bedrock-mantle:CallWithBearerToken` on `*` (short-term Bedrock API keys)
   - `bedrock-mantle:Get*`, `bedrock-mantle:List*`, and `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:*:<account-id>:project/*` (read and inference only, without Mantle project management)
 
-  If you manage the role yourself outside `enable_bedrock_access`, attach those two statements to it.
+  If you manage the role yourself outside `enable_bedrock_access`, attach those two statements to it, plus `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the foundation models and inference profiles you use.
 - **Timeouts.** The chart's frontend allows 900 s on `/gateway` for long model calls. In front of it:
   - Envoy Gateway: Terraform adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute, which removes Envoy's 15 s
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
