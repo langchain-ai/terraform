@@ -158,6 +158,31 @@ def test_a_named_datastore_replaces_the_hidden_one_and_others_get_a_guess(cfg, t
     assert [(d.where, d.namespace, d.workload) for d in pg] == [("in-cluster", "db", "pg")]
 
 
+def test_an_in_cluster_guess_merges_and_a_cloud_sign_in_metastore_is_not_guessed(cfg, tmp_path):
+    from .fake_cluster import DEPLOYMENTS, STATEFULSETS, plain, secret, workload
+    # As on AKS: LangSmith's Postgres in a Secret but running in the namespace; SmithDB's
+    # metastore in a Secret too, signing in with Azure, so a managed database.
+    smithdb = workload("ls-smithdb", ["docker.io/langchain/smithdb:0.13.4"], env=[
+        plain("SMITHDB__OBJECT_STORE__TYPE", "gcs"),
+        secret("SMITHDB__METASTORE__HOST", "smithdb-metastore"),
+        plain("SMITHDB__METASTORE__IAM_AUTH_PROVIDER", "azure")])
+    deployments = [d for d in DEPLOYMENTS if d["metadata"]["name"] != "ls-smithdb"] + [smithdb]
+    pg = workload("ls-postgres", ["postgres:16"], labels={"app": "ls-postgres"})
+    get = with_extra(adapter(cfg, tmp_path).kube_get, {
+        "/apis/apps/v1/namespaces/ls/deployments": {"items": deployments},
+        "/apis/apps/v1/namespaces/ls/statefulsets": {"items": STATEFULSETS + [pg]},
+        "/api/v1/services": {"items": [svc("ls", "ls-postgres", 5432, {"app": "ls-postgres"}),
+                                       svc("ls", "ls-redis", 6379, {"app": "ls-redis"})]}})
+    stores = [(d.kind, d.purpose, d.where, d.guess) for d in discover(get).datastores
+              if d.kind == "postgres" and "proxy" not in d.purpose]
+    # One row for the in-cluster Postgres, named as LangSmith's (unconfirmed), not two.
+    assert ("postgres", "LangSmith (ls-postgres)?", "in-cluster", "") in stores
+    assert not any(p == "LangSmith" for _, p, _, _ in stores)
+    # The metastore is not guessed to be that Postgres.
+    assert ("postgres", "SmithDB metastore", "hidden", "a managed database (azure sign-in)") \
+        in stores
+
+
 def _init_pod(init_state, restarts=0):
     return {"metadata": {"name": "p"}, "spec": {"containers": [{}]}, "status": {
         "phase": "Pending",

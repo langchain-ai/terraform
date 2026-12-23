@@ -1,6 +1,6 @@
 # smithtop
 
-> **Status:** read-only dashboard. Run against live GKE, EKS and OKD installs, and, through a kubeconfig context with the generic adapter, a bare-metal k3s install. EKS, GKE and OpenShift through a kubeconfig context, and AKS, are tested against fake clusters so far.
+> **Status:** read-only dashboard. Run against live GKE, EKS, OKD and AKS installs, and, through a kubeconfig context with the generic adapter, a bare-metal k3s install. EKS, GKE and OpenShift through a kubeconfig context are tested against fake clusters so far.
 
 A read-only terminal dashboard for a running self-hosted LangSmith install, in the spirit of btop and k9s: pods, rollouts, events, data stores, cloud metrics and LangSmith's own run health on one screen, and a fleet page across installs. It changes nothing anywhere.
 

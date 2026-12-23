@@ -356,12 +356,17 @@ class DatastoresPanel(_CloudPanel):
         if in_cluster_ns:
             for ns in in_cluster_ns:
                 pods[ns] = list_pods(self.adapter.kube_get, [ns])
+            # Apart, so a cluster with metrics-server but no volume source still shows
+            # CPU and memory.
             try:
                 usage = self.adapter.pod_usage(in_cluster_ns)
-                volumes = self.adapter.volume_usage(in_cluster_ns)
             except PanelError as e:
-                notes.append(f"in-cluster CPU/memory/volume: {e.status} "
+                notes.append(f"in-cluster CPU/memory: {e.status} "
                              f"(needs {self.adapter.needs.get('pod_usage', '')})")
+            try:
+                volumes = self.adapter.volume_usage(in_cluster_ns)
+            except PanelError:
+                pass  # disk stays "-": the Cluster tab says why volume use is missing
         rows = []
         for r in refs:
             row = {"name": r.purpose, "kind": r.kind, "where": r.where, "state": "-",

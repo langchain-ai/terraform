@@ -537,17 +537,35 @@ def _apply_locations(get: KubeGet, inst: Install, located: dict[str, str]) -> No
 
 
 def _guess_hidden(get: KubeGet, inst: Install) -> None:
-    hidden = [d for d in inst.datastores if d.where == "hidden"]
+    """Guesses where each hidden datastore is, from the cluster's Services.
+
+    A store the install already lists in the cluster is the guess's own row: the hidden
+    row merges into it (named "LangSmith (langsmith-postgres)?"), so one database is not
+    shown twice. Each Service is guessed for one store only, LangSmith's first, so the
+    SmithDB metastore is never guessed to be the Postgres LangSmith already claimed.
+    """
+    hidden = [d for d in inst.datastores if d.where == "hidden" and not d.guess]
     if not hidden:
         return
     try:
         found = suggest_datastores(get)
     except PanelError:
         return
-    for d in hidden:
-        mine = [c.location for c in found if c.kind == d.kind]
-        if mine:
+    listed = {(d.kind, f"{d.namespace}/{d.workload}"): d for d in inst.datastores
+              if d.where == "in-cluster" and d.namespace and d.purpose == d.workload}
+    taken: set[str] = set()
+    for d in sorted(hidden, key=lambda d: d.purpose != "LangSmith"):
+        mine = [c.location for c in found if c.kind == d.kind and c.location not in taken]
+        if not mine:
+            continue
+        row = listed.get((d.kind, mine[0])) if len(mine) == 1 else None
+        if row is not None:
+            row.purpose = f"{d.purpose} ({row.workload})?"
+            row.note = f"{d.note}: probably this one"
+            inst.datastores.remove(d)
+        else:
             d.guess = " or ".join(mine[:2]) + (f" (+{len(mine) - 2})" if len(mine) > 2 else "")
+        taken.update(mine[:1])
 
 
 def _backend_url(env: _Env) -> tuple[str, str]:
@@ -668,7 +686,8 @@ def discover(get: KubeGet, version_override: str = "",
                 inst.buckets.append(BucketRef(sm_type or engine, v, "SmithDB"))
 
     # The datastores LangSmith itself uses.
-    def ref(kind: str, purpose: str, env: _Env, uri_key: str, host_key: str = "") -> None:
+    def ref(kind: str, purpose: str, env: _Env, uri_key: str, host_key: str = "",
+            iam_key: str = "") -> None:
         # An explicit host setting wins over a URI; a URI without a host says nothing.
         secret = env.secret_ref.get(host_key) if host_key else None
         host = "" if secret else (env.plain.get(host_key, "") if host_key else "")
@@ -676,9 +695,13 @@ def discover(get: KubeGet, version_override: str = "",
             host = _host_of(env.plain.get(uri_key, ""))
             secret = None if host else env.secret_ref.get(uri_key)
         if secret:
+            # Signing in with a cloud identity means a managed database: no in-cluster
+            # Service can be it, so none is guessed.
+            cloud = env.plain.get(iam_key, "").strip() if iam_key else ""
             inst.datastores.append(DatastoreRef(
                 kind, purpose, "hidden",
-                note=f"connection is in Secret {secret}, which a viewer role cannot read"))
+                note=f"connection is in Secret {secret}, which a viewer role cannot read",
+                guess=f"a managed database ({cloud} sign-in)" if cloud else ""))
         elif host and not _in_cluster_host(host):
             inst.datastores.append(DatastoreRef(kind, purpose, "external", host=host))
         elif host:
@@ -697,7 +720,7 @@ def discover(get: KubeGet, version_override: str = "",
         ref("redis", "LangSmith", backend, "REDIS_DATABASE_URI")
     if smithdb.plain or smithdb.secret_ref:
         ref("postgres", "SmithDB metastore", smithdb, "SMITHDB__METASTORE__DEFAULT_URI",
-            "SMITHDB__METASTORE__HOST")
+            "SMITHDB__METASTORE__HOST", "SMITHDB__METASTORE__IAM_AUTH_PROVIDER")
     _apply_locations(get, inst, located or {})
     _guess_hidden(get, inst)
     return inst
