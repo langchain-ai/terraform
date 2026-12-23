@@ -11,7 +11,9 @@ locals {
   # In install order: the stores before LangSmith, whose migrations need them.
   release_order = concat(
     ["datastores", "langsmith"],
-    local.features.observability ? ["prometheus", "grafana", "redis-exporter", "postgres-exporter"] : [],
+    local.features.observability ? ["prometheus", "grafana"] : [],
+    local.exporters.redis ? ["redis-exporter"] : [],
+    local.exporters.postgres ? ["postgres-exporter"] : [],
     local.features.mission_control ? ["mission-control"] : [],
   )
 
