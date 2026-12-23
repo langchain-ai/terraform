@@ -21,10 +21,11 @@ from pathlib import Path
 
 import truststore
 from rich import box
-from rich.console import Console
+from rich.console import Console, RenderableType
+from rich.markup import escape
 from rich.table import Table
 
-from . import __version__, menu, preflight, reach, theme
+from . import __version__, menu, preflight, reach, settings, theme
 from .cloud import KubeAPI, detect, known_cloud, make_adapter
 from .cloud import kubeconfig as kc
 from .config import CLOUDS, Config, ConfigError, LangSmithConfig, Secret, load_config, on_off
@@ -234,17 +235,22 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
             pick = (menu.terminal_pick if interactive and ask is input and menu.can_draw()
                     else menu.numbered_pick(ask, console.print))
         secret = secret or (getpass.getpass if ask is input else ask)
+        # The full-screen commands hold a chosen palette's colour on the whole window from
+        # their first screen to the end, prompts between screens included.
         if not args.command:
-            return _run(args, store, console, net, pick if interactive else None, secret)
+            with theme.terminal_ground():
+                return _run(args, store, console, net, pick if interactive else None, secret)
         if args.command == "fleet":
-            _fleet(args, store, console, net, secret, screen)
+            with theme.terminal_ground():
+                _fleet(args, store, console, net, secret, screen)
             return 0
         if args.command == "config":
             if screen is None and not (interactive and ask is input and menu.can_draw()):
                 raise StoreError("config draws a menu in a terminal; elsewhere use "
                                  "ls, show, add, edit and rm")
-            return ConfigMenu(args, store, console, net, ask, pick, secret,
-                           screen or menu.Screen(console=console)).run()
+            with theme.terminal_ground():
+                return ConfigMenu(args, store, console, net, ask, pick, secret,
+                                  screen or menu.Screen(console=console)).run()
         action = {"list": "ls", "remove": "rm"}.get(args.command, args.command)
         if action in ("add", "edit"):
             run = _add if action == "add" else _edit
@@ -1167,6 +1173,59 @@ class Status:
         return self.found.get(name, (theme.LABEL, "checking…"))
 
 
+REOPEN = "SMITHTOP_REOPEN"  # set for the restart that applies new colours: the menu to reopen
+
+
+def _restart(reopen: str) -> None:
+    """Starts this same command again in place, so the colours chosen apply at once: they are
+    decided when smithtop starts. The new process opens the reopen menu."""
+    from .appearance import give_back
+
+    give_back()  # the new process reads the terminal's own colour, not this one's
+    sys.stdout.flush()
+    os.environ[REOPEN] = reopen
+    os.execv(sys.executable, sys.orig_argv)
+
+
+def _colours_picker(screen: menu.Screen, current: str) -> str | None:
+    """The Colours picker: every palette down the left, a made-up dashboard in the one under the
+    cursor on the right. The chosen palette's id, or None when backed out of."""
+    from .appearance import mode
+    from .preview import mini_dashboard
+
+    choices = settings.THEME.choices
+    # auto previews what detection gives this terminal now.
+    detected = theme.MODE if not theme.PAINT else mode(setting=lambda: "auto",
+                                                       env={k: v for k, v in os.environ.items()
+                                                            if k != "SMITHTOP_THEME"})
+    names = {"auto": f"Auto ({theme.NAMES[detected].lower()} here)", **theme.NAMES}
+    items = [menu.Item(names[c], c, detail=theme.KINDS.get(c, "") if c != "auto" else "")
+             for c in choices]
+
+    def side(i: int) -> RenderableType:
+        c = choices[i]
+        return mini_dashboard(theme.PALETTES[detected if c == "auto" else c], names[c])
+
+    what, pick, _ = screen.browse(
+        f"[bold]Colours[/]  [{theme.LABEL}]{escape(settings.THEME.help)}[/]", items, side,
+        choices.index(current))
+    return pick if what == "open" else None
+
+
+GENERAL_HINTS = {
+    "THEME": f"{len(theme.PALETTES)} palettes, previewed; applies at once",
+    "KUBELET_STATS": "only without Prometheus; needs nodes/proxy, which also allows exec",
+}
+
+
+def _warning(setting: settings.Setting) -> str:
+    """The setting's help as the lines of a confirm menu's title."""
+    import textwrap
+
+    body = "\n".join(textwrap.wrap(setting.help, 76))
+    return f"[bold]Turn on {setting.label.lower()}?[/]\n[{theme.WARN}]{escape(body)}[/]"
+
+
 class ConfigMenu:
     """smithtop config: a full-screen menu of the connections, then each one's actions.
 
@@ -1190,6 +1249,9 @@ class ConfigMenu:
             self.console.print(f"[{theme.FAIL}]error:[/] {e}")
 
     def run(self) -> int:
+        # Back from a restart for new colours: where the person was.
+        if os.environ.pop(REOPEN, "") == "settings" and self._general() == "quit":
+            return 0
         names = sorted(self.store.connections)
         here = _current_name(self.args, self.store)
         current = names.index(here) if here in names else 0
@@ -1211,6 +1273,8 @@ class ConfigMenu:
                 done = "quit" if self._step_fleet() == "quit" else "menu"
             elif kind == "folder":
                 done = self._folder()
+            elif kind == "general":
+                done = self._general()
             else:  # add
                 done = self._step(lambda: _add(argparse.Namespace(name=None), self.store,
                                                self.console, self.ask, self.net, self.pick,
@@ -1242,10 +1306,42 @@ class ConfigMenu:
             items.append(Item("Open the fleet view", ("fleet",),
                               hint="every connection on one page"))
         items.append(Item("Add a connection…", ("add",)))
+        items.append(Item("Settings…", ("general",),
+                          hint="colours, volume use from the kubelet; for every connection"))
         items.append(Item("Go to the connections folder", ("folder",),
                           hint=f"a shell in {_home_path(self.store.path)}; exit comes back"))
         items.append(Item("Quit", ("quit",)))
         return items
+
+    def _general(self) -> str:
+        """smithtop's own settings, the same for every connection (settings.py)."""
+        current = 0
+        while True:
+            values = settings.load()
+            Item = menu.Item
+            items = [Item(s.label, s, detail=theme.NAMES.get(values[s.key], values[s.key]),
+                          hint=GENERAL_HINTS[s.key]) for s in settings.SETTINGS]
+            items += [Item("", enabled=False), Item("← Back", "back")]
+            title = (f"[bold]Settings[/]  [{theme.LABEL}]for every connection · "
+                     f"{_home_path(settings.path())}[/]")
+            what, key, current = self.screen.choose(title, items, current)
+            if what == "quit":
+                return "quit"
+            if what == "back" or key == "back":
+                return "menu"
+            if key is settings.KUBELET_STATS:
+                if values[key.key] == "off" and not self.screen.confirm(
+                        _warning(key), "Yes, turn it on: I accept that nodes/proxy allows exec"):
+                    continue
+                values[key.key] = "on" if values[key.key] == "off" else "off"
+            else:
+                pick = _colours_picker(self.screen, values[key.key])
+                if pick is None or pick == values[key.key]:
+                    continue
+                values[key.key] = pick
+            settings.save(values)
+            if key is settings.THEME:
+                _restart("settings")  # the colours are fixed at start: start again, here
 
     def _folder(self) -> str:
         """A shell in the folder, for editing the files by hand; then reads them again."""

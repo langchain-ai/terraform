@@ -86,6 +86,9 @@ class Config:
     # Boxes saying what a missing feature (Prometheus, an admin key) would show and how to
     # add it. Off draws the layout without them; p changes it live.
     placeholders: bool = True
+    # Volume use from each node's kubelet when no Prometheus answers: smithtop config >
+    # Settings, off by default, because nodes/proxy also allows exec (settings.KUBELET_STATS).
+    kubelet_stats: bool = False
     langsmith: LangSmithConfig = field(default_factory=LangSmithConfig)
     source: str = ""
     connection: str = ""  # the saved connection's name, when one was used
@@ -130,6 +133,9 @@ def load_config(env: dict[str, str] | None = None, overrides: dict[str, Any] | N
     """
     env = dict(os.environ) if env is None else env
     cfg = Config()
+    from .settings import kubelet_stats
+
+    cfg.kubelet_stats = kubelet_stats(env)
     if connection:
         from .connections import command_refusal  # connections imports this module
 

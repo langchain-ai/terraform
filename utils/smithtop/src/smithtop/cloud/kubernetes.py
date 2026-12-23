@@ -8,8 +8,9 @@ RKE2, kubeadm), AKS, and the base every cloud adapter adds its own metrics to.
                       (services/proxy), with an hour of history from the first frame;
                       else metrics-server (metrics.k8s.io), which reports only the
                       present: charts fill in from the samples taken since smithtop
-                      started, and volumes come from the kubelet's stats summary,
-                      through nodes/proxy (optional)
+                      started; volumes then come from the kubelet's stats summary
+                      only when turned on (smithtop config > Settings), since the
+                      nodes/proxy it needs also allows exec in any pod
   what pods are doing pods/log, a few lines from each running container
   log lines a minute  not available: Kubernetes keeps no counts without a log store
   datastores, buckets no cloud API to ask, so not matched
@@ -49,7 +50,9 @@ VIEW = ("the view ClusterRole bound cluster-wide, plus get/list on nodes "
         "(README \"Minimum access\")")
 METRICS = ("services/proxy get on the cluster's Prometheus Service, or else metrics-server in the "
            "cluster and get/list on pods and nodes in metrics.k8s.io (README \"Minimum access\")")
-KUBELET = "nodes/proxy get, for the kubelet's volume stats (optional)"
+KUBELET = ("the cluster's Prometheus (services/proxy get on its Service); else the kubelet's "
+           "stats, off until turned on in smithtop config > Settings, which need nodes/proxy get: "
+           "not read-only, it also allows exec in any pod")
 
 
 def _ago(minutes: int, now: float) -> float:
@@ -296,7 +299,11 @@ class KubernetesAdapter(CloudAdapter):
         return out
 
     def _server_volume_usage(self, namespaces: list[str]) -> dict[tuple[str, str], float]:
-        """The fullest persistent volume of each pod, from each node's kubelet."""
+        """The fullest persistent volume of each pod, from each node's kubelet, when the
+        settings allow it: the nodes/proxy it needs also allows exec, so it is opt-in."""
+        if not self.cfg.kubelet_stats:
+            raise NotAvailable("volume use needs the cluster's Prometheus; reading it from the "
+                               "kubelet is off (smithtop config > Settings)")
         out: dict[tuple[str, str], float] = {}
         nodes = self.kube_get("/api/v1/nodes", "Kubernetes nodes list")
         names = [(n.get("metadata") or {}).get("name", "") for n in nodes.get("items") or []]
@@ -314,7 +321,8 @@ class KubernetesAdapter(CloudAdapter):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 got = list(pool.map(stats, names))
         except NoAccess:  # nodes/proxy is optional; the view ClusterRole never had it
-            raise NotAvailable(f"kubelet stats summary: needs {self.needs['volume_usage']}"
+            raise NotAvailable("kubelet stats summary: needs nodes/proxy get, which also "
+                               "allows exec in any pod; prefer the cluster's Prometheus"
                                ) from None
         summaries = [g for g in got if not isinstance(g, PanelError)]
         if got and not summaries:

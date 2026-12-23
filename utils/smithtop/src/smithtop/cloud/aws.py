@@ -31,7 +31,7 @@ from ..config import Config
 from ..errors import NoAccess, NotAvailable, NotConfigured, PanelError, PanelFailed
 from .base import LogHistory
 from .kubeconfig import KubeAPI
-from .kubernetes import KubernetesAdapter
+from .kubernetes import KUBELET, KubernetesAdapter
 
 EKS_HOST = re.compile(r"\.([a-z]{2}(?:-gov)?-[a-z]+-\d)\.eks\.amazonaws\.com(?::\d+)?$")
 ROLE_ARN = re.compile(r"^arn:aws[\w-]*:iam::\d{12}:role/")
@@ -123,7 +123,7 @@ class AwsAdapter(KubernetesAdapter):
         "pod_history": METRICS,
         "cluster_resources": METRICS,
         "node_history": METRICS,
-        "volume_usage": "nodes/proxy get, for the kubelet's stats (optional; the view policy hasn't it)",
+        "volume_usage": KUBELET,
         "recent_logs": "pods/log get (the view policy has it)",
         "log_history": "CloudWatch Container Insights or a log store; not read yet",
         "managed_datastore": f"eks:DescribeCluster, {CLOUDWATCH}; rds:Describe* or "

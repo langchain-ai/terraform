@@ -54,7 +54,7 @@ smithtop                     # the dashboard of the current context; q quits
 smithtop --check             # fetch every panel once, print what the login can reach, exit 0 or 1
 smithtop --once              # draw once as text and exit
 smithtop fleet               # every saved connection on one page
-smithtop config              # a full-screen menu of saved connections and their API keys
+smithtop config              # a full-screen menu of saved connections, their API keys, and Settings
 smithtop --context other     # another context in the same kubeconfig
 smithtop -C prod             # a saved connection (below)
 ```
@@ -77,7 +77,9 @@ On a terminal of at least 120x40 the header grows into a bar with the cluster's 
 
 Keys: `Left`/`Right` or `1`, `2` and `3` switch tabs (Glance, Cluster, LangSmith), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `p` turns the placeholders off and on, `r` refreshes now, `[` and `]` switch between connections, `K` adds the LangSmith API key (shown in the hints only while there is none), `q` quits.
 
-Light or dark: smithtop matches the background it is drawn on. It asks the terminal for its background colour (most terminals answer, on macOS, Linux and Windows, and tmux answers for the terminal it runs in), so a terminal that follows the system's appearance is followed too. When the terminal doesn't say, it reads `COLORFGBG`, then the desktop's setting (macOS appearance; the freedesktop portal, GNOME or KDE on Linux; the Windows app theme), skipping the desktop over SSH, and otherwise draws dark. `SMITHTOP_THEME=light` or `dark` chooses for you; `NO_COLOR=1` turns colour off.
+Light or dark: smithtop matches the background it is drawn on. It asks the terminal for its background colour (most terminals answer, on macOS, Linux and Windows, and tmux answers for the terminal it runs in), so a terminal that follows the system's appearance is followed too. When the terminal doesn't say, it reads `COLORFGBG`, then the desktop's setting (macOS appearance; the freedesktop portal, GNOME or KDE on Linux; the Windows app theme), skipping the desktop over SSH, and otherwise draws dark. `SMITHTOP_THEME=light` or `dark` chooses for you, as does Colours in `smithtop config` > Settings: the brand's dark and light and 30 more schemes, in a list beside a made-up dashboard that redraws in the one under the cursor, applied at once (the menu starts itself again in the new colours). A palette chosen either way is drawn on its own background, and the whole terminal window, padding included, takes that colour (OSC 11; inside tmux it needs `allow-passthrough on`) until smithtop exits, when the terminal's own colour is put back. `auto` changes neither; `NO_COLOR=1` turns colour off.
+
+**Settings** (`smithtop config` > Settings) are smithtop's own, the same for every connection, kept in `~/.config/smithtop/settings` (owner-only; a project's `.smithtop/` folder never sets them): Colours (`auto`, `dark`, `light`, or a scheme's id such as `theme-6`, also accepted by `SMITHTOP_THEME`) and Volume use from the kubelet (`off` unless you turn it on, after a warning; see Minimum access).
 
 ### What it adds for each platform
 
@@ -88,7 +90,7 @@ The adapter is detected from the cluster; `--cloud kubernetes|aws|gcp|openshift`
 | an `*.eks.amazonaws.com` server | EKS | Kubernetes, plus CloudWatch, RDS, ElastiCache and S3 metrics |
 | a `gke_` context name, `gke-gcloud-auth-plugin` or `*.gke.goog` | GKE | Kubernetes, plus Cloud Monitoring (CPU, memory, network, volumes, log counts), Cloud SQL, Memorystore and GCS |
 | `route.openshift.io` served | OpenShift | Kubernetes, plus the cluster's Prometheus |
-| anything else (bare metal, AKS) | generic Kubernetes | the cluster's Prometheus when it can read one (an hour of CPU, memory, network and volume history from the first frame), else metrics-server CPU and memory (history builds from the samples since smithtop started) and kubelet volume use through `nodes/proxy` (optional); pod logs |
+| anything else (bare metal, AKS) | generic Kubernetes | the cluster's Prometheus when it can read one (an hour of CPU, memory, network and volume history from the first frame), else metrics-server CPU and memory (history builds from the samples since smithtop started) and, only when turned on in Settings, kubelet volume use through `nodes/proxy` (see the warning under Minimum access); pod logs |
 
 Pods, workloads, events, rollouts, install discovery and pod logs come from the Kubernetes API on every platform. A missing permission shows **no access** in that panel and the rest keep working.
 
@@ -161,7 +163,10 @@ rules:
 - apiGroups: [metrics.k8s.io]
   resources: [pods, nodes]
   verbs: [get, list]
-# optional, for volume use of in-cluster data stores:
+# NOT read-only, and off in smithtop until turned on in `smithtop config` > Settings: volume use from
+# each kubelet, only for a cluster with no Prometheus smithtop can read. Kubernetes cannot limit
+# nodes/proxy to the stats path, so `get` on it also lets this identity run commands in any pod
+# through the kubelet (exec, attach), bypassing pods/exec RBAC. Prefer services/proxy below.
 # - apiGroups: [""]
 #   resources: [nodes/proxy]
 #   verbs: [get]

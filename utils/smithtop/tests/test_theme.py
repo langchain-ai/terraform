@@ -121,3 +121,21 @@ def test_every_glance_box_fits_and_names_what_it_hid_at_any_laptop_size():
         assert rows[0].lstrip().startswith("╭")  # every section is a box
     small = screen(rt, 100, 30)
     assert "hidden at this size" in small
+
+
+def test_a_chosen_palette_paints_its_ground_to_every_cell_of_the_screen(monkeypatch):
+    from rich.console import Console
+    from rich.text import Text
+
+    monkeypatch.setattr(theme, "PAINT", True)
+    console = Console(width=20, height=4, force_terminal=True, color_system="truecolor",
+                      file=io.StringIO())
+    lines = console.render_lines(theme.grounded(Text("hi", style=f"on {theme.BRAND}")),
+                                 console.options.update(height=4), pad=True)
+    cells = [seg for line in lines for seg in line if seg.text]
+    assert len(lines) == 4
+    assert cells[0].style.bgcolor.name == theme.BRAND.lower()  # its own background stays
+    assert all(seg.style.bgcolor.name == theme.GROUND.lower() for seg in cells[1:])
+    monkeypatch.setattr(theme, "PAINT", False)
+    plain = Text("hi")
+    assert theme.grounded(plain) is plain  # detected: the terminal's own background

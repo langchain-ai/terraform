@@ -52,6 +52,8 @@ from .theme import (
     TAB_ON,
     TEXT,
     WARN,
+    grounded,
+    terminal_ground,
 )
 
 # Each tab's page: everything at a glance, the infrastructure under the install, then
@@ -670,8 +672,8 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
                     rt.running[p.key] = pool.submit(run_panel, p)
 
     def draw() -> RenderableType:
-        return frame(runtimes[shown], _switcher(runtimes), tab, sort, span, rate, back,
-                     on_key is not None, placeholders)
+        return grounded(frame(runtimes[shown], _switcher(runtimes), tab, sort, span, rate, back,
+                     on_key is not None, placeholders))
 
     def add_key(live: Live, fd: int | None) -> None:
         """Gives the terminal to on_key (a hidden prompt needs a normal line), then takes
@@ -700,7 +702,7 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
                     rt.due[p.key] = 0.0
             fetch_due()
 
-    with _raw_keys() as fd, Live(draw(), console=console, screen=True,
+    with terminal_ground(), _raw_keys() as fd, Live(draw(), console=console, screen=True,
                                  auto_refresh=False) as live:
         last_draw = 0.0
         while True:

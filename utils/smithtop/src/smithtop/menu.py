@@ -22,11 +22,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from rich.console import Console, Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.live import Live
+from rich.segment import Segment
 from rich.text import Text
 
-from .theme import ACCENT, FAINT, HEAD, LABEL, WARN
+from .theme import ACCENT, FAINT, HEAD, LABEL, WARN, grounded, terminal_ground
 
 # question, options, default index -> chosen index
 Pick = Callable[[str, list[str], int], int]
@@ -204,9 +205,9 @@ class Screen:
             return
         keys = self._keys or terminal_keys()
         try:
-            with Live(console=self.console or Console(), screen=True, auto_refresh=False,
-                      transient=True) as live:
-                yield (lambda r: live.update(r, refresh=True)), keys
+            with terminal_ground(), Live(console=self.console or Console(), screen=True,
+                                auto_refresh=False, transient=True) as live:
+                yield (lambda r: live.update(grounded(r), refresh=True)), keys
         finally:
             if self._keys is None:
                 keys.close()  # puts the terminal back
@@ -246,6 +247,30 @@ class Screen:
                     return "open", items[current].key, current
                 elif key == "right" and items[current].more:
                     return "more", items[current].key, current
+                elif key in ("esc", "left"):
+                    return "back", None, current
+                elif key == "q":
+                    return "quit", None, current
+
+    def browse(self, title: str, items: list[Item], side: Callable[[int], RenderableType],
+               current: int = 0, footer: str = "↑/↓ move · Enter choose · Esc back"
+               ) -> tuple[str, Any, int]:
+        """choose, with the list in a column down the left and side(index) beside it, redrawn
+        for the item under the cursor. Returns as choose does."""
+        with self._open() as (show, keys):
+            while True:
+                show(_browse(title, items, current, footer, side(current)))
+                key = next(keys, "esc")
+                if key == "up":
+                    current = (current - 1) % len(items)
+                elif key == "down":
+                    current = (current + 1) % len(items)
+                elif key == "home":
+                    current = 0
+                elif key == "end":
+                    current = len(items) - 1
+                elif key == "enter":
+                    return "open", items[current].key, current
                 elif key in ("esc", "left"):
                     return "back", None, current
                 elif key == "q":
@@ -315,3 +340,59 @@ def _menu(title: str, items: list[Item], current: int, footer: str, note: str = 
         lines.append(Text(" " + note, style=WARN))
     lines.append(Text(" " + footer, style=LABEL))
     return Group(*lines)
+
+
+SIDE_MAX = 80  # the widest the side is drawn: a preview stretched wider stops looking like one
+
+
+class _Browse:
+    """The browse screen: a title, the list down the left scrolled to keep the cursor in view,
+    the side beside it filling the rest, and the footer."""
+
+    def __init__(self, title: str, items: list[Item], current: int, footer: str,
+                 side: RenderableType):
+        self.title, self.items, self.current = title, items, current
+        self.footer, self.side = footer, side
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        width = options.max_width
+        height = (options.height or console.height) - 3  # the title, a gap and the footer
+        label_w = max(len(it.label) for it in self.items)
+        detail_w = max(len(it.detail) for it in self.items)
+        left = min(label_w + detail_w + 6, width // 2)
+        side_w = min(width - left - 2, SIDE_MAX)
+        first = min(max(0, self.current - height // 2), max(0, len(self.items) - height))
+        shown = self.items[first:first + height]
+        rows: list[Text] = []
+        for i, it in enumerate(shown, start=first):
+            line = Text(no_wrap=True, overflow="ellipsis")
+            on = i == self.current
+            line.append(" ❯ " if on else "   ", style=HEAD)
+            line.append(it.label, style=f"underline {HEAD}" if on else "bold")
+            line.append(" " * (label_w - len(it.label)))
+            if it.detail:
+                line.append(f"  {it.detail}", style=LABEL)
+            rows.append(line)
+        more = Text(no_wrap=True)
+        if first or first + height < len(self.items):
+            more.append(f"   {first + 1}-{first + len(shown)} of {len(self.items)}",
+                        style=LABEL)
+        side = console.render_lines(self.side, options.update(width=side_w, height=height),
+                                    pad=True)
+        head = Text.from_markup(self.title)
+        head.no_wrap, head.overflow = True, "ellipsis"
+        yield head
+        yield Text()
+        for y in range(height):
+            cell = rows[y] if y < len(rows) else (more if y == len(rows) else Text())
+            yield from console.render_lines(cell, options.update(width=left, height=1),
+                                            pad=True)[0]
+            yield Segment("  ")
+            yield from side[y] if y < len(side) else [Segment(" " * side_w)]
+            yield Segment.line()
+        yield Text(" " + self.footer, style=LABEL)
+
+
+def _browse(title: str, items: list[Item], current: int, footer: str,
+            side: RenderableType) -> _Browse:
+    return _Browse(title, items, current, footer, side)

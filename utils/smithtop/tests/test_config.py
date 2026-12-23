@@ -35,3 +35,12 @@ def test_the_cloud_is_one_of_the_adapters_or_left_to_detection():
     assert load_config(env={}, overrides={"cloud": "kubernetes"}).cloud == "kubernetes"
     with pytest.raises(ConfigError, match="cloud must be"):
         load_config(env={}, overrides={"cloud": "ibm"})
+
+
+def test_the_settings_file_is_read_for_kubelet_stats_and_ignores_what_it_does_not_know(tmp_path):
+    from smithtop import settings
+    env = {"SMITHTOP_HOME": str(tmp_path)}
+    assert not load_config(env=env).kubelet_stats
+    (tmp_path / settings.FILE).write_text("KUBELET_STATS=on\nTHEME=purple\nOTHER=1\n")
+    assert load_config(env=env).kubelet_stats
+    assert settings.load(env) == {"THEME": "auto", "KUBELET_STATS": "on"}

@@ -73,7 +73,7 @@ The LangSmith key is optional (without it the cluster panels work, and the dashb
 ```bash
 smithtop           # the dashboard of the current context (q quits)
 smithtop fleet     # every saved connection on one page
-smithtop config    # saved connections and API keys
+smithtop config    # saved connections, API keys, and Settings (colours, kubelet volume use)
 ```
 
 Keys: `Left`/`Right` or `1`, `2` and `3` switch tabs (Glance, Cluster, LangSmith), `t`/`T` the time window, `Tab` then `Up`/`Down` (or `j`/`k`) scrolls a section, `u`/`U` the refresh rate, `p` turns the placeholders for missing features off and on, `r` refreshes now, `K` adds the API key (only listed while there is none), `q` quits. `smithtop fleet --test` shows the fleet page with made-up clusters.

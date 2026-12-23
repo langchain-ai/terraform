@@ -60,6 +60,8 @@ from .theme import (
     LEVEL_STYLE,
     TEXT,
     WARN,
+    grounded,
+    terminal_ground,
 )
 
 # The panels a card shows: no logs and no per-pod metrics, which cost the most.
@@ -518,7 +520,7 @@ def _loop(runtimes: list[Runtime], pool: ThreadPoolExecutor, console: Console, s
     def page() -> FleetPage:
         return FleetPage(runtimes, selected, rate, hidden, time.time(), back, compact, window)
 
-    with _raw_keys() as fd, Live(page(), console=console, screen=True,
+    with terminal_ground(), _raw_keys() as fd, Live(grounded(page()), console=console, screen=True,
                                  auto_refresh=False) as live:
         wait = keys or _terminal(fd)
         last = 0.0
@@ -552,5 +554,5 @@ def _loop(runtimes: list[Runtime], pool: ThreadPoolExecutor, console: Console, s
                 selected = move(selected, key, len(runtimes),
                                 page().columns(console.size.width))
             if pressed or time.monotonic() - last >= 1.0:
-                live.update(page(), refresh=True)
+                live.update(grounded(page()), refresh=True)
                 last = time.monotonic()

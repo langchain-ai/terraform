@@ -11,7 +11,10 @@ tab colour. A state also carries a glyph, so it never rides on colour alone.
 
 from __future__ import annotations
 
-from .appearance import mode
+from typing import Any
+
+from . import schemes
+from .appearance import chosen, mode
 
 # Two palettes from the same tokens. On a light background the light accent
 # (#7FC8FF) and the soft status colours wash out, so light mode takes the deep
@@ -21,14 +24,24 @@ PALETTES = {
     "dark": {"ACCENT": "#7FC8FF", "BRAND": "#006DDD", "TEXT": "#E5F4FF", "INK": "#030710",
              "ON_CHIP": "#F2FAFF", "LABEL": "#40668D", "FAINT": "#2F4B68",
              "OK": "#8CDB9B", "WARN": "#FBB0A5", "FAIL": "#DB8C8C", "FAIL_EDGE": "#8C3D3D",
-             "CHART_MEM": "#99D3FF", "CHART_NET": "#B2DEFF", "MARK_ROLLOUT": "#CCE9FF"},
+             "CHART_MEM": "#99D3FF", "CHART_NET": "#B2DEFF", "MARK_ROLLOUT": "#CCE9FF",
+             "GROUND": "#030710"},
     "light": {"ACCENT": "#006DDD", "BRAND": "#006DDD", "TEXT": "#0D1322", "INK": "#F2FAFF",
               "ON_CHIP": "#F2FAFF", "LABEL": "#40668D", "FAINT": "#B2DEFF",
               "OK": "#3D8C5C", "WARN": "#B27D75", "FAIL": "#8C3D3D", "FAIL_EDGE": "#8C3D3D",
-              "CHART_MEM": "#5BADDF", "CHART_NET": "#1A5EAA", "MARK_ROLLOUT": "#2F4B68"},
+              "CHART_MEM": "#5BADDF", "CHART_NET": "#1A5EAA", "MARK_ROLLOUT": "#2F4B68",
+              "GROUND": "#F2FAFF"},
 }
+PALETTES.update(schemes.PALETTES)
+# Each palette's name in the Colours picker, and whether it is drawn for a dark or light ground.
+NAMES = {"dark": "LangChain dark", "light": "LangChain light", **schemes.NAMES}
+KINDS = {"dark": "dark", "light": "light", **schemes.KINDS}
 MODE = mode()  # decided once, before anything draws (see appearance.py)
 _P = PALETTES[MODE]
+# A palette the person chose is drawn on its own ground, so light means a light screen on any
+# terminal; one detected from the terminal is drawn on the terminal's own background.
+PAINT = chosen() is not None
+GROUND = _P["GROUND"]  # the page behind a full-screen view, when PAINT
 
 # Chrome
 ACCENT = _P["ACCENT"]  # section titles, column headers, the active tab, "in progress"
@@ -86,3 +99,34 @@ MARK = (
     "  ▀▀█▀    ▀▀███▀▀ ",
 )
 MARK_WIDTH = len(MARK[0])
+
+
+class Ground:
+    """A view on a ground: every cell without a background of its own gets ground, and text
+    without a colour gets text, to the last row it is given."""
+
+    def __init__(self, inner: Any, ground: str = GROUND, text: str = TEXT):
+        self.inner, self.ground, self.text = inner, ground, text
+
+    def __rich_console__(self, console: Any, options: Any) -> Any:
+        from rich.segment import Segment
+        from rich.style import Style
+
+        height = options.height or console.height
+        for line in console.render_lines(self.inner, options.update(height=height),
+                                         style=Style(color=self.text, bgcolor=self.ground), pad=True):
+            yield from line
+            yield Segment.line()
+
+
+def terminal_ground() -> Any:
+    """While a full-screen view is open: the terminal window's own background in GROUND when the
+    palette was chosen, so its padding matches the painted cells (appearance.window_ground)."""
+    from .appearance import window_ground
+
+    return window_ground(GROUND if PAINT else None)
+
+
+def grounded(renderable: Any) -> Any:
+    """renderable on the palette's ground when the palette was chosen (PAINT), else as it is."""
+    return Ground(renderable) if PAINT else renderable

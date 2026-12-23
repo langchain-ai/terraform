@@ -1,4 +1,5 @@
 import io
+import os
 
 from rich.console import Console
 
@@ -215,7 +216,7 @@ def test_the_folder_item_opens_a_shell_there_and_rereads_the_files(tmp_path, mon
         went.append(path)
         conn_env(path, "c", "CONTEXT=c\n")  # a hand edit
     monkeypatch.setattr("smithtop.cli._shell", shell)
-    _, frames, _, _ = config(tmp_path, ["5", "enter", "q"], monkeypatch)
+    _, frames, _, _ = config(tmp_path, ["6", "enter", "q"], monkeypatch)
     assert went == [tmp_path]
     assert "● c" in text(frames[-1]) and "3 connections" in text(frames[-1])
 
@@ -232,3 +233,48 @@ def test_the_menu_marks_the_connection_for_the_current_context(tmp_path, monkeyp
     cm.status.found = {"a": (theme.OK, ""), "b": (theme.OK, "")}
     items = cm._items(["a", "b"], "b")
     assert [i.hint for i in items[:2]] == ["", "the current context"]
+
+
+def test_settings_turn_kubelet_stats_on_only_after_the_exec_warning(tmp_path, monkeypatch):
+    from smithtop import settings
+    two(tmp_path, monkeypatch)
+    # Settings (5th), then volume use from the kubelet (2nd): the warning's default is No.
+    _, frames, _, _ = config(tmp_path, ["5", "enter", "down", "enter", "enter", "esc", "q"],
+                             monkeypatch)
+    assert not settings.kubelet_stats()
+    warning = next(text(f) for f in frames if "Turn on volume use" in text(f))
+    assert "exec" in warning and "pods/exec" in warning
+    config(tmp_path, ["5", "enter", "down", "enter", "down", "enter", "esc", "q"], monkeypatch)
+    assert settings.kubelet_stats()
+    assert settings.path().stat().st_mode & 0o077 == 0
+    # Turning it off asks nothing.
+    config(tmp_path, ["5", "enter", "down", "enter", "esc", "q"], monkeypatch)
+    assert not settings.kubelet_stats()
+
+
+def test_settings_pick_the_colours_with_a_preview_and_start_again_in_them(tmp_path, monkeypatch):
+    from smithtop import settings
+    two(tmp_path, monkeypatch)
+    restarts = []
+    monkeypatch.setattr("smithtop.cli._restart", restarts.append)
+    # Auto, LangChain dark, LangChain light, then a scheme: each previewed as the cursor reaches it.
+    _, frames, _, _ = config(tmp_path, ["5", "enter", "enter", "down", "down", "down", "up",
+                                        "enter", "esc", "q"], monkeypatch)
+    assert settings.theme() == "light"
+    assert settings.path().read_text() == "THEME=light\n"
+    assert restarts == ["settings"]
+    pickers = [text(f) for f in frames if "✖ firing" in text(f)]
+    previewed = [next(n for n in ("Auto", "LangChain dark", "LangChain light", "Theme 1")
+                      if f" smithtop  {n}" in page) for page in pickers]
+    assert previewed == ["Auto", "LangChain dark", "LangChain light", "Theme 1", "LangChain light"]
+    assert all(g in pickers[0] for g in ("● ready", "▲ pressure", "✖ not ready", "▲ warning"))
+    # The same choice again changes nothing and starts nothing.
+    config(tmp_path, ["5", "enter", "enter", "enter", "esc", "q"], monkeypatch)
+    assert restarts == ["settings"]
+
+
+def test_after_the_restart_the_menu_opens_on_settings(tmp_path, monkeypatch):
+    two(tmp_path, monkeypatch)
+    monkeypatch.setenv("SMITHTOP_REOPEN", "settings")
+    _, frames, _, _ = config(tmp_path, ["esc", "q"], monkeypatch)
+    assert "for every connection" in text(frames[0]) and "SMITHTOP_REOPEN" not in os.environ

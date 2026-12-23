@@ -1,3 +1,5 @@
+import io
+
 from smithtop import appearance
 from smithtop.theme import PALETTES
 
@@ -8,6 +10,16 @@ def test_smithtop_theme_wins_over_everything():
                            ask_terminal=never, ask_system=never) == "light"
     assert appearance.mode({"SMITHTOP_THEME": "Dark"}, terminal=True,
                            ask_terminal=never, ask_system=never) == "dark"
+
+
+def test_the_colours_setting_beats_detection_on_a_terminal_only():
+    never = lambda: (_ for _ in ()).throw(AssertionError("asked"))  # noqa: E731
+    assert appearance.mode({}, terminal=True, ask_terminal=never, ask_system=never,
+                           setting=lambda: "light") == "light"
+    assert appearance.mode({"SMITHTOP_THEME": "dark"}, terminal=True, setting=lambda: "light") == "dark"
+    assert appearance.mode({}, terminal=False, setting=lambda: "light") == "dark"  # piped output
+    assert appearance.mode({}, terminal=True, ask_terminal=lambda: "light", ask_system=never,
+                           setting=lambda: "auto") == "light"
 
 
 def test_without_a_terminal_nothing_is_asked_and_it_is_dark():
@@ -48,7 +60,10 @@ def test_system_settings_per_platform():
     assert appearance._ask_system("darwin", lambda cmd: "Dark", no_ssh) == "dark"
     assert appearance._ask_system("darwin", lambda cmd: "", no_ssh) == "light"  # the key exists only in dark mode
     assert appearance._ask_system("darwin", lambda cmd: None, no_ssh) is None   # no defaults command
-    assert appearance._ask_system("win32", lambda cmd: "AppsUseLightTheme    REG_DWORD    0x1", no_ssh) == "light"
+    never = lambda cmd: (_ for _ in ()).throw(AssertionError("ran a command"))  # noqa: E731
+    assert appearance._ask_system("win32", never, no_ssh, windows=lambda: 1) == "light"
+    assert appearance._ask_system("win32", never, no_ssh, windows=lambda: 0) == "dark"
+    assert appearance._ask_system("win32", never, no_ssh, windows=lambda: None) is None
 
 
 def test_linux_asks_the_portal_then_gnome_then_kde():
@@ -75,3 +90,71 @@ def test_both_palettes_name_every_role():
     assert PALETTES["dark"].keys() == PALETTES["light"].keys()
     # Light mode exists because these wash out on a light background.
     assert PALETTES["light"]["ACCENT"] != "#7FC8FF" and PALETTES["light"]["OK"] != "#8CDB9B"
+
+
+def test_only_a_choice_paints_the_ground():
+    assert appearance.chosen({"SMITHTOP_THEME": "light"}, terminal=False) == "light"
+    assert appearance.chosen({}, terminal=True, setting=lambda: "dark") == "dark"
+    assert appearance.chosen({}, terminal=True, setting=lambda: "auto") is None
+    assert appearance.chosen({}, terminal=False, setting=lambda: "dark") is None
+
+
+class _Tty(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_a_chosen_ground_colours_the_whole_window_then_gives_the_terminal_its_own_back(monkeypatch):
+    monkeypatch.setattr(appearance, "_OWN", [])
+    monkeypatch.setattr(appearance, "_SET", [])
+    out = _Tty()
+    with appearance.window_ground("#F2FAFF", out, {}, own=lambda: "\x1b]11;rgb:2b2b/2f2f/3a3a\x1b\\"):
+        assert out.getvalue() == "\x1b]11;#F2FAFF\x1b\\"
+    assert out.getvalue().endswith("\x1b]11;rgb:2b2b/2f2f/3a3a\x1b\\")
+
+
+def test_a_terminal_that_keeps_its_colour_secret_is_reset_to_its_profile(monkeypatch):
+    monkeypatch.setattr(appearance, "_OWN", [])
+    monkeypatch.setattr(appearance, "_SET", [])
+    out = _Tty()
+    try:
+        with appearance.window_ground("#030710", out, {}, own=lambda: None):
+            raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        pass
+    assert out.getvalue().endswith("\x1b]111\x1b\\")  # put back even when interrupted
+
+
+def test_inside_tmux_the_sequences_pass_through_and_nothing_is_sent_without_a_choice(monkeypatch):
+    monkeypatch.setattr(appearance, "_OWN", [None])
+    out = _Tty()
+    with appearance.window_ground("#030710", out, {"TMUX": "/tmp/tmux-1/default,1,0"}):
+        pass
+    assert out.getvalue().startswith("\x1bPtmux;\x1b\x1b]11;#030710\x1b\x1b\\\x1b\\")
+    quiet = _Tty()
+    with appearance.window_ground(None, quiet, {}):
+        pass
+    piped = io.StringIO()
+    with appearance.window_ground("#030710", piped, {}):
+        pass
+    assert quiet.getvalue() == "" and piped.getvalue() == ""
+
+
+def test_a_scheme_can_be_chosen_by_name():
+    assert appearance.chosen({"SMITHTOP_THEME": "theme-6"}, terminal=False) == "theme-6"
+    assert appearance.chosen({}, terminal=True, setting=lambda: "theme-27") == "theme-27"
+    assert appearance.chosen({"SMITHTOP_THEME": "no-such"}, terminal=False) is None
+
+
+def test_one_colour_for_the_whole_run_without_a_flash_between_screens(monkeypatch):
+    monkeypatch.setattr(appearance, "_OWN", [None])
+    monkeypatch.setattr(appearance, "_SET", [])
+    out = _Tty()
+    with appearance.window_ground("#030710", out, {}):
+        for _ in range(3):  # menus opening and closing inside the run
+            with appearance.window_ground("#030710", out, {}):
+                pass
+        assert out.getvalue() == "\x1b]11;#030710\x1b\\"
+    assert out.getvalue().count("\x1b]111\x1b\\") == 1
+    appearance.give_back()  # nothing set: nothing sent
+    assert out.getvalue().count("\x1b]111\x1b\\") == 1

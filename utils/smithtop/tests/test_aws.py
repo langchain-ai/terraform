@@ -83,11 +83,11 @@ def sts():
                "AWSReservedSSO_ReadOnly_0123456789abcdef/someone@example.com"})
 
 
-def adapter(tmp_path, endpoint=HOST, http=None, clock=None, **clients):
+def adapter(tmp_path, endpoint=HOST, http=None, clock=None, kubelet_stats=False, **clients):
     http = http or FakeSession()
     api = kube_api(tmp_path, http, server=f"https://{endpoint}", context=CONTEXT,
                    user={"token": TOKEN})
-    return AwsAdapter(Config(cloud="aws"), api, session=Session(eks=eks(), sts=sts(), **clients),
+    return AwsAdapter(Config(cloud="aws", kubelet_stats=kubelet_stats), api, session=Session(eks=eks(), sts=sts(), **clients),
                       clock=clock or (lambda: 1000.0))
 
 
@@ -274,13 +274,21 @@ def test_assumed_role_credentials_are_renewed_through_sts(tmp_path, monkeypatch)
     assert len(calls) == 2
 
 
+def test_volume_use_from_the_kubelet_is_off_until_turned_on_and_never_asks_for_it(tmp_path):
+    http = FakeSession()  # any request would fail: nothing is registered
+    with pytest.raises(NotAvailable, match="Prometheus.*smithtop config > Settings"):
+        adapter(tmp_path, http=http).volume_usage(["ls"])
+    assert not [url for _, url, _ in http.calls if "/proxy/stats" in url or "/nodes" in url]
+    assert "exec" in AwsAdapter.needs["volume_usage"]
+
+
 def test_volume_use_without_nodes_proxy_is_unavailable_not_failed(tmp_path):
     http = (FakeSession()
             .add("GET", "/api/v1/nodes", (200, {"items": [{"metadata": {"name": "n1"}},
                                                          {"metadata": {"name": "n2"}}]}))
             .add("GET", "/proxy/stats/summary", (403, {"message": "forbidden"})))
     with pytest.raises(NotAvailable, match="nodes/proxy"):
-        adapter(tmp_path, http=http).volume_usage(["ls"])
+        adapter(tmp_path, http=http, kubelet_stats=True).volume_usage(["ls"])
 
 
 def test_volume_use_reads_every_node(tmp_path):
@@ -291,7 +299,7 @@ def test_volume_use_reads_every_node(tmp_path):
                                                          {"metadata": {"name": "n2"}}]}))
             .add("GET", "/nodes/n1/proxy/stats/summary", (200, summary))
             .add("GET", "/nodes/n2/proxy/stats/summary", (200, {"pods": []})))
-    assert adapter(tmp_path, http=http).volume_usage(["ls"]) == {("ls", "pg-0"): 0.4}
+    assert adapter(tmp_path, http=http, kubelet_stats=True).volume_usage(["ls"]) == {("ls", "pg-0"): 0.4}
 
 
 def test_a_node_whose_kubelet_doesnt_answer_keeps_the_other_nodes_volumes(tmp_path):
@@ -302,7 +310,7 @@ def test_a_node_whose_kubelet_doesnt_answer_keeps_the_other_nodes_volumes(tmp_pa
                                                          {"metadata": {"name": "n2"}}]}))
             .add("GET", "/nodes/n1/proxy/stats/summary", (200, summary))
             .add("GET", "/nodes/n2/proxy/stats/summary", (503, {"message": "node not ready"})))
-    assert adapter(tmp_path, http=http).volume_usage(["ls"]) == {("ls", "pg-0"): 0.4}
+    assert adapter(tmp_path, http=http, kubelet_stats=True).volume_usage(["ls"]) == {("ls", "pg-0"): 0.4}
 
 
 def _log_adapter(logs, tmp_path):
