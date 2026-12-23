@@ -37,7 +37,7 @@ from .langsmith import (
 )
 from .panel import Lines, Panel, PanelResult, box
 from .prometheus import PrometheusClient
-from .theme import BOLD_FAIL, BOLD_WARN, FAIL, G_FAIL, G_WARN, LABEL, OK, WARN
+from .theme import ACCENT, BOLD_FAIL, BOLD_WARN, FAIL, G_FAIL, G_WARN, KEY, LABEL, OK, WARN
 from .vitals import Alert, Points
 
 SHOWN = ("Write path", "Read path", "Compaction", "Stores", "Agents", "Egress")  # Resources and Scaling: tab 2
@@ -53,6 +53,12 @@ GAP = 1
 NO_DATA = "no data"
 HINT = ("LangSmith and SmithDB health needs the cluster's Prometheus (the chart's observability "
         "example) or an instance admin API key")
+
+# What a missing feature would show, for the boxes drawn in its place when placeholders are on.
+PROMETHEUS_SHOWS = ("write and read paths, compaction, stores, agents and egress, judged by the "
+                    "chart's levels and alerts")
+ADMIN_SHOWS = "ingest, trace reads, the ingest queue, SmithDB, Postgres and Redis, install-wide"
+PLACEHOLDER_MIN = 30  # narrowest a placeholder beside another box is drawn; below it goes under
 
 # Workspace boxes below the grid, in order: (panel key, box title, the panel class that draws it).
 WORKSPACE: tuple[tuple[str, str, type[Panel]], ...] = (
@@ -324,6 +330,132 @@ def _note(text: str, width: int) -> list[Segment]:
     return _lines(Text(text, style=LABEL, no_wrap=True, overflow="ellipsis"), width)[0]
 
 
+def _beside(left: list[list[Segment]], right: list[list[Segment]], left_w: int
+            ) -> list[list[Segment]]:
+    """Two blocks of drawn lines side by side, GAP apart; left is left_w wide."""
+    out = []
+    for y in range(max(len(left), len(right))):
+        row = left[y] if y < len(left) else [Segment(" " * left_w)]
+        out.append(row + [Segment(" " * GAP)] + (right[y] if y < len(right) else []))
+    return out
+
+
+@dataclass
+class Missing:
+    """A feature the tab cannot show: why, what it would show and how to add it."""
+    title: str
+    short: str  # its name in the one-column box
+    why: str
+    shows: str
+    how: str
+
+
+def _no_prometheus(deep: PanelResult | None) -> Missing:
+    how = ("install the chart's observability example, or a Prometheus behind services/proxy "
+           "(OpenShift: user workload monitoring)")
+    if deep is None:
+        why = "this connection does not read Prometheus"
+    elif deep.ok:
+        why = ("Prometheus answers, but has none of LangSmith's ingest or query metrics"
+               if deep.data.sections else
+               "Prometheus has none of the chart's LangSmith or SmithDB metrics")
+        how = "scrape LangSmith: the chart's observability settings (OpenShift: user workload monitoring)"
+    else:
+        why = deep.message or deep.status
+        if deep.status == "no access":
+            how = "a role that can get services/proxy on the Prometheus Service"
+    title = ("PROMETHEUS · NO LANGSMITH METRICS" if deep is not None and deep.ok
+             else "PROMETHEUS · NOT CONNECTED")
+    return Missing(title, "prometheus", why, PROMETHEUS_SHOWS, how)
+
+
+def _no_admin(admin: PanelResult | None) -> Missing:
+    how = "press K and paste an instance admin's API key"
+    if admin is None:
+        why = "this connection does not read the instance admin API"
+    elif admin.ok:
+        why = "the admin API has no health series yet"
+        how = "wait a minute: the install records them every minute"
+    else:
+        why = (admin.message or admin.status).removeprefix("optional: ")
+        if admin.status == "unavailable":
+            how = "a self-hosted LangSmith version with the instance health API"
+    return Missing("INSTANCE · ADMIN API · NO KEY", "admin key", why, ADMIN_SHOWS, how)
+
+
+_HIDE = Text.assemble(("p", KEY), (" hides these boxes", LABEL))
+
+
+def _placeholder(m: Missing, width: int, height: int | None = None) -> list[list[Segment]]:
+    """A muted box where a missing feature would be: why, what it would show and how to add it.
+    With height, exactly that many lines: the "p hides" line goes first when it is short."""
+    inner = width - 4
+    rows: list[list[Segment]] = []
+    for word, text in (("", m.why), ("shows ", m.shows), ("add ", m.how)):
+        rows += _lines(Text.assemble((word, ACCENT), (text, LABEL)), inner)
+    hide = _lines(_HIDE, inner)
+    if height is None:
+        rows += hide
+    else:
+        body = max(height - 2, 1)
+        rows = rows + hide if len(rows) < body else rows[:body]
+        rows += [_lines(Text(""), inner)[0]] * (body - len(rows))
+    return _box(m.title, rows, width, "off")
+
+
+def _placeholder_short(missing: list[Missing], width: int) -> list[list[Segment]]:
+    """One box for the missing features where one column is all there is: a line or two each."""
+    inner = width - 4
+    rows: list[list[Segment]] = []
+    for m in missing:
+        rows += _lines(Text.assemble((m.short + "  ", ACCENT),
+                                     (m.why, LABEL), ("  add ", ACCENT), (m.how, LABEL)), inner)
+    return _box("NOT CONNECTED", rows + _lines(_HIDE, inner), width, "off")
+
+
+def _missing_band(missing: list[Missing], width: int) -> list[list[Segment]]:
+    """A placeholder for each missing feature, side by side and of one height when two columns
+    fit, else one short box."""
+    if _columns(width)[0] == 1:
+        return _placeholder_short(missing, width)
+    left_w = (width - GAP) // 2
+    widths = (left_w, width - GAP - left_w)
+    tall = max(len(_placeholder(m, w)) for m, w in zip(missing, widths, strict=True))
+    left, right = (_placeholder(m, w, tall) for m, w in zip(missing, widths, strict=True))
+    return _beside(left, right, left_w)
+
+
+# Tabs whose rows only LangSmith's own metrics answer: without them Prometheus is not scraping it.
+SCRAPED = ("Write path", "Read path")
+
+
+def _missing(deep: PanelResult, admin: PanelResult | None) -> list[Missing]:
+    """With a grid drawn: what is missing beside it, LangSmith's metrics and the admin API."""
+    out = []
+    if not any(sec.tab in SCRAPED for sec in deep.data.sections):
+        out.append(_no_prometheus(deep))
+    if admin is None or not admin.ok or not admin.data.points:
+        out.append(_no_admin(admin))
+    return out
+
+
+def _grid_beside(deep: Deep, missing: list[Missing], width: int, height: int
+                 ) -> list[list[Segment]] | None:
+    """A grid of fewer boxes than columns, the free columns holding placeholders, or None
+    when the grid fills its columns or the band would not fit height."""
+    k, col_w = _columns(width)
+    boxes = _boxes(deep, col_w)
+    free = k - len(boxes)
+    if not missing or free < 1:
+        return None
+    missing = missing[:free]
+    tall = max([len(b[2]) for b in boxes] + [len(_placeholder(m, col_w)) for m in missing])
+    if tall > height:
+        return None
+    return _join([b[2] for b in boxes] + [_placeholder(m, col_w, tall) for m in missing],
+                 col_w, width)
+
+
 def _grid(deep: Deep, width: int, height: int) -> tuple[list[list[Segment]], int]:
     """The boxes in columns and at most height lines, the healthiest boxes the first to go; what does
     not fit is named in one line. Also the height it would take with room to spare."""
@@ -398,13 +530,27 @@ def _workspace(results: dict[str, PanelResult], width: int, height: int, skip: s
     return _join(drawn, col_w, width)
 
 
-def render_langsmith(results: dict[str, PanelResult], width: int, height: int) -> RenderableType:
-    """The tab's body in at most height lines and width columns."""
+def render_langsmith(results: dict[str, PanelResult], width: int, height: int,
+                     placeholders: bool = False) -> RenderableType:
+    """The tab's body in at most height lines and width columns.
+
+    placeholders: a missing Prometheus or admin key gets a box saying what it would show and
+    how to add it. Off, the layout is the one without them."""
     deep = results.get("ls_deep")
     lines: list[list[Segment]] = []
     admin = results.get("ls_instance")
     used_admin = False
-    if deep is not None and deep.ok and deep.data.sections:
+    beside = None
+    if placeholders and deep is not None and deep.ok and deep.data.sections:
+        beside = _grid_beside(deep.data, _missing(deep, admin), width,
+                              max(height - min(max(8, height // 3), height), 1)
+                              - (deep.data.alerts is None))
+    if beside is not None:
+        lines += beside
+        if deep.data.alerts is None:
+            lines.append(_note("the chart's alert rules could not be read: rows show values only, "
+                               "a firing alert would not show", width))
+    elif deep is not None and deep.ok and deep.data.sections:
         grid_room = height
         ws_floor = min(max(8, height // 3), height)
         natural = _grid(deep.data, width, 10_000)[1]
@@ -419,8 +565,17 @@ def render_langsmith(results: dict[str, PanelResult], width: int, height: int) -
         k, col_w = _columns(width)
         rows = health.draw(health.rows(admin.data), now=time.time(), span=vitals.MINUTES * 60,
                            width=col_w - 4)
-        lines += _box("INSTANCE · ADMIN API", [_lines(t, col_w - 4)[0] for t in rows[:height - 2]],
-                      min(width, max(col_w, 60)))
+        admin_w = min(width, max(col_w, 60))
+        drawn = _box("INSTANCE · ADMIN API", [_lines(t, col_w - 4)[0] for t in rows[:height - 2]],
+                     admin_w)
+        side = width - admin_w - GAP
+        if placeholders and side >= PLACEHOLDER_MIN:
+            drawn = _beside(drawn, _placeholder(_no_prometheus(deep), side, len(drawn)), admin_w)
+        elif placeholders:
+            drawn += _placeholder_short([_no_prometheus(deep)], width)
+        lines += drawn
+    elif placeholders:
+        lines += _missing_band([_no_prometheus(deep), _no_admin(admin)], width)
     else:
         text = HINT
         if deep is not None and not deep.ok and deep.message:

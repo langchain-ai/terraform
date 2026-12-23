@@ -360,8 +360,8 @@ def _tall_header(cfg: Config, adapter: CloudAdapter, results: dict[str, PanelRes
     fresh.append_text(_freshness(cfg, by_key, results, now, rate, label=False))
     facts.append(fresh)
     hints = [(f"1-{len(TABS)}", "tab"), ("←/→", "next tab"), ("t/T", "window"), ("u/U", "refresh rate"),
-             ("s/S", "sort pods"), ("Tab ↑/↓", "scroll a section"), ("r", "refresh now"),
-             ("q", "quit")]
+             ("s/S", "sort pods"), ("Tab ↑/↓", "scroll a section"), ("p", "placeholders"),
+             ("r", "refresh now"), ("q", "quit")]
     if many:
         hints.insert(-1, ("[/]", "connection"))
     if ask_key:
@@ -402,12 +402,15 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
                   tab: int = 0, sort: Sort = Sort(), span: float = RANGES[0],
                   rate: float | None = None, view: View | None = None,
                   switcher: list[tuple[str, str]] | None = None, back: bool = False,
-                  ask_key: bool = False) -> _Screen:
+                  ask_key: bool = False, placeholders: bool | None = None) -> _Screen:
     """One tab, filling the screen: a header, the tab bar, then the tab's panels.
 
     switcher, when several connections run, is each one's (name, style); the
     shown one is cfg.connection. ask_key: K adds the API key, which is missing.
+    placeholders: whether the LangSmith tab draws boxes for missing features
+    (default: cfg.placeholders).
     """
+    placeholders = cfg.placeholders if placeholders is None else placeholders
     rate = cfg.refresh_seconds if rate is None else rate
     by_key = {p.key: p for p in panels}
     now = last_refresh or time.time()
@@ -429,7 +432,7 @@ def render_screen(cfg: Config, panels: list[Panel], results: dict[str, PanelResu
                        GlancePage(results, now, sort, span, view, optional))
     bar = _tab_bar(tab, rate=rate, many=bool(switcher), back=back, ask_key=ask_key)
     if spec == "langsmith":
-        return _Screen(header, tall, bar, _LangSmithTab(results))
+        return _Screen(header, tall, bar, _LangSmithTab(results, placeholders))
     return _Screen(header, tall, bar,
                    ClusterPage(sections(panels, results, GLANCE_KEYS)))
 
@@ -438,8 +441,8 @@ class _LangSmithTab:
     """The LangSmith tab: deepdive.py draws it at the size the screen gives it. The module is
     imported when drawn so the dashboard runs without it."""
 
-    def __init__(self, results: dict[str, PanelResult]):
-        self.results = results
+    def __init__(self, results: dict[str, PanelResult], placeholders: bool = False):
+        self.results, self.placeholders = results, placeholders
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         try:
@@ -450,7 +453,7 @@ class _LangSmithTab:
             yield Text("langsmith tab not built yet", style=LABEL)
             return
         yield render_langsmith(self.results, options.max_width,
-                               options.height or options.max_height)
+                               options.height or options.max_height, self.placeholders)
 
 
 def _header(shown: str, switcher: list[tuple[str, str]] | None, at: str = "") -> Text:
@@ -520,7 +523,8 @@ _SEQUENCES = {b"\x1b[C": "next", b"\x1b[D": "prev", b"\x1b[Z": "focus:prev", b"\
               b"q": "quit", b"Q": "quit", b"\x03": "quit", b"r": "refresh", b"R": "refresh",
               b"s": "sort:next", b"S": "sort:reverse", b"c": "sort:cpu", b"m": "sort:mem",
               b"n": "sort:name", b"a": "sort:auto", b"t": "range:next", b"T": "range:prev",
-              b"u": "rate:next", b"U": "rate:prev", b"]": "conn:next", b"[": "conn:prev"}
+              b"u": "rate:next", b"U": "rate:prev", b"]": "conn:next", b"[": "conn:prev",
+              b"p": "placeholders", b"P": "placeholders"}
 
 
 def parse_keys(data: bytes) -> list[str]:
@@ -620,7 +624,8 @@ def key_missing(rt: Runtime) -> bool:
 
 
 def frame(rt: Runtime, switcher: list[tuple[str, str]] | None, tab: int, sort: Sort,
-          span: float, rate: float, back: bool, ask_key: bool = False) -> RenderableType:
+          span: float, rate: float, back: bool, ask_key: bool = False,
+          placeholders: bool | None = None) -> RenderableType:
     """What the live loop draws for the shown connection: why it isn't running, the
     splash until its first panel has answered, else the dashboard."""
     if rt.error:
@@ -628,7 +633,8 @@ def frame(rt: Runtime, switcher: list[tuple[str, str]] | None, tab: int, sort: S
     if not rt.results:
         return splash(rt)
     return render_screen(rt.cfg, rt.panels, rt.results, rt.adapter, time.time(), tab, sort,
-                         span, rate, rt.view, switcher, back, ask_key and key_missing(rt))
+                         span, rate, rt.view, switcher, back, ask_key and key_missing(rt),
+                         placeholders)
 
 
 def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
@@ -639,6 +645,7 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
     for rt in runtimes:  # the page's one window, whatever a fleet view had set
         rt.set_window(round(span / 60))
     rate = first.refresh_seconds if first else BASE_RATE
+    placeholders = first.placeholders if first else True  # p turns them off and on
     for rt in runtimes:
         rt.due = {p.key: 0.0 for p in rt.panels}
 
@@ -664,7 +671,7 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
 
     def draw() -> RenderableType:
         return frame(runtimes[shown], _switcher(runtimes), tab, sort, span, rate, back,
-                     on_key is not None)
+                     on_key is not None, placeholders)
 
     def add_key(live: Live, fd: int | None) -> None:
         """Gives the terminal to on_key (a hidden prompt needs a normal line), then takes
@@ -711,6 +718,9 @@ def _live(runtimes: list[Runtime], console: Console, pool: ThreadPoolExecutor,
             for a in actions:
                 if a == "key":
                     add_key(live, fd)
+                    continue
+                if a == "placeholders":
+                    placeholders = not placeholders
                     continue
                 if a in ("conn:next", "conn:prev"):
                     shown = (shown + (1 if a == "conn:next" else -1)) % len(runtimes)

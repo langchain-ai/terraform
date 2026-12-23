@@ -27,7 +27,7 @@ from rich.table import Table
 from . import __version__, menu, preflight, reach, theme
 from .cloud import KubeAPI, detect, known_cloud, make_adapter
 from .cloud import kubeconfig as kc
-from .config import CLOUDS, Config, ConfigError, LangSmithConfig, Secret, load_config
+from .config import CLOUDS, Config, ConfigError, LangSmithConfig, Secret, load_config, on_off
 from .connections import (
     LOCAL,
     NAME,
@@ -885,7 +885,7 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
         ca_bundle=q("CA bundle (PEM) that signs the install's certificate", was.ca_bundle,
                     _ca_problem, blank="this machine's trust store"),
         langsmith_version=q("LangSmith version", was.langsmith_version, blank="detect it"),
-        refresh_seconds=was.refresh_seconds)
+        refresh_seconds=was.refresh_seconds, placeholders=was.placeholders)
     _key(name, conn, was, q, console, net, pick, secret or ask, str(store.file(name)))
     if conn.ca_bundle:
         conn.ca_bundle = str(Path(conn.ca_bundle).expanduser().resolve())
@@ -934,6 +934,7 @@ FIELDS = {
     "smithdb_postgres": "SmithDB's metastore Postgres",
     "tunnel": "Tunnel command",
     "refresh_seconds": "Refresh every (seconds)",
+    "placeholders": "Placeholders for missing features (on/off)",
     "api_key_cmd": "API key command",
 }
 # The key's three settings are one item in edit's list, asked by _key.
@@ -961,6 +962,9 @@ def _setting_problem(key: str, value: str, values: dict[str, str] | None = None)
                 return "2 seconds or more"
         except ValueError:
             return "a number of seconds, e.g. 5"
+    if key == "placeholders" and value.strip().lower() not in (
+            "", "on", "off", "true", "false", "yes", "no", "1", "0"):
+        return "on or off"
     return None
 
 
@@ -971,6 +975,8 @@ def _normal(key: str, value: str) -> str:
         return str(Path(value).expanduser().resolve())
     if key == "cloud":
         return value.lower()
+    if key == "placeholders":  # on is the default, so it is saved as blank
+        return "" if on_off(value) else "off"
     if key == "api_key_env" and value == "LANGSMITH_API_KEY":
         return ""
     return value

@@ -83,6 +83,9 @@ class Config:
     # Pods every 5 s and the rest in proportion (dashboard.every): 10 s felt behind a
     # rollout. u/U still step from 2 s to 60 s, or pause.
     refresh_seconds: float = 5.0
+    # Boxes saying what a missing feature (Prometheus, an admin key) would show and how to
+    # add it. Off draws the layout without them; p changes it live.
+    placeholders: bool = True
     langsmith: LangSmithConfig = field(default_factory=LangSmithConfig)
     source: str = ""
     connection: str = ""  # the saved connection's name, when one was used
@@ -97,10 +100,17 @@ class Config:
                                   ("smithdb_postgres", self.smithdb_postgres)) if v}
 
 
+def on_off(value: Any) -> bool:
+    """A setting that is on or off: true/on/yes/1 or false/off/no/0; anything else is on."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("false", "off", "no", "0")
+
+
 KEYS = {"kubeconfig": str, "context": str, "cloud": str, "service_account": str,
         "langsmith_version": str, "ca_bundle": str, "refresh_seconds": float,
         "window_minutes": int, "postgres": str, "redis": str, "smithdb_postgres": str,
-        "tunnel": str}
+        "tunnel": str, "placeholders": on_off}
 
 
 def _apply(cfg: Config, key: str, value: Any) -> None:

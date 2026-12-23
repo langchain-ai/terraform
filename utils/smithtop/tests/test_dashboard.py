@@ -177,3 +177,7 @@ def test_several_connections_share_the_screen_and_one_that_fails_says_why(cfg, t
 
 def test_brackets_switch_connections():
     assert parse_keys(b"[]") == ["conn:prev", "conn:next"]
+
+
+def test_p_turns_the_placeholders_off_and_on():
+    assert parse_keys(b"pP") == ["placeholders", "placeholders"]

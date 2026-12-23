@@ -81,6 +81,7 @@ class Connection:
     tunnel: str = ""       # the command that opens a tunnel to the cluster: shown when it doesn't answer, never run
     refresh_seconds: str = ""  # the dashboard's starting refresh rate (u/U change it live)
     api_key_cmd: str = ""  # a command that prints this install's key
+    placeholders: str = ""  # off: no boxes for missing features (p changes it live); blank: on
     api_key: Secret = field(default_factory=lambda: Secret(None), compare=False)
     path: Path | None = field(default=None, repr=False, compare=False)
     ignored: list[str] = field(default_factory=list, repr=False, compare=False)

@@ -1,6 +1,8 @@
 """The LangSmith tab: rows from the catalog's own queries and levels, alerts on their rows, and a
 layout that fits the screen it is given."""
 
+import dataclasses
+
 import pytest
 
 from smithtop import catalog, deepdive, demo
@@ -145,6 +147,47 @@ def test_without_prometheus_the_admin_api_fills_the_tab_and_without_either_one_l
     out = plain(render_langsmith(bare, 140, 40))
     assert out.startswith(deepdive.HINT) and len(out.split("\n")) == 1
 
+
+
+def test_placeholders_fill_the_space_beside_the_admin_box_and_move_nothing():
+    results = run_panels(demo.runtime("test-eu-limits").panels, timeout=10)
+    off = plain(render_langsmith(results, 160, 40)).split("\n")
+    on = plain(render_langsmith(results, 160, 40, placeholders=True)).split("\n")
+    assert "INSTANCE · ADMIN API" in on[0] and "PROMETHEUS · NOT CONNECTED" in on[0]
+    assert "no Prometheus Service found" in "\n".join(on)
+    assert [ln[:79] for ln in on] == [ln[:79] for ln in off]  # the admin box and workspace stay put
+    assert on[8:] == off[8:]
+    narrow = plain(render_langsmith(results, 120, 40, placeholders=True))
+    assert "NOT CONNECTED" in narrow and "prometheus" in narrow
+
+
+def test_without_either_feature_each_gets_a_placeholder_that_says_how_to_add_it():
+    bare = {"ls_deep": PanelResult("unavailable", message="no Prometheus Service found"),
+            "ls_instance": PanelResult("unavailable", message="this LangSmith version has no "
+                                       "instance health API")}
+    wide = plain(render_langsmith(bare, 160, 40, placeholders=True))
+    assert "PROMETHEUS · NOT CONNECTED" in wide and "INSTANCE · ADMIN API · NO KEY" in wide
+    assert "observability example" in wide
+    assert "press K" not in wide  # a key would not help a version without the API
+    assert "p hides these boxes" in wide
+    narrow = plain(render_langsmith(bare, 100, 40, placeholders=True)).split("\n")
+    assert sum("NOT CONNECTED" in ln for ln in narrow) == 1 and len(narrow) <= 8
+
+
+
+def test_a_prometheus_without_langsmiths_series_gets_a_placeholder_in_the_free_column():
+    results = staging()
+    deep = results["ls_deep"].data
+    stores = dataclasses.replace(deep, sections=[x for x in deep.sections if x.tab == "Stores"])
+    results["ls_deep"] = PanelResult("ok", data=stores)
+    off = plain(render_langsmith(results, 160, 45)).split("\n")
+    on = plain(render_langsmith(results, 160, 45, placeholders=True)).split("\n")
+    assert "STORES" in on[0] and "PROMETHEUS · NO LANGSMITH METRICS" in on[0]
+    assert "PROMETHEUS" not in "\n".join(off)
+
+def test_nothing_missing_draws_no_placeholder():
+    results = staging()
+    assert plain(render_langsmith(results, 160, 45, True)) == plain(render_langsmith(results, 160, 45))
 
 def test_the_healthy_made_up_install_has_no_alert_on_the_tab():
     rt = demo.runtime("test-prod-us")
