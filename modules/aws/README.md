@@ -377,17 +377,15 @@ namespace and release name, `langsmith`.
 
 ### Keep the RDS PostgreSQL version
 
-0.17 defaulted `postgres_engine_version` to `16`, and 0.18 defaults it to `18`. RDS
-refuses a major version upgrade in place unless it is allowed, and the module does not
-allow it, so on an install that never set the variable the first 0.18 apply would fail
-partway, as would every apply after it. `make apply` stops on a 0.17 state until
-`terraform.tfvars` sets it. Read the version the instance runs:
+RDS refuses an in-place major upgrade unless it is explicitly allowed, and this
+module does not allow it. If an existing instance runs a different major version
+from the module default, read the running version before applying:
 
 ```bash
 aws rds describe-db-instances --query "DBInstances[?ends_with(DBInstanceIdentifier, '-pg')].[DBInstanceIdentifier,EngineVersion]" --output text
 ```
 
-and pin its major version, `16` unless you changed it:
+Then pin its major version, for example:
 
 ```hcl
 postgres_engine_version = "16"
@@ -903,17 +901,6 @@ kubectl apply -f helm/values/dataplane-rbac.yaml
 ```
 
 The manifest grants the `langsmith-host-backend` ServiceAccount (in the `langsmith` namespace) read access to pods, pod logs, deployments, and ReplicaSets in the `langsmith-agents` namespace. Without this, agent run logs will not stream in the LangSmith UI.
-
-### Moving off NGINX ingress
-
-0.18 removed `enable_nginx_ingress`. Four checks stop an upgrade that would delete a running NGINX controller, or route traffic away from it, and leave LangSmith unreachable:
-
-- `enable_nginx_ingress = true` in `terraform.tfvars` fails at plan, however Terraform runs. The `false` that earlier QuickStart runs wrote still plans.
-- `make apply` and `make quickdeploy` refuse while the Terraform state still holds the NGINX controller, even when `terraform.tfvars` no longer mentions it (`infra/scripts/upgrade-guard.sh`).
-- `make init-values` and `make deploy` stop while the last apply still ran NGINX, so the Helm steps cannot write or apply routing for a mode Terraform has not built.
-- `make quickstart` in update mode stops on a `terraform.tfvars` that sets `enable_nginx_ingress = true`, instead of preselecting ALB.
-
-To move off NGINX, keep the previous release and switch there: choose Envoy Gateway, Istio, or ALB, then run `make apply`, `make init-values`, and `make deploy` back to back. LangSmith is unreachable from the apply until the deploy finishes. Envoy Gateway and Istio keep the Terraform ALB and its hostname. ALB mode moves traffic to an ALB that the AWS Load Balancer Controller owns, so point DNS at its hostname. Upgrade after the deploy finishes.
 
 ---
 
@@ -1671,7 +1658,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `postgres_storage_gb` | `10` | no | Initial RDS storage in GB |
 | `postgres_max_storage_gb` | `100` | no | Maximum RDS storage in GB (autoscaling) |
 | `postgres_username` | `langsmith` | no | RDS database username |
-| `postgres_engine_version` | `18` | no | PostgreSQL engine version for RDS. A 0.17 install sets the version it runs, `16` unless changed; see [Keep the RDS PostgreSQL version](#keep-the-rds-postgresql-version) |
+| `postgres_engine_version` | `18` | no | PostgreSQL engine version for RDS. Pin the major version of an existing instance if it differs from the default; see [Keep the RDS PostgreSQL version](#keep-the-rds-postgresql-version) |
 | `postgres_password` | `""` | when external | RDS password — use `TF_VAR_postgres_password` |
 | `postgres_iam_database_authentication_enabled` | `true` | no | Enable IAM database authentication on RDS |
 | `postgres_deletion_protection` | `true` | no | Enable deletion protection on RDS |
@@ -1714,7 +1701,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `engine_intelligence_base_url` | `""` | no | Empty keeps the chart default (usage reporting only). `https://beacon.aws.langchain.com/intelligence` runs Engine's models on LangSmith Intelligence |
 | `enable_llm_gateway` | `false` | no | Enable the LLM Gateway (chart `agentGateway`, beta, chart 0.17). With Envoy Gateway, adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute. See [LLM Gateway](#llm-gateway) |
 | `enable_gateway_pii_redaction` | `false` | no | Add Presidio PII redaction for gateway traffic. Requires `enable_llm_gateway` |
-| `enable_smithdb` | `true` | no | Provision SmithDB PostgreSQL, S3 (no TTL rules on it; compaction handles retention, see [SMITHDB.md](SMITHDB.md#blob-storage)), IRSA, a managed node group, and EBS caches. An install upgraded from 0.17 without SmithDB sets `false` first. See [SMITHDB.md](SMITHDB.md). |
+| `enable_smithdb` | `true` | no | Provision SmithDB PostgreSQL, S3 (no TTL rules on it; compaction handles retention, see [SMITHDB.md](SMITHDB.md#blob-storage)), IRSA, a managed node group, and EBS caches. See [SMITHDB.md](SMITHDB.md). |
 | `smithdb_ingestion_enabled` | `true` | no | Write new runs to SmithDB. Counts only with `enable_smithdb = true` |
 | `smithdb_query_enabled` | `true` | no | Serve reads from SmithDB. An install with traces in ClickHouse keeps it `false` until they are migrated |
 | `smithdb_metastore_source` | `create` | no | Only `create` (dedicated RDS) from 0.18; `external` fails at plan. See [Move an external metastore to RDS](SMITHDB.md#move-an-external-metastore-to-rds) |
@@ -1741,6 +1728,9 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 ## Upgrading from 0.18
 
 0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
+
+0.19 also removes the `enable_nginx_ingress` input, which 0.18 accepted only as `false`.
+Remove it from `terraform.tfvars`. If it stays there, Terraform only warns.
 
 ### Managed CloudTrail
 
@@ -1785,6 +1775,12 @@ Destroying the bucket deletes its logs, so before upgrading, on 0.18:
 1. Back up any logs you need.
 2. Set `alb_access_logs_enabled = false` and apply.
 3. Remove the `alb_access_logs_enabled` setting.
+
+### Installs still on 0.17
+
+0.19 supports upgrades from 0.18 only.
+`make apply` and `make quickdeploy` refuse a Terraform state that was last applied by 0.16 or 0.17.
+Upgrade to 0.18 first, with the steps under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs, and then to 0.19.
 
 ---
 

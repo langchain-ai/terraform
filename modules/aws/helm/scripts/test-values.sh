@@ -274,7 +274,6 @@ deploy_checks() (
   # shellcheck disable=SC2034  # _parse_tfvar and _read_applied_flag read it
   INFRA_DIR="$1/infra"
   PATH="$STUB_BIN:$PATH"
-  _stop_if_nginx_applied || exit 1
   _values_check "$MODULE_DIR" "$1/values" || exit 1
   drift=$(_values_resolved_drift "$1/values/$_VALUES_OVERRIDES" \
     "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \

@@ -1024,17 +1024,6 @@ variable "enable_istio_gateway" {
   default     = false
 }
 
-variable "enable_nginx_ingress" {
-  type        = bool
-  description = "Removed in 0.18. Accepted only as false, which earlier QuickStart runs wrote into every terraform.tfvars, so those files still plan."
-  default     = false
-
-  validation {
-    condition     = var.enable_nginx_ingress == false
-    error_message = "enable_nginx_ingress was removed in 0.18. Applying this release would delete the NGINX controller and leave the ALB with nothing behind it. Keep the previous release until the deployment has moved to Envoy Gateway, Istio, or ALB, then remove this setting. See README.md, \"Moving off NGINX ingress\"."
-  }
-}
-
 #------------------------------------------------------------------------------
 # cert-manager (IRSA for Route 53 DNS-01 TLS)
 #------------------------------------------------------------------------------
@@ -1106,7 +1095,7 @@ variable "langsmith_polly_encryption_key" {
 #------------------------------------------------------------------------------
 variable "enable_smithdb" {
   type        = bool
-  description = "Provision the SmithDB metastore, S3 bucket, IRSA role, managed node group, and EBS cache storage. On by default: SmithDB is part of every install from 0.18. An install upgraded from 0.17 without SmithDB must set this to false, or follow SMITHDB.md, before it applies."
+  description = "Provision the SmithDB metastore, S3 bucket, IRSA role, managed node group, and EBS cache storage. Defaults to true; see SMITHDB.md to stage a migration from ClickHouse."
   default     = true
 }
 

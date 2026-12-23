@@ -241,9 +241,9 @@ postgres_username = "langsmith"
 #   db.r6g.xlarge =  4 vCPU, 32 GB RAM  (large production)
 postgres_instance_type = "db.t3.large"
 
-# Major version. A new install takes the default, 18. An install created on 0.17
-# runs 16 and must say so, because RDS refuses the major upgrade in place: see
-# ../README.md, "Keep the RDS PostgreSQL version".
+# Major version.
+# A new install takes the default, 18.
+# If an existing instance runs another major version, pin it here: see ../README.md, "Keep the RDS PostgreSQL version".
 # postgres_engine_version = "16"
 
 # Storage — starts at this size and auto-scales up to the max.
@@ -835,10 +835,8 @@ enable_bedrock_access = false
 # Pass 2 uses the repository's ~0.18.0 pin, which resolves to the latest
 # compatible 0.18.x chart unless CHART_VERSION explicitly overrides it.
 #
-# A new install writes runs to SmithDB and serves reads from it. An install with
-# traces in ClickHouse sets ingestion and query to false and stages them
-# (../SMITHDB.md); one upgraded from 0.17 without SmithDB sets enable_smithdb =
-# false before its first 0.18 apply.
+# A new install writes runs to SmithDB and serves reads from it.
+# An install with traces in ClickHouse sets ingestion and query to false and stages them (../SMITHDB.md).
 
 # enable_smithdb            = true
 # smithdb_ingestion_enabled = true
