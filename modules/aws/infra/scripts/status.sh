@@ -285,8 +285,8 @@ else
     pass "kubectl can reach the cluster"
   else
     fail "kubectl cannot reach the cluster"
-    info "If the cluster is private, you may need a bastion or VPN"
-    action "Check network access — bastion, VPN, or enable public endpoint"
+    info "A private cluster requires network access to the VPC"
+    action "Check network access, for example a VPN or public endpoint access"
   fi
 fi
 

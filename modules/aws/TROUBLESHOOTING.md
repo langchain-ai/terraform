@@ -320,7 +320,7 @@ terraform apply -var-file=terraform.tfvars
 
 **Symptom:** `kubectl` or `terraform apply` times out when run from a workstation or CI/CD runner outside the VPC.
 
-**Fix:** Check that `eks_public_access_cidrs` includes the client's public egress IP. Use a stable egress range, such as your corporate VPN, and keep the allowlist restricted. If the current restriction blocks Terraform itself, run the update from inside the VPC, for example through an existing SSM bastion.
+**Fix:** Check that `eks_public_access_cidrs` includes the client's public egress IP. Use a stable egress range, such as your corporate VPN, and keep the allowlist restricted. If the current restriction blocks Terraform itself, run the update from inside the VPC, for example through a VPN.
 
 ---
 
@@ -561,29 +561,6 @@ aws s3api put-public-access-block \
 ```
 
 **Fix — fall back to local state:** delete `infra/backend.hcl` (or remove the backend block you added to `backend.tf`) and run `make init`. Terraform then writes `terraform.tfstate` into `infra/`. Acceptable for single-operator testing only, since the state file is not shared, locked, or versioned.
-
----
-
-### Issue #22 — Bastion instance create fails: root volume smaller than AMI snapshot
-
-**Symptom:**
-```
-Error: creating EC2 Instance: operation error EC2: RunInstances, ...
-  api error InvalidBlockDeviceMapping: Volume of size 20GB is smaller than snapshot 'snap-...',
-  expect size >= 30GB
-
-  with module.bastion[0].aws_instance.bastion,
-```
-
-**Cause:** The bastion root volume defaults to 20 GB (`bastion_root_volume_size_gb` in `infra/variables.tf`, `root_volume_size_gb` in `infra/modules/bastion/variables.tf`) while the AMI in use has a 30 GB root snapshot. EC2 rejects `RunInstances` when the requested volume is smaller than the source snapshot.
-
-**Fix:** Override the size in `terraform.tfvars` and re-apply:
-
-```hcl
-bastion_root_volume_size_gb = 30   # 40 leaves headroom for kubectl and helm caches, and logs
-```
-
-If you do not need the bastion for in-VPC access, set `create_bastion = false` instead.
 
 ---
 

@@ -8,6 +8,16 @@
 # make apply and make quickdeploy run it before terraform apply.
 # It refuses:
 #
+# - any apply while the state still holds the managed CloudTrail trail or its log bucket.
+#   0.19 removed them, so the apply would delete the trail and its audit logs.
+# - any apply while the state still holds AWS Network Firewall resources or routes.
+#   0.19 removed them, so the apply could interrupt private-subnet egress or remove its filtering.
+# - any apply while the state still holds the AWS WAF web ACL or its ALB association.
+#   0.19 removed them, so the apply would remove WAF protection from the ALB.
+# - any apply while the state still holds the AWS bastion.
+#   0.19 removed it, so the apply would delete an instance operators may still use for access.
+# - any apply while the state still holds the ALB access log bucket.
+#   0.19 removed it, and destroying the bucket deletes its logs.
 # - any apply of an existing install whose terraform.tfvars still sets enable_public_eks_cluster = false, or whose state shows a private-only EKS API endpoint or cannot confirm public access.
 #   0.19 removed the private-only option, so the apply would open the API on the public endpoint.
 # - any apply while the state still holds the NGINX ingress controller.
@@ -73,7 +83,23 @@ if ! _state=$(terraform -chdir="$INFRA_DIR" state list 2>&1); then
 elif [[ -n "$_state" ]]; then
   _check_eks_api_access "$_state"
 fi
+
+if grep -qE '(^|\.)module\.cloudtrail\[0\]\.(aws_cloudtrail\.this|aws_s3_bucket(_[[:alnum:]_]+)?\.cloudtrail)(\[[0-9]+\])?$' <<< "$_state"; then
+  _refuse "this state still manages CloudTrail resources, which 0.19 removed.
+       Applying could delete the trail and its audit logs.
+       Stay on 0.18 until you have moved management of the trail and log bucket out of this Terraform state or retired them and preserved any required logs." \
+    'README.md, "Upgrading from 0.18"'
+fi
+
 [[ -n "$_state" ]] || exit 0
+
+if grep -qE '(^|\.)module\.waf\[0\]\.aws_wafv2_web_acl(_association)?\.this$' <<< "$_state"; then
+  echo "ERROR: this install still manages AWS WAF, which 0.19 removes." >&2
+  echo "       Applying 0.19 would remove WAF protection from the ALB." >&2
+  echo "       Stay on 0.18 until you move WAF management outside this Terraform root, or explicitly remove it on 0.18 if you no longer need it." >&2
+  echo '       See README.md, "Upgrading from 0.18".' >&2
+  exit 1
+fi
 
 # Any one of the three: a failed apply can leave part of the set behind.
 if grep -qE '(^|\.)(helm_release\.nginx_ingress|terraform_data\.nginx_target_group_binding|aws_vpc_security_group_ingress_rule\.alb_to_nginx)\[' <<< "$_state"; then
@@ -81,8 +107,30 @@ if grep -qE '(^|\.)(helm_release\.nginx_ingress|terraform_data\.nginx_target_gro
     'README.md, "Moving off NGINX ingress"'
 fi
 
+if grep -qE '(^|\.)module\.alb\.aws_s3_bucket(_policy|_public_access_block)?\.access_logs\[0\]$' <<< "$_state"; then
+  echo 'ERROR: this state still has Terraform-managed ALB access logs, which 0.19 removed.' >&2
+  echo '       Before upgrading, back up any logs you need: the 0.18 logging bucket is configured to delete its contents when destroyed.' >&2
+  echo '       On 0.18, set alb_access_logs_enabled to false and apply; then remove that setting before upgrading.' >&2
+  echo '       See README.md, "Upgrading from 0.18".' >&2
+  exit 1
+fi
+
 if grep -qE 'karpenter|(^|\.)kubectl_manifest\.smithdb_' <<< "$_state"; then
   _refuse "this state still has the Karpenter SmithDB node pools, and 0.18 has no Karpenter. This apply would delete them under the running SmithDB pods. Contact LangChain Support before you upgrade this install, or build a new 0.18 install."
+fi
+
+if grep -qE '(^|\.)module\.firewall\[0\]\.' <<< "$_state"; then
+  _refuse "this state still has AWS Network Firewall resources or routes, which 0.19 removed.
+       This apply could interrupt private-subnet egress or remove its filtering.
+       Stay on 0.18 and contact LangChain Support to plan the egress migration before upgrading." \
+    'README.md, "Upgrading from 0.18"'
+fi
+
+if grep -qE '(^|\.)module\.bastion\[0\]\.aws_instance\.bastion$' <<< "$_state"; then
+  _refuse "this install still manages the AWS bastion, which 0.19 removed.
+       This apply would delete it.
+       On 0.18, establish and verify another access path, set create_bastion = false and apply, then remove the bastion settings before upgrading." \
+    'README.md, "Upgrading from 0.18"'
 fi
 
 _outputs=$(terraform -chdir="$INFRA_DIR" output -json 2>&1) \
