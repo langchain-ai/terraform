@@ -79,7 +79,7 @@ Keys: `Left`/`Right` or `1`, `2` and `3` switch tabs (Glance, Cluster, LangSmith
 
 Light or dark: smithtop matches the background it is drawn on. It asks the terminal for its background colour (most terminals answer, on macOS, Linux and Windows, and tmux answers for the terminal it runs in), so a terminal that follows the system's appearance is followed too. When the terminal doesn't say, it reads `COLORFGBG`, then the desktop's setting (macOS appearance; the freedesktop portal, GNOME or KDE on Linux; the Windows app theme), skipping the desktop over SSH, and otherwise draws dark. `SMITHTOP_THEME=light` or `dark` chooses for you, as does Colours in `smithtop config` > Settings: the brand's dark and light and 30 more schemes, in a list beside a made-up dashboard that redraws in the one under the cursor, applied at once (the menu starts itself again in the new colours). A palette chosen either way is drawn on its own background, and the whole terminal window, padding included, takes that colour (OSC 11; inside tmux it needs `allow-passthrough on`) until smithtop exits, when the terminal's own colour is put back. `auto` changes neither; `NO_COLOR=1` turns colour off.
 
-**Settings** (`smithtop config` > Settings) are smithtop's own, the same for every connection, kept in `~/.config/smithtop/settings` (owner-only; a project's `.smithtop/` folder never sets them): Colours (`auto`, `dark`, `light`, or a scheme's id such as `theme-6`, also accepted by `SMITHTOP_THEME`) and Volume use from the kubelet (`off` unless you turn it on, after a warning; see Minimum access).
+**Settings** (`smithtop config` > Settings) are smithtop's own, the same for every connection, kept in `~/.config/smithtop/settings` (owner-only; a project's `.smithtop/` folder never sets them): Colours (`auto`, `dark`, `light`, or a scheme's id such as `theme-6`, also accepted by `SMITHTOP_THEME`) Volume use from the kubelet (`off` unless you turn it on, after a warning; see Minimum access), and Clusters without TLS checks (`off`: a kubeconfig with `insecure-skip-tls-verify` is refused until you turn it on, after a warning).
 
 ### What it adds for each platform
 
@@ -211,7 +211,7 @@ Put the `service_account` output in the connection's `SERVICE_ACCOUNT`. New gran
 
 ### OpenShift and OKD
 
-`examples/openshift-reader.sh`, run once as a cluster admin, creates a namespace, a service account and two cluster role bindings (`cluster-reader`, `cluster-monitoring-view`), and writes a token kubeconfig. Each is labelled `app.kubernetes.io/managed-by=smithtop-reader`, and the script stops rather than reuse one of the same name that lacks the label. It changes the cluster, so read it first.
+`examples/openshift-reader.sh`, run once as a cluster admin, creates a namespace, a service account and two cluster role bindings (`cluster-reader`, `cluster-monitoring-view`), and writes a token kubeconfig. Each is labelled `app.kubernetes.io/managed-by=smithtop-reader`, and the script stops rather than reuse one of the same name that lacks the label. If the admin kubeconfig turns off TLS checks, the script stops unless you pass `ALLOW_INSECURE=1`, because the new kubeconfig would copy that. It changes the cluster, so read it first.
 
 ```bash
 KUBECONFIG=<admin-kubeconfig> NAME=smithtop-reader examples/openshift-reader.sh ~/.kube/langsmith-<cluster> 720h

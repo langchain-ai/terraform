@@ -113,8 +113,13 @@ def test_certificate_files_resolve_against_the_kubeconfig_folder(tmp_path):
     assert c.verify == str(tmp_path / "d" / "ca.crt")
 
 
-def test_insecure_skip_verify_and_the_secret_stays_out_of_repr(tmp_path):
-    c = load(str(write_kubeconfig(tmp_path / "kc", cluster={"insecure-skip-tls-verify": True})))
+def test_a_kubeconfig_without_tls_checks_is_read_only_once_allowed(tmp_path):
+    from smithtop import settings
+    kc = str(write_kubeconfig(tmp_path / "kc", cluster={"insecure-skip-tls-verify": True}))
+    with pytest.raises(NotConfigured, match="turns off TLS checks.*Settings"):
+        load(kc)
+    settings.save({"INSECURE_TLS": "on"})
+    c = load(kc)
     assert c.verify is False and "t0ken" not in repr(c)
 
 
@@ -243,6 +248,20 @@ def test_a_bare_exec_command_is_left_to_the_path(tmp_path):
     run = Runner(credential())
     exec_api(tmp_path, run).token()
     assert run.calls[0][0][0] == "aws"
+
+
+def test_a_bare_plugin_name_is_found_only_in_absolute_path_entries(tmp_path, monkeypatch):
+    from smithtop.cloud.kubeconfig import on_path
+    # Windows would run a bare name from the working directory first: a cloned repo's aws.
+    repo, bin_ = tmp_path / "repo", tmp_path / "bin"
+    for d in (repo, repo / "tools", bin_):
+        d.mkdir()
+        (d / "aws").write_text("")
+    monkeypatch.chdir(repo)
+    env = {"PATH": f".:tools::{bin_}"}
+    assert on_path("aws", env, windows=False) == str(bin_ / "aws")
+    assert on_path("aws", {"PATH": ".:tools"}, windows=False) is None
+    assert on_path("C:\\tools\\aws.exe", env, windows=True) is None  # not bare: left as given
 
 
 # ------------------------------------------------------------------ 401s

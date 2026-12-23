@@ -36,7 +36,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -200,6 +200,32 @@ class _Impersonating(HTTPAdapter):
         return super().send(request, **kwargs)
 
 
+def on_path(name: str, env: dict[str, str] | None = None, windows: bool | None = None
+            ) -> str | None:
+    """A bare program name's full path from the absolute PATH entries only, or None.
+
+    Windows runs a bare name from the working directory before PATH, so an exec plugin
+    named `aws` would run an aws.exe planted in a cloned repository. shutil.which can add
+    the working directory too, so the search is done here.
+    """
+    windows = os.name == "nt" if windows is None else windows
+    if "/" in name or (windows and "\\" in name):
+        return None
+    env = os.environ if env is None else env
+    exts = [""]
+    if windows and not Path(name).suffix:
+        exts = [e for e in env.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    flavour = PureWindowsPath if windows else PurePosixPath
+    for d in env.get("PATH", "").split(";" if windows else ":"):
+        if not d or not flavour(d).is_absolute():
+            continue
+        for ext in exts:
+            p = Path(d) / f"{name}{ext}"
+            if p.is_file():
+                return str(p)
+    return None
+
+
 def _file_or_data(item: dict[str, Any], key: str, base: Path, suffix: str) -> str | None:
     if item.get(f"{key}-data"):
         return _private_file(base64.b64decode(item[f"{key}-data"]), suffix)
@@ -284,6 +310,12 @@ def load(explicit: str = "", context: str = "", env: dict[str, str] | None = Non
                             "different from the address yet: use a kubeconfig whose server "
                             "matches its certificate")
     if cluster.get("insecure-skip-tls-verify"):
+        from ..settings import insecure_tls
+
+        if not insecure_tls(env):
+            raise NotConfigured(f"kubeconfig context {name} turns off TLS checks "
+                                "(insecure-skip-tls-verify). Add the cluster's CA to it, or "
+                                "allow this in smithtop config > Settings.")
         verify: bool | str = False
     else:
         verify = _file_or_data(cluster, "certificate-authority", cbase.parent, ".crt") or True
@@ -324,6 +356,8 @@ class KubeAPI:
         command = str(spec.get("command") or "")
         if "/" in command and not Path(command).expanduser().is_absolute():
             command = str(self.creds.base / command)  # kubectl: relative to the kubeconfig
+        elif os.name == "nt":
+            command = on_path(command) or command
         info: dict[str, Any] = {"apiVersion": spec.get("apiVersion", ""),
                                 "kind": "ExecCredential", "spec": {"interactive": False}}
         if spec.get("provideClusterInfo"):
@@ -344,8 +378,8 @@ class KubeAPI:
             raise NoAccess(f"{what} (the kubeconfig's login) failed: {type(e).__name__}") from None
         if done.returncode != 0:
             last = (done.stderr or "").strip().splitlines()[-1:] or ["no message"]
-            raise NoAccess(f"{what} (the kubeconfig's login) failed: {last[0][:160]}; "
-                           "sign in to the cloud again (aws sso login, gcloud auth login, "
+            raise NoAccess(f"{what} (the kubeconfig's login) failed: {last[0][:160]}. "
+                           "Sign in to the cloud again (aws sso login, gcloud auth login, "
                            "az login), then restart smithtop")
         try:
             status = json.loads(done.stdout).get("status") or {}

@@ -183,7 +183,7 @@ def test_recent_errors_uses_v2_query(ls_cfg):
     assert r.ok
     # Escape sequences from the install never reach the terminal.
     item = r.data[0]
-    assert item["name"] == "age[2Jnt" and "\x1b" not in item["error_preview"]
+    assert item["name"] == "agent" and "\x1b" not in item["error_preview"]
     assert "\x07" not in item["error_preview"] and "\x9b" not in item["error_preview"]
     body = s.bodies("/api/v2/runs/query")[0]
     assert body["has_error"] is True and set(body["project_ids"]) == {P1, P2}

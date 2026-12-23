@@ -54,12 +54,17 @@ class TlsError(PanelFailed):
 # error text could carry ESC or CSI sequences that move the cursor, retitle the
 # window or set the clipboard (OSC 52) once Rich writes them to the terminal.
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# Whole sequences go first, so "\x1b[2J" leaves nothing behind, not "[2J": CSI (ESC [ or
+# 0x9b), OSC (ESC ], ended by BEL or ESC \\), and two-character escapes.
+_SEQUENCE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
+                       r"|\x1b[@-Z\\^_]")
 
 
 def printable(value: Any) -> Any:
-    """value with terminal control characters removed from every string in it."""
+    """value with terminal escape sequences and control characters removed from every
+    string in it."""
     if isinstance(value, str):
-        return _CONTROL.sub("", value)
+        return _CONTROL.sub("", _SEQUENCE.sub("", value))
     if isinstance(value, dict):
         return {printable(k): printable(v) for k, v in value.items()}
     if isinstance(value, list):

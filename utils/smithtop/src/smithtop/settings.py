@@ -1,5 +1,5 @@
-"""smithtop's own settings, the same for every connection: the colours, and whether the
-kubelet's stats may be read. They live in one file in the root folder of connections
+"""smithtop's own settings, the same for every connection: the colours, whether the
+kubelet's stats may be read, and whether a cluster without TLS checks may be read. They live in one file in the root folder of connections
 (~/.config/smithtop/settings, KEY=VALUE lines), changed in `smithtop config` > Settings.
 
 Only the root folder's file is read. A project's .smithtop/ folder can come from a cloned
@@ -26,16 +26,19 @@ class Setting:
 
 
 THEME = Setting("THEME", "Colours", ("auto", "dark", "light", *schemes.SPECS),
-                "a chosen palette paints its own background, window included; auto keeps the "
-                "terminal's. SMITHTOP_THEME still wins.")
+                "A chosen palette also paints the window background. Auto keeps the "
+                "terminal's own. SMITHTOP_THEME overrides this.")
 KUBELET_STATS = Setting(
     "KUBELET_STATS", "Volume use from the kubelet", ("off", "on"),
-    "Without a readable Prometheus, volume use can come from each node's kubelet "
-    "(/stats/summary), which needs nodes/proxy get. That permission is not read-only: "
-    "Kubernetes cannot limit it to the stats path, so it also lets the identity run commands "
-    "in any pod through the kubelet (exec, attach), bypassing pods/exec RBAC. Prefer the "
-    "cluster's Prometheus (services/proxy on its Service).")
-SETTINGS = (THEME, KUBELET_STATS)
+    "Without Prometheus, smithtop can read volume use from each node's kubelet. That needs "
+    "the nodes/proxy permission, which is not read-only. It also lets the reader run "
+    "commands in any pod, even without pods/exec. Use the cluster's Prometheus if you can.")
+INSECURE_TLS = Setting(
+    "INSECURE_TLS", "Clusters without TLS checks", ("off", "on"),
+    "Some kubeconfigs turn off certificate checks (insecure-skip-tls-verify). Anyone on the "
+    "network path can then pose as the cluster and take its token. Add the cluster's CA to "
+    "the kubeconfig instead if you can.")
+SETTINGS = (THEME, KUBELET_STATS, INSECURE_TLS)
 _BY_KEY = {s.key: s for s in SETTINGS}
 
 
@@ -77,6 +80,10 @@ def save(values: dict[str, str], env: dict[str, str] | None = None) -> Path:
 
 def kubelet_stats(env: dict[str, str] | None = None) -> bool:
     return load(env)[KUBELET_STATS.key] == "on"
+
+
+def insecure_tls(env: dict[str, str] | None = None) -> bool:
+    return load(env)[INSECURE_TLS.key] == "on"
 
 
 def theme(env: dict[str, str] | None = None) -> str:

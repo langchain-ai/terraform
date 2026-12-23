@@ -16,7 +16,9 @@
 #   NAME      namespace, service account and binding prefix (default smithtop-reader)
 #   LABEL     optional key=value put on everything created
 #   OUTPUT    kubeconfig to write (default ~/.kube/langsmith-$NAME)
-#   DURATION  token lifetime (default 720h; the cluster may cap it lower)
+#   DURATION  token lifetime (default 720h, and the cluster may cap it lower)
+#   ALLOW_INSECURE=1  copy insecure-skip-tls-verify from the admin kubeconfig. Off by
+#             default: without TLS checks anyone on the network path could take the token.
 set -euo pipefail
 
 name="${NAME:-smithtop-reader}"
@@ -51,12 +53,7 @@ own() {  # kind name [namespace] -- create arguments
   label "$kind" "$obj" "$ns"
 }
 
-own namespace "$name" ""
-own serviceaccount "$name" "$name"
-for role in cluster-reader cluster-monitoring-view; do
-  own clusterrolebinding "$name-$role" "" --clusterrole "$role" --serviceaccount "$name:$name"
-done
-
+# Settle TLS before creating anything, so a refusal leaves the cluster unchanged.
 server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
 # A cluster entry holds its CA as data, as a file path, or not at all (insecure-skip-tls-verify).
 # Writing an empty CA used to look like success and fail at the first read.
@@ -72,17 +69,36 @@ tls="certificate-authority-data: $ca"
 if [ -z "$ca" ]; then
   insecure="$(cluster_field insecure-skip-tls-verify)"
   if [ "$insecure" != "true" ]; then
-    echo "error: the current kubeconfig cluster has no CA (certificate-authority-data, certificate-authority or insecure-skip-tls-verify); fix the admin kubeconfig and run again" >&2
+    echo "error: the admin kubeconfig has no CA for this cluster. Add one and run again." >&2
     exit 1
   fi
-  echo "warning: the admin kubeconfig skips TLS verification; the new kubeconfig will too" >&2
+  # The new token is long-lived and reads the whole cluster. Without TLS checks anyone on
+  # the network path could take it, so copying that choice needs saying out loud.
+  if [ "${ALLOW_INSECURE:-}" != "1" ]; then
+    echo "error: the admin kubeconfig turns off TLS checks, and the new one would too." >&2
+    echo "       Anyone on the network path could then take its token." >&2
+    echo "       Add the cluster's CA to the admin kubeconfig, or run again with ALLOW_INSECURE=1." >&2
+    exit 1
+  fi
+  echo "warning: ALLOW_INSECURE=1, so the new kubeconfig turns off TLS checks too" >&2
   tls="insecure-skip-tls-verify: true"
 fi
+
+own namespace "$name" ""
+own serviceaccount "$name" "$name"
+for role in cluster-reader cluster-monitoring-view; do
+  own clusterrolebinding "$name-$role" "" --clusterrole "$role" --serviceaccount "$name:$name"
+done
+
 token="$(kubectl -n "$name" create token "$name" --duration "$duration")"
 
+# A new owner-only file moved into place: writing over an existing kubeconfig would keep
+# its old permissions, which may let others read the token.
 umask 077
 mkdir -p "$(dirname "$out")"
-cat >"$out" <<EOF
+tmp="$(mktemp "$(dirname "$out")/.$(basename "$out").XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<EOF
 apiVersion: v1
 kind: Config
 clusters:
@@ -99,6 +115,9 @@ contexts:
   context: {cluster: $name, user: $name}
 current-context: $name
 EOF
+chmod 600 "$tmp"
+mv -f "$tmp" "$out"
+trap - EXIT
 echo "wrote $out (a token for $name, valid for up to $duration)"
 echo "next: export KUBECONFIG=$out"
 echo "      smithtop"

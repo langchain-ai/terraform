@@ -512,7 +512,7 @@ def test_add_lists_what_the_shell_needs_before_the_questions(tmp_path):
     assert code == 1 and "nothing changed" in out and not Store(tmp_path).connections
     assert out.index("Before you start") < out.index("no file at /no/file")
     assert "fix: source set-kubeconfig.sh" in out and "gcp only" in out
-    assert "LANGSMITH_API_KEY set" not in out and "Ctrl-C now" in out  # add asks for the key
+    assert "LANGSMITH_API_KEY set" not in out and "Ctrl-C to fix" in out  # add asks for the key
 
 
 def test_add_warns_when_the_key_variable_isnt_set(tmp_path):
@@ -637,7 +637,7 @@ def test_the_api_key_is_one_edit_item_whose_choice_replaces_the_others(tmp_path)
     # "From a command" (3rd), give it, then Save.
     code, out, asked = run(tmp_path, "edit", "dev", answers=[
         "14", "3", "op read op://v/dev/key", "15"])
-    assert code == 0 and "Pick one; it replaces the others" in out
+    assert code == 0 and "Pick one to replace the others" in out
     assert "Keep it as it is (from $DEV_KEY)" in out
     c = Store(tmp_path).get("dev")
     assert (c.api_key_cmd, c.api_key_env) == ("op read op://v/dev/key", "")

@@ -131,7 +131,7 @@ def _parser() -> argparse.ArgumentParser:
                     "With no command it opens the dashboard on the kubeconfig context kubectl "
                     "points at, as k9s does.")
     ap.add_argument("-C", "--connection", metavar="NAME", action="append",
-                    help="use this saved connection instead of the current context; repeat it to "
+                    help="use this saved connection instead of the current context. Repeat it to "
                          "watch several at once ([ and ] switch between them)")
     ap.add_argument("--all", action="store_true",
                     help="watch every connection in the folder at once")
@@ -167,8 +167,8 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("-t", "--tab", help="tab to open on (or the only tab --once draws): "
                     + ", ".join(t.lower() for t, _ in TABS))
     ap.add_argument("-i", "--interval", type=float,
-                    help="refresh rate to start at, in seconds (u/U change it live; default: "
-                         "the connection's refresh_seconds, else 10)")
+                    help="refresh rate to start at, in seconds. u/U change it live. Default: "
+                         "the connection's refresh_seconds, else 10")
     ap.add_argument("--version", action="version", version=__version__)
 
     # Saved connections: a folder of NAME.env files, one per kubeconfig context.
@@ -178,8 +178,8 @@ def _parser() -> argparse.ArgumentParser:
     fl = cs.add_parser("fleet", help="every connection on one page (v picks which are shown)")
     fl.add_argument("--test", action="store_true",
                     help="add made-up clusters in every state a card can show, to try the "
-                         "view; they touch nothing and aren't saved")
-    cs.add_parser("ls", aliases=["list"], help="list connections; ● marks the one for the current context")
+                         "view. They touch nothing and aren't saved")
+    cs.add_parser("ls", aliases=["list"], help="list connections (● marks the one for the current context)")
     cs.add_parser("show", help="one connection's settings (default: the one for the "
                                "current context)") \
         .add_argument("name", nargs="?")
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
             return 0
         if args.command == "config":
             if screen is None and not (interactive and ask is input and menu.can_draw()):
-                raise StoreError("config draws a menu in a terminal; elsewhere use "
+                raise StoreError("config needs a terminal. Elsewhere use "
                                  "ls, show, add, edit and rm")
             with theme.terminal_ground():
                 return ConfigMenu(args, store, console, net, ask, pick, secret,
@@ -261,12 +261,12 @@ def main(argv: list[str] | None = None, *, store: Store | None = None, ask: Ask 
         console.print(f"[{theme.FAIL}]error:[/] {e}")
         return 2
     except (EOFError, KeyboardInterrupt):
-        console.print("\ncanceled; nothing changed")
+        console.print("\ncanceled, nothing changed")
         return 1
     except Exception as e:  # a reason, never a bare traceback
         console.print(f"[{theme.FAIL}]error:[/] {type(e).__name__}: {e}")
-        console.print("run [bold]smithtop --check[/] to see what's missing; "
-                      "set SMITHTOP_DEBUG=1 for the full traceback")
+        console.print("run [bold]smithtop --check[/] to see what's missing. "
+                      "Set SMITHTOP_DEBUG=1 for the full traceback")
         if os.environ.get("SMITHTOP_DEBUG"):
             raise
         return 1
@@ -586,7 +586,7 @@ def _trust(conn: Connection, url: str, q, console: Console, net: Net) -> None:
         console.print(f"  [{theme.LABEL}]trust its CA on this machine (the browser's store), "
                       "or give smithtop its CA bundle[/]")
         answer = q("CA bundle (PEM) that signs it", "", _ca_problem,
-                   blank="keep it; the LangSmith panels won't work")
+                   blank="skip it, and the LangSmith panels won't work")
         if not answer:
             return
         conn.ca_bundle = str(Path(answer).expanduser().resolve())
@@ -605,7 +605,7 @@ def _datastores(conn: Connection, was: Connection, hidden: dict[str, list[str]],
         setattr(conn, key, getattr(was, key))
     keys = [k for k in LOCATIONS if k in hidden or getattr(was, k)]
     if not keys:
-        console.print(f"  [{theme.LABEL}]the cluster shows where its datastores are; nothing to ask[/]")
+        console.print(f"  [{theme.LABEL}]the cluster shows where its datastores are[/]")
         return
     for kind in keys:
         seen = hidden.get(kind) or []
@@ -635,7 +635,7 @@ def _before(needs: list[preflight.Need], console: Console) -> None:
     console.print(f"  [{theme.LABEL}]· a tunnel or VPN to the cluster, if it's private "
                   "(add checks and asks for one)[/]")
     if any(not n.ok for n in needs):
-        console.print(f"  [{theme.LABEL}]Ctrl-C now to fix these first; nothing is saved until the end.[/]")
+        console.print(f"  [{theme.LABEL}]Press Ctrl-C to fix these first. Nothing is saved until the end.[/]")
     console.print()
 
 
@@ -657,14 +657,14 @@ KEEP_KEY, FILE_KEY, CMD_KEY, ENV_KEY, NO_KEY = (
     "Keep it as it is", "In the connection's file", "From a command",
     "From an environment variable", "No key")
 KEY_HELP = """\
-[bold]Where smithtop gets this install's LangSmith API key.[/] Pick one; it replaces the others.
+[bold]Where smithtop gets this install's LangSmith API key.[/] Pick one to replace the others.
   [bold]In the connection's file[/]  You paste the key once. The simplest choice.
       It's kept in {file}, which only you can read.
   [bold]From a command[/]  A command that prints the key, run each time smithtop starts,
       e.g. a password manager: [{hint}]op read op://vault/{name}/key[/]. Nothing secret is saved.
   [bold]From an environment variable[/]  You export the key in your shell before running
-      smithtop ([{hint}]export OKD_KEY=lsv2_...[/]); the file only names the variable.
-  [bold]No key[/]  The cluster panels still work; the LangSmith workspace and instance
+      smithtop ([{hint}]export OKD_KEY=lsv2_...[/]). The file only names the variable.
+  [bold]No key[/]  The cluster panels still work. The LangSmith workspace and instance
       panels say a key is missing. With one connection running, an exported
       LANGSMITH_API_KEY is still used.
 """
@@ -696,7 +696,7 @@ def _key(name: str, conn: Connection, was: Connection, q, console: Console, net:
             was.api_key, was.api_key_cmd, was.api_key_env)
     elif choice == FILE_KEY:
         hint = "blank keeps the saved one" if was.api_key else "blank for none"
-        value = ask_key(secret, console, prompt=f"API key (not shown as you type; {hint}): ")
+        value = ask_key(secret, console, prompt=f"API key (hidden as you type, {hint}): ")
         conn.api_key = Secret(value) if value else was.api_key
     elif choice == CMD_KEY:
         conn.api_key_cmd = q("Command that prints the key", was.api_key_cmd,
@@ -792,7 +792,7 @@ def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
     except (EOFError, KeyboardInterrupt):
         key = None
     if key is None:
-        console.print("canceled; nothing changed")
+        console.print("canceled, nothing changed")
         return False
     try:
         name, path = _save_key(rt.cfg, store, key)
@@ -1021,7 +1021,7 @@ def _edit(args, store: Store, console: Console, ask: Ask | None, net: Net | None
             values[setting] = _normal(setting, value)
     else:
         if ask is None:
-            raise StoreError("edit lists settings in a terminal; elsewhere give SETTING=VALUE")
+            raise StoreError("edit needs a terminal to list settings. Elsewhere give SETTING=VALUE")
         pick = pick or menu.numbered_pick(ask, console.print)
         current = 0
         while True:
@@ -1217,9 +1217,13 @@ def _colours_picker(screen: menu.Screen, current: str) -> str | None:
 
 
 GENERAL_HINTS = {
-    "THEME": f"{len(theme.PALETTES)} palettes, previewed; applies at once",
-    "KUBELET_STATS": "only without Prometheus; needs nodes/proxy, which also allows exec",
+    "THEME": f"{len(theme.PALETTES)} palettes, previewed as you scroll",
+    "KUBELET_STATS": "only without Prometheus. Also allows exec in pods.",
+    "INSECURE_TLS": "kubeconfigs with insecure-skip-tls-verify",
 }
+# What turning each risky setting on accepts, as the confirm button says it.
+ACCEPT = {"KUBELET_STATS": "Yes, turn it on: I accept that nodes/proxy allows exec",
+          "INSECURE_TLS": "Yes, turn it on: I accept tokens may be intercepted"}
 
 
 def _warning(setting: settings.Setting) -> str:
@@ -1311,9 +1315,9 @@ class ConfigMenu:
                               hint="every connection on one page"))
         items.append(Item("Add a connection…", ("add",)))
         items.append(Item("Settings…", ("general",),
-                          hint="colours, volume use from the kubelet; for every connection"))
+                          hint="colours, kubelet stats and TLS, for every connection"))
         items.append(Item("Go to the connections folder", ("folder",),
-                          hint=f"a shell in {_home_path(self.store.path)}; exit comes back"))
+                          hint=f"a shell in {_home_path(self.store.path)}. Type exit to come back"))
         items.append(Item("Quit", ("quit",)))
         return items
 
@@ -1333,9 +1337,9 @@ class ConfigMenu:
                 return "quit"
             if what == "back" or key == "back":
                 return "menu"
-            if key is settings.KUBELET_STATS:
+            if key.key in ACCEPT:
                 if values[key.key] == "off" and not self.screen.confirm(
-                        _warning(key), "Yes, turn it on: I accept that nodes/proxy allows exec"):
+                        _warning(key), ACCEPT[key.key]):
                     continue
                 values[key.key] = "on" if values[key.key] == "off" else "off"
             else:
@@ -1372,7 +1376,7 @@ class ConfigMenu:
         try:
             run()
         except (EOFError, KeyboardInterrupt):
-            self.console.print("\ncanceled; nothing changed")
+            self.console.print("\ncanceled, nothing changed")
         except (StoreError, ConfigError) as e:
             self.console.print(f"[{theme.FAIL}]error:[/] {e}")
         self._pause()

@@ -164,7 +164,7 @@ def test_the_home_screen_shows_no_key_and_dots_say_whether_each_answers(
 def test_a_step_cancelled_with_ctrl_c_returns_to_the_menu(tmp_path, monkeypatch):
     two(tmp_path, monkeypatch)
     code, frames, out, _ = config(tmp_path, ["4", "enter", "q"], monkeypatch)  # Add…
-    assert code == 0 and "canceled; nothing changed" in out and len(frames) >= 2
+    assert code == 0 and "canceled, nothing changed" in out and len(frames) >= 2
 
 
 def test_with_no_connections_the_menu_offers_to_add_one(tmp_path, monkeypatch):
@@ -180,7 +180,7 @@ def test_config_needs_a_terminal_and_commands_skip_the_menu(tmp_path, monkeypatc
     scr, frames = screen(["q"])
     assert main(["config"], store=Store(tmp_path), interactive=False,
                 console=Console(file=out), net=quiet_net()) == 2
-    assert "in a terminal" in out.getvalue()
+    assert "needs a terminal" in out.getvalue()
     main(["ls"], store=Store(tmp_path), interactive=True, console=Console(file=out, width=200),
          net=quiet_net(), screen=scr)
     assert frames == [] and "context" in out.getvalue()

@@ -11,7 +11,7 @@ from typing import Any
 
 import requests
 
-from ..errors import NotAvailable, PanelFailed, check_status
+from ..errors import NotAvailable, PanelFailed, check_status, printable
 from .base import LogBatch, LogEntry
 
 KubeGet = Callable[..., dict[str, Any]]
@@ -86,6 +86,7 @@ def entry_of(line: str, ns: str, pod: str, container: str) -> LogEntry | None:
     """A `kubectl logs --timestamps` line: an RFC 3339 time (to the nanosecond), a
     space, then the line as the container wrote it."""
     stamp, _, text = line.partition(" ")
+    text = printable(text)  # a container's output reaches the terminal: no escapes
     if not stamp.endswith("Z") or "T" not in stamp:
         return None
     whole, _, frac = stamp[:-1].partition(".")
@@ -93,7 +94,7 @@ def entry_of(line: str, ns: str, pod: str, container: str) -> LogEntry | None:
     payload = None
     if text.startswith("{"):
         try:
-            payload = json.loads(text)
+            payload = printable(json.loads(text))  # "\u001b" decodes to ESC
         except ValueError:
             payload = None
     digest = hashlib.sha1(f"{pod}/{container}/{stamp}/{text}".encode()).hexdigest()[:16]
