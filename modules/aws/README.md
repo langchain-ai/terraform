@@ -701,7 +701,7 @@ kubectl get pods -n kube-system
 
 ### Optional dedicated sandbox cluster
 
-**Encrypted host disk.** The sandbox-host nodes' 200 GiB root disk is encrypted. On an install that ran Sandboxes with an unencrypted disk, the next `make apply` replaces those nodes one at a time, in whichever cluster runs them, and sandboxes running on a node stop when it is replaced. A `sandbox_host_node_group_overrides` that sets `block_device_mappings` keeps its own disk.
+**Encrypted host disk.** The sandbox-host nodes' 200 GiB root disk is encrypted. On an install that ran Sandboxes with an unencrypted disk, the next `make apply` replaces those nodes according to their `update_config` (`max_unavailable = 1` by default), in whichever cluster runs them, and sandboxes running on a node stop when it is replaced. A `sandbox_host_node_group_overrides` that sets `block_device_mappings` keeps its own disk.
 
 `enable_sandboxes = true` uses the main EKS cluster by default. To isolate the privileged Firecracker runtime, select the dedicated-cluster topology:
 
@@ -1025,8 +1025,10 @@ enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_
 
 To deploy it:
 
-1. With Envoy Gateway as the routing mode (the default), run `make apply`. It adds the `/gateway` path to the streams
-   route; without it, model calls longer than 15 s fail. Skip this step with Istio, NGINX, or classic ALB Ingress.
+1. Run `make plan`, review the infrastructure changes, and run `make apply` in every routing mode. Depending on your
+   configuration, Terraform adds `/gateway` to Envoy Gateway's `langsmith-fleet-streams` HTTPRoute (Envoy only; without
+   it, model calls longer than 15 s fail), attaches the gateway Bedrock policy when `enable_bedrock_access = true`, and
+   adds the encrypted 100 GiB root disk when `enable_gateway_pii_redaction = true`.
 2. Run `make init-values`.
 3. Run `make deploy`.
 
@@ -1034,7 +1036,8 @@ After the deploy, an organization admin turns the gateway on for workspaces, add
 in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
 - **IRSA.** `init-values.sh` writes the gateway into `langsmith-values-overrides.yaml`, with the LangSmith IRSA role on
-  the gateway's service account. The role already trusts every service account in the namespace, so the gateway needs no IAM change.
+  the gateway's service account. The role already trusts every service account in the namespace; when
+  `enable_bedrock_access = true`, Terraform also attaches the gateway Bedrock policy to that role on `make apply`.
 - **Timeouts.** The chart's frontend allows 900 s on `/gateway` for long model calls. In front of it:
   - Envoy Gateway: Terraform adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute, which removes Envoy's 15 s
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
@@ -1053,7 +1056,8 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 - **Node disk with PII redaction.** The Presidio image does not fit beside the LangSmith images on the 20 GiB default
   root disk of the AL2023 nodes, and the kubelet evicts it. With `enable_gateway_pii_redaction = true`, Terraform gives
   every node group in `eks_managed_node_groups` that sets no `block_device_mappings` an encrypted 100 GiB gp3 root disk. A group
-  that sets its own disk keeps it. On an existing cluster, the next `make apply` replaces those nodes one at a time.
+  that sets its own disk keeps it. On an existing cluster, the next `make apply` that adds or removes this disk replaces
+  those nodes according to their `update_config` (`max_unavailable = 1` by default).
 
 ---
 

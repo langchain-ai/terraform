@@ -1049,7 +1049,7 @@ variable "enable_llm_gateway" {
 
 variable "enable_gateway_pii_redaction" {
   type        = bool
-  description = "Run the Presidio analyzer beside the LLM Gateway so it can redact PII (named entities) from gateway traffic, and turn the redaction feature on for new organizations. Requires enable_llm_gateway = true. Node groups in eks_managed_node_groups that set no block_device_mappings get an encrypted 100 GiB gp3 root disk, because the Presidio image does not fit on the 20 GiB default. On a running cluster, the apply that adds this disk replaces those nodes one at a time and restarts their pods, also when redaction was already on before this release. A node group that sets block_device_mappings keeps its disk and is not replaced. Read by init-values.sh and deploy.sh."
+  description = "Run the Presidio analyzer beside the LLM Gateway so it can redact PII (named entities) from gateway traffic, and turn the redaction feature on for new organizations. Requires enable_llm_gateway = true. Node groups in eks_managed_node_groups that set no block_device_mappings get an encrypted 100 GiB gp3 root disk, because the Presidio image does not fit on the 20 GiB default. On a running cluster, the apply that adds or removes this disk replaces those nodes according to their update_config (max_unavailable = 1 by default) and restarts their pods, also when redaction was already on before this release. A node group that sets block_device_mappings keeps its disk and is not replaced. Read by init-values.sh and deploy.sh."
   default     = false
 
   validation {

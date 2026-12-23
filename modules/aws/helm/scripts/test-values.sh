@@ -604,6 +604,11 @@ check_case() {
       grep -q 'endpoint: "https://langsmith.example.com/api"' "$dir/values/langsmith-sandbox-values-overrides.yaml" 2>/dev/null ||
         echo "the sandbox runtime file is missing or does not point at https://langsmith.example.com/api"
       ;;
+    llm-gateway)
+      has "$out" Deployment langsmith-agent-gateway || echo "llm-gateway: langsmith-agent-gateway Deployment is not rendered"
+      has "$out" Deployment langsmith-presidio-analyzer || echo "llm-gateway: langsmith-presidio-analyzer Deployment is not rendered"
+      expect_role "$out" langsmith-agent-gateway "$IRSA_ROLE" || true
+      ;;
     sso)
       [[ "$(value "$dir" config oauth enabled || true)" == true ]] || echo "config.oauth.enabled is not true"
       [[ "$(value "$dir" config basicAuth enabled || true)" == false ]] || echo "config.basicAuth.enabled is not false"

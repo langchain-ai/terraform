@@ -230,7 +230,7 @@ _existing() {
     echo "$fallback"
     return
   fi
-  val=$(_parse_tfvar "$key" 2>/dev/null) || val="$fallback"
+  val=$(_parse_tfvar_quoted "$key" 2>/dev/null || _parse_tfvar "$key" 2>/dev/null) || val="$fallback"
   echo "$val"
 }
 
@@ -1188,12 +1188,17 @@ if [[ "$ENABLE_LLM_GATEWAY" == "true" ]]; then
     && ENABLE_GATEWAY_PII="true" || ENABLE_GATEWAY_PII="false"
 fi
 
-# The node group QuickStart writes sets no disk, so PII redaction resizes it.
+# The node group QuickStart writes sets no disk, so enabling or disabling PII redaction resizes it.
 # A running cluster gets that as a node roll, including one that already had redaction on before this release.
 if [[ "$UPDATE_MODE" == "true" && "$ENABLE_GATEWAY_PII" == "true" ]]; then
   echo ""
   _yellow "WARNING"; printf ": PII redaction gives the LangSmith nodes a 100 GiB disk.\n"
-  printf "  If they still have the 20 GiB default, the next make apply replaces them one at a time, and their pods restart.\n"
+  printf "  If they still have the 20 GiB default, the next make apply replaces them according to their update_config (max_unavailable = 1 by default), and their pods restart.\n"
+  printf "  Run make plan first: a change to the default node group's launch template means a roll.\n"
+elif [[ "$UPDATE_MODE" == "true" && "$_ex_gateway_pii" == "true" && "$ENABLE_GATEWAY_PII" != "true" ]]; then
+  echo ""
+  _yellow "WARNING"; printf ": Turning PII redaction off removes the 100 GiB disk mapping from the LangSmith nodes.\n"
+  printf "  The next make apply replaces those nodes according to their update_config (max_unavailable = 1 by default), and their pods restart.\n"
   printf "  Run make plan first: a change to the default node group's launch template means a roll.\n"
 fi
 

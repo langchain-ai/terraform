@@ -57,7 +57,15 @@ lacks_key() {
 
 has_value() {
   local name="$1" file="$2" key="$3" expected="$4"
-  if awk -v key="$key" -v want="$expected" '$1 == key { found = ($3 == want) } END { exit !found }' "$file"; then
+  if awk -v key="$key" -v want="$expected" '
+    $1 == key && $2 == "=" {
+      val = $0
+      sub(/^[^=]*=[[:space:]]*/, "", val)
+      sub(/[[:space:]]*$/, "", val)
+      found = (val == want)
+    }
+    END { exit !found }
+  ' "$file"; then
     ok "$name"
   else
     bad "$name ($key is not $expected)"
@@ -218,7 +226,7 @@ log_has "summary shows reused zone" "$TMP/reuse.log" \
 echo "2. Update mode preserves DNS, SSO, product tag, and disabled SmithDB settings"
 # Preserve explicit settings changed outside QuickStart.
 # product is never asked, so only the file carries it.
-printf 'product = "langsmith"\n' >> "$REUSE_INFRA/terraform.tfvars"
+printf 'product = "AI Platform"\n' >> "$REUSE_INFRA/terraform.tfvars"
 sed -e 's/^enable_sso_oidc[[:space:]]*=.*/enable_sso_oidc = true/' \
   -e 's/^enable_smithdb[[:space:]]*=.*/enable_smithdb = false/' \
   -e 's/^smithdb_ingestion_enabled[[:space:]]*=.*/smithdb_ingestion_enabled = false/' \
@@ -233,7 +241,7 @@ has_line "existing zone ID survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "dns_existing_zone_id   = \"Z1ABCDEF123456\""
 has_line "SSO setting survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "enable_sso_oidc         = true"
-has_value "product tag survives rerun" "$REUSE_INFRA/terraform.tfvars" product '"langsmith"'
+has_value "product tag survives rerun" "$REUSE_INFRA/terraform.tfvars" product '"AI Platform"'
 has_line "admin email survives rerun" "$REUSE_INFRA/terraform.tfvars" \
   "langsmith_admin_email = \"admin@example.com\""
 has_line "disabled SmithDB survives rerun" "$REUSE_INFRA/terraform.tfvars" \
@@ -516,7 +524,7 @@ for _kv in "${GW_KEPT[@]}"; do
 done
 has_value "update mode keeps enable_llm_gateway" "$GW_INFRA/terraform.tfvars" enable_llm_gateway true
 has_value "update mode keeps enable_gateway_pii_redaction" "$GW_INFRA/terraform.tfvars" enable_gateway_pii_redaction true
-log_has "update mode warns that PII redaction can roll the nodes" "$TMP/gw-keep.log" "replaces them one at a time"
+log_has "update mode warns that PII redaction can roll the nodes" "$TMP/gw-keep.log" "according to their update_config"
 
 # Plan refuses PII redaction without the gateway.
 ADDON_TAIL=$'\nn\n'
@@ -524,6 +532,7 @@ write_update_defaults "$TMP/gw-off.answers" true
 run_wizard "update mode can turn the gateway off" "$GW_INFRA" "$TMP/gw-off.answers" "$TMP/gw-off.log"
 has_value "turning the gateway off turns PII redaction off" "$GW_INFRA/terraform.tfvars" enable_gateway_pii_redaction false
 has_value "turning the gateway off keeps Engine" "$GW_INFRA/terraform.tfvars" enable_engine true
+log_has "turning the gateway off warns about removing the 100 GiB disk" "$TMP/gw-off.log" "removes the 100 GiB disk mapping"
 
 # Preflight refuses Engine without Sandboxes, and the default answer stops the wizard.
 cp "$GW_INFRA/terraform.tfvars" "$TMP/gw.before"
