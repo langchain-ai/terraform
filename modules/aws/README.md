@@ -540,7 +540,7 @@ table also needs the pod CIDRs (`eks_pod_cidr`, or the CIDRs of
 
 | Component | Your security group must allow |
 |-----------|-------------------------------|
-| ALB | Inbound tcp/80, and tcp/443 unless `tls_certificate_source = "none"`, from `alb_allowed_cidr_blocks` and, with custom networking, the pod CIDRs. Outbound to the VPC CIDR (to reach EKS pod IPs, target-type: ip) |
+| ALB | Inbound tcp/80, and tcp/443 unless `tls_certificate_source = "none"`, from `alb_allowed_cidr_blocks` and, with custom networking, the pod CIDRs. With Engine or a separate sandbox cluster behind an internet-facing ALB, also from the public egress addresses of the nodes, such as the NAT gateway's (see [Restricted ALB](ENGINE.md#restricted-alb)). Outbound to the VPC CIDR (to reach EKS pod IPs, target-type: ip) |
 | Postgres (RDS) | Inbound tcp/5432 from within the VPC CIDR. Outbound within the VPC CIDR. With `sandbox_runtime_source = "external"`, admit the LangSmith node security group instead of the VPC CIDR, which also contains the sandbox nodes |
 | Redis (ElastiCache) | Inbound tcp/6379 from within the VPC CIDR. Outbound within the VPC CIDR. With an external sandbox runtime, the same narrowing as Postgres |
 | SmithDB metastore (RDS) | See below. This one component can have its ingress rule managed by Terraform |
@@ -1696,6 +1696,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_usage_telemetry` | `false` | no | Enable extended usage telemetry reporting |
 | `observability_collector` | `none` | no | `none`, `prometheus`, or `datadog`: scrape annotations for your own collector on the SmithDB, ingest-queue, and platform-backend pods. See [Observability](#observability) |
 | `enable_engine` | `false` | no | Enable Engine (chart 0.17+). Requires `enable_sandboxes`. Creates the Engine IRSA role with Amazon Bedrock Mantle access. See [ENGINE.md](ENGINE.md) |
+| `engine_alb_allow_nat_egress` | `true` | no | With Engine on and a narrowed `alb_allowed_cidr_blocks`, add the created VPC's NAT gateway address to the internet-facing ALB. Admits everything behind the NAT, sandboxes included. See [Restricted ALB](ENGINE.md#restricted-alb) |
 | `engine_bedrock_policy_arn` | `""` | no | IAM policy for the Engine role. Empty uses the AWS managed policy `AmazonBedrockMantleInferenceAccess` in the current partition |
 | `engine_sandbox_tenant_id` | `""` | when the shared organization has more than one workspace | Workspace ID that owns Engine's sandboxes |
 | `engine_intelligence_base_url` | `""` | no | Empty keeps the chart default (usage reporting only). `https://beacon.aws.langchain.com/intelligence` runs Engine's models on LangSmith Intelligence |
@@ -1798,6 +1799,11 @@ Before you apply:
 
 To keep the nodes where they are, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
 A separate sandbox cluster reads the same defaults, so for that one also set `subnet_ids` to the private subnets in `sandbox_host_node_group_overrides`.
+Do not do this with Engine behind a restricted ALB: nodes in a public subnet leave with their own addresses, which the ALB blocks.
+
+**Engine's NAT address is added to a restricted ALB.**
+This happens with Engine on, an internet-facing ALB in a VPC that Terraform created, and a narrowed `alb_allowed_cidr_blocks`.
+To keep the address out, set `engine_alb_allow_nat_egress = false` before you apply. See [Restricted ALB](ENGINE.md#restricted-alb).
 
 ---
 

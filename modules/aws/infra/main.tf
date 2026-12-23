@@ -250,6 +250,19 @@ check "envoy_gateway_kubernetes_range" {
   }
 }
 
+# Warn, not fail: alb_allowed_cidr_blocks may already list the egress addresses, and Terraform cannot tell.
+check "engine_reaches_restricted_alb" {
+  assert {
+    condition = (
+      !var.enable_engine
+      || var.alb_scheme == "internal"
+      || local.alb_allowlist_is_open
+      || length(local.alb_nat_egress_cidrs) > 0
+    )
+    error_message = "Engine may not reach LangSmith: alb_allowed_cidr_blocks is narrowed, and Terraform adds no NAT address for Engine. Admit the public egress addresses of the EKS nodes in that list, or on your own ALB security group. Ignore this if you already did, or if Engine and its sandboxes reach LangSmith another way. See ENGINE.md, \"Restricted ALB\"."
+  }
+}
+
 module "vpc" {
   source = "./modules/vpc"
 

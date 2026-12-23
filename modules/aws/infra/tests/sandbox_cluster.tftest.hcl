@@ -408,7 +408,7 @@ run "a_narrowed_alb_is_rejected_when_engine_opts_out_of_the_nat_entry" {
     alb_allowed_cidr_blocks     = ["198.51.100.0/24"]
   }
 
-  expect_failures = [terraform_data.validate_inputs]
+  expect_failures = [terraform_data.validate_inputs, check.engine_reaches_restricted_alb]
 }
 
 run "the_sandbox_opt_in_admits_the_nat_to_a_narrowed_alb" {

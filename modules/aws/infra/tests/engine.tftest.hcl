@@ -100,6 +100,9 @@ run "engine_omits_managed_nat_after_opt_out" {
     alb_allowed_cidr_blocks     = ["198.51.100.0/24"]
   }
 
+  # The plan must warn that nothing admits Engine to the ALB.
+  expect_failures = [check.engine_reaches_restricted_alb]
+
   override_resource {
     target          = module.vpc[0].module.vpc.aws_eip.nat[0]
     override_during = plan
@@ -155,6 +158,9 @@ run "engine_keeps_byo_vpc_allowlist_unchanged" {
     private_subnets         = ["subnet-00000000000000001", "subnet-00000000000000002"]
     public_subnets          = ["subnet-00000000000000003", "subnet-00000000000000004"]
   }
+
+  # The plan must warn, because only the operator knows the VPC's egress addresses.
+  expect_failures = [check.engine_reaches_restricted_alb]
 
   assert {
     condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24"])
