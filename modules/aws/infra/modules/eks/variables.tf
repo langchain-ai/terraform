@@ -16,7 +16,12 @@ variable "vpc_id" {
 
 variable "subnet_ids" {
   type        = list(string)
-  description = "The IDs of the subnets"
+  description = "Subnets for the EKS control plane's network interfaces."
+}
+
+variable "node_subnet_ids" {
+  type        = list(string)
+  description = "Subnets for the managed node groups. A subnet_ids in eks_managed_node_group_defaults takes precedence."
 }
 
 variable "public_cluster_enabled" {

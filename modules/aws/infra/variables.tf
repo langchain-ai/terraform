@@ -160,7 +160,7 @@ variable "create_gp3_storage_class" {
 
 variable "eks_managed_node_group_defaults" {
   type        = any
-  description = "Default configuration for EKS managed node groups. Merged over the v20 IMDS, monitoring, and AMI pins in the EKS module, so a partial override keeps those pins. Group settings still win."
+  description = "Default configuration for EKS managed node groups. Merged over the v20 IMDS, monitoring, and AMI pins in the EKS module, so a partial override keeps those pins. Node groups use the private subnets unless this sets subnet_ids. Group settings still win."
   default = {
     ami_type = "AL2023_x86_64_STANDARD"
   }

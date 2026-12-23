@@ -275,6 +275,8 @@ data "aws_subnet" "cluster" {
   id       = each.value
 }
 
+# The node groups use the private subnets only, so their traffic leaves through the NAT gateway.
+# A node in a public subnet would leave with its own public IP, which alb_nat_egress_cidrs does not cover.
 module "eks" {
   source = "./modules/eks"
 
@@ -282,6 +284,7 @@ module "eks" {
   cluster_version                 = var.eks_cluster_version
   vpc_id                          = local.vpc_id
   subnet_ids                      = concat(local.private_subnets, local.public_subnets)
+  node_subnet_ids                 = local.private_subnets
   tags                            = local.common_tags
   create_gp3_storage_class        = var.create_gp3_storage_class
   eks_managed_node_group_defaults = var.eks_managed_node_group_defaults

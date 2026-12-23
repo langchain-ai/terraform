@@ -1634,7 +1634,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_public_eks_cluster` | `true` | no | Enable public EKS API endpoint |
 | `eks_public_access_cidrs` | `["0.0.0.0/0"]` | no | CIDRs allowed to reach the public EKS API endpoint |
 | `eks_cluster_version` | `1.34` | no | EKS Kubernetes version |
-| `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups |
+| `eks_managed_node_group_defaults` | `{ami_type: AL2023}` | no | Default config for managed node groups. They use the private subnets unless this sets `subnet_ids` |
 | `eks_managed_node_groups` | `{default: m5.4xlarge}` | no | Managed node group definitions |
 | `eks_network_mode` | `node-subnet` | no | `node-subnet` or `custom-networking` (pods on dedicated pod subnets). See [pod networking](#pod-networking) |
 | `eks_pod_cidr` | `100.64.0.0/16` | no | Secondary VPC CIDR split into the pod subnets (custom networking with `create_vpc = true`) |
@@ -1781,6 +1781,23 @@ Destroying the bucket deletes its logs, so before upgrading, on 0.18:
 0.19 supports upgrades from 0.18 only.
 `make apply` and `make quickdeploy` refuse a Terraform state that was last applied by 0.16 or 0.17.
 Upgrade to 0.18 first, with the steps under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs, and then to 0.19.
+
+### What the first 0.19 apply changes
+
+The upgrade guard does not stop these changes.
+
+**Node groups are replaced.**
+0.19 places the main cluster's node groups in the private subnets only. On 0.18 they could also use the public subnets.
+Terraform creates each new group first, then EKS drains and deletes the old one.
+Before you apply:
+
+1. Plan a maintenance window. Every pod in the main cluster moves to a new node, and running sandboxes can be interrupted.
+2. Check that the private subnets have free IP addresses, and that the account has EC2 quota, for the old and new nodes together.
+3. If the cluster autoscaler has added nodes to a group, set its `desired_size` to the current count (`smithdb_node_min_count` for SmithDB). Without it, the new group starts at its minimum size.
+4. On an existing VPC, check that `private_subnets` cover every availability zone where a pod has an EBS volume. A pod whose volume is in another zone stays Pending.
+
+To keep the nodes where they are, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
+A separate sandbox cluster reads the same defaults, so for that one also set `subnet_ids` to the private subnets in `sandbox_host_node_group_overrides`.
 
 ---
 
