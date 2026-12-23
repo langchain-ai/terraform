@@ -92,7 +92,8 @@ def build_panels(cfg: Config, *, ls_session: Any = None,
         return inst.version if inst else ""
 
     panels = build_langsmith_panels(cfg.langsmith, lambda: discovery.get().langsmith_url,
-                                    cluster_version, session=ls_session)
+                                    cluster_version, session=ls_session,
+                                    pinned=lambda: discovery.get().url_source == "connection")
     return build_cloud_panels(adapter, discovery) + panels, adapter
 
 

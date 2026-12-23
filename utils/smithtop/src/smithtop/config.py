@@ -58,6 +58,9 @@ class LangSmithConfig:
     api_key_source: str = ""  # where the key came from, for messages
     ca_bundle: str = ""
     timeout_seconds: float = 15.0
+    # The key goes only to a URL the connection sets, never one discovery found
+    # (smithtop config > Settings).
+    pinned_url_only: bool = False
     window_minutes: int = 60
     max_projects: int = 10
 
@@ -139,6 +142,9 @@ def load_config(env: dict[str, str] | None = None, overrides: dict[str, Any] | N
     from .settings import kubelet_stats
 
     cfg.kubelet_stats = kubelet_stats(env)
+    from .settings import pinned_url
+
+    cfg.langsmith.pinned_url_only = pinned_url(env)
     if connection:
         from .connections import command_refusal  # connections imports this module
 

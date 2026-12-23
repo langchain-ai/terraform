@@ -44,13 +44,13 @@ from __future__ import annotations
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from .config import Secret
+from .errors import printable
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 SUFFIX = ".env"
@@ -224,7 +224,9 @@ def parse(text: str) -> dict[str, str]:
             continue
         m = _LINE.match(line)
         if m:
-            out[m.group(1)] = _unquote(m.group(2))
+            # A cloned repository's file is printed by show, --check and the menus: no
+            # escape sequence in it reaches the terminal.
+            out[m.group(1)] = printable(_unquote(m.group(2)))
     return out
 
 
@@ -276,7 +278,11 @@ def exposed(path: Path) -> str | None:
         return f"can't read {path}: {e.strerror}"
     if mode & 0o077:
         return f"{path} holds an API key but others can read it: chmod 600 '{path}'"
-    git = shutil.which("git")
+    from .cloud.kubeconfig import on_path  # here: importing cloud loads every adapter
+
+    # Never from the working directory: on Windows a bare name is looked for there first,
+    # and that can be the cloned repository holding this file.
+    git = on_path("git")
     if git:
         try:
             inside = subprocess.run([git, "-C", str(path.parent), "rev-parse",

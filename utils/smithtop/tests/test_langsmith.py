@@ -292,6 +292,19 @@ def test_api_key_is_never_sent_to_http_or_followed_across_a_redirect(ls_cfg):
     assert API_KEY not in r.message
 
 
+def test_with_the_setting_on_the_key_goes_only_to_a_url_the_connection_sets(ls_cfg):
+    from dataclasses import replace
+    cfg = replace(ls_cfg, pinned_url_only=True)
+    s = base_session()
+    discovered = LangSmithClient(cfg, lambda: LS_URL, session=s)
+    r = run_panel(ProjectsPanel(discovered, ProjectDirectory(discovered)))
+    assert r.status == "not configured" and "LANGSMITH_URL" in r.message
+    assert not any("sessions" in url for _, url, _ in s.calls)
+    assert run_panel(HealthPanel(discovered)).ok  # health sends no key
+    pinned = LangSmithClient(cfg, lambda: LS_URL, session=s, pinned=lambda: True)
+    assert run_panel(ProjectsPanel(pinned, ProjectDirectory(pinned))).ok
+
+
 def test_api_key_goes_over_plain_http_only_to_this_machine(ls_cfg):
     for url, sent in (("http://127.0.0.1:8080", True), ("http://localhost:1984", True),
                       ("http://[::1]:8080", True), ("http://10.0.0.5", False),

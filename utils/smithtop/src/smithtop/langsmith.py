@@ -57,9 +57,11 @@ def _loopback(url: str) -> bool:
 class LangSmithClient:
     """Calls the LangSmith API at the URL discovery found in the cluster."""
 
-    def __init__(self, cfg: LangSmithConfig, base_url: Callable[[], str], session: Any = None):
+    def __init__(self, cfg: LangSmithConfig, base_url: Callable[[], str], session: Any = None,
+                 pinned: Callable[[], bool] = lambda: False):
         self.cfg = cfg
         self._base_url = base_url
+        self._pinned = pinned  # whether the URL is the connection's own, not discovered
         self.session = session or requests.Session()
         # None until the first call; False when only unverified TLS worked.
         self.tls_verified: bool | None = None
@@ -77,7 +79,7 @@ class LangSmithClient:
         """Why this install won't take the key, or None: one authenticated read through
         the same call as every panel, so the https and no-redirect rules still hold."""
         probe = LangSmithClient(replace(self.cfg, api_key=Secret(key)), self._base_url,
-                                session=self.session)
+                                session=self.session, pinned=self._pinned)
         try:
             probe.get("/api/v1/sessions", params={"limit": 1})
         except NoAccess:
@@ -95,6 +97,9 @@ class LangSmithClient:
             if not self._key:
                 raise NotConfigured(f"optional: add a workspace API key (K in the dashboard, "
                                     f"or {self.cfg.key_hint()}) to see this panel")
+            if self.cfg.pinned_url_only and not self._pinned():
+                raise NotConfigured("the API key goes only to a URL you set (smithtop config "
+                                    "> Settings): set LANGSMITH_URL in the connection")
             if not base.startswith("https://") and not _loopback(base):
                 raise PanelFailed(f"{method} {path.split('?')[0]}: the LangSmith URL is not "
                                   "https, so the API key was not sent")
@@ -656,8 +661,9 @@ class InstanceHealthPanel(Panel):
 
 def build_langsmith_panels(cfg: LangSmithConfig, base_url: Callable[[], str],
                            cluster_version: Callable[[], str] = lambda: "",
-                           session: Any = None) -> list[Panel]:
-    client = LangSmithClient(cfg, base_url, session=session)
+                           session: Any = None,
+                           pinned: Callable[[], bool] = lambda: False) -> list[Panel]:
+    client = LangSmithClient(cfg, base_url, session=session, pinned=pinned)
     projects = ProjectDirectory(client)
     return [
         HealthPanel(client, cluster_version),

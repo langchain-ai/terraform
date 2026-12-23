@@ -622,6 +622,12 @@ def test_an_unreachable_cluster_shows_its_tunnel_command_and_never_runs_it(tmp_p
     assert not (tmp_path / "ran").exists()
 
 
+def test_escape_sequences_in_a_connection_file_never_reach_the_terminal(tmp_path):
+    from smithtop.connections import parse
+    values = parse('LANGSMITH_VERSION=0.18\x1b]52;c;cHduZWQ=\x07\x1b[2J\nCONTEXT="lab\x1b[31m"\n')
+    assert values == {"LANGSMITH_VERSION": "0.18", "CONTEXT": "lab"}
+
+
 def test_a_connection_can_pin_the_langsmith_url(tmp_path):
     kube(tmp_path)
     add(tmp_path, "dev")

@@ -8,8 +8,9 @@
 # Run it as a cluster admin (KUBECONFIG pointing at an admin kubeconfig), with
 # the API reachable. It changes the cluster: one namespace, one service
 # account and two cluster role bindings, all named $NAME and labelled
-# app.kubernetes.io/managed-by=smithtop-reader. It stops if any of them already
-# exists without that label. Nothing smithtop does afterwards writes anything.
+# app.kubernetes.io/managed-by=smithtop-reader. It stops if the namespace already
+# exists, unless REUSE=1 says this script made it on an earlier run. Nothing
+# smithtop does afterwards writes anything.
 #
 #   NAME=smithtop-reader LABEL=team=ops ./openshift-reader.sh [OUTPUT] [DURATION]
 #
@@ -17,6 +18,9 @@
 #   LABEL     optional key=value put on everything created
 #   OUTPUT    kubeconfig to write (default ~/.kube/langsmith-$NAME)
 #   DURATION  token lifetime (default 720h, and the cluster may cap it lower)
+#   REUSE=1   use the namespace an earlier run of this script made, e.g. for a new token.
+#             Off by default: anyone who made the namespace first could mint tokens for
+#             the service account in it, and a label can't prove who made it.
 #   ALLOW_INSECURE=1  copy insecure-skip-tls-verify from the admin kubeconfig. Off by
 #             default: without TLS checks anyone on the network path could take the token.
 set -euo pipefail
@@ -30,27 +34,15 @@ label() {  # kind name [namespace]
   kubectl label --overwrite "$1" "$2" ${3:+-n "$3"} "$LABEL" >/dev/null
 }
 
-# Everything this script creates carries this label. Anything of the same name
-# without it belongs to someone else: whoever administers an existing namespace
-# could mint tokens for a service account in it, and an existing binding may
-# already grant its role to other subjects, so neither is reused.
+# Everything this script creates carries this label, for finding it later. It is
+# not proof of who made a thing: whoever can create the namespace can label it.
 mark="app.kubernetes.io/managed-by=smithtop-reader"
 ours() {  # kind name [namespace]
   [ "$(kubectl get "$1" "$2" ${3:+-n "$3"} -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}')" = "smithtop-reader" ]
 }
-own() {  # kind name [namespace] -- create arguments
-  local kind="$1" obj="$2" ns="${3:-}"
-  shift 3
-  if kubectl get "$kind" "$obj" ${ns:+-n "$ns"} >/dev/null 2>&1; then
-    if ! ours "$kind" "$obj" "$ns"; then
-      echo "error: $kind $obj${ns:+ in $ns} already exists and was not made by this script; choose another NAME" >&2
-      exit 1
-    fi
-  else
-    kubectl create "$kind" "$obj" ${ns:+-n "$ns"} "$@"
-    kubectl label "$kind" "$obj" ${ns:+-n "$ns"} "$mark" >/dev/null
-  fi
-  label "$kind" "$obj" "$ns"
+made() {  # kind name [namespace]: label what was just created
+  kubectl label "$1" "$2" ${3:+-n "$3"} "$mark" >/dev/null
+  label "$1" "$2" "${3:-}"
 }
 
 # Settle TLS before creating anything, so a refusal leaves the cluster unchanged.
@@ -84,10 +76,41 @@ if [ -z "$ca" ]; then
   tls="insecure-skip-tls-verify: true"
 fi
 
-own namespace "$name" ""
-own serviceaccount "$name" "$name"
+# The namespace: created by this run, so nobody else administers it. An existing one
+# is used only when REUSE=1 says an earlier run made it.
+if kubectl get namespace "$name" >/dev/null 2>&1; then
+  if [ "${REUSE:-}" != "1" ]; then
+    echo "error: namespace $name already exists. If an earlier run of this script made it," >&2
+    echo "       run again with REUSE=1. Otherwise choose another NAME." >&2
+    exit 1
+  fi
+  if ! ours namespace "$name"; then
+    echo "error: namespace $name was not made by this script (no $mark label)" >&2
+    exit 1
+  fi
+else
+  kubectl create namespace "$name"
+  made namespace "$name"
+fi
+if ! kubectl -n "$name" get serviceaccount "$name" >/dev/null 2>&1; then
+  kubectl -n "$name" create serviceaccount "$name"
+  made serviceaccount "$name" "$name"
+fi
+# The bindings: only a cluster admin can make one, but an existing binding may grant
+# its role to other subjects too, so it is reused only if it binds this account alone.
 for role in cluster-reader cluster-monitoring-view; do
-  own clusterrolebinding "$name-$role" "" --clusterrole "$role" --serviceaccount "$name:$name"
+  binding="$name-$role"
+  if kubectl get clusterrolebinding "$binding" >/dev/null 2>&1; then
+    want="ClusterRole/$role ServiceAccount/$name/$name"
+    have="$(kubectl get clusterrolebinding "$binding" -o jsonpath='{.roleRef.kind}/{.roleRef.name} {range .subjects[*]}{.kind}/{.namespace}/{.name} {end}')"
+    if [ "${have% }" != "$want" ]; then
+      echo "error: cluster role binding $binding exists and grants something else ($have); choose another NAME" >&2
+      exit 1
+    fi
+  else
+    kubectl create clusterrolebinding "$binding" --clusterrole "$role" --serviceaccount "$name:$name"
+    made clusterrolebinding "$binding"
+  fi
 done
 
 token="$(kubectl -n "$name" create token "$name" --duration "$duration")"

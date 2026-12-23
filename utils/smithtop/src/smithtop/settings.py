@@ -38,7 +38,11 @@ INSECURE_TLS = Setting(
     "Some kubeconfigs turn off certificate checks (insecure-skip-tls-verify). Anyone on the "
     "network path can then pose as the cluster and take its token. Add the cluster's CA to "
     "the kubeconfig instead if you can.")
-SETTINGS = (THEME, KUBELET_STATS, INSECURE_TLS)
+PINNED_URL = Setting(
+    "PINNED_URL", "API key only to a URL you set", ("off", "on"),
+    "Off sends the key to the URL the cluster's LangSmith backends name. On sends it only "
+    "to a LANGSMITH_URL set in the connection. Use it when others can deploy to the cluster.")
+SETTINGS = (THEME, KUBELET_STATS, INSECURE_TLS, PINNED_URL)
 _BY_KEY = {s.key: s for s in SETTINGS}
 
 
@@ -84,6 +88,10 @@ def kubelet_stats(env: dict[str, str] | None = None) -> bool:
 
 def insecure_tls(env: dict[str, str] | None = None) -> bool:
     return load(env)[INSECURE_TLS.key] == "on"
+
+
+def pinned_url(env: dict[str, str] | None = None) -> bool:
+    return load(env)[PINNED_URL.key] == "on"
 
 
 def theme(env: dict[str, str] | None = None) -> str:

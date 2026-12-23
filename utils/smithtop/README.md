@@ -211,7 +211,7 @@ Put the `service_account` output in the connection's `SERVICE_ACCOUNT`. New gran
 
 ### OpenShift and OKD
 
-`examples/openshift-reader.sh`, run once as a cluster admin, creates a namespace, a service account and two cluster role bindings (`cluster-reader`, `cluster-monitoring-view`), and writes a token kubeconfig. Each is labelled `app.kubernetes.io/managed-by=smithtop-reader`, and the script stops rather than reuse one of the same name that lacks the label. If the admin kubeconfig turns off TLS checks, the script stops unless you pass `ALLOW_INSECURE=1`, because the new kubeconfig would copy that. It changes the cluster, so read it first.
+`examples/openshift-reader.sh`, run once as a cluster admin, creates a namespace, a service account and two cluster role bindings (`cluster-reader`, `cluster-monitoring-view`), and writes a token kubeconfig. Each is labelled `app.kubernetes.io/managed-by=smithtop-reader`. The script stops if the namespace already exists: run it again with `REUSE=1` only when an earlier run made it (for a new token), because whoever made a namespace can mint tokens in it. An existing binding is reused only if it binds that service account alone. If the admin kubeconfig turns off TLS checks, the script stops unless you pass `ALLOW_INSECURE=1`, because the new kubeconfig would copy that. It changes the cluster, so read it first.
 
 ```bash
 KUBECONFIG=<admin-kubeconfig> NAME=smithtop-reader examples/openshift-reader.sh ~/.kube/langsmith-<cluster> 720h

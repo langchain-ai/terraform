@@ -1222,6 +1222,7 @@ GENERAL_HINTS = {
     "THEME": f"{len(theme.PALETTES)} palettes, previewed as you scroll",
     "KUBELET_STATS": "only without Prometheus. Also allows exec in pods.",
     "INSECURE_TLS": "kubeconfigs with insecure-skip-tls-verify",
+    "PINNED_URL": "never to a URL the cluster names",
 }
 # What turning each risky setting on accepts, as the confirm button says it.
 ACCEPT = {"KUBELET_STATS": "Yes, turn it on: I accept that nodes/proxy allows exec",
@@ -1317,7 +1318,7 @@ class ConfigMenu:
                               hint="every connection on one page"))
         items.append(Item("Add a connection…", ("add",)))
         items.append(Item("Settings…", ("general",),
-                          hint="colours, kubelet stats and TLS, for every connection"))
+                          hint="colours, kubelet stats, TLS and the key's URL, for every connection"))
         items.append(Item("Go to the connections folder", ("folder",),
                           hint=f"a shell in {_home_path(self.store.path)}. Type exit to come back"))
         items.append(Item("Quit", ("quit",)))
@@ -1339,8 +1340,8 @@ class ConfigMenu:
                 return "quit"
             if what == "back" or key == "back":
                 return "menu"
-            if key.key in ACCEPT:
-                if values[key.key] == "off" and not self.screen.confirm(
+            if key.choices == ("off", "on"):
+                if key.key in ACCEPT and values[key.key] == "off" and not self.screen.confirm(
                         _warning(key), ACCEPT[key.key]):
                     continue
                 values[key.key] = "on" if values[key.key] == "off" else "off"
