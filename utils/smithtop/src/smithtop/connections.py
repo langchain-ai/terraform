@@ -74,6 +74,7 @@ class Connection:
     service_account: str = ""    # cloud metrics: the GCP SA to act as; the AWS profile or role ARN
     ca_bundle: str = ""          # PEM file for an install whose certificate is from a private CA
     langsmith_version: str = ""
+    langsmith_url: str = ""      # the install's URL; blank: the one its backends name
     api_key_env: str = ""  # the variable holding this install's key, when the file has none
     postgres: str = ""     # namespace/name in the cluster, or a host
     redis: str = ""        # namespace/name in the cluster, or a host
@@ -411,4 +412,4 @@ class Store:
             (self.path / HIDDEN).unlink(missing_ok=True)
             return
         self._make_dir()
-        (self.path / HIDDEN).write_text("".join(f"{n}\n" for n in sorted(names)))
+        _private_write(self.path / HIDDEN, "".join(f"{n}\n" for n in sorted(names)))

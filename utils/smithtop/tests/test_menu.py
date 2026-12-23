@@ -110,11 +110,11 @@ def test_show_lists_the_settings_without_the_key(tmp_path, monkeypatch):
 
 def test_the_key_is_set_in_edit_settings_on_the_normal_screen(tmp_path, monkeypatch):
     two(tmp_path, monkeypatch)
-    # Enter on b, Edit settings…; in edit's list (12 settings, the API key at 13,
-    # Save at 14): the key, in the file (the first choice), typed unseen, then Save,
+    # Enter on b, Edit settings…; in edit's list (13 settings, the API key at 14,
+    # Save at 15): the key, in the file (the first choice), typed unseen, then Save,
     # then Enter for the menu.
     _, _, out, _ = config(tmp_path, ["enter", "4", "enter", "esc", "q"], monkeypatch,
-                          answers=["13", "", "lsv2_pt_abc", "14", ""])
+                          answers=["14", "", "lsv2_pt_abc", "15", ""])
     assert "LANGSMITH_API_KEY: set" in out and "lsv2_pt_abc" not in out
     assert Store(tmp_path).get("b").api_key.get() == "lsv2_pt_abc"
 
@@ -131,9 +131,9 @@ def test_a_file_edited_by_hand_while_the_menu_is_open_is_never_overwritten(
         frames.append(1)
     monkeypatch.setattr("smithtop.cli.ConfigMenu._title",
                         lambda self, names: (hand_edit_on_first_frame(), "t")[1])
-    # Enter on b, Edit settings…, change REDIS (the 8th), Save, Enter for the menu.
+    # Enter on b, Edit settings…, change REDIS (the 9th), Save, Enter for the menu.
     config(tmp_path, ["enter", "4", "enter", "esc", "q"], monkeypatch,
-           answers=["8", "10.0.0.5", "14", ""])
+           answers=["9", "10.0.0.5", "15", ""])
     c = Store(tmp_path).get("b")
     assert c.redis == "10.0.0.5" and c.api_key.get() == "lsv2_pt_byhand"
 

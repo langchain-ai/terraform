@@ -80,6 +80,9 @@ class Config:
     cloud: str = ""       # the adapter, when detection shouldn't choose (see cloud.detect)
     service_account: str = ""  # the cloud identity for cloud metrics: GCP SA, AWS profile or role
     langsmith_version: str = ""
+    # The install's URL, when discovery shouldn't choose: backends that disagree on it
+    # get no API key until this names the right one.
+    langsmith_url: str = ""
     # Pods every 5 s and the rest in proportion (dashboard.every): 10 s felt behind a
     # rollout. u/U still step from 2 s to 60 s, or pause.
     refresh_seconds: float = 5.0
@@ -111,7 +114,7 @@ def on_off(value: Any) -> bool:
 
 
 KEYS = {"kubeconfig": str, "context": str, "cloud": str, "service_account": str,
-        "langsmith_version": str, "ca_bundle": str, "refresh_seconds": float,
+        "langsmith_version": str, "langsmith_url": str, "ca_bundle": str, "refresh_seconds": float,
         "window_minutes": int, "postgres": str, "redis": str, "smithdb_postgres": str,
         "tunnel": str, "placeholders": on_off}
 

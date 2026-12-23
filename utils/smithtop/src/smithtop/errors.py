@@ -8,6 +8,7 @@ the whole screen down.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -49,6 +50,23 @@ class TlsError(PanelFailed):
     """The server's certificate could not be verified."""
 
 
+# C0 and C1 controls but tab and newline. An install, a cloud API or a run's own
+# error text could carry ESC or CSI sequences that move the cursor, retitle the
+# window or set the clipboard (OSC 52) once Rich writes them to the terminal.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def printable(value: Any) -> Any:
+    """value with terminal control characters removed from every string in it."""
+    if isinstance(value, str):
+        return _CONTROL.sub("", value)
+    if isinstance(value, dict):
+        return {printable(k): printable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [printable(v) for v in value]
+    return value
+
+
 def redact(text: str, secrets: Iterable[str | None]) -> str:
     for s in secrets:
         if s and len(s) >= 4:
@@ -70,14 +88,14 @@ def _snippet(resp: Any) -> str:
             if body.get(key):
                 return body[key] if isinstance(body[key], str) else json.dumps(body[key])
     text = getattr(resp, "text", "") or ""
-    return text
+    return text if isinstance(text, str) else ""
 
 
 def check_status(resp: Any, what: str, secrets: Iterable[str | None] = ()) -> None:
     code = resp.status_code
     if code < 400:
         return
-    note = redact(_snippet(resp), secrets).replace("\n", " ").strip()[:160]
+    note = redact(printable(_snippet(resp)), secrets).replace("\n", " ").strip()[:160]
     msg = f"{what}: HTTP {code}" + (f" {note}" if note else "")
     if code == 403 and ("SERVICE_DISABLED" in note or "has not been used" in note
                         or "is disabled" in note):
@@ -112,6 +130,6 @@ def request_json(session: Any, method: str, url: str, *, what: str,
     if not getattr(resp, "content", b""):
         return None
     try:
-        return resp.json()
+        return printable(resp.json())
     except ValueError:
         raise PanelFailed(f"{what}: response was not JSON") from None

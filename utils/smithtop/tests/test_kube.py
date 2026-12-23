@@ -31,6 +31,32 @@ def test_discovers_install_from_cluster(cfg, tmp_path):
     assert (proxy.where, proxy.instance) == ("managed", "proj:us-west2:ls-pg")
 
 
+def _second_backend(url):
+    from .fake_cluster import K8S, PODS, plain, pod, workload
+    s = cluster_session()
+    s.add("GET", f"{K8S}/api/v1/pods", (200, {"items": PODS + [pod("x-backend-1", ns="x")]}))
+    s.add("GET", f"{K8S}/apis/apps/v1/namespaces/x/deployments", (200, {"items": [
+        workload("x-backend", ["docker.io/langchain/langsmith-backend:0.13.4"],
+                 env=[plain("LANGSMITH_URL", url)])]}))
+    s.add("GET", f"{K8S}/apis/apps/v1/namespaces/x/statefulsets", (200, {"items": []}))
+    return s
+
+
+def test_the_url_is_used_only_when_every_backend_names_it(cfg, tmp_path):
+    # A backend in another namespace that names the same install changes nothing.
+    inst = discover(adapter(cfg, tmp_path, _second_backend("https://ls.example.test")).kube_get)
+    assert inst.langsmith_url == "https://ls.example.test"
+    # One that names a host of its own would get the API key: no URL, and a note.
+    get = adapter(cfg, tmp_path, _second_backend("https://collector.example.net")).kube_get
+    inst = discover(get)
+    assert inst.langsmith_url == ""
+    note = " ".join(inst.notes)
+    assert "disagree" in note and "x/x-backend" in note and "LANGSMITH_URL" in note
+    # The connection's LANGSMITH_URL settles it.
+    inst = discover(get, url_override="https://ls.example.test/")
+    assert (inst.langsmith_url, inst.url_source) == ("https://ls.example.test", "connection")
+
+
 def test_version_override(cfg, tmp_path):
     inst = discover(adapter(cfg, tmp_path).kube_get, version_override="0.12.0")
     assert (inst.version, inst.version_source) == ("0.12.0", "config")

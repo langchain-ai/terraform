@@ -550,14 +550,30 @@ def _guess_hidden(get: KubeGet, inst: Install) -> None:
             d.guess = " or ".join(mine[:2]) + (f" (+{len(mine) - 2})" if len(mine) > 2 else "")
 
 
+def _backend_url(env: _Env) -> tuple[str, str]:
+    """The install's own URL from one backend's settings, and the setting it came from."""
+    pub = env.plain.get("LANGSMITH_PUBLIC_API_ENDPOINT", "")
+    if pub:
+        return re.sub(r"/api/?$", "", pub.rstrip("/")), "LANGSMITH_PUBLIC_API_ENDPOINT"
+    url = env.plain.get("LANGSMITH_URL", "").rstrip("/")
+    if url:
+        return (url if "://" in url else f"https://{url}"), "LANGSMITH_URL"
+    return "", ""
+
+
 def discover(get: KubeGet, version_override: str = "",
-             located: dict[str, str] | None = None) -> Install:
+             located: dict[str, str] | None = None, url_override: str = "") -> Install:
     """Finds the LangSmith install and what it uses, from the cluster alone.
 
     located names where the connection says datastores are, by LOCATIONS key
     ({"postgres": "ns/name" or host}); those replace what discovery saw.
     Datastores still hidden behind a Secret get a guess from the cluster's
     Services.
+
+    The API key goes to the URL found here, so it is used only when every
+    LangSmith backend in the cluster names the same one: a backend Deployment in
+    any other namespace could otherwise send it to a host of its own.
+    url_override (the connection's LANGSMITH_URL) replaces what discovery saw.
     """
     pods = get("/api/v1/pods", "Kubernetes pods list (all namespaces)").get("items") or []
     tags: Counter[str] = Counter()
@@ -581,6 +597,8 @@ def discover(get: KubeGet, version_override: str = "",
     backend, smithdb = _Env(), _Env()
     cm_cache: dict[str, dict[str, str]] = {}
     seen_db_workloads: set[tuple[str, str]] = set()
+    urls: dict[str, list[str]] = {}  # URL -> the backends that name it
+    url_sources: dict[str, str] = {}
 
     for ns in inst.namespaces:
         workloads = []
@@ -593,6 +611,12 @@ def discover(get: KubeGet, version_override: str = "",
             if any(BACKEND_IMAGE.search(i) for i in images) and name.endswith("-backend") \
                     and "platform" not in name and "host" not in name:
                 backend.add(get, ns, w, cm_cache)
+                own = _Env()
+                own.add(get, ns, w, cm_cache)
+                url, source = _backend_url(own)
+                if url:
+                    urls.setdefault(url, []).append(f"{ns}/{name}")
+                    url_sources.setdefault(url, source)
             if any(SMITHDB_IMAGE.search(i) for i in images):
                 smithdb.add(get, ns, w, cm_cache)
             for kind, pattern in DATASTORE_IMAGES.items():
@@ -613,14 +637,14 @@ def discover(get: KubeGet, version_override: str = "",
         inst.notes.append("LangSmith backend Deployment not found; URL and datastores unknown")
 
     # LangSmith URL, from the install's own settings.
-    pub = backend.plain.get("LANGSMITH_PUBLIC_API_ENDPOINT", "")
-    if pub:
-        inst.langsmith_url, inst.url_source = re.sub(r"/api/?$", "", pub.rstrip("/")), \
-            "LANGSMITH_PUBLIC_API_ENDPOINT"
-    elif backend.plain.get("LANGSMITH_URL"):
-        url = backend.plain["LANGSMITH_URL"].rstrip("/")
-        inst.langsmith_url = url if "://" in url else f"https://{url}"
-        inst.url_source = "LANGSMITH_URL"
+    if url_override:
+        inst.langsmith_url, inst.url_source = url_override.rstrip("/"), "connection"
+    elif len(urls) == 1:
+        inst.langsmith_url, inst.url_source = next(iter(urls)), next(iter(url_sources.values()))
+    elif urls:
+        named = "; ".join(f"{', '.join(who)} name {url}" for url, who in sorted(urls.items()))
+        inst.notes.append(f"LangSmith backends disagree on the URL ({named}), so the API key "
+                          "is not sent: set LANGSMITH_URL in the connection to the right one")
     else:
         inst.notes.append("LangSmith URL not set in the backend's environment")
 
@@ -684,11 +708,12 @@ class Discovery:
 
     def __init__(self, get: KubeGet, version_override: str = "", ttl: float = 300.0,
                  clock: Callable[[], float] | None = None,
-                 located: dict[str, str] | None = None):
+                 located: dict[str, str] | None = None, url_override: str = ""):
         import threading
         import time
 
         self._get, self._version, self._located = get, version_override, located or {}
+        self._url = url_override
         self._ttl, self._clock = ttl, clock or time.monotonic
         self._lock = threading.Lock()
         self._install: Install | None = None
@@ -697,7 +722,8 @@ class Discovery:
     def get(self) -> Install:
         with self._lock:
             if self._install is None or self._clock() - self._at > self._ttl:
-                self._install = discover(self._get, self._version, self._located)
+                self._install = discover(self._get, self._version, self._located,
+                                         self._url)
                 self._at = self._clock()
             return self._install
 

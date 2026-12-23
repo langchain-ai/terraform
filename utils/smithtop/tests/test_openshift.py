@@ -24,9 +24,9 @@ def adapter(session, tmp_path, token=TOKEN):
     return OpenShiftAdapter(Config(cloud="openshift"), api, session=session, now=lambda: NOW)
 
 
-def prometheus(session, results_by_query):
-    session.add("GET", "/routes/thanos-querier",
-                (200, {"spec": {"host": "thanos-querier-openshift-monitoring.apps.okd.test"}}))
+def prometheus(session, results_by_query, host="thanos-querier-openshift-monitoring.apps.okd.test"):
+    session.add("GET", "/ingresses/cluster", (200, {"spec": {"domain": "apps.okd.test"}}))
+    session.add("GET", "/routes/thanos-querier", (200, {"spec": {"host": host}}))
 
     def answer(method, url, kw):
         query = kw["params"]["query"]
@@ -77,6 +77,20 @@ def test_prometheus_refuses_a_context_that_impersonates(tmp_path):
     with pytest.raises(NotAvailable, match="impersonates"):
         a.cluster_resources(10)
     assert not any("thanos-querier-openshift" in url for _, url, _ in s.calls)
+
+
+def test_the_token_goes_only_to_a_route_under_the_clusters_apps_domain(tmp_path):
+    s = prometheus(FakeSession(), {}, host="thanos-querier.apps.okd.test.evil.example")
+    a = adapter(s, tmp_path)
+    with pytest.raises(NotAvailable, match="not under the cluster's apps domain"):
+        a.prometheus().run("query", "up")
+    assert not any("evil.example" in url for _, url, _ in s.calls)
+
+
+def test_without_the_ingress_config_the_api_servers_domain_is_used(tmp_path):
+    s = prometheus(FakeSession(), {}, host="thanos-querier.apps.okd.example.test")
+    s.add("GET", "/ingresses/cluster", (403, {}))
+    assert adapter(s, tmp_path)._prometheus_url() == "https://thanos-querier.apps.okd.example.test"
 
 
 def test_pod_logs_become_log_entries(tmp_path):

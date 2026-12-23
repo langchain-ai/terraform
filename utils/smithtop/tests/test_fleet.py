@@ -116,6 +116,19 @@ def test_hidden_names_ignore_connections_that_are_gone(tmp_path):
     assert not (tmp_path / "fleet-hidden").exists()
 
 
+def test_hiding_never_writes_through_a_symlink(tmp_path):
+    (tmp_path / "a.env").write_text("CONTEXT=x\n")
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (tmp_path / "fleet-hidden").symlink_to(victim)
+    s = Store(tmp_path)
+    s.set_hidden({"a"})
+    assert victim.read_text() == "keep\n"
+    assert not (tmp_path / "fleet-hidden").is_symlink() and s.hidden() == {"a"}
+    s.set_hidden(set())
+    assert not (tmp_path / "fleet-hidden").exists()
+
+
 def test_test_clusters_show_every_state_a_card_can_be_in():
     from smithtop import demo
 

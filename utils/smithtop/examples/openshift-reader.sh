@@ -7,8 +7,9 @@
 #
 # Run it as a cluster admin (KUBECONFIG pointing at an admin kubeconfig), with
 # the API reachable. It changes the cluster: one namespace, one service
-# account and two cluster role bindings, all named $NAME. Nothing smithtop
-# does afterwards writes anything.
+# account and two cluster role bindings, all named $NAME and labelled
+# app.kubernetes.io/managed-by=smithtop-reader. It stops if any of them already
+# exists without that label. Nothing smithtop does afterwards writes anything.
 #
 #   NAME=smithtop-reader LABEL=team=ops ./openshift-reader.sh [OUTPUT] [DURATION]
 #
@@ -27,16 +28,33 @@ label() {  # kind name [namespace]
   kubectl label --overwrite "$1" "$2" ${3:+-n "$3"} "$LABEL" >/dev/null
 }
 
-kubectl get namespace "$name" >/dev/null 2>&1 || kubectl create namespace "$name"
-label namespace "$name"
-kubectl -n "$name" get serviceaccount "$name" >/dev/null 2>&1 \
-  || kubectl -n "$name" create serviceaccount "$name"
-label serviceaccount "$name" "$name"
+# Everything this script creates carries this label. Anything of the same name
+# without it belongs to someone else: whoever administers an existing namespace
+# could mint tokens for a service account in it, and an existing binding may
+# already grant its role to other subjects, so neither is reused.
+mark="app.kubernetes.io/managed-by=smithtop-reader"
+ours() {  # kind name [namespace]
+  [ "$(kubectl get "$1" "$2" ${3:+-n "$3"} -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}')" = "smithtop-reader" ]
+}
+own() {  # kind name [namespace] -- create arguments
+  local kind="$1" obj="$2" ns="${3:-}"
+  shift 3
+  if kubectl get "$kind" "$obj" ${ns:+-n "$ns"} >/dev/null 2>&1; then
+    if ! ours "$kind" "$obj" "$ns"; then
+      echo "error: $kind $obj${ns:+ in $ns} already exists and was not made by this script; choose another NAME" >&2
+      exit 1
+    fi
+  else
+    kubectl create "$kind" "$obj" ${ns:+-n "$ns"} "$@"
+    kubectl label "$kind" "$obj" ${ns:+-n "$ns"} "$mark" >/dev/null
+  fi
+  label "$kind" "$obj" "$ns"
+}
+
+own namespace "$name" ""
+own serviceaccount "$name" "$name"
 for role in cluster-reader cluster-monitoring-view; do
-  kubectl get clusterrolebinding "$name-$role" >/dev/null 2>&1 \
-    || kubectl create clusterrolebinding "$name-$role" --clusterrole "$role" \
-         --serviceaccount "$name:$name"
-  label clusterrolebinding "$name-$role"
+  own clusterrolebinding "$name-$role" "" --clusterrole "$role" --serviceaccount "$name:$name"
 done
 
 server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"

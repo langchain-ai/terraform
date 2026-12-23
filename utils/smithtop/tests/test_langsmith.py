@@ -174,12 +174,17 @@ def test_run_rate_from_count_delta(ls_cfg):
 
 def test_recent_errors_uses_v2_query(ls_cfg):
     s = base_session().add("POST", "/api/v2/runs/query", (200, {"items": [
-        {"id": "r1", "name": "agent", "project_id": P1, "start_time": "2026-12-18T10:00:00Z",
-         "error_preview": "ValueError: nope"}], "next_cursor": None}))
+        {"id": "r1", "name": "age\x1b[2Jnt", "project_id": P1,
+         "start_time": "2026-12-18T10:00:00Z",
+         "error_preview": "ValueError: nope\x1b]52;c;cHduZWQ=\x07\x9b2J"}], "next_cursor": None}))
     client, projects = make(s, ls_cfg)
     panel = RecentErrorsPanel(client, projects)
     r = run_panel(panel)
     assert r.ok
+    # Escape sequences from the install never reach the terminal.
+    item = r.data[0]
+    assert item["name"] == "age[2Jnt" and "\x1b" not in item["error_preview"]
+    assert "\x07" not in item["error_preview"] and "\x9b" not in item["error_preview"]
     body = s.bodies("/api/v2/runs/query")[0]
     assert body["has_error"] is True and set(body["project_ids"]) == {P1, P2}
     assert "ERROR_PREVIEW" in body["selects"]

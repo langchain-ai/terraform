@@ -450,8 +450,8 @@ def test_edit_from_the_list_changes_one_setting_then_saves(tmp_path):
     ca = tmp_path / "ca.pem"
     ca.write_text(PEM)
     add(tmp_path, "dev")
-    # CA bundle is the 5th of 12 settings; the API key is 13th, Save 14th.
-    code, out, asked = run(tmp_path, "edit", answers=["5", "/nope.pem", str(ca), "14"])
+    # CA bundle is the 5th of 13 settings; the API key is 14th, Save 15th.
+    code, out, asked = run(tmp_path, "edit", answers=["5", "/nope.pem", str(ca), "15"])
     assert code == 0 and "no file at /nope.pem" in out
     assert Store(tmp_path).get("dev").ca_bundle == str(ca)
 
@@ -459,16 +459,16 @@ def test_edit_from_the_list_changes_one_setting_then_saves(tmp_path):
 def test_edit_picks_the_cloud_from_a_list_that_starts_with_detection(tmp_path):
     kube(tmp_path)
     add(tmp_path, "dev")
-    assert run(tmp_path, "edit", answers=["3", "4", "14"])[0] == 0      # kubernetes, aws, gcp
+    assert run(tmp_path, "edit", answers=["3", "4", "15"])[0] == 0      # kubernetes, aws, gcp
     assert Store(tmp_path).get("dev").cloud == "gcp"
-    assert run(tmp_path, "edit", answers=["3", "1", "14"])[0] == 0
+    assert run(tmp_path, "edit", answers=["3", "1", "15"])[0] == 0
     assert Store(tmp_path).get("dev").cloud == ""
 
 
 def test_edit_cancel_changes_nothing(tmp_path):
     kube(tmp_path)
     add(tmp_path, "dev")
-    code, out, _ = run(tmp_path, "edit", "dev", answers=["11", "9", "15"])
+    code, out, _ = run(tmp_path, "edit", "dev", answers=["12", "9", "16"])
     assert code == 1 and "nothing changed" in out
     assert Store(tmp_path).get("dev").refresh_seconds == ""
 
@@ -614,13 +614,21 @@ def test_an_unreachable_cluster_shows_its_tunnel_command_and_never_runs_it(tmp_p
     assert not (tmp_path / "ran").exists()
 
 
+def test_a_connection_can_pin_the_langsmith_url(tmp_path):
+    kube(tmp_path)
+    add(tmp_path, "dev")
+    assert run(tmp_path, "edit", "langsmith_url=ls.example.test")[0] == 2   # no scheme
+    assert run(tmp_path, "edit", "langsmith_url=https://ls.example.test")[0] == 0
+    assert Store(tmp_path).get("dev").langsmith_url == "https://ls.example.test"
+
+
 def test_the_api_key_is_one_edit_item_whose_choice_replaces_the_others(tmp_path):
     kube(tmp_path)
     conn_env(tmp_path, "dev", "CONTEXT=lab\nLANGSMITH_API_KEY_ENV=DEV_KEY\n")
-    # The API key (13th): it explains the choices, keeping $DEV_KEY is first; pick
+    # The API key (14th): it explains the choices, keeping $DEV_KEY is first; pick
     # "From a command" (3rd), give it, then Save.
     code, out, asked = run(tmp_path, "edit", "dev", answers=[
-        "13", "3", "op read op://v/dev/key", "14"])
+        "14", "3", "op read op://v/dev/key", "15"])
     assert code == 0 and "Pick one; it replaces the others" in out
     assert "Keep it as it is (from $DEV_KEY)" in out
     c = Store(tmp_path).get("dev")

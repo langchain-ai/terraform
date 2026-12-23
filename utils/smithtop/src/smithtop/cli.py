@@ -103,7 +103,7 @@ def _look(conn: Connection) -> Found:
                  langsmith=LangSmithConfig(ca_bundle=conn.ca_bundle))
     adapter = make_adapter(cfg)
     get = adapter.kube_get
-    inst = kube.discover(get)
+    inst = kube.discover(get, url_override=conn.langsmith_url)
     hidden = sorted({kube.location_key(d) for d in inst.datastores if d.where == "hidden"}
                     - {""})
     found = [(c.kind, c.location) for c in kube.suggest_datastores(get)] if hidden else []
@@ -891,7 +891,8 @@ def _add(args, store: Store, console: Console, ask: Ask | None, net: Net | None 
         ca_bundle=q("CA bundle (PEM) that signs the install's certificate", was.ca_bundle,
                     _ca_problem, blank="this machine's trust store"),
         langsmith_version=q("LangSmith version", was.langsmith_version, blank="detect it"),
-        refresh_seconds=was.refresh_seconds, placeholders=was.placeholders)
+        refresh_seconds=was.refresh_seconds, placeholders=was.placeholders,
+        langsmith_url=was.langsmith_url)
     _key(name, conn, was, q, console, net, pick, secret or ask, str(store.file(name)))
     if conn.ca_bundle:
         conn.ca_bundle = str(Path(conn.ca_bundle).expanduser().resolve())
@@ -934,6 +935,7 @@ FIELDS = {
     "service_account": "Cloud identity (GCP service account / AWS profile)",
     "ca_bundle": "CA bundle",
     "langsmith_version": "LangSmith version",
+    "langsmith_url": "LangSmith URL (blank: from the cluster)",
     "api_key_env": "API key variable",
     "postgres": "LangSmith's Postgres",
     "redis": "LangSmith's Redis",
@@ -960,6 +962,8 @@ def _setting_problem(key: str, value: str, values: dict[str, str] | None = None)
         return _ca_problem(value)
     if key == "kubeconfig":
         return _file_problem(value)
+    if key == "langsmith_url" and value and not re.match(r"https?://[^/\s]+", value):
+        return "the install's address, e.g. https://langsmith.example.com"
     if key == "api_key_env" and value and not value.replace("_", "").isalnum():
         return "an environment variable name: letters, digits and _"
     if key == "refresh_seconds" and value:

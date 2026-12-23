@@ -84,7 +84,8 @@ def build_panels(cfg: Config, *, ls_session: Any = None,
                  adapter: CloudAdapter | None = None) -> tuple[list[Panel], CloudAdapter]:
     """Every panel, sharing one cloud adapter and one discovery of the install."""
     adapter = adapter or make_adapter(cfg)
-    discovery = Discovery(adapter.kube_get, cfg.langsmith_version, located=cfg.datastores)
+    discovery = Discovery(adapter.kube_get, cfg.langsmith_version, located=cfg.datastores,
+                          url_override=cfg.langsmith_url)
 
     def cluster_version() -> str:
         inst = discovery.peek()

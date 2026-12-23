@@ -17,11 +17,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
 from ..config import Config
-from ..errors import NoAccess, NotAvailable, request_json
+from ..errors import NoAccess, NotAvailable, PanelError, request_json
 from ..prometheus import PrometheusClient
 from .base import LogHistory
 from .kubeconfig import KubeAPI
@@ -61,11 +62,32 @@ class OpenShiftAdapter(KubernetesAdapter):
         if self._prometheus is None:
             route = self.kube_get("/apis/route.openshift.io/v1/namespaces/openshift-monitoring/"
                                   "routes/thanos-querier", "OpenShift thanos-querier route")
-            host = (route.get("spec") or {}).get("host")
+            host = str((route.get("spec") or {}).get("host") or "").lower().rstrip(".")
             if not host:
                 raise NotAvailable("the thanos-querier route has no host")
+            domain = self._apps_domain()
+            if not domain or not (host == domain or host.endswith(f".{domain}")):
+                # The bearer token goes to this host. A route pointed elsewhere would
+                # hand it to whoever answers there.
+                raise NotAvailable(f"the thanos-querier route's host {host} is not under the "
+                                   f"cluster's apps domain ({domain or 'unknown'}), so the token "
+                                   "was not sent")
             self._prometheus = f"https://{host}"
         return self._prometheus
+
+    def _apps_domain(self) -> str:
+        """The domain the cluster serves routes under: the ingress config's (apps.X), or
+        the API server's own (X, from api.X) when that config can't be read."""
+        try:
+            ingress = self.kube_get("/apis/config.openshift.io/v1/ingresses/cluster",
+                                    "OpenShift ingress config")
+            domain = str((ingress.get("spec") or {}).get("domain") or "")
+        except PanelError:
+            domain = ""
+        if not domain:
+            host = urlsplit(self.api.creds.server).hostname or ""
+            domain = host[len("api."):] if host.startswith("api.") else ""
+        return domain.lower().rstrip(".")
 
     def _prom_api(self, endpoint: str, params: dict[str, Any] | None = None) -> Any:
         if self.api.creds.impersonate:
