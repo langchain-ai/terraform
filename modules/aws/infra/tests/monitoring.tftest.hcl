@@ -35,12 +35,17 @@ run "no_alarms_by_default" {
     condition     = length(output.monitoring_alarm_names) == 0
     error_message = "monitoring_alarm_names lists alarms while create_monitoring is off"
   }
+  # The EKS module exposes neither setting, so this checks only the root input defaults.
   assert {
     condition = (
       toset(var.eks_cluster_enabled_log_types) == toset(["api", "audit", "authenticator", "controllerManager", "scheduler"]) &&
-      var.eks_cluster_log_retention_days == 90 && module.alb.access_logs_bucket_name == null
+      var.eks_cluster_log_retention_days == 90
     )
-    error_message = "the baseline must keep all five EKS control plane logs for 90 days without an ALB log bucket"
+    error_message = "the root inputs must default to all five EKS control plane log types and 90 days of retention"
+  }
+  assert {
+    condition     = module.alb.access_logs_bucket_name == null
+    error_message = "the ALB module must not report an access log bucket by default"
   }
 }
 
@@ -79,7 +84,7 @@ run "alarms_cover_redis_and_both_postgres_instances" {
     acm_certificate_arn = "arn:aws:acm:us-east-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
     create_monitoring   = true
 
-    # The data store metrics must not depend on control plane logging.
+    # Data store alarms must still be planned when no EKS log types are requested.
     eks_cluster_enabled_log_types = []
     # Another account than the mocked caller's, in the alarms' region: a topic
     # policy can allow CloudWatch from this account, so the root must accept it.
