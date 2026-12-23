@@ -1,24 +1,19 @@
 """Whether the cluster's API server can be reached from here, and if not, why.
 
 A private cluster is often reached through a tunnel (sshuttle, an SSH
-forward, an IAP tunnel, a VPN). When the endpoint doesn't answer and the
-connection has a TUNNEL command, smithtop runs it in a terminal (open_tunnel),
-so its logins and password prompts reach you, and waits for the cluster to
-answer. Otherwise it says which tunnel-like programs are running.
-
-A tunnel command that stays in the foreground runs as long as smithtop does
-and is stopped when smithtop exits; one that puts itself in the background
-(sshuttle -D, ssh -f) keeps running.
+forward, an IAP tunnel, a VPN). When the endpoint doesn't answer, smithtop
+says which tunnel-like programs are running and, when the connection has a
+TUNNEL command, shows it for you to run in a terminal of your own.
+smithtop never runs it: a tunnel takes the terminal it runs in, and its
+logins can open a browser when they don't need to.
 """
 
 from __future__ import annotations
 
-import atexit
 import os
 import re
 import socket
 import subprocess
-import time
 from collections.abc import Callable
 
 # What a running tunnel looks like in `ps`, and what to call it.
@@ -82,75 +77,20 @@ def running_tunnels(ps: Callable[[], str] | None = None) -> list[str]:
     return found
 
 
-def advice(reason: str, tunnel: str, running: list[str], connection: str = "",
-           tried: bool = False) -> list[str]:
-    """What to tell someone whose cluster didn't answer. tried: its tunnel command ran."""
+def advice(reason: str, tunnel: str, running: list[str], connection: str = "") -> list[str]:
+    """What to tell someone whose cluster didn't answer."""
     lines = [f"can't reach the cluster: {reason}"]
-    if tunnel and tried:
-        lines.append(f"its tunnel command ran, but the cluster didn't answer:  {tunnel}")
-    elif tunnel:
-        lines.append(f"this connection is reached through a tunnel; open it with:  {tunnel}")
+    if tunnel:
+        lines.append(f"this connection is reached through a tunnel; run it in another terminal, "
+                     f"then start smithtop again:  {tunnel}")
     if running:
         lines.append(f"running now: {', '.join(running)}, but the cluster still didn't answer")
     elif not tunnel:
         lines.append("if the cluster is private, open your tunnel or VPN first")
     if not tunnel and connection:
-        lines.append(f"save the command that opens it and smithtop runs it next time: "
+        lines.append(f"save the command that opens it and smithtop shows it next time: "
                      f"smithtop edit {connection} TUNNEL=\"...\" (or smithtop config)")
     return lines
-
-
-# Tunnel commands still running that smithtop started; stopped when it exits.
-_STARTED: list[subprocess.Popen] = []
-
-
-@atexit.register
-def _stop_tunnels() -> None:
-    for proc in _STARTED:
-        if proc.poll() is None:
-            proc.terminate()
-
-
-Say = Callable[[str], None]
-
-
-def open_tunnel(cmd: str, host: str, port: int, probe: Probe | None = None,
-                say: Say = print, settle: float = 20.0, every: float = 1.0) -> str | None:
-    """Runs a connection's tunnel command in this terminal and waits for host:port.
-
-    The command runs in your shell with the terminal, so logins, sudo and other
-    prompts work. Returns None once the cluster answers, else why it didn't:
-    the command failed, it finished and the cluster still didn't answer within
-    `settle` seconds, or Ctrl-C stopped the wait.
-    """
-    probe = probe or problem
-    shell = os.environ.get("SHELL") or "/bin/sh"
-    say(f"{host}:{port} doesn't answer; opening its tunnel:  {cmd}")
-    say("answer any prompts it shows · Ctrl-C stops waiting")
-    try:
-        proc = subprocess.Popen([shell, "-c", cmd])
-    except OSError as e:
-        return f"couldn't run the tunnel command: {e.strerror}"
-    _STARTED.append(proc)
-    finished = None
-    try:
-        while True:
-            why = probe(host, port)
-            if not why:
-                say(f"{host}:{port} answers")
-                return None
-            code = proc.poll()
-            if code is not None and code != 0:
-                return f"the tunnel command failed (exit status {code})"
-            if code == 0:
-                finished = finished or time.monotonic()
-                if time.monotonic() - finished > settle:
-                    return f"the tunnel command finished, but {why}"
-            time.sleep(every)
-    except KeyboardInterrupt:
-        if proc.poll() is None:
-            proc.terminate()
-        return "stopped waiting for the tunnel"
 
 
 def tls_problem(url: str, ca_bundle: str = "", timeout: float = 8.0) -> str | None:

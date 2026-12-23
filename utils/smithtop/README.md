@@ -68,7 +68,7 @@ The fleet page, one card per saved connection:
 Three tabs, each a level deeper, every section a box whose border turns peach or red with its state:
 
 1. **Glance**: everything at a glance. A verdict leads STATUS (`✖ 2 pods failing · LangSmith alert: backlog age`), then nodes, pods with requests and limits, the LangSmith vitals, warning events and run errors.
-2. **Cluster**: the infrastructure and the install. The discovered install (URL, version, settings, Helm releases), nodes, deployments and statefulsets, autoscaling, data stores as Kubernetes sees them, events, and the catalog's Kubernetes signals (OOMKilled, pods that cannot start, restarts, autoscalers at max).
+2. **Cluster**: the infrastructure and the install. The discovered install (URL, version, settings, Helm releases), nodes, deployments and statefulsets, autoscaling, data stores as Kubernetes sees them, events, and the catalog's Kubernetes signals (OOMKilled, including a container OOM-killed on its last run; pods that cannot start, including image-pull and config errors; autoscalers at max). The most restarts on one pod is shown in gray, not judged: a pod counts restarts since it started, and the catalog's levels are for 30 minutes.
 3. **LangSmith**: LangSmith and SmithDB in depth, from the chart's catalog (below), and the workspace's projects, slowest runs, feedback and limits.
 
 On a terminal of at least 120x40 the header grows into a bar with the cluster's facts, the keys and the LangSmith mark.
@@ -100,7 +100,7 @@ The block under the pods shows LangSmith's vitals: ingest, trace reads, the inge
 2. **An instance admin's LangSmith key.** The install's own health API, as Settings > Instance shows it. The heading says `(admin API)`.
 3. Neither: one muted line says `vitals need the cluster's Prometheus or an instance admin key`. A workspace key still fills the runs, failures, projects and limits rows below it.
 
-Neither the queries nor the levels are smithtop's. The trends are the queries of the LangSmith chart's observability dashboard, and each row's value and colour come from the chart's signals (`signals.json`: the expression, the early level and the alert level). Both files are vendored unmodified in `src/smithtop/catalog`, pinned to the commit named in `SOURCE`, and refreshed with `make catalog REF=<ref of langchain-ai/helm>`. A row turns yellow at a signal's early level and red at its alert level; when the chart's own alert for the row's signals is firing or pending (read from the rules API, groups `langsmith-*`, by the rule's `signal` label) that wins: red for a firing critical alert, yellow for anything else. Firing alerts are named at the block's heading and in the Glance verdict. A series Prometheus does not have shows as `no data`, never zero, except where the chart says an empty result is a healthy zero (no 5xx at all). Postgres and Redis rows need the chart's exporters (`postgres-exporter`, `redis-exporter` in `SIGNALS.md`).
+Neither the queries nor the levels are smithtop's. The trends are the queries of the LangSmith chart's observability dashboard, and each row's value and colour come from the chart's signals (`signals.json`: the expression, the early level and the alert level). Both files are vendored unmodified in `src/smithtop/catalog`, pinned to the commit named in `SOURCE`, and refreshed with `make catalog REF=<ref of langchain-ai/helm>`. A row turns yellow at a signal's early level and red at its alert level; when the chart's own alert for the row's signals is firing or pending (read from the rules API, groups `langsmith-*`, by the rule's `signal` label) that wins: red for a firing urgent alert, yellow for anything else, including a rule that fails to evaluate (named with "rule failing"). A quiet series doesn't hide its row's firing alert. Firing alerts are named at the block's heading and in the Glance verdict. A series Prometheus does not have shows as `no data`, never zero, except where the chart says an empty result is a healthy zero (no 5xx at all). Postgres and Redis rows need the chart's exporters (`postgres-exporter`, `redis-exporter` in `SIGNALS.md`). A Prometheus with none of LangSmith's series (on OpenShift, until user workload monitoring is on) gives way to an instance admin key's health, or says so.
 
 The made-up clusters of `smithtop fleet --test` name their sources (`prometheus + workspace key`, `admin key, no prometheus`, `metrics-server only, no key`) and read their numbers through the same code from canned Prometheus responses.
 
@@ -135,7 +135,7 @@ POSTGRES=prod-db.example.com
 | `CA_BUNDLE` | PEM file to trust instead of this machine's own store: only for a CA the operating system does not know (see the CA paragraph below) |
 | `LANGSMITH_VERSION` | when it cannot be detected from the images |
 | `POSTGRES`, `REDIS`, `SMITHDB_POSTGRES` | where the data stores are when they are outside the cluster: a host, or `namespace/name` of a workload or Service (LangSmith keeps them in Secrets, which smithtop never reads) |
-| `TUNNEL` | command run in a terminal when the API server does not answer, for a private cluster; a tunnel left in the background outlives smithtop |
+| `TUNNEL` | the command that opens a tunnel to a private cluster; smithtop shows it when the API server does not answer, for you to run in another terminal, and never runs it |
 | `REFRESH_SECONDS` | starting refresh rate |
 | `LANGSMITH_API_KEY`, `LANGSMITH_API_KEY_CMD`, `LANGSMITH_API_KEY_ENV` | the key itself, a command that prints it, or the environment variable that holds it |
 
@@ -143,7 +143,7 @@ POSTGRES=prod-db.example.com
 
 **The API key** is optional: without it the cluster panels work, and the LANGSMITH block says `add a workspace API key: press K` in a muted line, not a warning (the verdict never mentions it). Press `K` in the dashboard: smithtop opens the install's settings page in your browser (`<LangSmith URL>/settings`; it prints a note instead when it has not found the URL), asks you to paste a key (hidden, Enter cancels), checks it with one read of the install, and saves it in the saved connection for this context, creating `~/.config/smithtop/<context>.env` (owner-only, with `KUBECONFIG` and `CONTEXT`) when there is none. A refused key says why and asks again. A workspace **Viewer** key is enough; an instance admin's key adds install-wide health. It is sent only to https URLs (or plain http on this machine, for a port-forward), never across a redirect, and is never printed. `smithtop config` also takes a key, and `LANGSMITH_API_KEY_CMD` or `_ENV` keep nothing secret on disk.
 
-**Trust.** Files must be owned by you and not writable by group or others, and a file holding a key must not be readable by them. `LANGSMITH_API_KEY_CMD`, `TUNNEL` and `KUBECONFIG` (its exec plugin runs a program) are honoured only from the root folder or one named with `--dir`; a `.smithtop/` found by walking up from the working directory is refused for them.
+**Trust.** Files must be owned by you and not writable by group or others, and a file holding a key must not be readable by them. `LANGSMITH_API_KEY_CMD` and `KUBECONFIG` (its exec plugin runs a program) are honoured only from the root folder or one named with `--dir`; a `.smithtop/` found by walking up from the working directory is refused for them.
 
 ## Minimum access
 
@@ -228,7 +228,7 @@ Run `smithtop --check`; read its first lines, which name the failing check. `SMI
 | no kubeconfig or context found | `export KUBECONFIG=...` (see [Point it at a cluster](#point-it-at-a-cluster)), or pass `--kubeconfig` and `--context`; smithtop already looks in `~/.kube` for the install modules' files |
 | LangSmith TLS certificate not trusted | trust the install's CA on this machine (the browser's store), or set `CA_BUNDLE` |
 | credentials expired (exec plugin failed) | log in again as for `kubectl`: `aws sso login`, `gcloud auth login`, `oc login` |
-| cannot reach the API server | wrong `server:` in the kubeconfig, or a private cluster: open your VPN or tunnel, or set `TUNNEL` |
+| cannot reach the API server | wrong `server:` in the kubeconfig, or a private cluster: open your VPN or tunnel; set `TUNNEL` and smithtop shows the command that opens it |
 | **no access**, naming a permission | the identity lacks it: see [Minimum access](#minimum-access) |
 | `API key checksum does not match` or 403 from LangSmith | the key is for another install: press `K` to set it again |
 | datastore **not visible** | the address is in a Secret: set `POSTGRES`, `REDIS` or `SMITHDB_POSTGRES` |

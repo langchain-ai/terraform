@@ -20,10 +20,10 @@ folder. The files are read as data: nothing is put in the environment.
 the saved connection for that context, if there is one. `smithtop -C NAME` and
 the fleet view read saved connections by name.
 
-Three settings choose a command smithtop runs: LANGSMITH_API_KEY_CMD at startup,
-TUNNEL (in a terminal, when the cluster doesn't answer) and KUBECONFIG (whose
-exec plugin signs in). So they are honoured only from a trusted folder: the root
-folder, or one named with --dir. A .smithtop/ found by walking up from the
+Two settings choose a command smithtop runs: LANGSMITH_API_KEY_CMD at startup and
+KUBECONFIG (whose exec plugin signs in). So they are honoured only from a trusted
+folder: the root folder, or one named with --dir. TUNNEL is never run, only shown
+when the cluster doesn't answer, so it may come from any folder. A .smithtop/ found by walking up from the
 working directory is not trusted, because a cloned repository could carry one.
 Even then, the file and its folder must be owned by the current user and not
 writable by group or others.
@@ -78,7 +78,7 @@ class Connection:
     postgres: str = ""     # namespace/name in the cluster, or a host
     redis: str = ""        # namespace/name in the cluster, or a host
     smithdb_postgres: str = ""  # SmithDB's metastore: namespace/name, or a host
-    tunnel: str = ""       # the command that opens a tunnel to the cluster (run in a terminal, trusted folders only)
+    tunnel: str = ""       # the command that opens a tunnel to the cluster: shown when it doesn't answer, never run
     refresh_seconds: str = ""  # the dashboard's starting refresh rate (u/U change it live)
     api_key_cmd: str = ""  # a command that prints this install's key
     api_key: Secret = field(default_factory=lambda: Secret(None), compare=False)
@@ -159,10 +159,10 @@ def trusted_folder(folder: Path, given: str | None, env: dict[str, str] | None =
 
 
 def command_refusal(conn: Connection) -> str | None:
-    """Why this connection's commands (TUNNEL, LANGSMITH_API_KEY_CMD, and the exec plugin
-    of the KUBECONFIG it names) may not run, or None."""
+    """Why this connection's commands (LANGSMITH_API_KEY_CMD, and the exec plugin of the
+    KUBECONFIG it names) may not run, or None."""
     which = [k for k, v in (("LANGSMITH_API_KEY_CMD", conn.api_key_cmd),
-                            ("TUNNEL", conn.tunnel), ("KUBECONFIG", conn.kubeconfig)) if v]
+                            ("KUBECONFIG", conn.kubeconfig)) if v]
     if not which:
         return None
     where = conn.path or Path("this connection")

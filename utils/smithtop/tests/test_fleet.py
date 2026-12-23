@@ -247,13 +247,13 @@ def test_a_lone_connection_that_cant_start_is_a_card_not_the_end_of_the_fleet(
     from smithtop.connections import Connection
 
     store = Store(tmp_path)
-    store.add("only", Connection(context="only", tunnel="make t"))
+    store.add("only", Connection(context="only", api_key_cmd="make t"))
     store.connections["only"].trusted = False   # load_config refuses it
     built = {}
     monkeypatch.setattr("smithtop.fleet.run_fleet", lambda names, build, *a, **kw: (
         built.update(rt=build("only")), "quit")[1])
     assert cli.main(["fleet"], store=store) == 0
-    assert built["rt"].cfg is None and "TUNNEL" in built["rt"].error[0]
+    assert built["rt"].cfg is None and "LANGSMITH_API_KEY_CMD" in built["rt"].error[0]
 
 
 def test_a_card_opened_from_the_fleet_gets_the_key_action(monkeypatch):

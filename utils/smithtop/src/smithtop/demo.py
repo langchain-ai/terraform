@@ -214,11 +214,11 @@ class _Prom:
 
 
 # (signal, the chart's rule group, severity): a sample of the rules the chart installs.
-RULES = (("runs-lost", "write-path", "critical"), ("ingest-api-errors", "write-path", "critical"),
-         ("backlog-age", "write-path", "critical"), ("backlog-retries", "write-path", "critical"),
-         ("slow-writes", "write-path", "warning"), ("query-failures", "read-path", "critical"),
-         ("slow-queries", "read-path", "warning"), ("redis-memory", "write-path", "critical"),
-         ("metastore-connections", "stores", "critical"), ("pods-not-starting", "resources", "critical"))
+RULES = (("runs-lost", "write-path", "urgent"), ("ingest-api-errors", "write-path", "urgent"),
+         ("backlog-age", "write-path", "urgent"), ("backlog-retries", "write-path", "urgent"),
+         ("slow-writes", "write-path", "non-urgent"), ("query-failures", "read-path", "urgent"),
+         ("slow-queries", "read-path", "non-urgent"), ("redis-memory", "write-path", "urgent"),
+         ("metastore-connections", "stores", "urgent"), ("pods-not-starting", "resources", "urgent"))
 
 
 def _instance_of(i: int) -> str:

@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "rich>=13",
-  "requests>=2.31",
+  "requests[socks]>=2.31",  # socks5:// proxy-url in a kubeconfig, as an SSH -D bastion gives
   "google-auth>=2.30",
   "boto3>=1.34",
   "pyyaml>=6",

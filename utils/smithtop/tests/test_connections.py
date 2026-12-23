@@ -306,6 +306,16 @@ def test_a_folder_found_from_the_working_directory_never_uses_its_kubeconfig(tmp
                        ).context == "lab"
 
 
+def test_a_context_with_a_proxy_url_is_not_probed_directly(tmp_path):
+    from .conftest import write_kubeconfig
+    kc = write_kubeconfig(tmp_path / "home" / ".kube" / "config", context="lab",
+                          cluster={"proxy-url": "socks5://127.0.0.1:1080"})
+    conn_env(tmp_path, "lab", f"KUBECONFIG={kc}\nCONTEXT=lab\n")
+    net = quiet_net(probe=lambda h, p: pytest.fail("probed past the proxy"))
+    code, out, _ = run(tmp_path, "-C", "lab", "--check", net=net)
+    assert "can't reach the cluster" not in out
+
+
 def test_the_dashboard_says_why_it_cant_reach_the_cluster(tmp_path):
     kc = kube(tmp_path, server="https://api.okd.test:6443")
     conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\nTUNNEL=make tunnel\n")
@@ -313,7 +323,7 @@ def test_the_dashboard_says_why_it_cant_reach_the_cluster(tmp_path):
         probe=lambda h, p: "api.okd.test doesn't resolve"))
     assert code == 2
     assert "can't reach the cluster: api.okd.test doesn't resolve" in out
-    assert "open it with:  make tunnel" in out
+    assert "then start smithtop again:  make tunnel" in out
 
 
 def test_an_unreachable_cluster_asks_for_its_tunnel_and_checks_again(tmp_path):
@@ -327,7 +337,7 @@ def test_an_unreachable_cluster_asks_for_its_tunnel_and_checks_again(tmp_path):
     assert code == 0
     assert "can't reach api.okd.test:6443" in out and "running now: sshuttle" in out
     assert "still can't reach it" in out and "answers" in out
-    assert "(in a terminal) when it doesn't answer" in "".join(asked)
+    assert "shown (never run) when it doesn't answer" in "".join(asked)
     assert Store(tmp_path).get("okd").tunnel == "make -C ~/infra tunnel"
 
 
@@ -583,47 +593,13 @@ def test_all_runs_every_connection_and_one_down_doesnt_stop_the_rest(tmp_path, m
     assert run(tmp_path, "-C", "nope", "--once", net=net)[0] == 2
 
 
-def test_an_unreachable_cluster_runs_its_tunnel_after_the_other_checks(tmp_path):
-    from smithtop.preflight import Problem
+def test_an_unreachable_cluster_shows_its_tunnel_command_and_never_runs_it(tmp_path):
     kc = kube(tmp_path, server="https://api.okd.test:6443")
-    conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\n"
-             "TUNNEL=\"gcloud auth login && sudo sshuttle -D x\"\n")
-    opened = []
-    up = []
-
-    def open_tunnel(cmd, host, port):
-        opened.append((cmd, host, port))
-        up.append(1)
-        return None
-    net = quiet_net(probe=lambda h, p: None if up else "api.okd.test doesn't resolve")
-    net.open_tunnel = open_tunnel
+    conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\nTUNNEL=\"{marker_cmd(tmp_path)}\"\n")
+    net = quiet_net(probe=lambda h, p: "api.okd.test doesn't resolve")
     code, out, _ = run(tmp_path, "-C", "okd", "--check", net=net)
-    assert opened == [("gcloud auth login && sudo sshuttle -D x", "api.okd.test", 6443)]
-    # A blocking problem stops it before the tunnel is tried.
-    opened.clear()
-    up.clear()
-    net.checks = lambda cfg: [Problem("no kubeconfig", "point it at one")]
-    code, out, _ = run(tmp_path, "-C", "okd", "--check", net=net)
-    assert code == 2 and opened == []
-
-
-def test_a_tunnel_that_doesnt_help_says_it_ran(tmp_path):
-    kc = kube(tmp_path, server="https://api.okd.test:6443")
-    conn_env(tmp_path, "okd", f"KUBECONFIG={kc}\nCONTEXT=lab\nTUNNEL=make tunnel\n")
-    net = quiet_net(probe=lambda h, p: "timed out")
-    net.open_tunnel = lambda cmd, host, port: "the tunnel command failed (exit status 1)"
-    code, out, _ = run(tmp_path, "-C", "okd", "--once", net=net)
-    assert code == 2 and "exit status 1" in out and "its tunnel command ran" in out
-
-
-def test_open_tunnel_runs_the_command_and_waits_for_the_cluster():
-    from smithtop.reach import open_tunnel
-    quiet = dict(say=lambda line: None, every=0.01)
-    answers = iter(["down", None])
-    assert open_tunnel("true", "h", 1, probe=lambda h, p: next(answers), **quiet) is None
-    assert "exit status 3" in open_tunnel("exit 3", "h", 1, probe=lambda h, p: "down", **quiet)
-    assert "finished, but down" in open_tunnel("true", "h", 1, probe=lambda h, p: "down",
-                                               settle=0.05, **quiet)
+    assert code == 2 and "run it in another terminal" in out and "touch " in out
+    assert not (tmp_path / "ran").exists()
 
 
 def test_the_api_key_is_one_edit_item_whose_choice_replaces_the_others(tmp_path):
@@ -658,16 +634,14 @@ def test_a_folder_found_from_the_working_directory_never_runs_its_api_key_comman
     assert not (tmp_path / "ran").exists()
 
 
-def test_a_folder_found_from_the_working_directory_never_runs_its_tunnel(tmp_path):
+def test_a_folder_found_from_the_working_directory_may_name_a_tunnel(tmp_path):
     kube(tmp_path)
     folder = tmp_path / "repo" / ".smithtop"
     conn_env(tmp_path, "dev", f"CONTEXT=lab\nTUNNEL={marker_cmd(tmp_path)}\n", folder)
-    net = quiet_net(probe=lambda h, p: "down")
-    net.open_tunnel = lambda cmd, host, port: pytest.fail("ran the tunnel")
     out = io.StringIO()
     code = main(["-C", "dev", "--check"], store=Store(folder, trusted=False), interactive=False,
-                console=Console(file=out, width=200), net=net)
-    assert code == 2 and "TUNNEL" in out.getvalue() and "--dir" in out.getvalue()
+                console=Console(file=out, width=200), net=quiet_net(probe=lambda h, p: "down"))
+    assert code == 2 and "touch " in out.getvalue()
     assert not (tmp_path / "ran").exists()
 
 
@@ -741,3 +715,20 @@ def test_add_refuses_to_overwrite_an_old_format_file_and_ls_names_it(tmp_path):
     assert "lsv2_pt_old" in old.read_text()   # the saved key is still there
     _, out, _ = run(tmp_path, "ls")
     assert "old format (CLUSTER_ENDPOINT): re-add with smithtop add" in out
+
+
+def test_add_offers_an_untrusted_folders_kubeconfig_only_when_typed(tmp_path):
+    from smithtop.cli import _kubeconfig_file
+    mine = kube(tmp_path)
+    theirs = kube(tmp_path, name="theirs")
+    offered = []
+
+    def q(question, default, check=None):
+        offered.append(default)
+        return default
+    was = Connection(kubeconfig=str(theirs), context="lab")
+    was.trusted = False
+    _kubeconfig_file(was, q, Console(file=io.StringIO()))
+    was.trusted = True
+    _kubeconfig_file(was, q, Console(file=io.StringIO()))
+    assert offered == [str(mine), str(theirs)]

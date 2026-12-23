@@ -70,9 +70,9 @@ def by_label(v: Vitals) -> dict[str, Row]:
     return {r.label: r for r in v.rows}
 
 
-def rule(sid: str, state: str | None, severity="critical"):
+def rule(sid: str, state: str | None, severity="urgent", health="ok"):
     return {"name": sid, "type": "alerting", "labels": {"severity": severity, "signal": sid},
-            "alerts": [{"state": state}] if state else []}
+            "health": health, "alerts": [{"state": state}] if state else []}
 
 
 def read(series=HEALTHY, rules=None) -> Vitals:
@@ -117,7 +117,7 @@ def test_a_row_takes_its_signals_level(age, color, style):
     assert row.color == color and row.parts[0][1] == style and row.label_style == style
 
 
-def test_a_firing_critical_alert_colours_its_row_even_when_the_value_looks_fine():
+def test_a_firing_urgent_alert_colours_its_row_even_when_the_value_looks_fine():
     rules = [{"name": "langsmith-write-path", "rules": [rule("runs-lost", "firing")]},
              {"name": "node.rules", "rules": [rule("backlog-age", "firing")]}]  # not the chart's
     v = read(rules=rules)
@@ -128,12 +128,40 @@ def test_a_firing_critical_alert_colours_its_row_even_when_the_value_looks_fine(
 
 def test_pending_and_warning_alerts_are_warnings_and_win_over_the_value():
     rules = [{"name": "langsmith-write-path", "rules": [
-        rule("backlog-age", "pending"), rule("slow-writes", "firing", "warning")]}]
+        rule("backlog-age", "pending"), rule("slow-writes", "firing", "non-urgent")]}]
     v = read({**HEALTHY, signal("backlog-age"): [1900.0]}, rules)
     rows = by_label(v)
     assert rows["ingest queue"].color == WARN and "(pending)" in text(rows["ingest queue"])
     assert rows["smithdb"].color == WARN
     assert {a.level for a in v.alerts} == {"warn"}
+
+
+def test_a_rule_that_fails_to_evaluate_is_a_warning_not_silence():
+    rules = [{"name": "langsmith-write-path", "rules": [rule("runs-lost", None, health="err")]}]
+    v = read(rules=rules)
+    assert [(a.signal, a.level, a.shown) for a in v.firing] == [
+        ("runs-lost", "warn", "runs lost (rule failing)")]
+    assert by_label(v)["ingest"].color == WARN
+
+
+def test_a_quiet_series_keeps_its_rows_firing_alert():
+    series = {k: v for k, v in HEALTHY.items() if k != signal("slow-writes")}
+    v = read(series, [{"name": "langsmith-write-path",
+                       "rules": [rule("smithdb-write-failures", "firing")]}])
+    row = by_label(v)["smithdb"]
+    assert row.color == FAIL and text(row) == "no data · smithdb write failures"
+
+
+def test_a_prometheus_without_langsmith_series_gives_way_to_the_admin_api_or_says_why():
+    from smithtop.demo import SCENARIOS, _instance
+    from smithtop.glance import VITALS_UNSCRAPED
+    empty = read({})
+    assert not empty.has_data and read().has_data
+    admin = _instance(SCENARIOS["test-eu-limits"], NOW)
+    both = view(ls_vitals=empty, ls_instance=admin, **WORKSPACE)
+    assert both.admin and "admin API" in both.scope.plain
+    alone = view(ls_vitals=empty, **WORKSPACE)
+    assert alone.hint is not None and alone.hint.plain == VITALS_UNSCRAPED
 
 
 def test_unreadable_rules_leave_the_rows_and_say_so():
@@ -199,6 +227,6 @@ def test_a_firing_alert_feeds_the_glance_verdict():
     v = read(rules=[{"name": "langsmith-write-path", "rules": [rule("backlog-age", "firing")]}])
     t = verdict({"ls_vitals": PanelResult("ok", data=v)}, time.time())
     assert t.plain == "✖ LangSmith alert: backlog age"
-    pending = Vitals([], [Alert("slow-writes", "pending", "warning")])
-    assert "slow writes pending" in verdict({"ls_vitals": PanelResult("ok", data=pending)},
+    pending = Vitals([], [Alert("slow-writes", "pending", "non-urgent")])
+    assert "slow writes (pending)" in verdict({"ls_vitals": PanelResult("ok", data=pending)},
                                             time.time()).plain

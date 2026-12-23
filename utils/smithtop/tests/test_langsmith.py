@@ -336,6 +336,7 @@ def test_a_loopback_install_never_goes_through_an_environment_proxy(ls_cfg, monk
 
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
     monkeypatch.setenv("http_proxy", "http://proxy.example.test:3128")
+    monkeypatch.setenv("ALL_PROXY", "socks5://proxy.example.test:1080")
     seen = []
 
     def send(self, request, **kw):
@@ -347,4 +348,4 @@ def test_a_loopback_install_never_goes_through_an_environment_proxy(ls_cfg, monk
     LangSmithClient(ls_cfg, lambda: "http://localhost:1984").get("/api/v1/sessions")
     LangSmithClient(ls_cfg, lambda: "http://proxy-me.example.test").get("/api/v1/ok", auth=False)
     assert not seen[0]  # no proxy at all for the port-forward, with the key
-    assert seen[1] == {"http": "http://proxy.example.test:3128"}  # others still use theirs
+    assert seen[1]["http"] == "http://proxy.example.test:3128"  # others still use theirs

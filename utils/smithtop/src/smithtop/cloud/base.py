@@ -39,6 +39,8 @@ class PodInfo:
     mem_request: float | None = None   # bytes
     mem_limit: float | None = None
     owner: str = ""   # the ReplicaSet or StatefulSet that made the pod
+    # A container's last run ended in an OOM kill, though it may be running again since.
+    oom_killed: bool = False
 
 
 def unhealthy(p: PodInfo) -> bool:

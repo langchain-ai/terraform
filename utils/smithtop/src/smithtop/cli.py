@@ -71,11 +71,7 @@ class Net:
                  checks: Callable[[Config], list[preflight.Problem]] | None = None,
                  tls: Callable[[str, str], str | None] | None = None,
                  detect: Callable[[Connection], str] | None = None,
-                 needs: Callable[[str], list[preflight.Need]] | None = None,
-                 open_tunnel: Callable[[str, str, int], str | None] | None = None,
-                 terminal: bool | None = None):
-        """open_tunnel runs a connection's TUNNEL command; by default it does so only
-        when there's a terminal to answer its prompts (terminal)."""
+                 needs: Callable[[str], list[preflight.Need]] | None = None):
         self.probe = probe or reach.problem
         self.tunnels = tunnels or reach.running_tunnels
         self.look = look or _look
@@ -83,11 +79,6 @@ class Net:
         self.tls = tls or reach.tls_problem
         self.detect = detect or _detect
         self.needs = needs or preflight.environment
-        if terminal is None:
-            terminal = sys.stdin.isatty() and sys.stdout.isatty()
-        self.open_tunnel = open_tunnel or (
-            (lambda cmd, host, port: reach.open_tunnel(cmd, host, port, self.probe))
-            if terminal else None)
 
 
 def _creds(conn: Connection) -> kc.KubeCredentials:
@@ -325,6 +316,13 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
     try:
         if not name:
             name, label = _current(args, store)
+            if not name and not store.trusted:
+                # K saves a key for a context this folder has no connection for in the root
+                # folder (see _save_key), so that is where to look for it next time.
+                root = Store(config_dir())
+                if name := root.for_context(label, kc.load(args.kubeconfig or "",
+                                                           args.context or "").file):
+                    store = root
         cfg = load_config(connection=(name, store.get(name)) if name else None,
                           overrides={} if many else {k: getattr(args, k) for k in OVERRIDES},
                           shared_env=not many)
@@ -340,14 +338,13 @@ def _runtime(name: str, args: argparse.Namespace, store: Store, console: Console
     if many and any(p.blocking for p in problems):
         return Runtime(label, cfg, error=[f"{p.what} · fix: {p.fix}" for p in problems
                                          if p.blocking])
-    host, port = kc.load(cfg.kubeconfig, cfg.context).host_port
-    why = net.probe(host, port)
-    tried = False
-    if why and cfg.tunnel and net.open_tunnel is not None:
-        # Everything else checked out: the tunnel is the last thing to try.
-        why, tried = net.open_tunnel(cfg.tunnel, host, port), True
+    creds = kc.load(cfg.kubeconfig, cfg.context)
+    host, port = creds.host_port
+    # A context with a proxy-url is reached through it, so a direct try says nothing.
+    why = None if creds.proxy else net.probe(host, port)
     if why:
-        lines = reach.advice(why, cfg.tunnel, net.tunnels(), cfg.connection, tried)
+        # The TUNNEL command is shown, never run: it would take this terminal.
+        lines = reach.advice(why, cfg.tunnel, net.tunnels(), cfg.connection)
         if many:
             return Runtime(label, cfg, error=lines)
         for i, line in enumerate(lines):
@@ -559,7 +556,7 @@ def _reach(conn: Connection, was: Connection, q, ask: Ask, console: Console, net
     running = net.tunnels()
     if running:
         console.print(f"  running now: {', '.join(running)}")
-    conn.tunnel = q("Command that opens a tunnel to it, run (in a terminal) when it doesn't "
+    conn.tunnel = q("Command that opens a tunnel to it, shown (never run) when it doesn't "
                     "answer (e.g. make -C ~/infra tunnel)", was.tunnel, blank="no tunnel")
     while True:
         answer = ask("Open the tunnel, then press Enter to check again (s to skip): ")
@@ -744,6 +741,14 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
         # run (connections.command_refusal), so the root folder holds the new one.
         target = store if store.trusted else Store(config_dir())
         creds = kc.load(cfg.kubeconfig, cfg.context)
+        if found := target.for_context(creds.context, creds.file):
+            # The root folder may already hold this context's connection from an earlier K.
+            name = found
+            conn = replace(target.connections[name], api_key=Secret(key), api_key_cmd="",
+                           api_key_env="")
+            target.add(name, conn, replace=True)
+            target.save()
+            return name, target.file(name)
         base = _name_for(creds.context) or "langsmith"
         name, n = base, 1
         while name in target.connections or target.file(name).exists():
@@ -810,7 +815,10 @@ def _kubeconfig_file(was: Connection, q, console: Console) -> str:
     """Asks which kubeconfig, offering the one kubectl reads and the one-per-cluster
     files the install modules write at ~/.kube/langsmith-<cluster>."""
     existing = [p for p in kc.paths() if p.is_file()]
-    default = was.kubeconfig or (str(existing[0]) if existing else "")
+    # A kubeconfig named by an untrusted folder isn't offered: accepting it would sign in
+    # through its exec plugin before command_refusal ever saw it.
+    mine = was.kubeconfig if was.trusted else ""
+    default = mine or (str(existing[0]) if existing else "")
     near = sorted(str(p) for p in Path("~/.kube").expanduser().glob("langsmith-*")
                   if p.is_file() and str(p) != default)
     if near:
@@ -1143,7 +1151,7 @@ class Status:
         except Exception as e:  # a reason on the dot, never a crash in the menu
             return theme.FAIL, f"{type(e).__name__}: {e}"
         if why:
-            return theme.FAIL, "can't reach it" + (" (opens its tunnel)" if conn.tunnel else "")
+            return theme.FAIL, "can't reach it" + (" (open its tunnel)" if conn.tunnel else "")
         return theme.OK, ""
 
     def get(self, name: str) -> tuple[str, str]:

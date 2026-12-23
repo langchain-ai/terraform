@@ -70,6 +70,15 @@ def test_prometheus_needs_a_token(tmp_path):
         adapter(prometheus(FakeSession(), {}), tmp_path, token=None).cluster_resources(10)
 
 
+def test_prometheus_refuses_a_context_that_impersonates(tmp_path):
+    s = prometheus(FakeSession(), {})
+    api = kube_api(tmp_path, s, server=SERVER, context="okd", user={"token": TOKEN, "as": "reader"})
+    a = OpenShiftAdapter(Config(cloud="openshift"), api, session=s, now=lambda: NOW)
+    with pytest.raises(NotAvailable, match="impersonates"):
+        a.cluster_resources(10)
+    assert not any("thanos-querier-openshift" in url for _, url, _ in s.calls)
+
+
 def test_pod_logs_become_log_entries(tmp_path):
     s = FakeSession()
     s.add("GET", "/namespaces/langsmith/pods", (200, {"items": [

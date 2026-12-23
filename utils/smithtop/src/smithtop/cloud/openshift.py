@@ -68,6 +68,11 @@ class OpenShiftAdapter(KubernetesAdapter):
         return self._prometheus
 
     def _prom_api(self, endpoint: str, params: dict[str, Any] | None = None) -> Any:
+        if self.api.creds.impersonate:
+            # The route checks the token alone, so it would read as the identity the context
+            # impersonates from, not the one it impersonates.
+            raise NotAvailable("the context impersonates another identity, which OpenShift's "
+                               "Prometheus route can't honour: use a context that signs in as it")
         token = self.api.token()
         if not token:
             raise NoAccess("Prometheus takes only bearer tokens: use a kubeconfig with a "
@@ -78,7 +83,7 @@ class OpenShiftAdapter(KubernetesAdapter):
             data = request_json(self._session, "GET", url, what="OpenShift Prometheus",
                                 params=params, headers={"Authorization": f"Bearer {token}"},
                                 verify=self.cfg.langsmith.verify(), timeout=self._timeout,
-                                secrets=[token]) or {}
+                                proxies=self.api._proxies(), secrets=[token]) or {}
         except NoAccess as e:
             raise self.api.refused(e) from None
         return data.get("data")

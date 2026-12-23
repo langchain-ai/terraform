@@ -251,6 +251,9 @@ def test_k_in_a_folder_found_from_the_working_directory_saves_in_the_root_folder
     press(rt, Store(tmp_path / "repo" / ".smithtop", trusted=False), keys(GOOD))
     assert (tmp_path / "root" / "lab.env").is_file()
     assert not (tmp_path / "repo").exists()
+    # Pressed again from the same folder: the root's connection takes the new key, no lab-2.
+    press(rt, Store(tmp_path / "repo" / ".smithtop", trusted=False), keys(GOOD))
+    assert sorted(p.name for p in (tmp_path / "root").glob("*.env")) == ["lab.env"]
 
 
 def test_k_without_a_known_url_skips_the_browser_and_says_so(tmp_path):

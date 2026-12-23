@@ -146,6 +146,8 @@ def parse_pod(item: dict[str, Any]) -> PodInfo:
         restarts=sum(int(cs.get("restartCount") or 0) for cs in statuses + inits),
         created=meta.get("creationTimestamp"), node=spec.get("nodeName", ""),
         reason=reason or st.get("reason", ""), labels=meta.get("labels") or {},
+        oom_killed=any(((cs.get("lastState") or {}).get("terminated") or {}).get("reason")
+                       == "OOMKilled" for cs in statuses + inits),
         owner=((meta.get("ownerReferences") or [{}])[0]).get("name", ""),
         cpu_request=(r := _resources(spec))["cpu_requests"], cpu_limit=r["cpu_limits"],
         mem_request=r["memory_requests"], mem_limit=r["memory_limits"])

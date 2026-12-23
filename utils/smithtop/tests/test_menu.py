@@ -156,7 +156,7 @@ def test_the_home_screen_shows_no_key_and_dots_say_whether_each_answers(
          net=net, screen=menu.Screen(keys=ticks(), show=frames.append))
     first, last = text(frames[0]), text(frames[-1])
     assert "b" in first
-    assert "can't reach it (opens its tunnel)" in last
+    assert "can't reach it (open its tunnel)" in last
     assert "key" not in last.split("Open the fleet")[0]           # no key info up top
 
 

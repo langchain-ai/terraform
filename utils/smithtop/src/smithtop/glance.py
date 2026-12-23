@@ -731,8 +731,7 @@ def look(results: dict[str, PanelResult], now: float,
         out.append(("ingest queue growing", "warn"))
     vitals = _ok(r, "ls_vitals")
     for alert in vitals.firing if vitals is not None else []:
-        out.append((f"LangSmith alert: {alert.name}" + (" pending" if alert.state == "pending" else ""),
-                    "fail" if alert.level == "crit" else "warn"))
+        out.append((f"LangSmith alert: {alert.shown}", "fail" if alert.level == "crit" else "warn"))
     err = (_ok(r, "ls_activity") or {}).get("error_rate")
     if err is not None and err >= 0.05:
         out.append((f"{health.ratio(err)} of runs failing", "warn"))
@@ -1280,6 +1279,8 @@ def window_head(minutes: int | None, note: str = "") -> Text:
 
 
 VITALS_HINT = "vitals need the cluster's Prometheus or an instance admin key"
+VITALS_UNSCRAPED = ("this Prometheus has none of LangSmith's series: it isn't scraping the install "
+                    "(on OpenShift, turn on user workload monitoring), or add an instance admin key")
 
 
 @dataclass
@@ -1339,6 +1340,9 @@ def langsmith_view(r: dict[str, PanelResult], keyboard: bool = True) -> LangSmit
     """keyboard: the page has the K key; the fleet cards don't, and say where to find it."""
     vitals, inst = _ok(r, "ls_vitals"), _ok(r, "ls_instance")
     activity, rate, limits = _ok(r, "ls_activity"), _ok(r, "ls_rate"), _ok(r, "ls_limits")
+    # A Prometheus that scrapes none of LangSmith's series has nothing to say over an admin key.
+    if vitals is not None and not vitals.has_data and inst is not None and not vitals.firing:
+        vitals = None
     # Prometheus first: it has the hour behind it and needs no admin key.
     install = vitals.rows if vitals is not None else health.rows(inst) if inst is not None else []
     live, window = health.workspace_rows(activity, rate, limits)
@@ -1360,12 +1364,14 @@ def langsmith_view(r: dict[str, PanelResult], keyboard: bool = True) -> LangSmit
     # The firing alerts lead: on a narrow block the heading is cut from the right.
     head = Text()
     for i, alert in enumerate(vitals.firing if vitals is not None else []):
-        head.append(("✖ " if i == 0 else ", ") + alert.name,
+        head.append(("✖ " if i == 0 else ", ") + alert.shown,
                     style=BOLD_FAIL if alert.level == "crit" else BOLD_WARN)
     head.append(("  " if head.plain else "") + " + ".join(scope), style=LABEL)
     hint = None
     if vitals is None and inst is None and why is None:
         hint = Text(VITALS_HINT, style=LABEL)
+    elif vitals is not None and not vitals.has_data:
+        hint = Text(VITALS_UNSCRAPED, style=LABEL)
     return LangSmithView(install, live, window, (activity or {}).get("minutes"), head, why,
                          inst is not None and vitals is None, hint)
 

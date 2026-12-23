@@ -105,26 +105,32 @@ def signal_lines(results: dict[str, PanelResult]) -> Section | None:
     pods = (pods_r.data or {}).get("pods", []) if pods_r and pods_r.ok else []
     rows: list[tuple[str, float, str]] = []  # (what, value, catalog signal that judges it)
     if pods_r and pods_r.ok:
-        rows.append(("OOMKilled", sum(1 for p in pods if p.reason == "OOMKilled"), "oom-killed"))
+        # A container OOM-killed on its last run is usually running again, or backing off.
+        rows.append(("OOMKilled", sum(1 for p in pods if p.reason == "OOMKilled" or p.oom_killed),
+                     "oom-killed"))
+        # Image-pull and config errors leave a scheduled pod Pending, so only a Pending pod with
+        # no node is left to the next row.
         cannot_start = sum(1 for p in pods if unhealthy(p) and p.reason not in
                            ("", "ContainerCreating", "PodInitializing", "OOMKilled")
-                           and p.phase != "Pending")
+                           and not (p.phase == "Pending" and not p.node))
         rows.append(("pods that cannot start", cannot_start, "pods-not-starting"))
         rows.append(("pods waiting for a node",
                      sum(1 for p in pods if p.phase == "Pending" and not p.node),
                      "pods-unschedulable"))
+        # The catalog judges restarts within 30 minutes, and a pod only counts them since it
+        # started, so this one is shown but not judged.
         rows.append(("most restarts on one pod (since it started)",
-                     max((p.restarts for p in pods), default=0), "restarts"))
+                     max((p.restarts for p in pods), default=0), ""))
     if scale_r and scale_r.ok:
         rows.append(("autoscalers at their maximum",
                      sum(1 for a in scale_r.data["autoscalers"] if a.current >= a.max > 0),
                      "autoscaler-at-max"))
     lines, worst = [], "ok"
     for what, value, sid in rows:
-        lvl = {"crit": "fail", "warn": "warn", "": "ok"}[catalog.signal(sid).level(value)]
+        lvl = {"crit": "fail", "warn": "warn", "": "ok"}[catalog.signal(sid).level(value) if sid else ""]
         worst = "fail" if "fail" in (worst, lvl) else "warn" if "warn" in (worst, lvl) else "ok"
         glyph, style = {"ok": (G_OK, OK), "warn": (G_WARN, BOLD_WARN),
-                        "fail": (G_FAIL, BOLD_FAIL)}[lvl]
+                        "fail": (G_FAIL, BOLD_FAIL)}[lvl] if sid else ("·", LABEL)
         lines.append(Text.assemble((f"{glyph} ", style), (f"{value:g}".rjust(3), style),
                                    (f"  {what}", "")))
     return Section("KUBERNETES SIGNALS", Text("\n").join(lines), worst,

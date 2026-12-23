@@ -60,6 +60,16 @@ def _stamp(t: float) -> str:
     return fmt.rfc3339(datetime.fromtimestamp(t, UTC))
 
 
+
+def _has_data(got: Any) -> bool:
+    """Whether Prometheus answered with any series: the cluster charts hold their series in
+    cpu and memory, the per-pod and per-node readings are plain mappings."""
+    if got is None:
+        return False
+    if hasattr(getattr(got, "cpu", None), "usage"):
+        return bool(got.cpu.usage or got.memory.usage)
+    return bool(got)
+
 class KubernetesAdapter(CloudAdapter):
     name = "kubernetes"
     needs = {
@@ -156,15 +166,28 @@ class KubernetesAdapter(CloudAdapter):
         return PromMetrics(run, self._now)
 
     def _metric(self, name: str, *args: Any) -> Any:
-        """A metric from Prometheus, else (when it cannot be read) from metrics-server."""
+        """A metric from Prometheus, else from metrics-server: when Prometheus can't be read, or
+        answers with nothing (one that scrapes only applications has no container series)."""
+        got = None
         if (metrics := self._prom_metrics()) is not None:
             try:
-                return getattr(metrics, name)(*args)
+                got = getattr(metrics, name)(*args)
             except PanelError as e:
                 if not self.prometheus_fallback:
                     raise
-                self._looked = (self._clock(), None, e)  # not again until the TTL: it costs a round trip
-        return getattr(self, f"_server_{name}")(*args)
+                if isinstance(e, (NoAccess, NotAvailable)):
+                    # Prometheus itself is out of reach: don't ask again until the TTL. Any other
+                    # failure (one query timing out) falls back for this call only, so the vitals
+                    # and alerts that share the client keep it.
+                    self._looked = (self._clock(), None, e)
+            if _has_data(got):
+                return got
+        try:
+            return getattr(self, f"_server_{name}")(*args)
+        except PanelError:
+            if got is not None:  # Prometheus's empty answer stands when the fallback can't help
+                return got
+            raise
 
     # ------------------------------------------------------- metrics-server
 
@@ -278,16 +301,24 @@ class KubernetesAdapter(CloudAdapter):
         nodes = self.kube_get("/api/v1/nodes", "Kubernetes nodes list")
         names = [(n.get("metadata") or {}).get("name", "") for n in nodes.get("items") or []]
 
-        def stats(name: str) -> dict[str, Any]:
-            return self.kube_get(f"/api/v1/nodes/{name}/proxy/stats/summary",
-                                 "kubelet stats summary")
+        def stats(name: str) -> dict[str, Any] | PanelError:
+            try:
+                return self.kube_get(f"/api/v1/nodes/{name}/proxy/stats/summary",
+                                     "kubelet stats summary")
+            except NoAccess:
+                raise
+            except PanelError as e:  # a NotReady node's kubelet: keep the other nodes' volumes
+                return e
 
         try:
             with ThreadPoolExecutor(max_workers=4) as pool:
-                summaries = list(pool.map(stats, names))
+                got = list(pool.map(stats, names))
         except NoAccess:  # nodes/proxy is optional; the view ClusterRole never had it
             raise NotAvailable(f"kubelet stats summary: needs {self.needs['volume_usage']}"
                                ) from None
+        summaries = [g for g in got if not isinstance(g, PanelError)]
+        if got and not summaries:
+            raise got[0]  # type: ignore[misc]
         for summary in summaries:
             for pod in summary.get("pods") or []:
                 ref = pod.get("podRef") or {}

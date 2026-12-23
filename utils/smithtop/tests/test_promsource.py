@@ -93,9 +93,18 @@ def test_a_login_without_services_proxy_falls_back_to_metrics_server(cfg, tmp_pa
     assert a.metrics_source() == "metrics-server, since start"
 
 
-def test_a_prometheus_that_fails_a_query_falls_back_and_is_not_asked_again_at_once(cfg, tmp_path):
+def test_a_query_prometheus_refuses_falls_back_for_that_call_and_keeps_prometheus(cfg, tmp_path):
     s = cluster(True)
     s.add("GET", PROXY, (400, {"message": "bad query"}))
+    a = adapter(tmp_path, s, cfg)
+    a.cluster_resources(10)
+    # The vitals and alerts share the client, so one bad query must not take it away.
+    assert a.prometheus() is not None and a.metrics_source().startswith("prometheus")
+
+
+def test_a_prometheus_out_of_reach_is_not_asked_again_at_once(cfg, tmp_path):
+    s = cluster(True)
+    s.add("GET", PROXY, (403, {"message": "forbidden"}))
     a = adapter(tmp_path, s, cfg)
     a.cluster_resources(10)
     assert a.metrics_source() == "metrics-server, since start"
@@ -110,3 +119,15 @@ def test_the_lookup_is_cached(cfg, tmp_path):
     a.cluster_resources(10)
     a.pod_usage(["ls"])
     assert sum(url.endswith("/api/v1/services") for _, url, _ in s.calls) == 3  # once per selector
+
+
+def test_a_prometheus_without_container_series_leaves_pod_usage_to_metrics_server(cfg, tmp_path):
+    s = cluster(True)
+    s.add("GET", PROXY, (200, {"status": "success", "data": {"result": []}}))
+    s.add("GET", f"{K8S}/apis/metrics.k8s.io/v1beta1/pods", (200, {"items": [
+        {"metadata": {"namespace": "ls", "name": "backend-0"},
+         "containers": [{"usage": {"cpu": "250m", "memory": "1Gi"}}]}]}))
+    a = adapter(tmp_path, s, cfg)
+    assert ("ls", "backend-0") in a.pod_usage(["ls"])
+
+    assert a.cluster_resources(10).cpu.usage  # metrics-server's sample, not an empty chart

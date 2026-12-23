@@ -294,6 +294,17 @@ def test_volume_use_reads_every_node(tmp_path):
     assert adapter(tmp_path, http=http).volume_usage(["ls"]) == {("ls", "pg-0"): 0.4}
 
 
+def test_a_node_whose_kubelet_doesnt_answer_keeps_the_other_nodes_volumes(tmp_path):
+    summary = {"pods": [{"podRef": {"namespace": "ls", "name": "pg-0"}, "volume": [
+        {"pvcRef": {"name": "data"}, "capacityBytes": 100, "usedBytes": 40}]}]}
+    http = (FakeSession()
+            .add("GET", "/api/v1/nodes", (200, {"items": [{"metadata": {"name": "n1"}},
+                                                         {"metadata": {"name": "n2"}}]}))
+            .add("GET", "/nodes/n1/proxy/stats/summary", (200, summary))
+            .add("GET", "/nodes/n2/proxy/stats/summary", (503, {"message": "node not ready"})))
+    assert adapter(tmp_path, http=http).volume_usage(["ls"]) == {("ls", "pg-0"): 0.4}
+
+
 def _log_adapter(logs, tmp_path):
     from .conftest import FakeResponse
     http = FakeSession().add("GET", "/namespaces/ls/pods", (200, {"items": [

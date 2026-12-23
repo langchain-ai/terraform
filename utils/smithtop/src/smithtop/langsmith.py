@@ -106,10 +106,10 @@ class LangSmithClient:
             headers["x-api-key"] = self._key
             kwargs["allow_redirects"] = False
         if _loopback(base):
-            # requests honours HTTP_PROXY even for localhost, and a port-forwarded http://
-            # install would hand its x-api-key to the proxy in the clear. A None entry
+            # requests honours HTTP_PROXY and ALL_PROXY even for localhost, and a port-forwarded
+            # http:// install would hand its x-api-key to the proxy in the clear. A None entry
             # survives requests' merge with the environment and removes the proxy.
-            kwargs["proxies"] = {"http": None, "https": None}
+            kwargs["proxies"] = {"http": None, "https": None, "all": None}
         what = f"{method} {path.split('?')[0]}"
 
         def send(verify: bool | str) -> Any:

@@ -71,17 +71,24 @@ VITALS = (
 @dataclass(frozen=True)
 class Alert:
     signal: str
-    state: str      # firing or pending
-    severity: str   # the rule's label: critical or warning
+    state: str      # firing, pending, or broken (the rule fails to evaluate)
+    severity: str   # the rule's label: the chart's urgent or non-urgent
 
     @property
     def name(self) -> str:
         return self.signal.replace("-", " ")
 
     @property
+    def shown(self) -> str:
+        """The name, saying when the alert is only pending or its rule can't be evaluated."""
+        return self.name + {"pending": " (pending)", "broken": " (rule failing)"}.get(self.state, "")
+
+    @property
     def level(self) -> str:
-        """crit for a firing critical alert, else warn (a warning, or one still pending)."""
-        return "crit" if self.state == "firing" and self.severity == "critical" else "warn"
+        """crit for a firing urgent (or critical) alert, else warn: a non-urgent one, one still
+        pending, or a rule that can't be evaluated and so can't say whether it would fire."""
+        urgent = self.severity in ("urgent", "critical")
+        return "crit" if self.state == "firing" and urgent else "warn"
 
 
 @dataclass
@@ -89,6 +96,7 @@ class Vitals:
     rows: list[Row]
     alerts: list[Alert] | None   # None: the rules could not be read
     where: str = ""
+    has_data: bool = True        # False: Prometheus answered, but has none of LangSmith's series
     firing: list[Alert] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -96,8 +104,8 @@ class Vitals:
 
 
 def alerts(client: PrometheusClient) -> list[Alert] | None:
-    """The chart's rules that are firing or pending, None when the rules cannot be read: a
-    rule smithtop cannot see must never make a row look healthy."""
+    """The chart's rules that are firing or pending, or that fail to evaluate; None when the
+    rules cannot be read: a rule smithtop cannot see must never make a row look healthy."""
     try:
         groups = client.rules()
     except PanelError:
@@ -109,9 +117,13 @@ def alerts(client: PrometheusClient) -> list[Alert] | None:
         for rule in g.get("rules") or []:
             states = {a.get("state") for a in rule.get("alerts") or []}
             labels = rule.get("labels") or {}
-            if states & {"firing", "pending"} and labels.get("signal"):
+            if not labels.get("signal"):
+                continue
+            if states & {"firing", "pending"}:
                 out.append(Alert(labels["signal"], "firing" if "firing" in states else "pending",
                                  labels.get("severity", "")))
+            elif rule.get("health") == "err":
+                out.append(Alert(labels["signal"], "broken", labels.get("severity", "")))
     return out
 
 
@@ -184,10 +196,15 @@ def _row(v: Vital, got: dict[str, Points | None], alerts: list[Alert]) -> Row:
         primary = _last(trend)
     else:
         trend, primary = panel[0], _last(panel[0])
-    if primary is None:
-        return Row(v.label, [("no data", LABEL)], [])
-
     mine = [a for a in alerts if a.signal in {s for s, _ in v.shown} | set(v.alerts)]
+    if primary is None:
+        # A quiet primary series (no writes, so no write latency) must not hide a firing alert.
+        if not mine:
+            return Row(v.label, [("no data", LABEL)], [])
+        state = "crit" if any(a.level == "crit" for a in mine) else "warn"
+        return Row(v.label, [("no data", LABEL), (" · " + ", ".join(a.shown for a in mine),
+                                                  STATE_TEXT[state])], [],
+                   STATE_TREND[state], None, STATE_LABEL[state])
     levels = [sig.level(values[sig.id]) for sig, _ in sigs if values[sig.id] is not None]
     state = ("crit" if any(a.level == "crit" for a in mine) else "warn") if mine else (
         "crit" if "crit" in levels else "warn" if "warn" in levels else "")
@@ -213,8 +230,7 @@ def _row(v: Vital, got: dict[str, Points | None], alerts: list[Alert]) -> Row:
             parts.append((f" · {show(sig, own)} {phrase}",
                           STATE_TEXT[sig.level(own)] if sig.level(own) else LABEL))
     if mine:
-        parts.append((" · " + ", ".join(a.name + (" (pending)" if a.state == "pending" else "")
-                                        for a in mine), STATE_TEXT[state]))
+        parts.append((" · " + ", ".join(a.shown for a in mine), STATE_TEXT[state]))
     return Row(v.label, parts, trend or [], STATE_TREND[state],
                1.0 if v.kind == "memory" else None, STATE_LABEL[state])
 
@@ -234,7 +250,8 @@ def read(client: PrometheusClient, namespaces: list[str], now: float | None = No
         pending = pool.submit(alerts, client)
         got = {k: f.result() for k, f in futures.items()}
     found = pending.result()
-    return Vitals([_row(v, got, found or []) for v in VITALS], found, client.where)
+    return Vitals([_row(v, got, found or []) for v in VITALS], found, client.where,
+                  has_data=any(got.values()))
 
 
 class VitalsPanel(Panel):

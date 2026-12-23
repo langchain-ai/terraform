@@ -46,7 +46,7 @@ LINES=50 COLUMNS=200 smithtop --once     # the screen as text
 | It says | Do |
 | --- | --- |
 | credentials expired | the person logs in as for `kubectl` (`aws sso login`, `gcloud auth login`, `oc login`) |
-| cannot reach the API server | wrong `server:` in the kubeconfig, or a private cluster: the person opens their VPN or tunnel (a connection's `TUNNEL` runs only in a terminal) |
+| cannot reach the API server | wrong `server:` in the kubeconfig, or a private cluster: the person opens their VPN or tunnel (smithtop shows a connection's `TUNNEL` command and never runs it) |
 | no access, naming a permission | report it (README "Minimum access"); do not grant it |
 | LangSmith TLS certificate not trusted | the person trusts the install's CA on this machine (the browser's store), or sets `CA_BUNDLE` |
 | `API key checksum does not match` or 403 from LangSmith | the key is wrong or for another install: the person sets it again |
@@ -66,7 +66,7 @@ CA_BUNDLE=~/ca.pem
 EOF2
 ```
 
-The LangSmith key is optional (without it the cluster panels work, and the dashboard says `add a workspace API key: press K`, which is information, not a fault). A workspace Viewer key is enough. The person adds it: pressing `K` in the dashboard in their own terminal (it opens the install's settings page, takes a hidden paste, checks it and saves it for the context), or in `smithtop config`, or by you writing a line that fetches it, `LANGSMITH_API_KEY_CMD=op read op://VAULT/ITEM/credential` or `LANGSMITH_API_KEY_ENV=VARIABLE`. `TUNNEL`, `LANGSMITH_API_KEY_CMD` and `KUBECONFIG` are honoured only from the root folder or one named with `--dir`; files must be owned by the person and not group or world writable.
+The LangSmith key is optional (without it the cluster panels work, and the dashboard says `add a workspace API key: press K`, which is information, not a fault). A workspace Viewer key is enough. The person adds it: pressing `K` in the dashboard in their own terminal (it opens the install's settings page, takes a hidden paste, checks it and saves it for the context), or in `smithtop config`, or by you writing a line that fetches it, `LANGSMITH_API_KEY_CMD=op read op://VAULT/ITEM/credential` or `LANGSMITH_API_KEY_ENV=VARIABLE`. `LANGSMITH_API_KEY_CMD` and `KUBECONFIG` are honoured only from the root folder or one named with `--dir`; files must be owned by the person and not group or world writable.
 
 ## 5. Hand over
 
