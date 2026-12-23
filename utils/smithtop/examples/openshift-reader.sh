@@ -23,6 +23,9 @@
 #             the service account in it, and a label can't prove who made it.
 #   ALLOW_INSECURE=1  copy insecure-skip-tls-verify from the admin kubeconfig. Off by
 #             default: without TLS checks anyone on the network path could take the token.
+#   REMOVE=1  delete what an earlier run made: the two bindings first, then the namespace.
+#             Always remove it this way. Deleting only the namespace leaves the cluster-wide
+#             bindings, and whoever creates a namespace of that name later would get them.
 set -euo pipefail
 
 name="${NAME:-smithtop-reader}"
@@ -44,6 +47,30 @@ made() {  # kind name [namespace]: label what was just created
   kubectl label "$1" "$2" ${3:+-n "$3"} "$mark" >/dev/null
   label "$1" "$2" "${3:-}"
 }
+
+if [ "${REMOVE:-}" = "1" ]; then
+  # Bindings first: they name the account by namespace and name, so they would grant
+  # their roles to the next namespace of that name.
+  for role in cluster-reader cluster-monitoring-view; do
+    binding="$name-$role"
+    if ! kubectl get clusterrolebinding "$binding" >/dev/null 2>&1; then
+      continue
+    elif ours clusterrolebinding "$binding"; then
+      kubectl delete clusterrolebinding "$binding"
+    else
+      echo "warning: kept cluster role binding $binding: not made by this script (no $mark label)" >&2
+    fi
+  done
+  if kubectl get namespace "$name" >/dev/null 2>&1; then
+    if ours namespace "$name"; then
+      kubectl delete namespace "$name" --wait=false
+    else
+      echo "warning: kept namespace $name: not made by this script (no $mark label)" >&2
+    fi
+  fi
+  echo "removed what this script made for $name. The token in $out no longer works: delete that file too"
+  exit 0
+fi
 
 # Settle TLS before creating anything, so a refusal leaves the cluster unchanged.
 server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
@@ -144,3 +171,4 @@ trap - EXIT
 echo "wrote $out (a token for $name, valid for up to $duration)"
 echo "next: export KUBECONFIG=$out"
 echo "      smithtop"
+echo "to remove it all later: NAME=$name REMOVE=1 $0"

@@ -571,7 +571,12 @@ def test_a_key_in_a_git_tree_must_be_ignored(tmp_path):
     from smithtop.config import ConfigError
     kube(tmp_path)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    run(tmp_path, "add", answers=["", "", "dev", "", "", "", "k1"])
+    # Refused when saving, before the key is on disk where git commit -a would take it.
+    code, out, _ = run(tmp_path, "add", answers=["", "", "dev", "", "", "", "k1"])
+    assert code != 0 and "git doesn't ignore it" in out and "Nothing was saved" in out
+    assert not (tmp_path / "dev.env").exists()
+    # One written some other way is still refused when loaded.
+    conn_env(tmp_path, "dev", "CONTEXT=lab\nLANGSMITH_API_KEY=k1\n").chmod(0o600)
     with pytest.raises(ConfigError, match="git doesn't ignore it"):
         load_config(env={}, connection=("dev", Store(tmp_path).get("dev")))
     # A .smithtop folder ignores itself.

@@ -264,6 +264,24 @@ def test_k_without_a_known_url_skips_the_browser_and_says_so(tmp_path):
     assert opened == [] and "set it with smithtop edit" in out and not done
 
 
+def test_k_with_a_key_already_set_saves_only_the_url_and_keeps_the_key_source(tmp_path):
+    # A key from a command, an env variable or a file waits for a confirmed URL: K confirms
+    # it and asks for no new key, so a password-manager command is never replaced.
+    from smithtop.connections import Connection
+    rt = runtime(tmp_path, connection="lab")
+    rt.cfg.langsmith.api_key = type(rt.cfg.langsmith.api_key)(GOOD)
+    rt.cfg.langsmith.api_key_source = "LANGSMITH_API_KEY_CMD"
+    store = Store(tmp_path / "root")
+    store.add("lab", Connection(kubeconfig=rt.cfg.kubeconfig, context="lab",
+                                api_key_cmd="op read op://vault/ls/key"))
+    store.save()
+    done, out, opened = press(rt, store, keys())  # keys(): any key prompt fails the test
+    assert done and opened == [] and "LANGSMITH_API_KEY_CMD" in out
+    saved = Store(tmp_path / "root").get("lab")
+    assert saved.langsmith_url == "https://ls.example.test"
+    assert saved.api_key_cmd == "op read op://vault/ls/key" and not saved.api_key.get()
+
+
 def test_k_sends_the_key_only_after_the_url_is_confirmed_and_saves_it(tmp_path):
     rt = runtime(tmp_path)
     store = Store(tmp_path / "root")

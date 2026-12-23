@@ -744,16 +744,18 @@ def _confirm_url(url: str, ask: Ask, console: Console) -> bool:
     return ask("  Send the API key to it? [Y/n] ").strip().lower() in ("", "y", "yes")
 
 
-def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
-    """Writes key into the saved connection for cfg's context, making one (named for the
-    context, in a folder trusted to hold its KUBECONFIG) when there is none. It replaces
-    any other key source: a connection has one."""
+def _save_key(cfg: Config, store: Store, key: str | None) -> tuple[str, Path]:
+    """Writes key and cfg's confirmed URL into the saved connection for cfg's context,
+    making one (named for the context, in a folder trusted to hold its KUBECONFIG) when
+    there is none. A key replaces any other key source: a connection has one. key None
+    saves only the URL, keeping the key source as it is."""
+    new_key = {} if key is None else {"api_key": Secret(key), "api_key_cmd": "",
+                                       "api_key_env": ""}
     if cfg.connection in store.connections:
         name, target = cfg.connection, store
         # An untrusted folder can't hold a URL (command_refusal): there it lasts this run.
         url = cfg.langsmith_url if store.trusted else store.connections[name].langsmith_url
-        conn = replace(store.connections[name], api_key=Secret(key), api_key_cmd="",
-                       api_key_env="", langsmith_url=url)
+        conn = replace(store.connections[name], langsmith_url=url, **new_key)
     else:
         # A .smithtop/ found from the working directory may not name a kubeconfig to
         # run (connections.command_refusal), so the root folder holds the new one.
@@ -762,8 +764,8 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
         if found := target.for_context(creds.context, creds.file):
             # The root folder may already hold this context's connection from an earlier K.
             name = found
-            conn = replace(target.connections[name], api_key=Secret(key), api_key_cmd="",
-                           api_key_env="", langsmith_url=cfg.langsmith_url)
+            conn = replace(target.connections[name], langsmith_url=cfg.langsmith_url,
+                           **new_key)
             target.add(name, conn, replace=True)
             target.save()
             return name, target.file(name)
@@ -773,8 +775,8 @@ def _save_key(cfg: Config, store: Store, key: str) -> tuple[str, Path]:
             n += 1
             name = f"{base}-{n}"
         conn = Connection(kubeconfig=str(creds.file), context=creds.context,
-                          ca_bundle=cfg.langsmith.ca_bundle, api_key=Secret(key),
-                          langsmith_url=cfg.langsmith_url)
+                          ca_bundle=cfg.langsmith.ca_bundle, langsmith_url=cfg.langsmith_url,
+                          **new_key)
     target.add(name, conn, replace=True)
     target.save()
     return name, target.file(name)
@@ -784,8 +786,10 @@ def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
               open_url: Callable[[str], object] = webbrowser.open,
               confirm: Ask = input) -> bool:
     """The dashboard's K: opens the install's settings page, asks for a workspace API key,
-    checks it with one call to the install, and saves it for this context. False when
-    nothing was saved (canceled, or no LangSmith to ask). Called with the screen released."""
+    checks it with one call to the install, and saves it for this context. When a key is
+    already set but the URL isn't confirmed, it confirms and saves only the URL, leaving
+    the key where it comes from. False when nothing was saved (canceled, or no LangSmith
+    to ask). Called with the screen released."""
     client = next((p.client for p in rt.panels
                    if isinstance(getattr(p, "client", None), LangSmithClient)), None)
     if client is None or rt.cfg is None:
@@ -805,6 +809,8 @@ def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
             console.print("canceled, nothing changed")
             return False
         rt.cfg.langsmith_url = url  # check_key sends the key only to a confirmed URL
+        if not was_url and rt.cfg.langsmith.api_key.get():
+            return _save_url(rt, store, console, was_url)
         console.print(f"opening {url}/settings: make or copy a workspace API key there")
         open_url(f"{url}/settings")
         key = ask_key(secret, console, client.check_key)
@@ -826,6 +832,22 @@ def enter_key(rt: Runtime, store: Store, console: Console, secret: Ask,
     rt.cfg.connection = name
     console.print(f"[{theme.OK}]key accepted and saved to {_home_path(path)} "
                   f"(connection {name}, readable by you only)[/]")
+    return True
+
+
+def _save_url(rt: Runtime, store: Store, console: Console, was_url: str) -> bool:
+    """Saves the URL K just confirmed for a key that is already set: its env variable,
+    command or file stays its source."""
+    try:
+        name, path = _save_key(rt.cfg, store, None)
+    except (StoreError, PanelError, OSError) as e:
+        rt.cfg.langsmith_url = was_url
+        console.print(f"[{theme.FAIL}]the URL couldn't be saved: {e}[/]")
+        return False
+    rt.cfg.connection = name
+    source = rt.cfg.langsmith.api_key_source or "your key"
+    console.print(f"[{theme.OK}]the key from {source} now goes to {rt.cfg.langsmith_url}: "
+                  f"URL saved to {_home_path(path)} (connection {name})[/]")
     return True
 
 

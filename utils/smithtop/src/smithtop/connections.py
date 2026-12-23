@@ -278,6 +278,12 @@ def exposed(path: Path) -> str | None:
         return f"can't read {path}: {e.strerror}"
     if mode & 0o077:
         return f"{path} holds an API key but others can read it: chmod 600 '{path}'"
+    return unignored(path)
+
+
+def unignored(path: Path) -> str | None:
+    """Why git could commit a key at path (tracked, or not ignored), or None. The file need
+    not exist yet, so a key is checked before it is written."""
     from .cloud.kubeconfig import on_path  # here: importing cloud loads every adapter
 
     # Never from the working directory: on Windows a bare name is looked for there first,
@@ -407,6 +413,11 @@ class Store:
     def save(self) -> None:
         if self._changed:
             self._make_dir()
+        for name in sorted(self._changed):
+            # Checked before anything is written: a key in a file git can commit is one
+            # `git commit -a` away from everyone who reads the repository.
+            if self.connections[name].api_key.get() and (why := unignored(self.file(name))):
+                raise StoreError(f"{why}. Nothing was saved")
         for name in sorted(self._changed):
             target = self.file(name)
             old = target.read_text() if target.is_file() else ""
