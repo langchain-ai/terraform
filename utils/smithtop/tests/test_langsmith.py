@@ -107,6 +107,30 @@ def test_projects_stats_request_and_render(ls_cfg):
     assert sent["x-api-key"] == API_KEY
 
 
+def test_an_idle_projects_name_reaches_the_terminal_without_its_escapes(ls_cfg):
+    import io
+    P3 = "33333333-3333-7333-8333-333333333333"
+    s = base_session()
+    s.add("GET", "/api/v1/sessions", (200, [
+        {"id": P1, "name": "chat", "last_run_start_time": "2026-12-20T10:00:00Z"},
+        {"id": P3, "name": "qu\x1b]52;c;cHduZWQ=\x07iet\x9b2J\x1b[31m"}]))
+
+    def stats(method, url, kw):
+        busy = kw["json"]["session"][0] == P1
+        return FakeResponse(200, {"run_count": 40 if busy else 0, "error_rate": 0.0})
+    s.add("POST", "/api/v1/runs/stats", stats)
+    client, projects = make(s, ls_cfg)
+    panel = ProjectsPanel(client, projects)
+    r = run_panel(panel)
+    assert r.ok, r.message
+    buf = io.StringIO()
+    Console(file=buf, width=200, force_terminal=True, color_system=None).print(
+        panel.render(r.data))
+    out = buf.getvalue()
+    assert "1 idle: quiet" in out
+    assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out
+
+
 def test_projects_all_forbidden_is_no_access(ls_cfg):
     s = base_session().add("POST", "/api/v1/runs/stats", (403, {"detail": "Forbidden"}))
     client, projects = make(s, ls_cfg)
