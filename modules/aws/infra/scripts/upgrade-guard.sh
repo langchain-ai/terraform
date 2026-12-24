@@ -20,9 +20,13 @@
 #   0.19 removed it, so the apply would delete an instance operators may still use for access.
 # - any apply while the state still holds the ALB access log bucket.
 #   0.19 removed it, and destroying the bucket deletes its logs.
+# - any apply while a SmithDB flag is false in the applied state.
+#   0.19 has no ClickHouse, so setting the flag to true in terraform.tfvars would hide the traces that are only there.
+# - the upgrade from 0.18 while the live Helm release still has ClickHouse on.
+#   0.19 turns ClickHouse off, so the next make deploy would delete an in-cluster ClickHouse. deploy.sh checks this again.
 #
-# A new install (no state) passes. A failed read of the state refuses, because
-# it cannot show the apply is safe.
+# A new install (no state) passes. A failed read of the state or of the live
+# release refuses, because it cannot show the apply is safe.
 #
 # Usage: infra/scripts/upgrade-guard.sh
 # Exit 0 safe to apply, 1 refused.
@@ -31,6 +35,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_common.sh
 source "$SCRIPT_DIR/_common.sh"
+# shellcheck source=_smithdb.sh
+source "$SCRIPT_DIR/_smithdb.sh"
 
 _refuse() {
   echo "ERROR: $1" >&2
@@ -91,4 +97,20 @@ if grep -qE '(^|\.)module\.bastion\[0\]\.aws_instance\.bastion$' <<< "$_state"; 
        This apply would delete it.
        On 0.18, establish and verify another access path, set create_bastion = false and apply, then remove the bastion settings before upgrading." \
     'README.md, "Upgrading from 0.18"'
+fi
+
+_smithdb_require_enabled || exit 1
+
+# A default 0.18 install still runs ClickHouse, and only the live Helm release shows it.
+# 0.18 writes a firewall_enabled output, and a 0.19 apply removes it, so only the upgrade from 0.18 needs the cluster here.
+# Without a cluster_name output no deploy has run, so there is no release to read.
+if grep -q '"firewall_enabled"' <<< "$_outputs" && grep -q '"cluster_name"' <<< "$_outputs"; then
+  _cluster=$(terraform -chdir="$INFRA_DIR" output -raw cluster_name 2>/dev/null) \
+    || _refuse "could not read the cluster_name output, so the ClickHouse check cannot run."
+  _region=$(_parse_tfvar "region") || _region="${AWS_REGION:-}"
+  _use_cluster_kubeconfig "$_cluster" "$_region" > /dev/null \
+    || _refuse "could not get a kubeconfig for the cluster $_cluster (message above), so the ClickHouse check cannot run."
+  _release=$(_parse_tfvar "langsmith_release_name") || _release="langsmith"
+  _namespace=$(_parse_tfvar "langsmith_namespace") || _namespace="langsmith"
+  _clickhouse_removed_check "${RELEASE_NAME:-$_release}" "${NAMESPACE:-$_namespace}" || exit 1
 fi

@@ -21,6 +21,7 @@ AWS Secrets Manager [icon: aws-systems-manager, color: green]
 
 // RDS PostgreSQL — managed external database (production)
 RDS PostgreSQL [icon: aws-rds, color: blue]
+SmithDB Metastore [icon: aws-rds, color: blue]
 
 // ElastiCache Redis — managed external cache (production)
 ElastiCache Redis [icon: aws-elasticache, color: blue]
@@ -29,9 +30,7 @@ ElastiCache Redis [icon: aws-elasticache, color: blue]
 // Accessed via IRSA + VPC Gateway Endpoint (no NAT traversal)
 S3 Traces Bucket [icon: aws-simple-storage-service, color: green]
 
-// LangChain Managed ClickHouse — external production ClickHouse
-// Accessed via PrivateLink or NAT egress
-LangChain Managed ClickHouse [icon: database, color: yellow]
+SmithDB Bucket [icon: aws-simple-storage-service, color: green]
 
 // Route 53 Hosted Zone — cert-manager performs DNS-01 challenge here
 Route 53 Hosted Zone [icon: aws-route-53, color: blue]
@@ -57,7 +56,6 @@ EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
     keda-metrics-apiserver [icon: kubernetes, color: gray]
 
     // EBS CSI Driver — dynamic EBS volume provisioning
-    // Required for ClickHouse StatefulSet PVCs (dev/POC in-cluster path)
     ebs-csi-controller [icon: kubernetes, color: gray]
 
     // Cluster Autoscaler — scales EC2 node groups based on pod pending state
@@ -209,7 +207,6 @@ EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
 
     // ── Async trace ingestion pipeline ─────────────────────
     // Decouples trace write path from synchronous API path
-    // queue reads from internal queue; ingest-queue writes to S3 + ClickHouse
     Async Pipeline [color: blue] {
       langsmith-queue [icon: server, color: blue]
       langsmith-ingest-queue [icon: server, color: blue]
@@ -261,15 +258,7 @@ EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
       langsmith-standalone-insights-queue [icon: server, color: gray]
     }
 
-    // ── In-cluster data stores (dev/POC ONLY) ──────────────
-    // NOT production-grade — single pod per service, no HA, no backups
-    // Use RDS + ElastiCache + LangChain Managed ClickHouse for production
-    In-Cluster Data Stores [color: red] {
-
-      // ClickHouse StatefulSet — single pod, no replication
-      // Only suitable for dev/POC — will be a bottleneck under load
-      langsmith-clickhouse [icon: database, color: red]
-    }
+    SmithDB Services [icon: server, color: blue]
 
   }
 
@@ -340,11 +329,10 @@ langsmith-ingest-queue > RDS PostgreSQL: :5432
 langsmith-ingest-queue > S3 Traces Bucket: :443 HTTPS (write payloads)
 langsmith-host-backend > RDS PostgreSQL: :5432 agent state
 
-// ── ClickHouse writes ─────────────────────────────────────────
-// Production: external managed ClickHouse
-langsmith-ingest-queue --> LangChain Managed ClickHouse: :9000 analytics writes
-// Dev/POC: in-cluster ClickHouse
-langsmith-ingest-queue > langsmith-clickhouse: :9000 (dev/POC only)
+langsmith-backend > SmithDB Services: trace queries
+langsmith-ingest-queue > SmithDB Services: trace ingestion
+SmithDB Services > SmithDB Metastore: :5432 Postgres
+SmithDB Services > SmithDB Bucket: :443 HTTPS via SmithDB IRSA and VPC endpoint
 
 // ── LangGraph Deployments flow ────────────────────────────────
 langsmith-listener > langsmith-operator: deployment events

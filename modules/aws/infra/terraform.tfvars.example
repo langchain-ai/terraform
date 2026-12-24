@@ -28,27 +28,6 @@
 #        terraform plan    # review what will be created
 #        terraform apply   # provision infrastructure
 #
-# =============================================================================
-# CHOOSE YOUR DEPLOYMENT TIER
-# =============================================================================
-#
-# Before filling this out, decide which tier fits your needs:
-#
-#   PostgreSQL and Redis are always RDS and ElastiCache from 0.18: SmithDB
-#   and LangSmith need them outside the cluster. ClickHouse is the one choice.
-#
-#   Internal ClickHouse (recommended)
-#     clickhouse_source  = "in-cluster"  ← pod in EKS
-#     → Good for: production deployments.
-#
-#   External ClickHouse (fully managed)
-#     clickhouse_source  = "external"
-#     → Requires a ClickHouse Cloud subscription or self-managed ClickHouse.
-#       Connection details are configured in Helm values, not here.
-#     → Good for: large-scale production with dedicated ClickHouse ops.
-#
-# The rest of this file is organized top-to-bottom — fill it out in order.
-
 #------------------------------------------------------------------------------
 # IDENTITY — Who is this deployment for?
 #------------------------------------------------------------------------------
@@ -192,7 +171,6 @@ enable_public_eks_cluster = false
 # Instance type guidance:
 # General-purpose AMD x86 nodes: m6a.2xlarge = 8 vCPU / 32 GiB for LangSmith.
 # SmithDB has its own pool below; increase LangSmith capacity for larger profiles.
-# ClickHouse (in-cluster) requires at least 4 vCPU / 16 GiB per node.
 #
 # min_size guidance:
 #   3  — base LangSmith with no addons. Enough to schedule all core pods
@@ -217,8 +195,7 @@ eks_managed_node_groups = {
 # 0 keeps them forever.
 # eks_cluster_log_retention_days = 90
 
-# gp3 StorageClass — creates a gp3 (General Purpose SSD) StorageClass and
-# sets it as the cluster default. Required for ClickHouse persistent volumes.
+# This creates a gp3 (General Purpose SSD) StorageClass and sets it as the cluster default.
 # Only set false if your cluster already has a gp3 StorageClass configured.
 create_gp3_storage_class = true
 
@@ -293,7 +270,7 @@ postgres_skip_final_snapshot = false
 # Redis is used for caching and as a message broker for LangSmith's async task
 # processing. Terraform provisions ElastiCache in OSS mode (not cluster mode) in
 # a private subnet, with encryption in transit. OSS mode gives DB indexes 0-15:
-# LangSmith uses DB 0, and Fleet, Chat and Insights on external storage use 1-3.
+# LangSmith uses DB 0, and Fleet, Chat and Insights use 1-3.
 # In-cluster Redis was removed in 0.18.
 
 # Instance size.
@@ -419,22 +396,6 @@ redis_instance_type = "cache.m6g.xlarge"
 #
 # Presidio PII redaction for gateway traffic. Requires enable_llm_gateway.
 # enable_gateway_pii_redaction = true
-
-#------------------------------------------------------------------------------
-# CLICKHOUSE
-#------------------------------------------------------------------------------
-# Controls where ClickHouse runs. ClickHouse is the analytics database for
-# LangSmith traces and metrics.
-#
-#   "in-cluster" — (default) Deployed as a StatefulSet inside EKS via Helm.
-#                  Requires nodes with 4+ vCPU and 16+ GB RAM (see EKS section).
-#                  Data is stored on gp3 EBS volumes.
-#
-#   "external"   — Use a ClickHouse Cloud instance or your own self-managed
-#                  ClickHouse deployment. Connection details are configured
-#                  in Helm values (Pass 2), not in this file. Terraform does
-#                  not provision anything for external ClickHouse.
-clickhouse_source = "in-cluster"
 
 #------------------------------------------------------------------------------
 # TLS / HTTPS
@@ -843,9 +804,6 @@ enable_bedrock_access = false
 # Pass 2 uses the repository's ~0.18.0 pin, which resolves to the latest
 # compatible 0.18.x chart unless CHART_VERSION explicitly overrides it.
 #
-# A new install writes runs to SmithDB and serves reads from it.
-# An install with traces in ClickHouse sets ingestion and query to false and stages them (../SMITHDB.md).
-
 # enable_smithdb            = true
 # smithdb_ingestion_enabled = true
 # smithdb_query_enabled     = true

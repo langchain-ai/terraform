@@ -124,9 +124,7 @@ helm template values-test "$TEST_DIR/chart" -f "$TEST_DIR/legacy.json" |
   export SMITHDB_IRSA_ROLE_ARN=fixture-role
   export _region=us-east-2
   export _smithdb_metastore_use_ssl=true
-  export _smithdb_ingestion_enabled=true
-  export _smithdb_query_enabled=false
-  sed -n '/^  cat > "\$_smithdb_overrides" << SMITHDB_YAML$/,/^SMITHDB_YAML$/p' \
+  sed -n '/^cat > "\$_smithdb_overrides" << SMITHDB_YAML$/,/^SMITHDB_YAML$/p' \
     "$SCRIPT_DIR/../../helm/scripts/init-values.sh" > "$TEST_DIR/generate.sh"
   source "$TEST_DIR/generate.sh"
 )
@@ -153,40 +151,44 @@ jq -e '
 ' "$TEST_DIR/values.json" >/dev/null
 echo "PASS: generated overrides schedule SmithDB on the managed pool"
 
-# init-values.sh must not switch a release that serves reads from ClickHouse to SmithDB
-# queries. The fake helm is on PATH only inside the subshell, so the real helm above is
-# untouched. A refusal must name its reason.
+# deploy.sh must not turn off a ClickHouse that the live release still runs.
+# The fake helm is on PATH only inside the subshell, so the real helm above is untouched. Like Helm 4, it has no list -a.
+# A refusal must name its reason.
 mkdir "$TEST_DIR/helm-bin"
 cat > "$TEST_DIR/helm-bin/helm" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1" in
   list)
+    [[ " $* " != *" -a "* ]] || { echo "Error: unknown shorthand flag: 'a' in -a" >&2; exit 1; }
     [[ "$CASE" != list_failure ]] || exit 1
     [[ "$CASE" == new_install ]] || echo langsmith ;;
   get)
     case "$CASE" in
-      on_smithdb) echo '{"smithdb":{"langsmith":{"query":{"enabled":true}}}}' ;;
-      staged) echo '{"smithdb":{"enabled":true,"langsmith":{"query":{"enabled":false}}}}' ;;
-      *) echo '{"clickhouse":{"external":{"enabled":false}}}' ;;
+      clickhouse_off) echo '{"clickhouse":{"enabled":false}}' ;;
+      clickhouse_on) echo '{"clickhouse":{"enabled":true}}' ;;
+      chart_without_the_switch) echo '{"clickhouse":{"external":{"enabled":false}}}' ;;
+      chart_without_clickhouse) echo '{"smithdb":{"enabled":true}}' ;;
+      *) exit 1 ;;
     esac ;;
   *) echo "Unexpected helm call: $*" >&2; exit 2 ;;
 esac
 MOCK
 chmod +x "$TEST_DIR/helm-bin/helm"
-for CASE in new_install on_smithdb staged without_smithdb list_failure; do
+for CASE in new_install clickhouse_off chart_without_clickhouse clickhouse_on chart_without_the_switch list_failure values_failure; do
   export CASE
   case "$CASE" in
-    new_install|on_smithdb) want="" ;;
+    new_install|clickhouse_off|chart_without_clickhouse) want="" ;;
     list_failure) want="could not list the Helm releases" ;;
-    *) want="serves reads from ClickHouse" ;;
+    values_failure) want="could not read the values" ;;
+    *) want="still has ClickHouse on" ;;
   esac
-  if (PATH="$TEST_DIR/helm-bin:$PATH" _smithdb_query_cutover_check langsmith langsmith) 2> "$TEST_DIR/query.err"; then
-    [[ -z "$want" ]] || { echo "FAIL: query cutover accepted $CASE"; exit 1; }
-  elif [[ -z "$want" ]] || ! grep -qF "$want" "$TEST_DIR/query.err"; then
-    echo "FAIL: query cutover refused $CASE"; cat "$TEST_DIR/query.err"; exit 1
+  if (PATH="$TEST_DIR/helm-bin:$PATH" _clickhouse_removed_check langsmith langsmith) 2> "$TEST_DIR/clickhouse.err"; then
+    [[ -z "$want" ]] || { echo "FAIL: the ClickHouse check accepted $CASE"; exit 1; }
+  elif [[ -z "$want" ]] || ! grep -qF "$want" "$TEST_DIR/clickhouse.err"; then
+    echo "FAIL: the ClickHouse check refused $CASE"; cat "$TEST_DIR/clickhouse.err"; exit 1
   fi
-  echo "PASS: query cutover $CASE"
+  echo "PASS: ClickHouse check, $CASE"
 done
 
 # deploy.sh stops when the tier's largest pod fits no SmithDB node. The fake kubectl

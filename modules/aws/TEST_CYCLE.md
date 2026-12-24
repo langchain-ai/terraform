@@ -29,7 +29,7 @@ tls_certificate_source       = "none"   # HTTP:80 only — no ACM/cert-manager n
 postgres_deletion_protection = false    # Required for clean terraform destroy after test
 postgres_skip_final_snapshot = true     # Avoid fixed-name snapshots between test cycles
 
-# Required when testing a Terraform-created SmithDB metastore
+# Required for clean teardown of the SmithDB metastore
 smithdb_metastore_deletion_protection = false
 smithdb_metastore_skip_final_snapshot = true
 ```
@@ -201,7 +201,7 @@ Both targets gate on secrets being loaded (`TF_VAR_*` present) and `terraform.tf
 
 ### Queue autoscaling checks
 
-Every install scales `queue`, `ingest-queue`, and, with SmithDB, the compaction worker with KEDA. After `make deploy`:
+Every install scales `queue`, `ingest-queue`, and the SmithDB compaction worker with KEDA. After `make deploy`:
 
 ```bash
 kubectl get scaledobjects -n langsmith   # READY True for each of them
@@ -244,7 +244,6 @@ Scale-down waits 30 minutes after the backlog clears (the chart's 1800 s stabili
 |-------|---------|-----|
 | `langsmith-ksa` SA missing after reinstall | `agent-bootstrap` job hangs indefinitely; `helm --wait` times out after 20 min even though all other pods are Running. Root cause: `langsmith-ksa` is created by the operator on first agent deploy and is NOT part of the Helm release — it does not survive namespace teardown or fresh cluster rebuilds. New agent pod revisions reference the missing SA and cannot be scheduled. | **Fixed in `deploy.sh`** — idempotently creates and annotates `langsmith-ksa` after every deploy. Manual fix: `kubectl create serviceaccount langsmith-ksa -n langsmith && kubectl annotate serviceaccount langsmith-ksa -n langsmith eks.amazonaws.com/role-arn=<irsa_arn> --overwrite` |
 | Fleet encryption key dropped on redeploy | Fleet pods stay up but fail silently after an uninstall + reinstall cycle. Root cause: `deploy.sh` was gating the historical `agent_builder_encryption_key` ExternalSecret entry on the presence of a local values file. After reinstall the file is absent, the key is dropped, and pods can no longer decrypt. | **Fixed in `deploy.sh`** — both `agent_builder_encryption_key` and `insights_encryption_key` are now gated on SSM parameter existence rather than local file presence. |
-| Insights example file enables external ClickHouse | Following the example verbatim sets `clickhouse.external.enabled: true`, replacing the in-cluster ClickHouse — wrong for internal deployments. | For internal ClickHouse, only set `insights.enabled: true`. Do not copy the `clickhouse.external.*` block from the example. Insights uses the same ClickHouse as the rest of the app. |
 
 ---
 
@@ -270,7 +269,7 @@ Scale-down waits 30 minutes after the backlog clears (the chart's 1800 s stabili
 
 ### SmithDB checks
 
-Test `enable_smithdb = false` and managed RDS/S3 plans.
+Test that the plan provisions the dedicated RDS metastore and S3 bucket.
 For an applied environment, verify:
 
 ```bash
@@ -279,9 +278,8 @@ kubectl get pods -n langsmith -l app.kubernetes.io/instance=langsmith -o wide
 kubectl get nodes -L langsmith-nodepool/smithdb
 ```
 
-Render the pinned Helm chart with all integration gates disabled first. Confirm the
-metastore migration succeeds and SmithDB can write to S3 through the endpoint
-before testing ingestion, historical migration, or query cutover.
+Confirm the metastore schema migration succeeds, SmithDB can write to S3 through
+the endpoint, and a test trace can be ingested and queried.
 
 ---
 
@@ -303,7 +301,7 @@ make clean
 
 **Before destroy, verify:**
 - `postgres_deletion_protection = false` and `postgres_skip_final_snapshot = true`
-- For a Terraform-created SmithDB metastore, protection is `false` and snapshot skipping is `true`
+- `smithdb_metastore_deletion_protection = false` and `smithdb_metastore_skip_final_snapshot = true`
 - No custom DNS records pointing at the ALB (they will break permanently — a new hostname is
   issued on the next deploy)
 

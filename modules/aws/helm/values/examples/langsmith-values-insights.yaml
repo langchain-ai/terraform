@@ -1,20 +1,3 @@
-# Insights — ClickHouse-backed analytics.
-#
-# init-values.sh merges this file into ../langsmith-values-overrides.yaml when
-# enable_insights = true. ClickHouse follows clickhouse_source in terraform.tfvars:
-#   - in-cluster: the chart runs ClickHouse as a StatefulSet (dev/POC only).
-#   - external: the chart reads every connection field from the langsmith-clickhouse
-#     Secret, so the values hold only the pointer to it. init-values.sh asks for the
-#     connection details while that Secret does not exist, and creates it:
-#       kubectl create secret generic langsmith-clickhouse -n langsmith \
-#         --from-literal=clickhouse_host=<host> \
-#         --from-literal=clickhouse_port=8123 \
-#         --from-literal=clickhouse_native_port=9000 \
-#         --from-literal=clickhouse_user=default \
-#         --from-literal=clickhouse_password=<password> \
-#         --from-literal=clickhouse_db=default \
-#         --from-literal=clickhouse_tls=true
-#
 # Chart 0.15.1 removed the bundled config.insights path and its validator hard-fails
 # on the mere presence of the key (hasKey), even when set to false. The top-level
 # insights block is the only supported path. Insights uses the langsmith_insights

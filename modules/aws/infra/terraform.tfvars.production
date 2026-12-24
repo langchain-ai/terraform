@@ -35,7 +35,6 @@ enable_public_eks_cluster = false
 eks_cluster_version       = "1.34"
 
 # Production node group — 6 nodes min so all pods schedule immediately.
-# m5.4xlarge required for in-cluster ClickHouse (16 vCPU, 64 GB).
 eks_managed_node_groups = {
   default = {
     name           = "node-group-default"
@@ -61,11 +60,6 @@ smithdb_metastore_deletion_protection = true
 postgres_iam_database_authentication_enabled = true
 
 redis_instance_type = "cache.m6g.xlarge"   # 4 vCPU, 13 GB — production grade
-
-#------------------------------------------------------------------------------
-# ClickHouse — in-cluster unless you have ClickHouse Cloud
-#------------------------------------------------------------------------------
-clickhouse_source = "in-cluster"
 
 #------------------------------------------------------------------------------
 # TLS — staged deploy: start HTTP, delegate DNS, flip to HTTPS

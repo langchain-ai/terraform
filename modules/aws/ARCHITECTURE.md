@@ -38,7 +38,7 @@ LangSmith on AWS is deployed in three passes.
 │    • frontend       — React UI                                               │
 │    • playground     — LLM prompt playground                                  │
 │    • queue          — background job worker                                  │
-│    • clickhouse     — trace analytics store                                  │
+│    • SmithDB        — trace ingestion and queries                            │
 │    • redis          — task queue (ElastiCache)                               │
 │    • postgres       — metadata store (RDS)                                   │
 │                                                                              │
@@ -67,7 +67,9 @@ LangSmith on AWS is deployed in three passes.
 |-------------|------------------------------|-----------------------------------|
 | backend     | RDS PostgreSQL               | Private subnet, security group    |
 | backend     | S3 bucket                    | IRSA + VPC Gateway Endpoint       |
-| clickhouse  | EBS volume (GP3, EKS PVC)   | Local                             |
+| SmithDB     | Dedicated RDS PostgreSQL     | Private subnet, security group    |
+| SmithDB     | Dedicated S3 bucket          | SmithDB IRSA + VPC Gateway Endpoint |
+| SmithDB     | gp3 cache or local NVMe      | EBS PVC or node instance store    |
 | redis       | ElastiCache (OSS mode)       | Private subnet, security group    |
 | LGP operator| RDS PostgreSQL (shared)      | Private subnet, security group    |
 
@@ -91,7 +93,7 @@ EKS Cluster (private subnets)
   ├── keda namespace
   │     └── keda (scales queue, ingest-queue, and the SmithDB compaction worker)
   └── langsmith namespace
-        ├── backend, frontend, playground, queue, clickhouse
+        ├── backend, frontend, playground, queue, SmithDB
         └── ElastiCache (redis) ──► private subnet
               └── RDS PostgreSQL ──────────────► private subnet
                     └── S3 bucket ──────────────► VPC Gateway Endpoint (no public route)
@@ -110,7 +112,7 @@ envoy-gateway-system namespace
         │  HTTPRoute → langsmith-frontend:80
         ▼
 langsmith namespace
-  └── backend, frontend, playground, queue, clickhouse, ...
+  └── backend, frontend, playground, queue, SmithDB, ...
 
 langsmith-agents namespace (optional — dataplane)
   └── langgraph-dataplane listener + operator + agent pods
@@ -313,11 +315,10 @@ kubectl apply -f helm/values/dataplane-rbac.yaml
 
 ### SmithDB
 
-SmithDB is on by default. Pass 1 adds a dedicated PostgreSQL 18 metastore, a
-dedicated S3 object store, SmithDB IRSA, and a dedicated EKS managed node group
-with EBS caches. S3 data traffic uses the shared Gateway VPC endpoint. Pass 2
-deploys it with ingestion and query on and migration off; an install with
-traces in ClickHouse stages them instead. See [SMITHDB.md](SMITHDB.md).
+SmithDB is the required trace store. Pass 1 provisions a dedicated PostgreSQL 18
+metastore, S3 bucket, IRSA role, and EKS managed node group with gp3 or local NVMe
+caches. S3 data traffic uses the shared Gateway VPC endpoint. Pass 2 deploys
+SmithDB with trace ingestion and queries enabled. See [SMITHDB.md](SMITHDB.md).
 
 ---
 

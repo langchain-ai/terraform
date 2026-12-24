@@ -87,6 +87,8 @@ VPC [icon: aws-vpc, color: blue] {
         PlatformBackend [icon: server, color: blue]
         ACEBackend [icon: server, color: blue]
         Playground [icon: server, color: blue]
+        IngestQueue [icon: server, color: blue]
+        SmithDB Services [icon: server, color: blue]
 
         // Shared by Fleet and LangGraph Deployments
         HostBackend [icon: server, color: purple]
@@ -114,13 +116,12 @@ VPC [icon: aws-vpc, color: blue] {
     // ── Managed external services ───────────────────────────
     RDSPostgres [icon: aws-rds, color: orange]
     ElastiCacheRedis [icon: aws-elasticache, color: red]
-    // ClickHouse: in-cluster StatefulSet for dev/POC only
-    // For production use LangChain Managed ClickHouse (external)
-    ClickHouseInCluster [icon: database, color: gray]
+    SmithDB Metastore [icon: aws-rds, color: blue]
   }
 
   // ── S3 via VPC endpoint (no internet egress for blob traffic) ─
   S3VPCEndpoint [icon: aws-simple-storage-service, color: green]
+  SmithDB Bucket [icon: aws-simple-storage-service, color: green]
 }
 
 // ── AWS platform services (outside VPC) ──────────────────────
@@ -176,6 +177,12 @@ Backend > ElastiCacheRedis: Redis :6379
 Backend > S3VPCEndpoint: blob storage (payloads)
 PlatformBackend > RDSPostgres: Postgres :5432
 HostBackend > RDSPostgres: Postgres (agent state)
+
+Backend > SmithDB Services: trace queries
+IngestQueue > SmithDB Services: trace ingestion
+SmithDB Services > SmithDB Metastore: :5432 Postgres
+SmithDB Services > S3VPCEndpoint: :443 HTTPS via SmithDB IRSA
+S3VPCEndpoint > SmithDB Bucket: private AWS fabric (no NAT)
 
 // NAT for outbound (image pulls, external APIs)
 NATGateway --> Internet: outbound egress

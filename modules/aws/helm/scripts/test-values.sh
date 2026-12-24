@@ -104,19 +104,9 @@ esac
 [[ -f "$file" ]] || exit 1
 cat "$file"
 STUB
-# The external ClickHouse Secret exists, and the ALB Ingress has no address yet.
-# CLICKHOUSE_SECRET (present, missing, error) sets the answer for the ClickHouse
-# Secret, and KUBECTL_LOG names a file that records each call.
 cat > "$STUB_BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
-[[ -z "${KUBECTL_LOG:-}" ]] || echo "kubectl $*" >> "$KUBECTL_LOG"
 case "$*" in
-  "get secret langsmith-clickhouse "*)
-    case "${CLICKHOUSE_SECRET:-present}" in
-      present) exit 0 ;;
-      missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
-      *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
-    esac ;;
   "get ingress "*) exit 0 ;;
 esac
 echo "values test: unexpected kubectl $*" >&2
@@ -148,15 +138,12 @@ export LANGSMITH_LICENSE_KEY="$SECRET_MARK-license"
 export LANGSMITH_ADMIN_PASSWORD="$SECRET_MARK-password"
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
-# Every case starts from these. An unset SmithDB query gate is confirmed against
-# the live release, so the fixture sets it.
 BASE_TFVARS='name_prefix = "values-test"
 environment = "test"
 region = "us-west-2"
 tls_certificate_source = "acm"
 langsmith_domain = "langsmith.example.com"
-langsmith_admin_email = "admin@example.com"
-smithdb_query_enabled = true'
+langsmith_admin_email = "admin@example.com"'
 # name=value; a name ending in .json answers terraform output -json.
 BASE_OUTPUTS='bucket_name=values-test-blob
 langsmith_irsa_role_arn=arn:aws:iam::123456789012:role/values-test
@@ -178,7 +165,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
+CASES="default deployments tls-none fleet polly insights engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins smithdb-only all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -193,13 +180,11 @@ fi
 # parser reads the first line of a key, so they win.
 case_tfvars() {
   case "$1" in
-    smithdb-off) echo 'enable_smithdb = false' ;;
     deployments) echo 'enable_deployments = true' ;;
     tls-none) printf '%s\n' 'tls_certificate_source = "none"' 'enable_deployments = true' ;;
     fleet) echo 'enable_fleet = true' ;;
     polly) echo 'enable_polly = true' ;;
     insights) echo 'enable_insights = true' ;;
-    clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
     engine) printf '%s\n' 'enable_sandboxes = true' 'enable_engine = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
@@ -230,6 +215,7 @@ case_outputs() {
 case_local() {
   case "$1" in
     local-ssd-unified) printf 'smithdb:\n  topology: unified\n' ;;
+    smithdb-only) printf 'clickhouse:\n  enabled: true\n  external:\n    enabled: true\nsmithdb:\n  enabled: false\n  langsmith:\n    ingestion:\n      enabled: false\n    query:\n      enabled: false\n    migration:\n      enabled: true\n' ;;
     instance-admins) printf 'config:\n  superAdmins:\n    - platform-oncall@example.com\n' ;;
   esac
 }
@@ -274,11 +260,12 @@ deploy_checks() (
   # shellcheck disable=SC2034  # _parse_tfvar and _read_applied_flag read it
   INFRA_DIR="$1/infra"
   PATH="$STUB_BIN:$PATH"
+  source "$MODULE_DIR/infra/scripts/_smithdb.sh"
+  _smithdb_require_enabled || exit 1
   _values_check "$MODULE_DIR" "$1/values" || exit 1
   drift=$(_values_resolved_drift "$1/values/$_VALUES_OVERRIDES" \
     "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
-    "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-    "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+    "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)")
   [[ -z "$drift" ]] || { echo "$drift" >&2; exit 1; }
 )
 
@@ -495,6 +482,12 @@ check_case() {
   [[ "$name" != tls-none ]] || want_host="http://langsmith.example.com"
   [[ "$(value "$dir" config hostname || true)" == "$want_host" ]] || echo "config.hostname is not $want_host"
   expect_blob_storage "$out" values-test-blob || true
+  ! has "$out" StatefulSet langsmith-clickhouse || echo "the retired trace StatefulSet is still rendered"
+  grep -q 'SMITHDB_INGESTION_ENABLED: "true"' "$out" || echo "SmithDB ingestion is not enabled"
+  grep -q 'SMITHDB_QUERY_ENABLED: "true"' "$out" || echo "SmithDB query is not enabled"
+  [[ "$(value "$dir" smithdb langsmith migration enabled || true)" == false ]] || echo "the trace migration is not disabled"
+  grep -q 'CLICKHOUSE_INGESTION_ENABLED: "false"' "$out" || echo "the retired ingestion backend is still enabled"
+  grep -q 'CLICKHOUSE_QUERY_ENABLED: "false"' "$out" || echo "the retired query backend is still enabled"
   # Instance admins get installation-wide power, so only the operator's own list names them.
   if [[ "$name" == instance-admins ]]; then
     grep -qF 'INSTANCE_ADMIN_EMAILS: "[\"platform-oncall@example.com\"]"' "$out" ||
@@ -511,36 +504,27 @@ check_case() {
   done
 
   case "$name" in
-    default|smithdb-off)
+    default)
       for spec in $EXPECTED; do
         expect_scaler "$out" "${spec%%:*}" "${spec#*:}" || true
       done
       [[ "$(env_value "$out" langsmith-backend REDIS_RUNS_EXPIRY_SECONDS)" == 3600 ]] ||
         echo "langsmith-backend: REDIS_RUNS_EXPIRY_SECONDS is not 3600"
-      for workload in langsmith-backend langsmith-platform-backend langsmith-queue langsmith-ingest-queue; do
-        [[ "$(env_value "$out" "$workload" CLICKHOUSE_ASYNC_INSERT_WAIT_PCT_FLOAT)" == 0 ]] ||
-          echo "$workload: CLICKHOUSE_ASYNC_INSERT_WAIT_PCT_FLOAT is not 0"
-      done
       has "$out" HTTPRoute langsmith || echo "no HTTPRoute for the Envoy Gateway"
-      if [[ "$name" == default ]]; then
-        expect_scaler "$out" langsmith-smithdb-compaction-worker "$COMPACTION_WORKER" || true
-        for workload in query ingestion compaction-worker compaction cluster-manager; do
-          expect_pool "$out" Deployment "langsmith-smithdb-$workload" || true
-        done
-        expect_pool "$out" Job langsmith-smithdb-metastore-migration || true
-        for workload in query ingestion compaction-worker; do
-          expect_cache_class "$out" "langsmith-smithdb-$workload" smithdb-cache || true
-        done
-        for spec in $SMALL_TIER; do
-          IFS=: read -r workload cpu memory <<< "$spec"
-          expect_requests "$out" "langsmith-smithdb-$workload" "$cpu" "$memory" || true
-        done
-        ! grep -qE 'prometheus\.io/|ad\.datadoghq\.com/' "$out" ||
-          echo "observability_collector is unset, but scrape annotations are rendered"
-      else
-        ! has "$out" Deployment langsmith-smithdb-compaction-worker || echo "SmithDB is off, but its compaction worker is rendered"
-        ! grep -q 'langsmith-nodepool/smithdb' "$out" || echo "SmithDB is off, but its node group appears"
-      fi
+      expect_scaler "$out" langsmith-smithdb-compaction-worker "$COMPACTION_WORKER" || true
+      for workload in query ingestion compaction-worker compaction cluster-manager; do
+        expect_pool "$out" Deployment "langsmith-smithdb-$workload" || true
+      done
+      expect_pool "$out" Job langsmith-smithdb-metastore-migration || true
+      for workload in query ingestion compaction-worker; do
+        expect_cache_class "$out" "langsmith-smithdb-$workload" smithdb-cache || true
+      done
+      for spec in $SMALL_TIER; do
+        IFS=: read -r workload cpu memory <<< "$spec"
+        expect_requests "$out" "langsmith-smithdb-$workload" "$cpu" "$memory" || true
+      done
+      ! grep -qE 'prometheus\.io/|ad\.datadoghq\.com/' "$out" ||
+        echo "observability_collector is unset, but scrape annotations are rendered"
       ;;
     deployments|tls-none)
       for workload in host-backend listener operator; do
@@ -564,12 +548,6 @@ check_case() {
       expect_requests "$out" langsmith-standalone-insights-api-server 2 4Gi "init-values.sh" || true
       expect_requests "$out" langsmith-standalone-insights-queue 1 2Gi "init-values.sh" || true
       expect_shared_storage "$out" insights || true
-      has "$out" StatefulSet langsmith-clickhouse || echo "in-cluster ClickHouse: no StatefulSet rendered"
-      ;;
-    clickhouse-external)
-      ! has "$out" StatefulSet langsmith-clickhouse || echo "external ClickHouse: the chart still runs its StatefulSet"
-      grep -q 'name: langsmith-clickhouse$' <<< "$(manifest "$out" Deployment langsmith-backend | grep -A5 'name: CLICKHOUSE_HOST$')" ||
-        echo "external ClickHouse: the backend does not read CLICKHOUSE_HOST from the Secret langsmith-clickhouse"
       ;;
     engine)
       [[ "$(value "$dir" engine enabled || true)" == true ]] || echo "engine.enabled is not true"
@@ -699,6 +677,17 @@ for name in $CASES; do
   report "$name" ${problems[@]+"${problems[@]}"}
 done
 
+dir="$TEST_TMP/smithdb-not-ready"
+make_case default "$dir"
+problems=()
+for flag in enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled; do
+  printf '%s' false > "$dir/infra/outputs/$flag"
+  run_init "$dir" && problems+=("accepted an applied $flag = false")
+  grep -qF "requires $flag = true" "$dir/init.log" || problems+=("did not name $flag")
+  rm "$dir/infra/outputs/$flag"
+done
+report "init-values.sh refuses a release that has not completed the SmithDB cutover" ${problems[@]+"${problems[@]}"}
+
 # ── langsmith-values-local.yaml, hand edits, terraform.tfvars and the 0.17 layout ──
 dir="$TEST_TMP/edits"
 make_case default "$dir"
@@ -773,36 +762,6 @@ grep -q 'langsmith-values-sizing-production.yaml .*no example of this name' "$di
 deploy_checks "$dir" 2> /dev/null && problems+=("deploy.sh's checks pass with 0.17 files in helm/values")
 report "files from the 0.17 layout stop init-values.sh and deploy.sh" ${problems[@]+"${problems[@]}"}
 
-# External ClickHouse: the details are asked for on the first run only, and a
-# kubectl failure is not a missing Secret.
-problems=()
-dir="$TEST_TMP/clickhouse-secret"
-make_case clickhouse-external "$dir"
-(export CLICKHOUSE_SECRET=missing; run_init "$dir") && problems+=("a first run without a terminal passed while kubectl reports NotFound")
-grep -q 'has no Secret langsmith-clickhouse' "$dir/init.log" || problems+=("the NotFound stop does not name the Secret")
-(export CLICKHOUSE_SECRET=error; run_init "$dir") && problems+=("a first run passed while kubectl could not reach the cluster")
-grep -q 'kubectl could not check namespace langsmith for the Secret langsmith-clickhouse' "$dir/init.log" ||
-  problems+=("the kubectl failure is not reported as one")
-grep -q 'The connection to the server' "$dir/init.log" || problems+=("the stop does not print kubectl's message")
-! grep -q 'ClickHouse host' "$dir/init.log" || problems+=("a kubectl failure led to the prompt")
-[[ -z "$(ls -A "$dir/values")" ]] || problems+=("a stopped first run wrote values files")
-run_init "$dir" || problems+=("a first run with the Secret in place failed: $(tail -n 1 "$dir/init.log")")
-(export CLICKHOUSE_SECRET=error KUBECTL_LOG="$dir/kubectl.log"; run_init "$dir") ||
-  problems+=("a re-run needs the cluster: $(tail -n 1 "$dir/init.log")")
-! grep -q 'get secret' "$dir/kubectl.log" 2>/dev/null || problems+=("a re-run looked up the Secret")
-report "external ClickHouse: a first run stops on NotFound and on a kubectl failure, without asking, and a re-run needs no cluster" ${problems[@]+"${problems[@]}"}
-
-problems=()
-dir="$TEST_TMP/clickhouse-local"
-make_case clickhouse-external "$dir"
-printf 'clickhouse:\n  external:\n    existingSecretName: my-clickhouse\n' > "$dir/values/$_VALUES_LOCAL"
-(export CLICKHOUSE_SECRET=error KUBECTL_LOG="$dir/kubectl.log"; run_init "$dir") ||
-  problems+=("init-values.sh failed with a Secret named in the local file: $(tail -n 1 "$dir/init.log")")
-! grep -q 'get secret' "$dir/kubectl.log" 2>/dev/null || problems+=("init-values.sh looked up langsmith-clickhouse although the local file names another Secret")
-[[ "$(value "$dir" clickhouse external existingSecretName || true)" == my-clickhouse ]] ||
-  problems+=("the values do not read the Secret that the local file names")
-report "external ClickHouse: a Secret named in langsmith-values-local.yaml needs no cluster" ${problems[@]+"${problems[@]}"}
-
 # deploy.sh hands Helm the two values files and no other: no values file in
 # VALUES_ARGS or in the helm upgrade of the LangSmith release besides them.
 problems=()
@@ -818,17 +777,17 @@ found=$(grep -oE -- '(^|[[:space:](])(-f|--values|--set-file)[ =]"?[^ )]*' "$TES
   problems+=("deploy.sh passes these values files to the LangSmith release: ${found//$'\n'/, }; want only the two files")
 report "deploy.sh applies only the two values files" ${problems[@]+"${problems[@]}"}
 
-# deploy.sh checks the ClickHouse Secret after it points kubectl at this cluster
+# deploy.sh checks for a live ClickHouse after it points kubectl at this cluster
 # and before the Helm upgrade of the LangSmith release.
 problems=()
 order=$(awk -v kube='_use_cluster_kubeconfig "$_cluster_name"' '
   index($0, kube) == 1 && !k { k = NR }
-  /^_values_clickhouse_secret_check / && !c { c = NR }
+  /^_clickhouse_removed_check / && !c { c = NR }
   /helm upgrade --install "\$RELEASE_NAME"/ && !u { u = NR }
   END { print (k && c > k && u > c) ? "ok" : "kubeconfig " k ", check " c ", upgrade " u }
 ' "$SCRIPT_DIR/deploy.sh")
 [[ "$order" == ok ]] || problems+=("the lines are out of order: $order")
-report "deploy.sh checks the ClickHouse Secret in this cluster before the Helm upgrade" ${problems[@]+"${problems[@]}"}
+report "deploy.sh checks for a live ClickHouse before the Helm upgrade" ${problems[@]+"${problems[@]}"}
 
 # ── The example files ─────────────────────────────────────────────────────────
 # The base values set the sizing, and the feature overlays merge after them, so a

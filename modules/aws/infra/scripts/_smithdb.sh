@@ -14,25 +14,39 @@ _smithdb_pool_scheduling() {
   printf '%s    effect: NoSchedule\n' "$indent"
 }
 
-# Switching SmithDB query on for a release that serves reads from ClickHouse
-# hides that release's traces in the UI until they are migrated. Returns 0 for a
-# new install (no release yet) or a release that already queries SmithDB, and 1,
-# with the reason, otherwise. A failed lookup returns 1.
-_smithdb_query_cutover_check() {
-  local release="$1" namespace="$2" found live
-  found=$(helm list -a -n "$namespace" --filter "^${release}\$" -q) || {
-    echo "ERROR: could not list the Helm releases in $namespace, so the SmithDB query check cannot run." >&2
-    echo "       Check cluster access (make kubeconfig), or set smithdb_query_enabled = true in terraform.tfvars for a new install." >&2
+# Reads each flag as applied, because terraform.tfvars can already say true on an install that has not finished the cutover.
+_smithdb_require_enabled() {
+  local flag
+  for flag in enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled; do
+    [[ "$(_read_applied_flag "$flag" true)" == true ]] && continue
+    echo "ERROR: AWS requires $flag = true, but it is false in the applied Terraform settings." >&2
+    echo "       Finish the SmithDB cutover on 0.18 first. Setting it to true here would hide the traces that are only in ClickHouse." >&2
+    echo "       See SMITHDB.md, \"Upgrade prerequisites\"." >&2
+    return 1
+  done
+}
+
+# _clickhouse_removed_check <release> <namespace>
+# A default 0.18 install runs ClickHouse next to SmithDB, so the SmithDB flags do not show whether ClickHouse was removed. Only the live release does.
+# Returns 0 for a new install or a release with ClickHouse off, and 1, with the reason, otherwise. A failed lookup returns 1.
+# The status flags stand in for helm list -a, which Helm 4 removed.
+_clickhouse_removed_check() {
+  local release="$1" namespace="$2" found clickhouse
+  found=$(helm list -n "$namespace" --deployed --failed --pending --filter "^${release}\$" -q) || {
+    echo "ERROR: could not list the Helm releases in $namespace, so the ClickHouse check cannot run." >&2
     return 1
   }
   [[ -n "$found" ]] || return 0
-  live=$(helm get values "$release" -n "$namespace" --all -o json |
-    jq -r '.smithdb.langsmith.query.enabled // false') || live=""
-  [[ "$live" == "true" ]] && return 0
-  echo "ERROR: release $release serves reads from ClickHouse, and these values would switch them to SmithDB." >&2
-  echo "       The UI would stop showing its existing traces until they are migrated." >&2
-  echo "       Set smithdb_query_enabled = false in terraform.tfvars (enable_smithdb = false keeps SmithDB off), or set it to true to confirm, then run make apply and make init-values." >&2
-  echo "       See SMITHDB.md, \"Deploy SmithDB services\"." >&2
+  clickhouse=$(helm get values "$release" -n "$namespace" --all -o json |
+    jq -r 'if .clickhouse then .clickhouse.enabled != false else false end') || clickhouse=""
+  case "$clickhouse" in
+    false) return 0 ;;
+    true)
+      echo "ERROR: release $release still has ClickHouse on, and 0.19 turns it off." >&2
+      echo "       That deletes an in-cluster ClickHouse and its credentials Secret." >&2
+      echo "       On 0.18, finish the steps in SMITHDB.md, \"Upgrade prerequisites\". Then upgrade." >&2 ;;
+    *) echo "ERROR: could not read the values of release $release, so the ClickHouse check cannot run." >&2 ;;
+  esac
   return 1
 }
 

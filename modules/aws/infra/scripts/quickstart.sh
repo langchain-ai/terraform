@@ -253,20 +253,6 @@ _quickstart_gateway_default() {
   fi
 }
 
-_confirm_storage_change() {
-  local service="$1" current="$2" selected="$3"
-  if [[ "$UPDATE_MODE" != "true" || "$current" == "$selected" ]]; then
-    return
-  fi
-  if [[ "$current" != "external" && "$current" != "in-cluster" ]]; then
-    return
-  fi
-  echo ""
-  _yellow "WARNING"; printf ": changing %s from %s to %s does not move existing data.\n" "$service" "$current" "$selected"
-  printf "  Terraform may remove data-bearing resources or leave the old data behind.\n"
-  _confirm_or_abort "Continue with this storage change?" "n"
-}
-
 # ── Conflict validation ───────────────────────────────────────────────────────
 # Called in update mode to alert on contradictory values already in the file.
 # Each check prints a warning but does NOT abort — user can fix via the wizard.
@@ -286,13 +272,13 @@ _validate_conflicts() {
   [[ "$istio" == "true" ]] && (( gw_count++ )) || true
   if (( gw_count > 1 )); then
     _conflict_warn "Multiple gateway controllers enabled (envoy=$envoy, istio=$istio)."
-    printf "  Only one gateway controller can be active. Choose one in Section 8.\n"
+    printf "  Only one gateway controller can be active. Choose one in Section 7.\n"
   fi
 
   # HTTP-01 and DNS-01 both active — both create ClusterIssuer/letsencrypt-prod
   if [[ "$tls" == "letsencrypt" && "$dns01" == "true" ]]; then
     _conflict_warn "tls_certificate_source = \"letsencrypt\" (HTTP-01) AND create_cert_manager_irsa = true (DNS-01)."
-    printf "  Both paths create ClusterIssuer/letsencrypt-prod. Pick one in Section 9.\n"
+    printf "  Both paths create ClusterIssuer/letsencrypt-prod. Pick one in Section 8.\n"
   fi
 
   # DNS-01 IRSA enabled but no Istio — cert-manager would issue a cert with no Gateway to use it
@@ -342,6 +328,19 @@ fi
 # In update mode, check for conflicting values already in the file.
 if [[ "$UPDATE_MODE" == "true" ]]; then
   _validate_conflicts
+fi
+
+# The SmithDB block below writes all three gates as true, which would get the install past the cutover checks in Terraform and deploy.sh.
+# So update mode stops here unless the gates already read true.
+if [[ "$UPDATE_MODE" == "true" ]]; then
+  for _flag in enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled; do
+    [[ "$(_read_applied_flag "$_flag" true)" == "true" ]] && continue
+    echo ""
+    _red "ERROR"; printf ": %s = false, and this release requires the SmithDB cutover to be complete.\n" "$_flag"
+    printf "  Finish the cutover on 0.18 before upgrading. See SMITHDB.md, \"Upgrade prerequisites\".\n"
+    printf "  terraform.tfvars was not changed.\n"
+    exit 1
+  done
 fi
 
 # ── Banner ───────────────────────────────────────────────────────────────────
@@ -543,7 +542,7 @@ fi
 
 NODE_INSTANCE="$(_existing "instance_types" "m6a.2xlarge")"
 NODE_MIN="$(_existing "min_size" "$([[ "$PROFILE" == "prod" ]] && echo "3" || echo "2")")"
-# Both profiles run the one sizing, which needs up to 8 m6a.2xlarge nodes at its
+# Both profiles run the one sizing, which needs up to 7 m6a.2xlarge nodes at its
 # maximum replicas. Cluster Autoscaler adds nodes only when pods need them.
 NODE_MAX="$(_existing "max_size" "10")"
 
@@ -615,37 +614,11 @@ _ask "$(_choice_arg "redis_instance_type")" "$(_numbered_prompt "5.4" "ElastiCac
 REDIS_INSTANCE="$_REPLY"
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 6. ClickHouse
+# 6. SmithDB
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "6. ClickHouse"
+_section "6. SmithDB"
 
-_ex_ch=$(_existing "clickhouse_source" "")
-_ch_default=1; [[ "$_ex_ch" == "external" ]] && _ch_default=2
-_ask_choice "$(_choice_arg "clickhouse_source")" "$_ch_default" --recommended 1 "$(_numbered_prompt "6.1" "Where should ClickHouse run?")" \
-  "In-cluster — supported for production" \
-  "External — managed separately"
-CH_SOURCE="in-cluster"; [[ "$_CHOICE" == "2" ]] && CH_SOURCE="external"
-_confirm_storage_change "ClickHouse" "$_ex_ch" "$CH_SOURCE"
-
-# ═══════════════════════════════════════════════════════════════════════════
-# 7. SmithDB
-# ═══════════════════════════════════════════════════════════════════════════
-
-_section "7. SmithDB"
-
-# An existing install's SmithDB state as applied, read from the Terraform
-# outputs: its tfvars may leave a key to its default, and the defaults changed
-# in 0.18. Before a 0.18 apply there are no gate outputs, and an unset key keeps
-# 0.17's meaning, off. A new setup defaults to SmithDB on.
-_ex_smithdb="true"; _ex_smithdb_ingestion="false"; _ex_smithdb_query="false"
-if [[ "$UPDATE_MODE" == "true" ]]; then
-  _ex_smithdb=$(_read_applied_flag "enable_smithdb" false)
-  _ex_smithdb_ingestion=$(_read_applied_flag "smithdb_ingestion_enabled" false)
-  _ex_smithdb_query=$(_read_applied_flag "smithdb_query_enabled" false)
-fi
-ENABLE_SMITHDB="false"
-SMITHDB_INGESTION="false"; SMITHDB_QUERY="false"
 SMITHDB_NODE_TYPE="$(_existing smithdb_node_instance_type m6a.4xlarge)"
 [[ "$SMITHDB_NODE_TYPE" == "null" ]] && SMITHDB_NODE_TYPE="m6a.4xlarge"
 SMITHDB_CACHE_STORAGE="$(_existing smithdb_cache_storage network-disk)"
@@ -672,7 +645,7 @@ fi
 
 echo ""
 printf "  ${DIM}SmithDB is LangChain's purpose-built trace database for LangSmith.${RESET}\n"
-printf "  ${DIM}SmithDB is enabled by default. SmithDB adds:${RESET}\n"
+printf "  ${DIM}SmithDB is required for trace ingestion and queries. SmithDB adds:${RESET}\n"
 printf "  ${DIM}  - A dedicated RDS PostgreSQL metastore${RESET}\n"
 printf "  ${DIM}  - A dedicated S3 bucket for object storage${RESET}\n"
 printf "  ${DIM}  - An IRSA role for the SmithDB Kubernetes service account${RESET}\n"
@@ -683,34 +656,12 @@ printf "  ${DIM}    EBS volumes, each configured with 7,000 IOPS and 1,000 MiB/s
 printf "  ${DIM}    of throughput${RESET}\n"
 printf "  ${DIM}LangSmith runs the SmithDB small tier, on m6a.4xlarge nodes by default.${RESET}\n"
 printf "  ${DIM}../SMITHDB.md describes scaling up to the medium or large tier.${RESET}\n"
-printf "  ${DIM}A new install writes to and queries SmithDB from the start. An existing${RESET}\n"
-printf "  ${DIM}install that turns SmithDB on starts with ingestion and query${RESET}\n"
-printf "  ${DIM}off, because its traces are in ClickHouse; ../SMITHDB.md stages them.${RESET}\n"
-echo ""
-if _ask_yn "$(_choice_arg "enable_smithdb")" "$(_numbered_prompt "7.1" "Enable SmithDB?")" \
-  "$([[ "$_ex_smithdb" == "true" ]] && echo "y" || echo "n")"; then
-  ENABLE_SMITHDB="true"
-  if [[ "$UPDATE_MODE" == "true" ]]; then
-    # Keep an existing install's gates: turning query on before its ClickHouse
-    # history is migrated would hide that history from the UI.
-    SMITHDB_INGESTION="$_ex_smithdb_ingestion"
-    SMITHDB_QUERY="$_ex_smithdb_query"
-  else
-    SMITHDB_INGESTION="true"; SMITHDB_QUERY="true"
-  fi
-fi
-if [[ "$UPDATE_MODE" == "true" && "$_ex_smithdb" == "true" && "$ENABLE_SMITHDB" != "true" ]]; then
-  echo ""
-  _yellow "WARNING"; printf ": disabling SmithDB may remove its metastore, S3 bucket, and storage nodes.\n"
-  printf "  QuickStart does not move or preserve the data stored in those resources.\n"
-  _confirm_or_abort "Continue with disabling SmithDB?" "n"
-fi
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 8. Traffic Routing
+# 7. Traffic Routing
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "8. Traffic Routing"
+_section "7. Traffic Routing"
 
 echo ""
 printf "  ${DIM}Choose how traffic reaches LangSmith. These options are mutually exclusive:${RESET}\n"
@@ -723,7 +674,7 @@ _ex_istio=$(_existing "enable_istio_gateway" "false")
 _gw_default=$(_quickstart_gateway_default \
   "$UPDATE_MODE" "$_ex_envoy" "$_ex_istio")
 
-_ask_choice "$(_choice_arg "enable_envoy_gateway" "enable_istio_gateway")" "$_gw_default" --recommended 1 "$(_numbered_prompt "8.1" "Ingress / Gateway mode:")" \
+_ask_choice "$(_choice_arg "enable_envoy_gateway" "enable_istio_gateway")" "$_gw_default" --recommended 1 "$(_numbered_prompt "7.1" "Ingress / Gateway mode:")" \
   "Envoy Gateway — modern routing with the Kubernetes Gateway API" \
   "Istio Gateway — service-mesh routing with VirtualServices" \
   "Application Load Balancer (ALB) — simplest path using AWS load balancing"
@@ -748,10 +699,10 @@ if [[ "$GATEWAY_MODE" == "istio" ]]; then
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 9. Domain & HTTPS
+# 8. Domain & HTTPS
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "9. Domain & HTTPS"
+_section "8. Domain & HTTPS"
 
 _ex_tls=$(_existing "tls_certificate_source" "none")
 _ex_domain=$(_existing "langsmith_domain" "")
@@ -765,9 +716,9 @@ DNS_CREATE_ZONE="true"; DNS_EXISTING_ZONE_ID=""
 echo ""
 if [[ "$UPDATE_MODE" == "true" && -n "$_ex_domain" ]]; then
   DOMAIN="$_ex_domain"
-  printf "  %s ${DIM}(current: %s)${RESET} — kept unchanged in update mode\n" "$(_numbered_prompt "9.1" "Custom domain for LangSmith")" "$DOMAIN"
+  printf "  %s ${DIM}(current: %s)${RESET} — kept unchanged in update mode\n" "$(_numbered_prompt "8.1" "Custom domain for LangSmith")" "$DOMAIN"
 else
-  _ask "$(_choice_arg "langsmith_domain")" "$(_numbered_prompt "9.1" "Custom domain for LangSmith" " — e.g. langsmith.example.com, blank = use LB hostname")" "$_ex_domain"
+  _ask "$(_choice_arg "langsmith_domain")" "$(_numbered_prompt "8.1" "Custom domain for LangSmith" " — e.g. langsmith.example.com, blank = use LB hostname")" "$_ex_domain"
   DOMAIN="$_REPLY"
 fi
 
@@ -778,7 +729,7 @@ if [[ "$GATEWAY_MODE" == "istio" ]]; then
   _tls_default_istio=2
   [[ "$_ex_tls" == "acm" ]] && _tls_default_istio=3
   [[ "$_ex_cert_manager" == "true" ]] && _tls_default_istio=1
-  _ask_choice "$(_choice_arg "create_cert_manager_irsa" "tls_certificate_source")" "$_tls_default_istio" "$(_numbered_prompt "9.2" "HTTPS readiness (Istio mode):")" \
+  _ask_choice "$(_choice_arg "create_cert_manager_irsa" "tls_certificate_source")" "$_tls_default_istio" "$(_numbered_prompt "8.2" "HTTPS readiness (Istio mode):")" \
     "Let's Encrypt DNS-01 — automated through Route 53" \
     "None — HTTP only (useful for initial deploy, add TLS later)" \
     "ACM — HTTPS at the ALB, HTTP to Istio Gateway"
@@ -794,7 +745,7 @@ elif [[ "$GATEWAY_MODE" == "envoy" ]]; then
   _tls_default_envoy=2; [[ "$_ex_tls" == "acm" ]] && _tls_default_envoy=1
   _tls_recommended_envoy=""
   [[ "$UPDATE_MODE" != "true" ]] && _tls_recommended_envoy=2
-  _ask_choice "$(_choice_arg "tls_certificate_source")" "$_tls_default_envoy" --recommended "$_tls_recommended_envoy" "$(_numbered_prompt "9.2" "HTTPS readiness (Envoy mode):")" \
+  _ask_choice "$(_choice_arg "tls_certificate_source")" "$_tls_default_envoy" --recommended "$_tls_recommended_envoy" "$(_numbered_prompt "8.2" "HTTPS readiness (Envoy mode):")" \
     "ACM — configure HTTPS through AWS Certificate Manager" \
     "None — prepare DNS and an ACM certificate first, then enable HTTPS on a later run"
   case "$_CHOICE" in
@@ -808,7 +759,7 @@ else
   [[ "$_ex_tls" == "letsencrypt" ]] && _tls_default_alb=2
   _tls_recommended_alb=""
   [[ "$UPDATE_MODE" != "true" ]] && _tls_recommended_alb=3
-  _ask_choice "$(_choice_arg "tls_certificate_source")" "$_tls_default_alb" --recommended "$_tls_recommended_alb" "$(_numbered_prompt "9.2" "HTTPS readiness:")" \
+  _ask_choice "$(_choice_arg "tls_certificate_source")" "$_tls_default_alb" --recommended "$_tls_recommended_alb" "$(_numbered_prompt "8.2" "HTTPS readiness:")" \
     "ACM — configure HTTPS through AWS Certificate Manager" \
     "Let's Encrypt — auto-provisioned through cert-manager HTTP-01" \
     "None — prepare DNS and an ACM certificate first, then enable HTTPS on a later run"
@@ -833,7 +784,7 @@ if [[ "$TLS_SOURCE" == "acm" ]]; then
     _cert_default=1
     [[ -n "$_ex_acm" ]] && _cert_default=2
     _ask_choice "$(_choice_arg "langsmith_domain" "acm_certificate_arn")" "$_cert_default" \
-      "$(_numbered_prompt "9.3" "ACM certificate management for ${DOMAIN}:")" \
+      "$(_numbered_prompt "8.3" "ACM certificate management for ${DOMAIN}:")" \
       "Terraform-managed certificate — choose after DNS preparation when ACM status is ISSUED" \
       "Existing certificate — enter its ARN; you manage the certificate and DNS outside this Terraform deployment"
 
@@ -861,17 +812,17 @@ if [[ "$TLS_SOURCE" == "acm" ]]; then
 
     if [[ "$_CHOICE" == "2" ]]; then
       while [[ -z "$ACM_ARN" ]]; do
-        _ask "$(_choice_arg "acm_certificate_arn")" "$(_numbered_prompt "9.4" "Existing ACM certificate ARN")" "$_ex_acm"
+        _ask "$(_choice_arg "acm_certificate_arn")" "$(_numbered_prompt "8.4" "Existing ACM certificate ARN")" "$_ex_acm"
         ACM_ARN="$_REPLY"
         [[ -n "$ACM_ARN" ]] || _red "  ERROR: enter the certificate ARN."
       done
     else
       echo ""
-      printf "  %s ${DIM}(skipped: Terraform manages the certificate)${RESET}\n" "$(_numbered_prompt "9.4" "Existing ACM certificate ARN")"
+      printf "  %s ${DIM}(skipped: Terraform manages the certificate)${RESET}\n" "$(_numbered_prompt "8.4" "Existing ACM certificate ARN")"
     fi
   else
     printf "\n  ${DIM}ACM needs a certificate for a domain. Enter an existing certificate ARN.${RESET}\n"
-    _ask "$(_choice_arg "acm_certificate_arn")" "$(_numbered_prompt "9.4" "Existing ACM certificate ARN" " — blank = continue with HTTP only")" "$_ex_acm"
+    _ask "$(_choice_arg "acm_certificate_arn")" "$(_numbered_prompt "8.4" "Existing ACM certificate ARN" " — blank = continue with HTTP only")" "$_ex_acm"
     ACM_ARN="$_REPLY"
     if [[ -z "$ACM_ARN" ]]; then
       TLS_SOURCE="none"
@@ -886,7 +837,7 @@ if [[ -n "$DOMAIN" && -z "$ACM_ARN" ]]; then
   _dns_zone_default=1
   [[ "$_ex_dns_create_zone" == "false" ]] && _dns_zone_default=2
 
-  _ask_choice "$(_choice_arg "dns_create_zone")" "$_dns_zone_default" "$(_numbered_prompt "9.5" "Route 53 hosted zone for ${DOMAIN}:")" \
+  _ask_choice "$(_choice_arg "dns_create_zone")" "$_dns_zone_default" "$(_numbered_prompt "8.5" "Route 53 hosted zone for ${DOMAIN}:")" \
     "Terraform-managed public hosted zone — exactly matching ${DOMAIN}" \
     "Existing public hosted zone — parent or same-name"
 
@@ -905,7 +856,7 @@ if [[ -n "$DOMAIN" && -z "$ACM_ARN" ]]; then
     echo ""
     printf "  ${DIM}Find the zone ID: aws route53 list-hosted-zones --query 'HostedZones[*].[Name,Id]' --output table${RESET}\n"
     while true; do
-      _ask "$(_choice_arg "dns_existing_zone_id")" "$(_numbered_prompt "9.6" "Existing Route 53 hosted zone ID" " — e.g. Z1ABCDEF123456")" "$(_existing "dns_existing_zone_id" "")"
+      _ask "$(_choice_arg "dns_existing_zone_id")" "$(_numbered_prompt "8.6" "Existing Route 53 hosted zone ID" " — e.g. Z1ABCDEF123456")" "$(_existing "dns_existing_zone_id" "")"
       DNS_EXISTING_ZONE_ID="$_REPLY"
       if [[ "$DNS_EXISTING_ZONE_ID" =~ ^Z[A-Z0-9]{1,31}$ ]]; then
         break
@@ -920,7 +871,7 @@ fi
 if [[ "$TLS_SOURCE" == "letsencrypt" ]] || \
    [[ "$GATEWAY_MODE" == "istio" && "$TLS_MODE" == "1" ]]; then
   echo ""
-  _ask "$(_choice_arg "letsencrypt_email")" "$(_numbered_prompt "9.7" "Email for Let's Encrypt expiry notifications")" "$_ex_le_email"
+  _ask "$(_choice_arg "letsencrypt_email")" "$(_numbered_prompt "8.7" "Email for Let's Encrypt expiry notifications")" "$_ex_le_email"
   LE_EMAIL="$_REPLY"
 fi
 
@@ -930,7 +881,7 @@ if [[ "$GATEWAY_MODE" == "istio" && "$TLS_MODE" == "1" ]]; then
   echo ""
   printf "  ${DIM}cert-manager uses IRSA (no static credentials) to create DNS TXT records.${RESET}\n"
   printf "  ${DIM}Find your hosted zone: aws route53 list-hosted-zones --query 'HostedZones[*].[Name,Id]' --output table${RESET}\n"
-  _ask "$(_choice_arg "cert_manager_hosted_zone_id")" "$(_numbered_prompt "9.8" "Route 53 hosted zone ID" " — e.g. Z1ABCDEF123456")" "$(_existing "cert_manager_hosted_zone_id" "")"
+  _ask "$(_choice_arg "cert_manager_hosted_zone_id")" "$(_numbered_prompt "8.8" "Route 53 hosted zone ID" " — e.g. Z1ABCDEF123456")" "$(_existing "cert_manager_hosted_zone_id" "")"
   HOSTED_ZONE_ID="$_REPLY"
   if [[ -z "$HOSTED_ZONE_ID" ]]; then
     _yellow "NOTE"; printf ": set cert_manager_hosted_zone_id in terraform.tfvars before applying.\n"
@@ -950,10 +901,10 @@ if [[ "$TLS_SOURCE" == "none" && "$PROFILE" == "prod" ]]; then
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 10. Security & Access
+# 9. Security & Access
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "10. Security & Access"
+_section "9. Security & Access"
 echo ""
 
 if [[ -z "${ALB_SCHEME:-}" ]]; then
@@ -965,8 +916,8 @@ ENABLE_SSO_OIDC="$(_existing "enable_sso_oidc" "false")"
 
 if [[ "$PROFILE" == "prod" ]]; then
   if [[ "${ALB_SCHEME:-}" == "internal" ]]; then
-    printf "  %s ${DIM}(selected: yes)${RESET} — required because there are no public subnets\n" "$(_numbered_prompt "10.1" "Use an internal ALB?")"
-  elif _ask_yn "$(_choice_arg "alb_scheme")" "$(_numbered_prompt "10.1" "Use an internal ALB?" " — private subnets only")" "$([[ "$(_existing "alb_scheme" "internet-facing")" == "internal" ]] && echo "y" || echo "n")"; then
+    printf "  %s ${DIM}(selected: yes)${RESET} — required because there are no public subnets\n" "$(_numbered_prompt "9.1" "Use an internal ALB?")"
+  elif _ask_yn "$(_choice_arg "alb_scheme")" "$(_numbered_prompt "9.1" "Use an internal ALB?" " — private subnets only")" "$([[ "$(_existing "alb_scheme" "internet-facing")" == "internal" ]] && echo "y" || echo "n")"; then
     ALB_SCHEME="internal"
   fi
 
@@ -976,10 +927,10 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 11. S3 Data Retention
+# 10. S3 Data Retention
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "11. S3 Data Retention"
+_section "10. S3 Data Retention"
 echo ""
 
 S3_TTL="$(_existing "s3_ttl_enabled" "true")"
@@ -987,8 +938,8 @@ S3_SHORT="$(_existing "s3_ttl_short_days" "14")"
 S3_LONG="$(_existing "s3_ttl_long_days" "400")"
 
 if [[ "$PROFILE" == "prod" ]]; then
-  _ask_int "$(_choice_arg "s3_ttl_short_days")" "$(_numbered_prompt "11.1" "S3 short-lived trace TTL (days)")" "$S3_SHORT"; S3_SHORT="$_REPLY"
-  _ask_int "$(_choice_arg "s3_ttl_long_days")" "$(_numbered_prompt "11.2" "S3 long-lived trace TTL (days)")" "$S3_LONG"; S3_LONG="$_REPLY"
+  _ask_int "$(_choice_arg "s3_ttl_short_days")" "$(_numbered_prompt "10.1" "S3 short-lived trace TTL (days)")" "$S3_SHORT"; S3_SHORT="$_REPLY"
+  _ask_int "$(_choice_arg "s3_ttl_long_days")" "$(_numbered_prompt "10.2" "S3 long-lived trace TTL (days)")" "$S3_LONG"; S3_LONG="$_REPLY"
 elif [[ "$UPDATE_MODE" == "true" ]]; then
   printf "  $(_dim "Keeping the current S3 expiry setting and TTL values.")\n"
 else
@@ -996,35 +947,28 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 12. Capacity
+# 11. Capacity
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "12. Capacity"
+_section "11. Capacity"
 
 echo ""
 printf "  ${DIM}LangSmith runs one sizing: the scale guide's medium reads and medium writes${RESET}\n"
-printf "  ${DIM}(about 20 users and 100 traces per second). It runs on 4 to 5 m6a.2xlarge${RESET}\n"
-printf "  ${DIM}nodes at its minimum replicas and needs up to 8 at its maximum, so the node${RESET}\n"
+printf "  ${DIM}(about 20 users and 100 traces per second). It runs on 3 to 4 m6a.2xlarge${RESET}\n"
+printf "  ${DIM}nodes at its minimum replicas and needs up to 7 at its maximum, so the node${RESET}\n"
 printf "  ${DIM}group max size in 4.6 must allow that. ../helm/values/examples/SIZING.md${RESET}\n"
 printf "  ${DIM}says how to size beyond it.${RESET}\n"
-if [[ "$UPDATE_MODE" == "true" && -n "$(_existing "sizing_profile" "")" ]]; then
-  echo ""
-  _yellow "NOTE"; printf ": sizing_profile was removed in 0.18, and this run drops it. make deploy stops\n"
-  printf "  while a langsmith-values-sizing-*.yaml file is left in helm/values.\n"
-fi
 
-if [[ "$ENABLE_SMITHDB" == "true" ]]; then
-  _ask_int_at_least 1 "$(_choice_arg smithdb_node_min_count)" "SmithDB minimum nodes" "$SMITHDB_NODE_MIN"; SMITHDB_NODE_MIN="$_REPLY"
-  (( SMITHDB_NODE_MAX > SMITHDB_NODE_MIN )) || SMITHDB_NODE_MAX=$((SMITHDB_NODE_MIN + 1))
-  _ask_int_at_least "$((SMITHDB_NODE_MIN + 1))" "$(_choice_arg smithdb_node_max_count)" "SmithDB maximum nodes (must exceed minimum)" "$SMITHDB_NODE_MAX"; SMITHDB_NODE_MAX="$_REPLY"
-  _ask_int_at_least 1 "$(_choice_arg smithdb_node_root_volume_size_gb)" "SmithDB boot disk size (GiB)" "$SMITHDB_NODE_DISK"; SMITHDB_NODE_DISK="$_REPLY"
-fi
+_ask_int_at_least 1 "$(_choice_arg smithdb_node_min_count)" "SmithDB minimum nodes" "$SMITHDB_NODE_MIN"; SMITHDB_NODE_MIN="$_REPLY"
+(( SMITHDB_NODE_MAX > SMITHDB_NODE_MIN )) || SMITHDB_NODE_MAX=$((SMITHDB_NODE_MIN + 1))
+_ask_int_at_least "$((SMITHDB_NODE_MIN + 1))" "$(_choice_arg smithdb_node_max_count)" "SmithDB maximum nodes (must exceed minimum)" "$SMITHDB_NODE_MAX"; SMITHDB_NODE_MAX="$_REPLY"
+_ask_int_at_least 1 "$(_choice_arg smithdb_node_root_volume_size_gb)" "SmithDB boot disk size (GiB)" "$SMITHDB_NODE_DISK"; SMITHDB_NODE_DISK="$_REPLY"
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 13. Add-on Features
+# 12. Add-on Features
 # ═══════════════════════════════════════════════════════════════════════════
 
-_section "13. Add-on Features"
+_section "12. Add-on Features"
 
 echo ""
 printf "  ${DIM}Optional add-ons — each requires the matching license entitlement.${RESET}\n"
@@ -1034,61 +978,28 @@ _ex_deploys=$(_existing "enable_deployments" "false")
 _ex_fleet=$(_existing "enable_fleet" "false")
 _ex_insights=$(_existing "enable_insights" "false")
 _ex_polly=$(_existing "enable_polly" "false")
-# deploy.sh reads fleet_storage / polly_storage / insights_storage = "external" as
-# confirmation that a 0.17 install moved that add-on's data, so update mode keeps
-# the line.
-ADDON_STORAGE_HCL=""
-for _key in fleet_storage polly_storage insights_storage; do
-  if [[ "$(_existing "$_key" "")" == "external" ]]; then
-    ADDON_STORAGE_HCL+="${_key} = \"external\""$'\n'
-  fi
-done
-
-# Fleet, Chat and Insights always use the shared RDS and ElastiCache from 0.18.
-# The 0.17 QuickStart wrote "in-cluster" for add-ons that were off too; that
-# value does nothing and this run drops it, so only an add-on that is on stops.
-_ex_engine=$(_existing "enable_engine" "false")
-for _entry in "fleet_storage:$_ex_fleet" "polly_storage:$_ex_polly" \
-  "insights_storage:$([[ "$_ex_insights" == "true" || "$_ex_engine" == "true" ]] && echo true || echo false)"; do
-  _key="${_entry%%:*}"
-  [[ "${_entry##*:}" == "true" ]] || continue
-  if [[ "$(_existing "$_key" "external")" == "in-cluster" ]]; then
-    _red "  ERROR: $_key = \"in-cluster\" was removed in 0.18."
-    printf "  Move that data first, then set it to \"external\": the next deploy points the add-on\n"
-    printf "  at a new, empty database on RDS. See \"Move Fleet, Chat or Insights data to RDS\" in README.md.\n"
-    exit 1
-  fi
-done
-for _key in enable_standalone_polly enable_standalone_insights; do
-  if [[ "$(_existing "$_key" "false")" == "true" ]]; then
-    _red "  ERROR: $_key was removed in 0.18."
-    _feature="${_key#enable_standalone_}"
-    printf "  Replace it with enable_%s = true and %s_storage = \"external\" in terraform.tfvars.\n" "$_feature" "$_feature"
-    exit 1
-  fi
-done
 _ex_sandboxes=$(_existing "enable_sandboxes" "false")
 
 ENABLE_DEPLOYMENTS="false"; ENABLE_FLEET="false"
 ENABLE_INSIGHTS="false"; ENABLE_POLLY="false"
 ENABLE_SANDBOXES="false"
 
-_ask_yn "$(_choice_arg "enable_deployments")" "$(_numbered_prompt "13.1" "Enable LangSmith Deployments?" " — listener + operator + host-backend")" \
+_ask_yn "$(_choice_arg "enable_deployments")" "$(_numbered_prompt "12.1" "Enable LangSmith Deployments?" " — listener + operator + host-backend")" \
   "$([[ "$_ex_deploys" == "true" ]] && echo "y" || echo "n")" \
   && ENABLE_DEPLOYMENTS="true" || ENABLE_DEPLOYMENTS="false"
 
 echo ""
-_ask_yn "$(_choice_arg "enable_fleet")" "$(_numbered_prompt "13.2" "Enable Fleet?" " — no-code agents; includes host-backend")" \
+_ask_yn "$(_choice_arg "enable_fleet")" "$(_numbered_prompt "12.2" "Enable Fleet?" " — no-code agents; includes host-backend")" \
   "$([[ "$_ex_fleet" == "true" ]] && echo "y" || echo "n")" \
   && ENABLE_FLEET="true" || ENABLE_FLEET="false"
 
 echo ""
-_ask_yn "$(_choice_arg "enable_polly")" "$(_numbered_prompt "13.3" "Enable LangSmith Chat (formerly Polly)?" " — chat for traces, threads, prompts, and experiments")" \
+_ask_yn "$(_choice_arg "enable_polly")" "$(_numbered_prompt "12.3" "Enable LangSmith Chat (formerly Polly)?" " — chat for traces, threads, prompts, and experiments")" \
   "$([[ "$_ex_polly" == "true" ]] && echo "y" || echo "n")" \
   && ENABLE_POLLY="true" || ENABLE_POLLY="false"
 
 echo ""
-_ask_yn "$(_choice_arg "enable_insights")" "$(_numbered_prompt "13.4" "Enable Insights?" " — AI-powered trace analysis for patterns and failure modes")" \
+_ask_yn "$(_choice_arg "enable_insights")" "$(_numbered_prompt "12.4" "Enable Insights?" " — AI-powered trace analysis for patterns and failure modes")" \
   "$([[ "$_ex_insights" == "true" ]] && echo "y" || echo "n")" \
   && ENABLE_INSIGHTS="true" || ENABLE_INSIGHTS="false"
 
@@ -1097,7 +1008,7 @@ printf "  ${DIM}Sandboxes run untrusted code on dedicated EC2 nodes and create a
 printf "  ${DIM}external Redis instance for JuiceFS metadata. They also require a Linux${RESET}\n"
 printf "  ${DIM}KVM-compatible host. The matching Sandbox image is selected during deployment.${RESET}\n"
 echo ""
-if _ask_yn "$(_choice_arg "enable_sandboxes")" "$(_numbered_prompt "13.5" "Enable LangSmith Sandboxes?")" \
+if _ask_yn "$(_choice_arg "enable_sandboxes")" "$(_numbered_prompt "12.5" "Enable LangSmith Sandboxes?")" \
   "$([[ "$_ex_sandboxes" == "true" ]] && echo "y" || echo "n")"; then
   ENABLE_SANDBOXES="true"
 fi
@@ -1154,22 +1065,14 @@ _show_summary() {
   _summary_row "Redis:" "external (ElastiCache)"
   _summary_row "ElastiCache instance type:" "$REDIS_INSTANCE"
 
-  _summary_section "6. ClickHouse"
-  _summary_row "ClickHouse:" "$CH_SOURCE"
+  _summary_section "6. SmithDB"
+  _summary_row "Node pool:" "${SMITHDB_NODE_TYPE}  min=$SMITHDB_NODE_MIN  max=$SMITHDB_NODE_MAX"
+  _summary_row "Cache:" "$SMITHDB_CACHE_STORAGE"
 
-  _summary_section "7. SmithDB"
-  _summary_bool_row "SmithDB:" "$ENABLE_SMITHDB"
-  if [[ "$ENABLE_SMITHDB" == "true" ]]; then
-    _summary_row "  Node pool:" "${SMITHDB_NODE_TYPE}  min=$SMITHDB_NODE_MIN  max=$SMITHDB_NODE_MAX"
-    _summary_row "  Cache:" "$SMITHDB_CACHE_STORAGE"
-    _summary_bool_row "  Ingestion:" "$SMITHDB_INGESTION"
-    _summary_bool_row "  Query:" "$SMITHDB_QUERY"
-  fi
-
-  _summary_section "8. Traffic Routing"
+  _summary_section "7. Traffic Routing"
   _summary_row "Gateway mode:" "$GATEWAY_MODE"
 
-  _summary_section "9. Domain & HTTPS"
+  _summary_section "8. Domain & HTTPS"
   _summary_row "Custom domain:" "${DOMAIN:-load balancer hostname}"
   _summary_row "HTTPS:" "$([[ "$CREATE_CERT_MANAGER" == "true" ]] && echo "Let's Encrypt DNS-01 (Route 53)" || echo "$TLS_SOURCE")"
   if [[ -n "$ACM_ARN" ]]; then
@@ -1182,19 +1085,19 @@ _show_summary() {
       "$([[ "$DNS_CREATE_ZONE" == "true" ]] && echo "Terraform-managed ($DOMAIN)" || echo "existing ($DNS_EXISTING_ZONE_ID)")"
   fi
 
-  _summary_section "10. Security & Access"
+  _summary_section "9. Security & Access"
   _summary_row "ALB scheme:" "$ALB_SCHEME"
   _summary_bool_row "SSO login:" "$ENABLE_SSO_OIDC"
 
-  _summary_section "11. S3 Data Retention"
+  _summary_section "10. S3 Data Retention"
   _summary_bool_row "S3 TTL:" "$S3_TTL"
   _summary_row "Short-lived trace TTL:" "${S3_SHORT} days"
   _summary_row "Long-lived trace TTL:" "${S3_LONG} days"
 
-  _summary_section "12. Capacity"
+  _summary_section "11. Capacity"
   _summary_row "LangSmith pods:" "medium reads, medium writes"
 
-  _summary_section "13. Add-on Features"
+  _summary_section "12. Add-on Features"
   _summary_bool_row "LangSmith Deployments:" "$ENABLE_DEPLOYMENTS"
   _summary_bool_row "Fleet:" "$ENABLE_FLEET"
   _summary_bool_row "LangSmith Chat (formerly Polly):" "$ENABLE_POLLY"
@@ -1308,21 +1211,16 @@ SMITHDB_NODE_TYPE_HCL="\"${SMITHDB_NODE_TYPE}\""
 cat >> "$OUTPUT" << TFVARS
 
 #------------------------------------------------------------------------------
-# ClickHouse
-#------------------------------------------------------------------------------
-clickhouse_source = "${CH_SOURCE}"
-
-#------------------------------------------------------------------------------
 # SmithDB
 #------------------------------------------------------------------------------
-enable_smithdb                           = ${ENABLE_SMITHDB}
+enable_smithdb                           = true
 smithdb_node_instance_type               = ${SMITHDB_NODE_TYPE_HCL}
 smithdb_cache_storage                    = "${SMITHDB_CACHE_STORAGE}"
 smithdb_node_min_count                   = ${SMITHDB_NODE_MIN}
 smithdb_node_max_count                   = ${SMITHDB_NODE_MAX}
 smithdb_node_root_volume_size_gb          = ${SMITHDB_NODE_DISK}
-smithdb_ingestion_enabled                = ${SMITHDB_INGESTION}
-smithdb_query_enabled                    = ${SMITHDB_QUERY}
+smithdb_ingestion_enabled                = true
+smithdb_query_enabled                    = true
 smithdb_metastore_deletion_protection    = ${SMITHDB_DELETION_PROTECTION}
 smithdb_metastore_skip_final_snapshot    = ${SMITHDB_SKIP_FINAL_SNAPSHOT}
 smithdb_s3_force_destroy                 = ${SMITHDB_S3_FORCE_DESTROY}
@@ -1400,7 +1298,7 @@ enable_deployments   = ${ENABLE_DEPLOYMENTS}
 enable_fleet         = ${ENABLE_FLEET}
 enable_insights      = ${ENABLE_INSIGHTS}
 enable_polly         = ${ENABLE_POLLY}
-${ADDON_STORAGE_HCL}enable_sandboxes = ${ENABLE_SANDBOXES}
+enable_sandboxes = ${ENABLE_SANDBOXES}
 TFVARS
 
 if command -v terraform >/dev/null 2>&1; then
@@ -1467,11 +1365,6 @@ elif [[ "$GATEWAY_MODE" == "envoy" ]]; then
     printf "  ${DIM}No custom domain was set. The external endpoint is the Terraform-managed ALB.${RESET}\n"
     printf "     ${CYAN}terraform -chdir=infra output -raw alb_dns_name${RESET}\n"
   fi
-fi
-
-if [[ "$ENABLE_SMITHDB" == "true" ]]; then
-  echo ""
-  printf "  ${DIM}SmithDB uses the repository's pinned 0.17.x chart line.${RESET}\n"
 fi
 
 echo ""

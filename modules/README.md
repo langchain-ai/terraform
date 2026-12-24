@@ -102,6 +102,10 @@ Each provider then has its own secret and cluster-access steps, so follow its RE
 
 ## Deployment tiers
 
+For AWS self-hosted 0.19, SmithDB is the required trace store. See the [AWS deployment guide](aws/README.md).
+
+The tiers below apply to the other providers.
+
 | Tier | Description |
 |---|---|
 | **1 — All internal** | Everything runs in-cluster (dev/POC only) |

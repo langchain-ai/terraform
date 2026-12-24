@@ -52,12 +52,16 @@ infrastructure these examples add.
 - **Enterprise feature toggles:**
   - LangGraph Platform / Deployments
   - Fleet
-  - Insights (ClickHouse-backed analytics)
+  - Insights
   - Polly (AI evaluation & monitoring)
 - **Optional hardening (AWS today):** private EKS API endpoint.
 - **Ingress flexibility:** cloud-native load balancers by default, or Envoy Gateway (Gateway API) for multi-namespace dataplane deployments.
 
 ## Deployment tiers
+
+For AWS self-hosted 0.19, SmithDB is the required trace store. See the [AWS deployment guide](modules/aws/README.md).
+
+The tiers below apply to the other providers.
 
 | Tier | Postgres | Redis | ClickHouse | Use case |
 |---|---|---|---|---|

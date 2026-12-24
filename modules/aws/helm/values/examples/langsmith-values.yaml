@@ -79,12 +79,7 @@ redis:
 # (about 20 concurrent users and 100 traces per second) and the SmithDB small tier:
 #   https://docs.langchain.com/langsmith/self-host-scale#medium-reads-medium-writes
 #   https://docs.langchain.com/langsmith/self-host-smithdb-scale
-# Requests and limits stay at the chart's defaults, and the pattern's 13 GiB of
-# Redis is the default ElastiCache node, cache.m6g.xlarge. In-cluster ClickHouse
-# keeps the chart's 3.5 CPU, 12 GiB and 50 GiB volume, below the pattern's: with
-# SmithDB serving reads it mostly takes writes, and
-# helm/values/examples/SIZING.md says how to grow its volume. Size beyond this
-# pattern here.
+# Redis uses the cache.m6g.xlarge ElastiCache node.
 frontend:
   deployment:
     replicas: 2

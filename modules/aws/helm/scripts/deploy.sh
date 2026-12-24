@@ -25,20 +25,19 @@ MODULE_DIR="$(cd "$HELM_DIR/.." && pwd)"
 INFRA_DIR="${LANGSMITH_INFRA_DIR:-$MODULE_DIR/infra}"
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 source "$MODULE_DIR/infra/scripts/_common.sh"
-# shellcheck source=_addon-storage.sh
-source "$SCRIPT_DIR/_addon-storage.sh"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
+source "$MODULE_DIR/infra/scripts/_smithdb.sh"
+_smithdb_require_enabled || exit 1
 
 # Stop before anything touches the cluster: the 0.17 layout, a missing or
 # hand-edited values file, or one that make init-values wrote for other inputs.
 _values_check "$MODULE_DIR" "$VALUES_DIR" || exit 1
 _values_stale=$(_values_resolved_drift "$ENV_FILE" \
   "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
-  "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-  "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+  "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)")
 if [[ -n "$_values_stale" ]]; then
   echo "ERROR: $_VALUES_OVERRIDES is out of date:" >&2
   sed 's/^/         /' <<< "$_values_stale" >&2
@@ -212,18 +211,6 @@ if [[ "$_enable_engine" == "true" ]]; then
   fi
 fi
 
-# Terraform rejects the standalone switches that 0.18 removed, but only at plan,
-# and this script reads terraform.tfvars without one. Chat or Insights that only
-# a switch turned on would deploy as off.
-for _switch in enable_standalone_polly enable_standalone_insights; do
-  if _tfvar_is_true "$_switch"; then
-    _switch_feature="${_switch#enable_standalone_}"
-    echo "ERROR: $_switch was removed in 0.18. Replace it with enable_${_switch_feature} = true and" >&2
-    echo "       ${_switch_feature}_storage = \"external\" in terraform.tfvars, then run 'make apply', 'make init-values' and 'make deploy'." >&2
-    exit 1
-  fi
-done
-
 if [[ -z "$_environment" || -z "$_region" ]]; then
   echo "ERROR: Could not resolve environment and/or region from $INFRA_DIR/terraform.tfvars." >&2
   echo "       Ensure terraform.tfvars has 'environment' and 'region' set." >&2
@@ -263,9 +250,8 @@ _custom_ca_secret_check "$NAMESPACE" "$_custom_ca_secret" "$_custom_ca_key" || e
 "$SCRIPT_DIR/preflight-check.sh"
 echo ""
 
-# Here, after kubectl points at this cluster: make init-values asks for the
-# external ClickHouse details on its first run only.
-_values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
+# Here, after kubectl and helm point at this cluster and before anything in it changes.
+_clickhouse_removed_check "$RELEASE_NAME" "$NAMESPACE" || exit 1
 
 # Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
 # chart 0.17 deletes. If the upgrade removes the driver while those volumes are
@@ -451,7 +437,6 @@ _tfvar_is_true "enable_insights"      && _enable_insights=true
 _tfvar_is_true "enable_polly"         && _enable_polly=true
 _tfvar_is_true "enable_fleet"               && _enable_fleet=true
 _tfvar_is_true "enable_sandboxes"     && _enable_sandboxes=true
-_enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
 
 # Gateway flags come from the Terraform outputs, not the tfvars text: enable_envoy_gateway
 # is derived (unset = on unless Istio was chosen), and getting this wrong sends the
@@ -513,42 +498,21 @@ if ! _tfvar_is_true "enable_sso_oidc"; then
   fi
 fi
 
-# init-values.sh points Fleet, Chat, Insights and Engine at the shared RDS and
-# ElastiCache. Stop while the live release still keeps that data in the cluster.
-_engine_insights_agent=false
-[[ "$_enable_insights" == "true" || "$_enable_engine" == "true" ]] && _engine_insights_agent=true
-_unconfirmed_storage=()
-if [[ "$_enable_fleet" == "true" && "$(_parse_tfvar fleet_storage || true)" != "external" ]]; then
-  _unconfirmed_storage+=(fleet)
-fi
-if [[ "$_enable_polly" == "true" && "$(_parse_tfvar polly_storage || true)" != "external" ]]; then
-  _unconfirmed_storage+=(polly)
-fi
-if [[ "$_engine_insights_agent" == "true" && "$(_parse_tfvar insights_storage || true)" != "external" ]]; then
-  _unconfirmed_storage+=(engineInsightsAgent)
-fi
-_addon_storage_cutover_check "$RELEASE_NAME" "$NAMESPACE" ${_unconfirmed_storage[@]+"${_unconfirmed_storage[@]}"} || exit 1
-if [[ "$_enable_fleet" == "true" || "$_enable_polly" == "true" || "$_engine_insights_agent" == "true" ]]; then
-  echo "  ✔ Fleet, Chat, Insights and Engine storage (shared RDS and ElastiCache)"
-fi
 
 # SmithDB: the tier comes from the values and the node size from Terraform, so
 # only a deploy can compare them. The cache mode follows smithdb_cache_storage
 # and the applied nodes, so a make apply that changed it needs make init-values.
-if [[ "$_enable_smithdb" == "true" ]]; then
-  source "$MODULE_DIR/infra/scripts/_smithdb.sh"
-  _smithdb_cache_storage=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage 2>/dev/null) || _smithdb_cache_storage=""
-  _smithdb_cache_storage=$(_smithdb_cache_mode "$_smithdb_cache_storage" "$(_parse_tfvar "smithdb_cache_storage" || true)") || exit 1
-  _values_stale=$(_values_resolved_drift "$ENV_FILE" "smithdb_cache_storage=$_smithdb_cache_storage")
-  if [[ -n "$_values_stale" ]]; then
-    echo "ERROR: $_VALUES_OVERRIDES is out of date: $_values_stale" >&2
-    echo "       Run make init-values, then make deploy." >&2
-    exit 1
-  fi
-  SMITHDB_RESOURCE_TIER=$(_values_get "$BASE_FILE" "$ENV_FILE" -- smithdb resourceTier) || SMITHDB_RESOURCE_TIER=small
-  _smithdb_tier_fits "$SMITHDB_RESOURCE_TIER" "$_smithdb_cache_storage" || exit 1
-  echo "  ✔ SmithDB ${SMITHDB_RESOURCE_TIER} tier fits node-group-smithdb (${_smithdb_cache_storage} cache)"
+_smithdb_cache_storage=$(terraform -chdir="$INFRA_DIR" output -raw smithdb_cache_storage 2>/dev/null) || _smithdb_cache_storage=""
+_smithdb_cache_storage=$(_smithdb_cache_mode "$_smithdb_cache_storage" "$(_parse_tfvar "smithdb_cache_storage" || true)") || exit 1
+_values_stale=$(_values_resolved_drift "$ENV_FILE" "smithdb_cache_storage=$_smithdb_cache_storage")
+if [[ -n "$_values_stale" ]]; then
+  echo "ERROR: $_VALUES_OVERRIDES is out of date: $_values_stale" >&2
+  echo "       Run make init-values, then make deploy." >&2
+  exit 1
 fi
+SMITHDB_RESOURCE_TIER=$(_values_get "$BASE_FILE" "$ENV_FILE" -- smithdb resourceTier) || SMITHDB_RESOURCE_TIER=small
+_smithdb_tier_fits "$SMITHDB_RESOURCE_TIER" "$_smithdb_cache_storage" || exit 1
+echo "  ✔ SmithDB ${SMITHDB_RESOURCE_TIER} tier fits node-group-smithdb (${_smithdb_cache_storage} cache)"
 
 # ── Pre-deploy hostname check ────────────────────────────────────────────────
 # On upgrades verify config.hostname matches the external entry hostname.
