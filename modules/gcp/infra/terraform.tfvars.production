@@ -98,8 +98,8 @@ tls_certificate_source = "none"
 # Storage
 #------------------------------------------------------------------------------
 storage_ttl_short_days = 14
-storage_ttl_long_days  = 400 # about 13 months
-storage_force_destroy  = false
+storage_ttl_long_days  = 400   # about 13 months
+storage_force_destroy  = false # set true and apply before terraform destroy, which then deletes the traces
 
 #------------------------------------------------------------------------------
 # Sizing: production profile (several replicas, with autoscaling)

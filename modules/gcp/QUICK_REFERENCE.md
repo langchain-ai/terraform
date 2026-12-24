@@ -487,4 +487,4 @@ make uninstall    # or: helm/scripts/uninstall.sh
 make destroy
 ```
 
-> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` before running `make destroy` in production.
+> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` before running `make destroy` in production. To delete the traces bucket too, set `storage_force_destroy = true`. Apply the changes first, as in [TEARDOWN.md](TEARDOWN.md).

@@ -724,7 +724,7 @@ cd gcp/infra
 terraform destroy
 ```
 
-> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` in `terraform.tfvars` before running `terraform destroy` in production.
+> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` in `terraform.tfvars` before running `terraform destroy` in production. To delete the traces bucket too, set `storage_force_destroy = true`. Apply the changes first, as in [TEARDOWN.md](TEARDOWN.md).
 
 When SmithDB is enabled, also set `smithdb_metastore_deletion_protection = false`, and either empty the object-store bucket first or set `smithdb_bucket_force_destroy = true`. Only do the latter on disposable stacks - it deletes live trace segments.
 

@@ -197,6 +197,7 @@ not enough on its own — the change has to be applied before the destroy.
 # terraform.tfvars
 gke_deletion_protection      = false
 postgres_deletion_protection = false
+storage_force_destroy        = true # the destroy deletes the traces; without it, it stops at a bucket that holds any
 
 # Only when enable_smithdb = true and smithdb_metastore_source = "create"
 smithdb_metastore_deletion_protection = false
@@ -211,6 +212,7 @@ terraform -chdir=infra apply \
   -target=module.gke_cluster \
   -target=module.cloudsql \
   -target=module.smithdb \
+  -target=module.storage \
   -target=module.networking
 ```
 
