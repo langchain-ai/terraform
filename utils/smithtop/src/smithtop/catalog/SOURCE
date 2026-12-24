@@ -1,0 +1,4 @@
+repo    langchain-ai/helm
+path    charts/langsmith/examples/langsmith-observability
+commit  7ad9e35cf2949a4d7556e49073612ade8487f584
+files   signals.json grafana-dashboard.json (unmodified; refresh with `make catalog REF=<ref>`)
