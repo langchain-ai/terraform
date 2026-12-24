@@ -86,6 +86,11 @@ preflight: ## Run GCP infra preflight checks (ARGS="--domain <d>" / "--create-te
 kubeconfig: ## Fetch kubeconfig for the GKE cluster
 	$(HELM_DIR)/scripts/get-kubeconfig.sh
 
+.PHONY: test-preflight
+test-preflight: ## Test the preflight checks (fake gcloud, no GCP project needed)
+	bash $(INFRA_DIR)/scripts/test-preflight.sh
+	bash $(INFRA_DIR)/scripts/test-preflight-names.sh
+
 # ── Pass 2: Helm Deployment ───────────────────────────────────────────────────
 
 init-values: ## Write the two Helm values files from Terraform outputs

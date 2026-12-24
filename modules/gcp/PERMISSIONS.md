@@ -25,10 +25,10 @@ The predefined set, and the configuration that needs each role:
 | `roles/serviceusage.serviceUsageAdmin` | Enabling the project's APIs | Always |
 | `roles/storage.admin` | GCS buckets, and the bucket-level role grants | Always |
 | `roles/cloudsql.admin` | Cloud SQL instances, databases, and users | `postgres_source = "external"` (the default), or SmithDB with `smithdb_metastore_source = "create"` |
-| `roles/redis.admin` | Memorystore instance | `redis_source = "external"` (the default) |
+| `roles/redis.admin` | Memorystore instance | `redis_source = "external"` (the default), or `enable_sandboxes = true` |
 | `roles/servicenetworking.networksAdmin` | VPC peering for Cloud SQL and Memorystore private IP | Cloud SQL or Memorystore is created, or `enable_sandboxes = true` |
 | `roles/secretmanager.admin` | Secret Manager secret | `enable_secret_manager_module = true` |
-| `roles/dns.admin` | Cloud DNS zone and records | `enable_dns_module = true` |
+| `roles/dns.admin` | Cloud DNS zone | `enable_dns_module = true` |
 | `roles/cloudkms.admin` on the key | Granting the Cloud Storage service agent use of the key | `smithdb_bucket_kms_key` is set |
 
 `roles/iam.serviceAccountUser` is needed even when `gke_node_service_account_email` is unset. GKE nodes then run as the Compute Engine default service account, and creating a node pool that runs as any service account requires `iam.serviceAccounts.actAs` on it. Grant the role on that one service account instead of the project to narrow it.
@@ -66,7 +66,7 @@ Terraform enables the rest: `container`, `compute`, `sqladmin`, `redis`, `storag
 
 ## Verify access before the first apply
 
-Run `make preflight`. It reads `terraform.tfvars`, builds the permission list for your configuration, and tests it against the project with the Cloud Resource Manager `testIamPermissions` API. It also confirms billing is enabled on the project, and reports which APIs Terraform will enable. It exits 1 and lists the missing permissions when any are denied.
+Run `make preflight`. It reads `terraform.tfvars`, builds the permission list for your configuration, and tests it against the project with the Cloud Resource Manager `testIamPermissions` API. It also confirms billing is enabled on the project, and reports which APIs Terraform will enable. It exits 1 and lists the missing permissions when any are denied. If the permission test gets no valid answer, for example because a proxy blocks it, it exits 1 and prints the reason.
 
 It also exits 1 when the GKE cluster, VPC network, or service account name for your `name_prefix` and `environment` already exists in the project and is not in your Terraform state. The service account name uses only `name_prefix`, so each deployment in a project needs its own. A name it cannot look up is a warning, not a failure.
 
@@ -91,14 +91,13 @@ It adds these for the matching configuration:
 
 | Configuration | Permissions added |
 |---------------|------------------|
-| `postgres_source = "external"` | `cloudsql.instances.create`, `cloudsql.databases.create` |
-| `redis_source = "external"` | `redis.instances.create` |
+| `postgres_source = "external"` (the default) | `cloudsql.instances.create`, `cloudsql.databases.create` |
+| `redis_source = "external"` (the default), or `enable_sandboxes = true` | `redis.instances.create` |
 | Cloud SQL or Memorystore is created, or `enable_sandboxes = true` | `servicenetworking.services.addPeering`, `compute.globalAddresses.create` |
 | `enable_secret_manager_module = true` | `secretmanager.secrets.create` |
-| `enable_dns_module = true` | `dns.managedZones.create`, `dns.resourceRecordSets.create` |
+| `enable_dns_module = true`, unless `dns_create_zone = false` | `dns.managedZones.create` |
 | `enable_dns_module = true`, unless `dns_create_certificate = false` | `compute.sslCertificates.create` |
 | `enable_smithdb = true` with `smithdb_metastore_source = "create"` | `cloudsql.instances.create`, `cloudsql.databases.create` |
-| `enable_smithdb = true` with `smithdb_metastore_use_auth_proxy = true` | `resourcemanager.projects.setIamPolicy` |
 
 Pass flags through `ARGS`. `--domain <your-domain>` also checks for a Cloud DNS zone that covers the domain, and `--create-test-resources` creates and deletes a GCS bucket:
 

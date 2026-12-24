@@ -51,6 +51,8 @@ brew install helm
 helm version
 ```
 
+`make preflight` also needs `curl` and `python3`.
+
 ### Required GCP APIs
 
 Enable `secretmanager.googleapis.com` **before** sourcing `infra/scripts/setup-env.sh`, including on a new project: `gcloud services enable secretmanager.googleapis.com --project <your-project-id>`. Setup must persist credentials in Secret Manager before Terraform creates dependent resources. Terraform enables the remaining APIs on first apply; you can also enable them together:
@@ -129,6 +131,7 @@ gcp/
 │   └── scripts/
 │       ├── _common.sh          ← Shared helpers (tfvar parser, color/status helpers)
 │       ├── preflight.sh        ← Pre-Terraform tooling/auth/API/name checks
+│       ├── test-preflight.sh   ← Tests for the preflight checks (make test-preflight)
 │       ├── quickstart.sh       ← Interactive setup wizard — generates terraform.tfvars
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
