@@ -82,9 +82,9 @@ langsmith_admin_email = "admin@example.com"
 # Terraform and the EKS controllers share these tags. Keep secrets out of
 # branch names and tags. See ../README.md#tagging for limits and verification.
 
-# Make supplies the Git ref via TF_VAR_branch. Direct Terraform runs without
-# an input use <name_prefix>-<environment>. Pin a stable value on shared stacks
-# to avoid retagging resources and rolling nodes when the checkout changes.
+# The branch tag defaults to <name_prefix>-<environment>. Changing it can
+# roll EKS nodes. To use Git on a dev stack, leave branch unset here and
+# set TF_VAR_branch as shown in ../README.md#tagging.
 # branch = "myco-dev"
 
 # Team or individual responsible for this deployment.

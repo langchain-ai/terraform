@@ -253,20 +253,30 @@ The `common-tags` module sets `app=langsmith`, `managed-by=terraform`,
 `product` to add `cost-center` or `product`. Keep secrets out of tag values
 and branch names: they show up in AWS, Terraform state, and controller settings.
 
-`make` sets `TF_VAR_branch` from the current Git branch. On a detached checkout,
-it tries the CI ref (PR source first), an exact Git tag, then the short commit
-SHA. The deployment scripts use the same lookup when run directly. Automatic
-refs keep ASCII letters, digits, and `_ . / + @ -`, replace other characters
-with `-`, and stop at 256 characters. Without a ref, or when you run Terraform
-directly without a `branch` input, the tag is `<name_prefix>-<environment>`.
+By default, `branch` is `<name_prefix>-<environment>` (for example, `acme-prod`).
+Keep this default on shared installations so checking out a new release won't
+change the tag. To use the Git ref for a short-lived dev stack or CI job, run
+this from `modules/aws` before `make plan`:
 
-For a shared install, pin a stable deployment name so switching branches or
-release tags won't retag the stack. Set `TF_VAR_branch` in your environment or
-set `branch` in tfvars. Terraform's usual precedence applies: tfvars overrides
-the environment, and `-var` overrides both. A key in `tags` wins over the
-corresponding built-in tag, including `branch`. QuickStart asks for `owner`
-and `cost_center`. Put other tags in `infra/tags.auto.tfvars` so rerunning
-QuickStart won't overwrite them:
+```bash
+export TF_VAR_branch="$(bash infra/scripts/branch-tag.sh)"
+```
+
+The helper reads the current branch. On a detached checkout, it tries the CI
+ref (PR source first), an exact Git tag, then the short commit SHA. It keeps
+ASCII letters, digits, and `_ . / + @ -`, replaces other characters with `-`,
+and stops at 256 characters. Run the export again to pick up a different ref,
+or `unset TF_VAR_branch` to stop using it.
+
+Only `make test-parallel` and `make test-permutations` look up the Git ref
+automatically. Use a disposable stack for `make test-permutations`: it runs
+against the current cluster.
+
+To pin a value, set `branch` in tfvars. Terraform's usual precedence applies:
+tfvars overrides `TF_VAR_branch`, and `-var` overrides both. A key in `tags`
+wins over the corresponding built-in tag, including `branch`. QuickStart asks
+for `owner` and `cost_center`. Put other tags in `infra/tags.auto.tfvars` so
+rerunning QuickStart won't overwrite them:
 
 ```hcl
 branch  = "acme-prod"
@@ -292,9 +302,9 @@ resources get tags through the services that create them:
 | Controller-created load balancers, target groups, and security groups | AWS Load Balancer Controller `defaultTags` |
 | New PostgreSQL and SmithDB metastore snapshots | RDS `copy_tags_to_snapshot` |
 
-Tag changes don't rename resources, but they can restart add-ons and roll nodes
-through a new launch template version. Review the plan before approving an
-apply. To roll back, restore the previous tag inputs and review a new plan.
+Tag changes don't rename resources, but they can restart add-ons and
+[roll nodes](#what-the-first-019-apply-changes). Review the plan before approving
+an apply. Restoring previous tag values can trigger another rollout.
 Existing controller-created volumes, network interfaces, and snapshots may
 still have their old tags.
 
@@ -1800,7 +1810,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `owner` | `""` | no | Owner tag applied to all resources |
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
-| `branch` | `""` | no | Deployment tag. Make supplies the Git ref. Without an input, defaults to `<name_prefix>-<environment>` |
+| `branch` | `""` | no | Deployment tag. Defaults to `<name_prefix>-<environment>`. [Git lookup is opt-in](#tagging) |
 | `tags` | `{}` | no | Extra [tags](#tagging) or overrides for built-in tags, including `branch` |
 
 ---
@@ -1876,9 +1886,18 @@ Before you apply:
 3. If the cluster autoscaler has added nodes to a group, set its `desired_size` to the current count (`smithdb_node_min_count` for SmithDB). Without it, the new group starts at its minimum size.
 4. On an existing VPC, check that `private_subnets` cover every availability zone where a pod has an EBS volume. A pod whose volume is in another zone stays Pending.
 
-To keep the nodes where they are, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
+To keep the node groups in their current subnets, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
 A separate sandbox cluster reads the same defaults, so for that one also set `subnet_ids` to the private subnets in `sandbox_host_node_group_overrides`.
 Do not do this with Engine behind a restricted ALB: nodes in a public subnet leave with their own addresses, which the ALB blocks.
+
+**The new `branch` tag can trigger a one-time rollout of managed nodes.**
+Even if you keep the same subnets, adding the tag changes the EC2 launch template.
+In `make plan`, check `tag_specifications` on `aws_launch_template` and the launch template version on `aws_eks_node_group`.
+When a group switches to the new version, EKS [drains and replaces every node in the group](https://docs.aws.amazon.com/eks/latest/userguide/update-managed-node-group.html), even if Terraform shows an in-place update.
+Allow for pod restarts in your maintenance window, including on SmithDB and sandbox nodes.
+
+If your launch templates already set `branch`, switching to a different value can also roll the nodes. [Pin the current value](#tagging) to avoid that change.
+The default `<name_prefix>-<environment>` stays the same across releases, so a new release tag alone won't trigger another rollout.
 
 **Engine's NAT address is added to a restricted ALB.**
 This happens with Engine on, an internet-facing ALB in a VPC that Terraform created, and a narrowed `alb_allowed_cidr_blocks`.

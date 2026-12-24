@@ -778,7 +778,7 @@ variable "product" {
 
 variable "branch" {
   type        = string
-  description = "Branch or deployment tag. Make supplies the Git ref via TF_VAR_branch. Empty falls back to <name_prefix>-<environment>. Never used in resource names."
+  description = "Deployment tag. Empty uses <name_prefix>-<environment>. Git lookup is opt-in via TF_VAR_branch. Changing this tag can roll EKS nodes but does not rename resources."
   default     = ""
   nullable    = false
 }
