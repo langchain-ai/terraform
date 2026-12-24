@@ -236,6 +236,18 @@ variable "langsmith_license_key" {
   description = "The LangSmith license key every tenant runs with. make up asks for it once and keeps it in cluster/.secrets.env."
 }
 
+variable "store_credentials" {
+  type = map(object({
+    postgres_password       = optional(string, "")
+    redis_password          = optional(string, "")
+    object_store_access_key = optional(string, "")
+    object_store_secret_key = optional(string, "")
+  }))
+  default     = {}
+  sensitive   = true
+  description = "Each tenant's stores of its own (a tenant's stores), keyed by tenant: their credentials (install/variables.tf, store_credentials), from cluster/.secrets.env's STORE_CREDENTIALS line as TF_VAR_store_credentials."
+}
+
 variable "sender" {
   type        = bool
   default     = false
