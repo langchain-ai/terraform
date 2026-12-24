@@ -36,6 +36,13 @@ variable "license_key" {
   description = "The LangSmith license key."
 }
 
+variable "store_credentials" {
+  type        = any
+  default     = {}
+  sensitive   = true
+  description = "The credentials of the tenant's stores of its own (install/variables.tf, store_credentials)."
+}
+
 variable "datastores" {
   type        = string
   description = "The datastores chart's folder (the bare-metal module's)."
@@ -59,10 +66,11 @@ variable "objects" {
 module "lite" {
   source = "../../install"
 
-  settings    = var.settings
-  platform    = var.platform
-  resolved    = var.resolved
-  license_key = var.license_key
+  settings          = var.settings
+  platform          = var.platform
+  resolved          = var.resolved
+  license_key       = var.license_key
+  store_credentials = var.store_credentials
 }
 
 locals {
@@ -199,6 +207,11 @@ locals {
 output "ingress" {
   value       = var.ingress == null ? null : { namespace = local.ns.ingress, service = "traefik", volume = local.ingress_volume }
   description = "The tenant's own ingress: where its domain must point (the Service's load balancer address); null on a cluster's own controller."
+}
+
+output "missing_credentials" {
+  value       = module.lite.missing_credentials
+  description = "The store_credentials the tenant's stores of its own need and were not given."
 }
 
 output "setting_keys" {

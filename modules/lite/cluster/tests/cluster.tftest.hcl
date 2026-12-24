@@ -563,3 +563,28 @@ run "a_tenant_changes_the_charts_defaults_as_a_box_does" {
     error_message = "the chart's defaults Lite changes should be README.md's table: 7 and 30 days, 2 hours in Redis, unified SmithDB merging every minute, 32 ingest workers a CPU, tracing only, one replica each, the datastores chart with RustFS 1.0.6, basic auth, a ClusterIP frontend."
   }
 }
+
+# A tenant with stores of its own gets the credentials under its name; a key naming no tenant is a typo and
+# is refused, not dropped. Placeholder credentials only.
+run "a_tenants_stores_of_its_own_take_its_credentials" {
+  command = plan
+  variables {
+    tenants = {
+      acme   = { size = "xs", domain = "acme.langsmith.example.com", stores = { postgres = { host = "db.example.com", user = "langsmith" } } }
+      globex = { size = "s", domain = "globex.langsmith.example.com" }
+    }
+    store_credentials = { acme = { postgres_password = "placeholder" } }
+  }
+  assert {
+    condition     = length(module.tenant["acme"].missing_credentials) == 0 && jsonencode(module.tenant["acme"].plan.stores.own) == jsonencode(["postgres"]) && length(module.tenant["globex"].plan.stores.own) == 0
+    error_message = "acme's Postgres is its own with its credentials; globex keeps every store in the cluster."
+  }
+}
+
+run "credentials_for_a_tenant_that_does_not_exist_are_refused" {
+  command = plan
+  variables {
+    store_credentials = { acmee = { postgres_password = "placeholder" } }
+  }
+  expect_failures = [terraform_data.tenants]
+}

@@ -78,19 +78,6 @@ CHART_VERSION="${CHART_VERSION:-~0.18.0}"
 # one whose appVersion equals the langsmith chart's, resolved below.
 _sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source="in-cluster"
 
-_chart_version_supports_sandboxes() {
-  local version
-  version="$(printf '%s' "$1" | tr -d '[:space:]')"
-  version="${version#\~>}"
-  version="${version#\~}"
-  version="${version#v}"
-
-  case "$version" in
-    0.1[6-9].*|0.[2-9][0-9].*|[1-9].*|[1-9][0-9]*.*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 # Checks the sandbox values in the two values files. External runtime: the
 # langsmith release runs no sandbox-host, so its values carry
 # sandboxes.external.enabled instead of the JuiceFS block, and the runtime's
@@ -148,13 +135,6 @@ _direct_polly_enabled=false
 _tfvar_is_true "enable_polly" && _direct_polly_enabled=true
 _direct_insights_enabled=false
 _tfvar_is_true "enable_insights" && _direct_insights_enabled=true
-
-if [[ "$_enable_sandboxes" == "true" ]]; then
-  if ! _chart_version_supports_sandboxes "$CHART_VERSION"; then
-    echo "ERROR: enable_sandboxes = true requires chart 0.16.0 or newer; got CHART_VERSION=$CHART_VERSION." >&2
-    exit 1
-  fi
-fi
 
 # sandboxes.external ships with chart 0.18, and the runtime chart is picked below by
 # this chart's appVersion, so the langsmith chart must be one exact version on
@@ -247,34 +227,6 @@ echo ""
 # Here, after kubectl points at this cluster: make init-values asks for the
 # external ClickHouse details on its first run only.
 _values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
-
-# Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
-# chart 0.17 deletes. If the upgrade removes the driver while those volumes are
-# mounted, kubelet can no longer unmount them and the old sandbox-host pods hang in
-# Terminating on juicefs.com/finalizer. Draining needs the driver alive, so stop
-# here until no JuiceFS claim or mount pod is left. Checked whatever
-# enable_sandboxes says: turning the flag off does not remove a running driver.
-# Keep identical to the GCP copy.
-if kubectl get daemonset juicefs-csi-node -n "$NAMESPACE" >/dev/null 2>&1; then
-  _jfs_workloads=$(kubectl get deployments,statefulsets -n "$NAMESPACE" -o name 2>/dev/null \
-    | grep -E 'sandbox-host$' || true)
-  _jfs_pvcs=$(kubectl get pvc -n "$NAMESPACE" -o name 2>/dev/null | grep -Ei 'juicefs|smithbox' || true)
-  _jfs_mount_pods=$(kubectl get pods -n "$NAMESPACE" -o name 2>/dev/null \
-    | grep -i 'juicefs' | grep -Eiv '/juicefs-csi-(node|controller)' || true)
-  if [[ -n "${_jfs_pvcs}${_jfs_mount_pods}" ]]; then
-    echo "ERROR: namespace $NAMESPACE still mounts sandbox volumes through the chart 0.16 JuiceFS CSI driver." >&2
-    echo "       Chart 0.17 removes that driver, and upgrading now leaves the old sandbox-host pods" >&2
-    echo "       stuck in Terminating. Drain the volumes while the driver still runs, then re-run:" >&2
-    while IFS= read -r _obj; do
-      [[ -z "$_obj" ]] && continue
-      echo "         kubectl delete -n $NAMESPACE $_obj" >&2
-    done < <(printf '%s\n%s\n' "$_jfs_workloads" "$_jfs_pvcs")
-    echo "         kubectl get pods -n $NAMESPACE | grep juicefs   # wait until only juicefs-csi-* pods remain" >&2
-    echo "       Running sandboxes stop. Their data stays in object storage and Redis, and chart 0.17" >&2
-    echo "       mounts the same JuiceFS volume." >&2
-    exit 1
-  fi
-fi
 
 # ── Apply ESO ClusterSecretStore + ExternalSecret (or direct secret for workers) ──
 # SKIP_ESO=true bypasses SSM/ESO and creates langsmith-config directly from env vars.
