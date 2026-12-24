@@ -75,8 +75,6 @@ cd aws/helm
 ./scripts/uninstall.sh
 ```
 
-**Sandboxes / JuiceFS (chart 0.16 releases):** chart 0.16 ships the JuiceFS CSI driver in the LangSmith Helm release. Uninstalling the release before the JuiceFS PVCs leaves mount pods holding `juicefs.com/finalizer` with no controller left to clear it, so `kubectl delete` blocks past the grace period and never returns. `uninstall.sh` therefore deletes the sandbox-host workload and the JuiceFS claims first, while the driver is still running, and force-clears any pod still in `Terminating` afterwards. Chart 0.17 has no CSI driver: sandbox-host mounts JuiceFS itself, so these steps find no claims or mount pods and change nothing.
-
 **In-cluster ClickHouse volumes:** `data-langsmith-clickhouse-*` is provisioned by the EBS CSI driver, so Terraform has no record of the volume. `uninstall.sh` keeps the claim by default, because uninstall is also the path to a clean Helm reinstall. When the cluster is going away, delete the claim during uninstall so the driver reclaims the volume — after `terraform destroy` the driver is gone and the EBS volume is orphaned:
 
 ```bash
@@ -360,13 +358,9 @@ kubectl config current-context
 ```
 
 ```bash
-# Uninstall LangSmith app. Use the script rather than `helm uninstall` directly:
-# on chart 0.16 the JuiceFS CSI driver ships in this release, so removing the
-# release first strands mount pods on juicefs.com/finalizer with no controller left
-# to clear them. The script deletes sandbox-host and the JuiceFS claims while the driver
-# is still up, and works without Terraform state (it falls back to the active
-# kubectl context). Add DELETE_DATA_PVCS=true to also reclaim the ClickHouse EBS
-# volume, which Terraform does not track.
+# Uninstall LangSmith app with the script rather than `helm uninstall` directly.
+# It works without Terraform state, because it falls back to the active kubectl context.
+# Add DELETE_DATA_PVCS=true to also reclaim the ClickHouse EBS volume, which Terraform does not track.
 DELETE_DATA_PVCS=true ./scripts/uninstall.sh
 
 # Delete the retained LGP CRD

@@ -213,12 +213,14 @@ locals {
     DATA_MOUNT   = local.data_mount
     # Where a provider's data disk may appear, as the machine's own Terraform says: the install mounts the
     # first that exists at DATA_MOUNT.
-    DATA_DEVICES   = join(" ", try(var.host.data_devices, []))
-    ACCESS         = local.settings.access
-    NS             = local.ns.langsmith
-    NS_DATA        = local.ns.data
-    NS_OBSERVE     = local.ns.observe
-    RELEASES       = join(" ", module.lite.releases.order)
+    DATA_DEVICES = join(" ", try(var.host.data_devices, []))
+    ACCESS       = local.settings.access
+    NS           = local.ns.langsmith
+    NS_DATA      = local.ns.data
+    NS_OBSERVE   = local.ns.observe
+    RELEASES     = join(" ", module.lite.releases.order)
+    # The stores' StatefulSets the install waits for; none for a store of the operator's own.
+    STORES         = join(" ", module.lite.plan.stores.in_cluster)
     DATASTORES_TGZ = module.lite.releases.datastores_tgz
     # The pods' share of the size's machine, the cap emulate_machine sets; 0 for no cap.
     POD_CPU_M  = tostring(var.emulate_machine ? module.lite.plan.machine.cpu * 1000 - module.lite.plan.reserved.cpu_m : 0)
@@ -269,6 +271,10 @@ resource "terraform_data" "fit" {
     precondition {
       condition     = var.langsmith_license_key != ""
       error_message = "No license key: make up asks for it, or set TF_VAR_langsmith_license_key."
+    }
+    precondition {
+      condition     = length(module.lite.missing_credentials) == 0
+      error_message = "lite.stores names a store of your own without its credentials: ${join(", ", module.lite.missing_credentials)}. Put them in box/installs/${local.name}/.secrets.env as STORE_CREDENTIALS={...} (OPERATE.md, Stores of your own)."
     }
     # Without the resolved versions the plan would install each chart's bare line, and a tag such as
     # 1.2.0 for Mission Control that is not a release. make plan resolves them first.

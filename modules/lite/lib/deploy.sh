@@ -49,17 +49,22 @@ cmd_secrets() {
 }
 
 save_secrets() {
-  local license tunnel tmp
+  local license tunnel stores tmp
   license="$(ask_secret LANGSMITH_LICENSE_KEY "LangSmith license key")"
   [[ -n "$license" ]] || fail "a license key is required."
   tunnel="$(saved_secret TUNNEL_TOKEN || true)"
   [[ "$(setting access)" != tunnel ]] || tunnel="$(ask_secret TUNNEL_TOKEN "Cloudflare Tunnel token, for access = tunnel")"
+  # Added by hand, never asked (OPERATE.md, Stores of your own): the file is rewritten whole, and a first make up
+  # that asked for the license key dropped it, then refused the plan for the credentials just added (Robin,
+  # @robin-agent, terraform#658).
+  stores="$(saved_secret STORE_CREDENTIALS || true)"
   umask 077
   mkdir -p "$(dirname "$SECRETS_FILE")"
   tmp="$(mktemp "$SECRETS_FILE.XXXXXX")"
   {
     printf 'LANGSMITH_LICENSE_KEY=%s\n' "$license"
     if [[ -n "$tunnel" ]]; then printf 'TUNNEL_TOKEN=%s\n' "$tunnel"; fi
+    if [[ -n "$stores" ]]; then printf 'STORE_CREDENTIALS=%s\n' "$stores"; fi
   } >"$tmp"
   mv "$tmp" "$SECRETS_FILE"
   field "saved" "${SECRETS_FILE#"$LITE"/}"

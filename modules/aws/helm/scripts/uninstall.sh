@@ -9,12 +9,6 @@
 # Resolves cluster name and region from terraform.tfvars + terraform output,
 # updates kubeconfig to target the right cluster, then removes the Helm release
 # and ESO resources.
-#
-# Phase 10 / sandboxes: JuiceFS CSI lives in the same Helm release as
-# sandbox-host. Deleting the release first leaves mount pods holding
-# juicefs.com/finalizer with no controller left to clear it, so kubectl
-# delete hangs forever. Tear down JuiceFS volumes while CSI is still up,
-# then force-clear any leftover finalizers after helm uninstall.
 set -euo pipefail
 export AWS_PAGER=""
 
@@ -34,9 +28,6 @@ DELETE_TIMEOUT="${DELETE_TIMEOUT:-120s}"
 DELETE_DATA_PVCS="${DELETE_DATA_PVCS:-false}"
 
 # Names of resources of type $1 whose name matches extended regex $2.
-# Resource names rather than labels: the sandbox-host workload is named
-# "sandbox-host" on some chart versions and "<release>-sandbox-host" on
-# others, and JuiceFS mount pods carry no chart labels at all.
 _names_matching() {
   local _type="$1" _pattern="$2"
   kubectl get "$_type" -n "$NAMESPACE" \
@@ -44,9 +35,7 @@ _names_matching() {
     | grep -Ei -- "$_pattern" || true
 }
 
-# Force-delete pods stuck in Terminating and strip the JuiceFS finalizer that
-# only the (now-removed) CSI controller would clear. Without this, kubectl
-# delete blocks past terminationGracePeriodSeconds with no way to finish.
+# Force-delete pods stuck in Terminating and clear any finalizer that holds them.
 _force_clear_stuck_pods() {
   local _pod
   while IFS= read -r _pod; do
@@ -57,24 +46,16 @@ _force_clear_stuck_pods() {
     kubectl delete pod "$_pod" -n "$NAMESPACE" \
       --grace-period=0 --force --wait=false --ignore-not-found || true
   done < <(
-    {
-      # Pods the API server has accepted a delete for but that never finish.
-      kubectl get pods -n "$NAMESPACE" \
-        -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}' \
-        2>/dev/null || true
-      # JuiceFS mount pods, which hold juicefs.com/finalizer.
-      _names_matching pods 'juicefs'
-    } | sort -u
+    # Pods the API server has accepted a delete for but that never finish.
+    kubectl get pods -n "$NAMESPACE" \
+      -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}' \
+      2>/dev/null || true
   )
 }
 
 # ── Resolve config from terraform.tfvars (best effort) ────────────────────────
-# TEARDOWN.md Option B covers teardown with no Terraform state. Hard-requiring
-# terraform.tfvars and `terraform output` made this script unusable there, which
-# is why Option B fell back to a bare `helm uninstall` — the very ordering that
-# strands JuiceFS mount pods on juicefs.com/finalizer. Both inputs are now
-# optional: when they resolve, the script retargets kubeconfig itself; when they
-# do not, it uses the active kubectl context and names it in the confirmation.
+# TEARDOWN.md Option B covers teardown with no Terraform state, so terraform.tfvars and `terraform output` are both optional.
+# When they resolve, the script retargets kubeconfig itself; when they do not, it uses the active kubectl context and names it in the confirmation.
 _environment=""; _name_prefix=""; _region="${AWS_REGION:-}"; _sandbox_runtime_source="in-cluster"
 if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
   _environment=$(_parse_tfvar "environment") || _environment="${LANGSMITH_ENV:-}"
@@ -136,7 +117,6 @@ echo "This will remove, from cluster context '$_ctx':"
 echo "  - Helm release '$RELEASE_NAME' from namespace '$NAMESPACE'"
 echo "  - ExternalSecret 'langsmith-config' from namespace '$NAMESPACE'"
 echo "  - ClusterSecretStore 'langsmith-ssm'"
-echo "  - JuiceFS / sandbox volumes (while CSI is still present)"
 if [[ "$DELETE_DATA_PVCS" == "true" ]]; then
   echo "  - ClickHouse data PVCs — TRACE DATA IS DELETED (DELETE_DATA_PVCS=true)"
 else
@@ -154,9 +134,8 @@ echo ""
 # ── Sandbox runtime first (external runtime) ──────────────────────────────────
 # The runtime goes before the langsmith release that drives it, the reverse of
 # the install order. Subshell: the sandbox cluster's kubeconfig export ends with
-# it, so the steps below still target the LangSmith cluster. The runtime chart
-# mounts JuiceFS inside sandbox-host (no CSI driver, no PVCs), so there is
-# nothing to drain first; --wait covers the hosts' graceful shutdown.
+# it, so the steps below still target the LangSmith cluster.
+# --wait covers the hosts' graceful shutdown.
 if [[ -n "$_sandbox_cluster_name" ]]; then
   echo "Uninstalling the sandbox runtime from '$_sandbox_cluster_name'..."
   (
@@ -170,34 +149,6 @@ if [[ -n "$_sandbox_cluster_name" ]]; then
   )
   echo ""
 fi
-
-# ── Pre-Helm: tear down JuiceFS while CSI can still unmount ───────────────────
-# helm uninstall removes the JuiceFS CSI driver along with the release. A PVC
-# that mounts through that driver can then never be unmounted, because the
-# controller that clears juicefs.com/finalizer is gone. Drop the consumer and
-# the volume first, while the driver is still running.
-echo "Removing JuiceFS / sandbox volumes while CSI is still present..."
-_workload=""
-while IFS= read -r _workload; do
-  [[ -z "$_workload" ]] && continue
-  echo "  deleting $_workload"
-  kubectl delete "$_workload" -n "$NAMESPACE" \
-    --ignore-not-found --timeout="$DELETE_TIMEOUT" || true
-done < <(
-  {
-    _names_matching deployments 'sandbox-host' | sed 's|^|deployment/|'
-    _names_matching statefulsets 'sandbox-host' | sed 's|^|statefulset/|'
-  }
-)
-
-_pvc=""
-while IFS= read -r _pvc; do
-  [[ -z "$_pvc" ]] && continue
-  echo "  deleting PVC $_pvc"
-  kubectl delete pvc "$_pvc" -n "$NAMESPACE" \
-    --ignore-not-found --timeout="$DELETE_TIMEOUT" || true
-done < <(_names_matching pvc 'juicefs|smithbox')
-echo ""
 
 # ── Uninstall Helm release ────────────────────────────────────────────────────
 if helm list -n "$NAMESPACE" --filter "^${RELEASE_NAME}$" --output json 2>/dev/null | grep -q '"name"'; then
@@ -230,7 +181,7 @@ kubectl delete deployments,pods \
   -n "$NAMESPACE" --ignore-not-found --timeout="$DELETE_TIMEOUT" 2>/dev/null || true
 echo ""
 
-echo "Clearing pods stuck in Terminating (JuiceFS finalizers)..."
+echo "Clearing pods stuck in Terminating..."
 _force_clear_stuck_pods
 echo ""
 
