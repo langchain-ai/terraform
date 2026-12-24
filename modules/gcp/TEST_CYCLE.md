@@ -4,7 +4,7 @@ Repeatable runbook for deploying and tearing down the GCP infra layer (Pass 1 â€
 Run this before merging changes to validate everything works end-to-end.
 
 **Scope**: Terraform infra only. Helm/Pass 2 is a separate cycle â€” stop after the verification
-checklist below.
+checklist below. After Pass 2, `make test-e2e` checks the running install.
 
 ---
 

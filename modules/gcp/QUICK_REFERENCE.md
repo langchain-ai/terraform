@@ -51,6 +51,9 @@ make init-values    # → helm/scripts/init-values.sh
 
 # Deploy LangSmith
 make deploy         # → helm/scripts/deploy.sh
+
+# Check the running install. It sends no trace, so send one yourself afterward.
+make test-e2e       # → helm/scripts/test-e2e.sh
 ```
 
 ---
@@ -61,6 +64,16 @@ make deploy         # → helm/scripts/deploy.sh
 # Check deployment state and get next-step guidance
 make status              # full check
 make status-quick        # skip Secret Manager and K8s queries
+
+# Smoke-test the running install (read-only; exits 1 when a check fails).
+# It covers the workloads, autoscalers, Gateway, DNS, certificate, API, ClickHouse, and web page.
+# It sends no trace, so send one yourself to check the storage bucket.
+make test-e2e
+# With a proxy or your own ingress in front, or a certificate from a private CA:
+LANGSMITH_URL=https://langsmith.example.com make test-e2e
+CURL_CA_BUNDLE=/path/to/ca.pem make test-e2e
+# With tls_certificate_source = "letsencrypt", expect a warning that http:// also serves LangSmith.
+# With gateway_load_balancer_type = "internal", run it from inside the VPC.
 
 # Re-deploy after changing Helm values or upgrading chart version
 make deploy

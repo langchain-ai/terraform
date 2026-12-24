@@ -140,6 +140,8 @@ gcp/
     │   ├── get-kubeconfig.sh     ← gcloud get-credentials wrapper
     │   ├── init-values.sh        ← Writes the two values files from Terraform outputs
     │   ├── _values.sh            ← Merge, seal, and check the values files (same on every cloud)
+    │   ├── test-e2e.sh           ← Smoke test of the running install (make test-e2e)
+    │   ├── test-test-e2e.sh      ← Offline test of test-e2e.sh, with fake CLIs
     │   ├── test-values.sh        ← Render each feature against the chart (make test-values)
     │   ├── preflight-check.sh    ← Pre-deploy validation (tools, cluster, values)
     │   └── uninstall.sh          ← Helm uninstall + operator resource cleanup
