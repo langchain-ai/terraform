@@ -3,7 +3,7 @@
 #
 # Resource profile for non-production environments: local dev, CI pipelines,
 # integration tests, demos, and short-lived POCs. Single replica per
-# component, no autoscaling, but enough headroom for a developer to actually
+# component, no autoscaling before add-ons, but enough headroom to actually
 # use the system — run traces, test agents, use the playground without
 # hitting OOM kills every five minutes.
 #
@@ -31,7 +31,9 @@
 # Why autoscaling is turned off per component:
 #   langsmith-values.yaml turns it on. The queue's liveness probe starts a Python
 #   process every minute, and on the small CPU request below that alone holds the
-#   queue at its maximum replicas, on an idle install.
+#   queue at its maximum replicas, on an idle install. Add-on files merge after
+#   this one and can turn it on again: Deployments does so for host-backend, and
+#   Fleet for its own API server, each from 1 to 5 replicas.
 #
 # Kept deliberately in step with the AWS and Azure dev profiles. Divergence
 # here is what produced the GCP-only playground/listener/fleet-tool-server
