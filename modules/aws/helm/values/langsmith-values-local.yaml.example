@@ -25,6 +25,11 @@
 # smithdb:
 #   resourceTier: medium
 #
+# A separately managed Secret for clickhouse_source = "external" in terraform.tfvars:
+# clickhouse:
+#   external:
+#     existingSecretName: langsmith-clickhouse-external
+#
 # More detailed logs:
 # config:
 #   logLevel: debug
