@@ -8,6 +8,7 @@
 #
 # Run this BEFORE 'terraform apply' to verify that your AWS credentials
 # have the permissions needed to provision all LangSmith infrastructure.
+# Run it before sourcing setup-env.sh too: it checks that no other deployment uses the same name.
 #
 # Usage (from aws/infra/):
 #   ./scripts/preflight.sh                         # read-only checks
@@ -377,13 +378,10 @@ fi
 
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 USER_ARN=$(aws sts get-caller-identity --query Arn --output text)
-# Resolve region — terraform.tfvars is the source of truth (matches
-# secrets-status.sh, manage-ssm.sh, etc.). Falls back to env vars and
-# `aws configure` when tfvars has no `region`.
+# Same order as setup-env.sh, which sets TF_VAR_region, so preflight checks the region Terraform deploys to.
 REGION=$(_tfvars_get "region" "$TFVARS")
-REGION=${REGION:-${AWS_REGION:-}}
-REGION=${REGION:-$(aws configure get region 2>/dev/null || true)}
-REGION=${REGION:-${AWS_DEFAULT_REGION:-us-east-2}}
+REGION=${REGION%%\"*}
+REGION=${REGION:-${AWS_REGION:-us-west-2}}
 
 info "Account ID : $ACCOUNT_ID"
 info "Identity   : $USER_ARN"
@@ -393,7 +391,7 @@ if [[ "$NON_INTERACTIVE" == "false" ]]; then
   printf "\n"
   read -p "Is the region '$REGION' correct? (y/n): " -n 1 -r; printf "\n"
   if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    error "Set the correct region via 'aws configure set region <region>' or AWS_DEFAULT_REGION."
+    error "Set region in terraform.tfvars, then rerun make preflight."
     exit 1
   fi
 fi
@@ -598,6 +596,141 @@ if check_denied "$WAF_OUT"; then
   warning "WAFv2 permission denied (optional — not required for basic deployment)"
 else
   success "WAFv2 permissions OK (optional)"
+fi
+
+# ── Deployment name check ─────────────────────────────────────────────────────
+# These names have no random suffix, so a second deployment with the same name fails partway through apply.
+# setup-env.sh is worse: it finds the first deployment's SSM parameters under that name and loads them without an error.
+printf "\n"
+# setup-env.sh sets TF_VAR_environment, so resolve the names the way it does. Keep the two in step.
+# _tfvars_get keeps a trailing "# comment" after the closing quote, so cut there.
+NAME_PREFIX=$(_tfvars_get "name_prefix" "$TFVARS")
+NAME_PREFIX=${NAME_PREFIX%%\"*}
+TFVARS_ENVIRONMENT=$(_tfvars_get "environment" "$TFVARS")
+TFVARS_ENVIRONMENT=${TFVARS_ENVIRONMENT%%\"*}
+ENVIRONMENT=${TFVARS_ENVIRONMENT:-${LANGSMITH_ENV:-dev}}
+if [[ -z "$NAME_PREFIX" ]]; then
+  error "name_prefix is not set in terraform.tfvars. Every resource name starts with it."
+  exit 1
+fi
+BASE_NAME="${NAME_PREFIX}-${ENVIRONMENT}"
+# setup-env.sh builds the SSM path from terraform.tfvars alone, so without environment there the path ends in a hyphen.
+SSM_PATH="/langsmith/${NAME_PREFIX}-${TFVARS_ENVIRONMENT}/"
+if [[ -z "$TFVARS_ENVIRONMENT" ]]; then
+  warning "environment is not set in terraform.tfvars, so resources are named '$BASE_NAME' but setup-env.sh keeps secrets under $SSM_PATH. For a new deployment, set environment first."
+fi
+info "Checking that the deployment name '$BASE_NAME' is free in account $ACCOUNT_ID..."
+
+# Prints the raw state.
+# Before make init, terraform state pull fails because the modules are not installed, even when nothing was ever applied.
+# Unless something points to state kept elsewhere, the answer is then the default local file, or no state at all.
+_raw_state() {
+  local dir="$SCRIPT_DIR/.."
+  terraform -chdir="$dir" state pull </dev/null 2>/dev/null && return 0
+  [[ -z "${TF_WORKSPACE:-}${TF_DATA_DIR:-}" ]] || return 1
+  [[ ! -e "$dir/terraform.tfstate.d" && ! -e "$dir/.terraform/environment" && ! -e "$dir/.terraform/terraform.tfstate" ]] || return 1
+  if grep -qsE '^[^#]*(backend[[:space:]]+"|cloud[[:space:]]*\{|"(backend|cloud)"[[:space:]]*:)' "$dir"/*.tf "$dir"/*.tf.json; then
+    return 1
+  fi
+  [[ ! -e "$dir/terraform.tfstate" ]] || cat "$dir/terraform.tfstate"
+}
+
+# Prints "<type> <arn>" for each resource this state manages now, leaving out data sources and deposed objects.
+# State holds credentials, so it is piped straight into the parser: it never reaches a shell variable, a temporary file, or a bash -x trace.
+_state_ids() {
+  _raw_state | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+if raw.strip():
+    for resource in json.loads(raw)["resources"]:
+        if resource["mode"] != "managed":
+            continue
+        for instance in resource["instances"]:
+            value = (instance.get("attributes") or {}).get("arn")
+            if value and not instance.get("deposed"):
+                print(resource["type"], value)
+' 2>/dev/null
+}
+
+# Empty output with exit 0 means nothing has been applied yet.
+# A failure means ownership is unknown: a remote backend before make init, state that does not parse, or no python3.
+STATE_READABLE=true
+# After backend.hcl is added or edited, Terraform reads the old location until the next make init, so that state does not count as readable.
+if ! INFRA_DIR="$SCRIPT_DIR/.." bash "$SCRIPT_DIR/backend-check.sh" >/dev/null 2>&1 \
+  || ! STATE_IDS=$(_state_ids); then
+  STATE_IDS=""
+  STATE_READABLE=false
+fi
+
+NAMES_TAKEN=0
+NAMES_OWNED=0
+NAMES_UNKNOWN=0
+
+# _report_taken <label> <name> <resource type> <arn>
+# Compares the arn because it also carries the account and region, so the same name elsewhere is not taken for this deployment's.
+_report_taken() {
+  if grep -qxF -- "$3 $4" <<< "$STATE_IDS"; then
+    success "$1 '$2' belongs to this deployment (tracked in Terraform state)"
+    NAMES_OWNED=$((NAMES_OWNED + 1))
+  elif [[ "$STATE_READABLE" == "false" ]]; then
+    warning "$1 '$2' already exists, and Terraform state could not be read to tell whether it is this deployment's."
+    NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+  else
+    error "$1 '$2' already exists and is not in this deployment's Terraform state."
+    NAMES_TAKEN=$((NAMES_TAKEN + 1))
+  fi
+}
+
+# _check_name <label> <name> <resource type> <not-found error code> <aws args that print the ARN...>
+_check_name() {
+  local label="$1" name="$2" type="$3" not_found="$4" errfile err out rc=0
+  shift 4
+  errfile="$(mktemp)"
+  out=$(aws "$@" --output text 2>"$errfile") || rc=$?
+  err="$(cat "$errfile")"
+  rm -f "$errfile"
+  if [[ "$rc" -eq 0 && "$out" == arn:* ]]; then
+    _report_taken "$label" "$name" "$type" "$out"
+  elif [[ "$rc" -eq 0 ]] || ! grep -qF "($not_found)" <<< "$err"; then
+    warning "Could not check whether the $label name '$name' is free: $(grep -m1 . <<< "$err" || echo "unexpected response")"
+    NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+  fi
+}
+
+_check_name "EKS cluster" "${BASE_NAME}-eks" aws_eks_cluster ResourceNotFoundException \
+  eks describe-cluster --region "$REGION" --name "${BASE_NAME}-eks" --query cluster.arn
+_check_name "RDS instance" "${BASE_NAME}-pg" aws_db_instance DBInstanceNotFound \
+  rds describe-db-instances --region "$REGION" --db-instance-identifier "${BASE_NAME}-pg" --query 'DBInstances[0].DBInstanceArn'
+_check_name "ElastiCache replication group" "${BASE_NAME}-redis" aws_elasticache_replication_group ReplicationGroupNotFoundFault \
+  elasticache describe-replication-groups --region "$REGION" --replication-group-id "${BASE_NAME}-redis" --query 'ReplicationGroups[0].ARN'
+# IAM is account-wide, so this also catches a deployment with the same name in another region.
+_check_name "IAM role" "${BASE_NAME}-eso" aws_iam_role NoSuchEntity \
+  iam get-role --role-name "${BASE_NAME}-eso" --query Role.Arn
+
+# setup-env.sh writes these before the first apply, so finding them without any infrastructure is normal on a first run and only worth a warning.
+# Only the parameter names are printed, and the values are never decrypted.
+if [[ "$NAMES_TAKEN" -eq 0 && "$NAMES_OWNED" -eq 0 ]]; then
+  if ! _ssm_names=$(aws ssm get-parameters-by-path --region "$REGION" --path "${SSM_PATH}" \
+    --recursive --query 'Parameters[].Name' --output text 2>/dev/null); then
+    warning "Could not check for existing SSM parameters under ${SSM_PATH} (needs ssm:GetParametersByPath)."
+    NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+  elif [[ "$_ssm_names" == */langsmith/* ]]; then
+    warning "SSM already holds parameters under ${SSM_PATH}, and setup-env.sh will reuse them."
+    warning "  Expected if you already ran setup-env.sh for this deployment. Otherwise they are left over or belong to another one, so choose a different name_prefix."
+    NAMES_UNKNOWN=$((NAMES_UNKNOWN + 1))
+  fi
+fi
+
+if [[ "$NAMES_TAKEN" -gt 0 ]]; then
+  error "  If it is another deployment: set a different name_prefix or environment in terraform.tfvars."
+  error "  If it is this deployment: reconnect its original Terraform state and select the right workspace. For remote state, set infra/backend.hcl and run make init. For local state, restore the original terraform.tfstate, because make init cannot recreate it."
+  error "  Do not source setup-env.sh until this is resolved: it would load the existing deployment's secrets."
+  error "Preflight failed: the deployment name '$BASE_NAME' is already in use."
+  exit 1
+elif [[ "$STATE_READABLE" == "false" && "$NAMES_UNKNOWN" -gt 0 ]]; then
+  warning "  Run make init so Terraform can read its state, check that python3 is installed, then rerun make preflight before you source setup-env.sh."
+elif [[ "$NAMES_OWNED" -eq 0 && "$NAMES_UNKNOWN" -eq 0 ]]; then
+  success "Deployment name '$BASE_NAME' is free"
 fi
 
 # ── Resource creation tests ───────────────────────────────────────────────────

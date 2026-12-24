@@ -34,6 +34,10 @@ cd modules/gcp
 # Interactive wizard — generates terraform.tfvars from guided prompts
 make quickstart
 
+# Check tools, permissions, and that the deployment name is not already in use
+# Run it before setup-env.sh, which reuses any secrets it finds under that name
+make preflight
+
 # Set up secrets in Secret Manager (auto-generates passwords + Fernet keys)
 # Must be sourced so it can export TF_VAR_* into your shell
 source infra/scripts/setup-env.sh
