@@ -129,7 +129,7 @@ For version upgrades, follow the [official LangSmith upgrade guide](https://docs
 
 An install that moves from a `v0.17.*` tag to `v0.18.*` also has Terraform changes to make. Each provider documents its own:
 
-- AWS: the steps are under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs. AWS 0.19 supports upgrades from 0.18 only.
+- AWS: the steps are under [Version upgrades](https://github.com/langchain-ai/terraform/blob/v0.18.29/README.md#version-upgrades) in the 0.18 docs. AWS 0.19 supports upgrades from 0.18 only. [Plan for a possible one-time node rollout](modules/aws/README.md#what-the-first-019-apply-changes) when the new `branch` tag is added.
 - Azure: [Upgrading an existing deployment](modules/azure/README.md#upgrading-an-existing-deployment), [Move from the 0.17 values layout](modules/azure/README.md#move-from-the-017-values-layout), and [INGRESS_CONTROLLERS.md](modules/azure/INGRESS_CONTROLLERS.md) for a deployment that runs ingress-nginx.
 - GCP: [Move from the 0.17 values layout](modules/gcp/README.md#move-from-the-017-values-layout) and [SmithDB version upgrades](modules/gcp/SMITHDB.md#version-upgrades).
 

@@ -17,6 +17,11 @@ output "environment" {
   value       = var.environment
 }
 
+output "common_tags" {
+  description = "Effective deployment tags for comparison with the AWS Resource Groups Tagging API."
+  value       = local.common_tags
+}
+
 output "region" {
   description = "AWS region"
   value       = var.region

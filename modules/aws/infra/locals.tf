@@ -29,18 +29,7 @@ locals {
   postgres_name                          = "${local.base_name}-pg"
   alb_name                               = "${local.base_name}-alb"
 
-  common_tags = merge(
-    {
-      app         = "langsmith"
-      environment = var.environment
-      managed-by  = "terraform"
-      name-prefix = var.name_prefix
-      owner       = var.owner
-    },
-    var.cost_center != "" ? { "cost-center" = var.cost_center } : {},
-    var.product != "" ? { product = var.product } : {},
-    var.tags
-  )
+  common_tags = module.common_tags.tags
 
   vpc_id          = var.create_vpc ? module.vpc[0].vpc_id : var.vpc_id
   private_subnets = var.create_vpc ? module.vpc[0].private_subnets : var.private_subnets

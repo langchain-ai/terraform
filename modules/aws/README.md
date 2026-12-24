@@ -246,6 +246,94 @@ Reusing a zone does not import or manage the zone itself. If this stack already
 created a dedicated zone, do not switch modes without separately planning the
 DNS and Terraform state migration.
 
+### Tagging
+
+The `common-tags` module sets `app=langsmith`, `managed-by=terraform`,
+`name-prefix`, `environment`, `owner`, and `branch`. Set `cost_center` or
+`product` to add `cost-center` or `product`. Keep secrets out of tag values
+and branch names: they show up in AWS, Terraform state, and controller settings.
+
+By default, `branch` is `<name_prefix>-<environment>` (for example, `acme-prod`).
+Keep this default on shared installations so checking out a new release won't
+change the tag. To use the Git ref for a short-lived dev stack or CI job, run
+this from `modules/aws` before `make plan`:
+
+```bash
+export TF_VAR_branch="$(bash infra/scripts/branch-tag.sh)"
+```
+
+The helper reads the current branch. On a detached checkout, it tries the CI
+ref (PR source first), an exact Git tag, then the short commit SHA. It keeps
+ASCII letters, digits, and `_ . / + @ -`, replaces other characters with `-`,
+and stops at 256 characters. Run the export again to pick up a different ref,
+or `unset TF_VAR_branch` to stop using it.
+
+Only `make test-parallel` and `make test-permutations` look up the Git ref
+automatically. Use a disposable stack for `make test-permutations`: it runs
+against the current cluster.
+
+To pin a value, set `branch` in tfvars. Terraform's usual precedence applies:
+tfvars overrides `TF_VAR_branch`, and `-var` overrides both. A key in `tags`
+wins over the corresponding built-in tag, including `branch`. QuickStart asks
+for `owner` and `cost_center`. Put other tags in `infra/tags.auto.tfvars` so
+rerunning QuickStart won't overwrite them:
+
+```hcl
+branch  = "acme-prod"
+product = "langsmith"
+tags    = { team = "platform" }
+```
+
+Use 1–128 characters for keys and up to 256 for values. Use letters, digits,
+internal spaces, and `_ . : / + @ -` (also `=` in values). Avoid a colon followed
+by a space or a value ending in `:`. Leave `aws:` and controller tracking keys
+to AWS and Kubernetes. Resource-specific tags such as `Name`, `component`, and
+`langsmith-component` can override the common value.
+
+The AWS provider sets `default_tags` on the resources it manages. Other
+resources get tags through the services that create them:
+
+| Resource | How it gets the tags |
+|---|---|
+| Managed nodes, root volumes, and primary network interfaces | EKS module's launch template `tag_specifications` |
+| EKS Auto Scaling groups | Terraform tags them after creation. See [required permissions](PERMISSIONS.md#required-policies) |
+| Pod network interfaces on both clusters | VPC CNI `ADDITIONAL_ENI_TAGS`. Common tags win on conflicts with ENI-only tags |
+| New PVC volumes and snapshots, including SmithDB cache volumes | EBS CSI `controller.extraVolumeTags` across StorageClasses, without replacing the classes |
+| Controller-created load balancers, target groups, and security groups | AWS Load Balancer Controller `defaultTags` |
+| New PostgreSQL and SmithDB metastore snapshots | RDS `copy_tags_to_snapshot` |
+
+Tag changes don't rename resources, but they can restart add-ons and
+[roll nodes](#what-the-first-019-apply-changes). Review the plan before approving
+an apply. Restoring previous tag values can trigger another rollout.
+Existing controller-created volumes, network interfaces, and snapshots may
+still have their old tags.
+
+#### Verify deployment tags
+
+After rollout, run this from `modules/aws` with `tag:GetResources` in the
+deployment account. Filter by prefix and environment, **not** by `branch`,
+so the check finds missing or stale branch tags:
+
+```bash
+expected=$(terraform -chdir=infra output -json common_tags)
+region=$(terraform -chdir=infra output -raw region)
+filters=$(jq -c '[{Key: "name-prefix", Values: [.["name-prefix"]]},
+                  {Key: "environment", Values: [.environment]}]' <<<"$expected")
+aws resourcegroupstaggingapi get-resources --region "$region" --tag-filters "$filters" --output json |
+  jq --argjson expected "$expected" '
+    .ResourceTagMappingList | {matched: length, mismatches: [
+      .[] | (.Tags | from_entries) as $actual |
+      ($expected | keys | map(select($actual[.] != $expected[.]))) as $keys |
+      select($keys != []) | {arn: .ResourceARN, keys: $keys}
+    ]}'
+```
+
+Check the count and each reported key. An empty result doesn't prove coverage:
+the query misses resources without either scope tag and services the regional
+API doesn't list. Compare the ARNs with the deployment inventory and check
+those services directly, including Auto Scaling groups, EC2 interfaces, and
+EBS volumes backing PVCs.
+
 ### Terraform state backend (recommended for production)
 
 State is local by default (`infra/terraform.tfstate`). For anything beyond a
@@ -1722,7 +1810,8 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `owner` | `""` | no | Owner tag applied to all resources |
 | `cost_center` | `""` | no | Cost center tag for billing |
 | `product` | `""` | no | Product tag (e.g. `"langsmith"`); omitted when blank |
-| `tags` | `{}` | no | Additional tags applied to all resources |
+| `branch` | `""` | no | Deployment tag. Defaults to `<name_prefix>-<environment>`. [Git lookup is opt-in](#tagging) |
+| `tags` | `{}` | no | Extra [tags](#tagging) or overrides for built-in tags, including `branch` |
 
 ---
 
@@ -1797,9 +1886,18 @@ Before you apply:
 3. If the cluster autoscaler has added nodes to a group, set its `desired_size` to the current count (`smithdb_node_min_count` for SmithDB). Without it, the new group starts at its minimum size.
 4. On an existing VPC, check that `private_subnets` cover every availability zone where a pod has an EBS volume. A pod whose volume is in another zone stays Pending.
 
-To keep the nodes where they are, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
+To keep the node groups in their current subnets, set `subnet_ids` in `eks_managed_node_group_defaults` to the subnets that `aws eks describe-nodegroup` lists today. Keep `ami_type` there too, because your value replaces the default.
 A separate sandbox cluster reads the same defaults, so for that one also set `subnet_ids` to the private subnets in `sandbox_host_node_group_overrides`.
 Do not do this with Engine behind a restricted ALB: nodes in a public subnet leave with their own addresses, which the ALB blocks.
+
+**The new `branch` tag can trigger a one-time rollout of managed nodes.**
+Even if you keep the same subnets, adding the tag changes the EC2 launch template.
+In `make plan`, check `tag_specifications` on `aws_launch_template` and the launch template version on `aws_eks_node_group`.
+When a group switches to the new version, EKS [drains and replaces every node in the group](https://docs.aws.amazon.com/eks/latest/userguide/update-managed-node-group.html), even if Terraform shows an in-place update.
+Allow for pod restarts in your maintenance window, including on SmithDB and sandbox nodes.
+
+If your launch templates already set `branch`, switching to a different value can also roll the nodes. [Pin the current value](#tagging) to avoid that change.
+The default `<name_prefix>-<environment>` stays the same across releases, so a new release tag alone won't trigger another rollout.
 
 **Engine's NAT address is added to a restricted ALB.**
 This happens with Engine on, an internet-facing ALB in a VPC that Terraform created, and a narrowed `alb_allowed_cidr_blocks`.

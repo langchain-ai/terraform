@@ -40,6 +40,16 @@ locals {
     )
   }))
 
+  # As in ../eks, keep the operator's CNI and ENI-specific settings. The
+  # sandbox cluster uses the node subnets even with custom networking on the main cluster.
+  vpc_cni_config = yamldecode(coalesce(try(var.cluster_addons["vpc-cni"].configuration_values, null), "{}"))
+  eni_tags       = jsondecode(coalesce(try(local.vpc_cni_config.env.ADDITIONAL_ENI_TAGS, null), "{}"))
+  vpc_cni_configuration_values = jsonencode(merge(local.vpc_cni_config, {
+    env = merge(try(local.vpc_cni_config.env, {}), {
+      ADDITIONAL_ENI_TAGS = jsonencode(merge(local.eni_tags, var.tags))
+    })
+  }))
+
   addons = {
     for name in local.core_addon_names : name => merge(
       {
@@ -53,6 +63,7 @@ locals {
         resolve_conflicts_on_update = var.cluster_addons[name].resolve_conflicts
       } : {},
       name == "coredns" ? { configuration_values = local.coredns_configuration_values } : { before_compute = true },
+      name == "vpc-cni" ? { configuration_values = local.vpc_cni_configuration_values } : {},
     )
   }
 
@@ -114,4 +125,18 @@ module "eks" {
   addons = local.addons
 
   tags = var.tags
+}
+
+# EKS doesn't copy node group tags to its Auto Scaling group. Leave instance
+# tags to the launch template, as in the main cluster.
+resource "aws_autoscaling_group_tag" "sandbox_host" {
+  for_each = coalesce(try(local.sandbox_host_node_group.create, null), true) ? var.tags : {}
+
+  autoscaling_group_name = one(module.eks.eks_managed_node_groups["sandbox_host"].node_group_autoscaling_group_names)
+
+  tag {
+    key                 = each.key
+    value               = each.value
+    propagate_at_launch = false
+  }
 }

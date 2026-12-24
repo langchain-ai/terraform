@@ -475,7 +475,7 @@ echo "  engine_key        = (hidden — SSM: ${_ssm_prefix}/engine-encryption-ke
 echo "  engine_signing    = (hidden — SSM: ${_ssm_prefix}/engine-usage-signing-secret)"
 echo "  ssm_prefix        = $_ssm_prefix"
 echo ""
-echo "Next:  terraform -chdir=infra apply"
+echo "Next:  make plan  (review before make apply)"
 echo "       aws eks update-kubeconfig --region $AWS_REGION --name ${_name_prefix}-${_environment}-eks"
 echo "       make init-values  (or: ./helm/scripts/init-values.sh)"
 echo "       ./helm/scripts/deploy.sh"

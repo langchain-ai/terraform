@@ -457,6 +457,39 @@ run "a_customer_managed_bucket_key_is_granted_to_the_sandbox_role" {
   }
 }
 
+run "each_cluster_keeps_its_own_eni_tags_and_the_cni_settings" {
+  command = plan
+
+  variables {
+    branch = "sandbox-test"
+    eks_addons = {
+      vpc-cni = {
+        configuration_values = yamlencode({
+          env = {
+            WARM_ENI_TARGET     = "2"
+            ADDITIONAL_ENI_TAGS = jsonencode({ network = "pods", branch = "stale" })
+          }
+        })
+      }
+    }
+  }
+
+  assert {
+    condition = jsondecode(module.sandbox_eks[0].addons_input["vpc-cni"].configuration_values).env == {
+      WARM_ENI_TARGET     = "2"
+      ADDITIONAL_ENI_TAGS = jsonencode(merge(local.common_tags, { network = "pods", component = "sandbox" }))
+    }
+    error_message = "The dedicated cluster must keep CNI settings and ENI-only tags, adding the sandbox component and current branch."
+  }
+  assert {
+    condition = jsondecode(module.eks.controller_tag_inputs.vpc_cni_configuration_values).env == {
+      WARM_ENI_TARGET     = "2"
+      ADDITIONAL_ENI_TAGS = jsonencode(merge(local.common_tags, { network = "pods" }))
+    }
+    error_message = "The main cluster must keep CNI settings without inheriting the sandbox component tag."
+  }
+}
+
 run "coredns_keeps_its_eks_addons_configuration_in_the_sandbox_cluster" {
   command = plan
 

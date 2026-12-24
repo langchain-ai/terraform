@@ -89,6 +89,10 @@ export WORKER_DOMAIN;         WORKER_DOMAIN="${WORKER_DOMAIN:-$(_parse_tfvar "la
 export WORKER_LE_EMAIL;       WORKER_LE_EMAIL="${WORKER_LE_EMAIL:-$(_parse_tfvar "letsencrypt_email" 2>/dev/null || echo "")}"
 export WORKER_HOSTED_ZONE;    WORKER_HOSTED_ZONE="${WORKER_HOSTED_ZONE:-$(_parse_tfvar "cert_manager_hosted_zone_id" 2>/dev/null || echo "")}"
 
+# Resolve the tag before starting workers in detached worktrees.
+: "${TF_VAR_branch:=$(bash "$SCRIPT_DIR/branch-tag.sh")}"
+export TF_VAR_branch
+
 CURRENT_BRANCH=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)
 # If HEAD is detached, use the commit SHA so worktree add still works
 [[ "$CURRENT_BRANCH" == "HEAD" ]] && CURRENT_BRANCH=$(git -C "$REPO_ROOT" rev-parse HEAD)
@@ -153,7 +157,7 @@ _launch_worker() {
   local perm="$1"
   local name_prefix="tst${perm}"
   local wt_path="${WORKTREES[$perm]}"
-  local aws_dir="${wt_path}/terraform/aws"
+  local aws_dir="${wt_path}/modules/aws"
   local log="${RESULTS_DIR}/p${perm}-worker.log"
 
   WORKER_LOGS[$perm]="$log"
