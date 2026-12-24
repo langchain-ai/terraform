@@ -613,6 +613,8 @@ kubectl get pods -n kube-system
 
 ### Optional dedicated sandbox cluster
 
+**Encrypted host disk.** The sandbox-host nodes' 200 GiB root disk is encrypted. On an existing Sandboxes install, even one whose account already encrypts EBS by default, the next `make apply` replaces those nodes according to their `update_config` (`max_unavailable = 1` by default), in whichever cluster runs them, and sandboxes running on a node stop when it is replaced. A `sandbox_host_node_group_overrides` that sets `block_device_mappings` keeps its own disk.
+
 `enable_sandboxes = true` uses the main EKS cluster by default. To isolate the privileged Firecracker runtime, select the dedicated-cluster topology:
 
 ```hcl

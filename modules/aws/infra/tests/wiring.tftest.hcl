@@ -155,6 +155,10 @@ run "sandbox_host_node_group_keeps_metadata_options_and_overrides" {
     error_message = "sandbox_host_node_group_overrides.cpu_options did not reach the EKS module"
   }
   assert {
+    condition     = module.eks.eks_managed_node_group_inputs["sandbox_host"].block_device_mappings.xvda.ebs.encrypted == true
+    error_message = "the sandbox-host node group root EBS volume must be encrypted"
+  }
+  assert {
     condition     = module.eks.eks_managed_node_group_inputs["default"].desired_size == 3
     error_message = "the default node group no longer gets desired_size from min_size"
   }
