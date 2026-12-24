@@ -20,6 +20,8 @@
 #   0.19 removed it, so the apply would delete an instance operators may still use for access.
 # - any apply while the state still holds the ALB access log bucket.
 #   0.19 removed it, and destroying the bucket deletes its logs.
+# - any apply while a SmithDB flag is false in the applied state.
+#   0.19 has no ClickHouse, so setting the flag to true in terraform.tfvars would hide the traces that are only there.
 #
 # A new install (no state) passes. A failed read of the state refuses, because
 # it cannot show the apply is safe.
@@ -31,6 +33,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_common.sh
 source "$SCRIPT_DIR/_common.sh"
+# shellcheck source=_smithdb.sh
+source "$SCRIPT_DIR/_smithdb.sh"
 
 _refuse() {
   echo "ERROR: $1" >&2
@@ -92,3 +96,5 @@ if grep -qE '(^|\.)module\.bastion\[0\]\.aws_instance\.bastion$' <<< "$_state"; 
        On 0.18, establish and verify another access path, set create_bastion = false and apply, then remove the bastion settings before upgrading." \
     'README.md, "Upgrading from 0.18"'
 fi
+
+_smithdb_require_enabled || exit 1

@@ -14,11 +14,14 @@ _smithdb_pool_scheduling() {
   printf '%s    effect: NoSchedule\n' "$indent"
 }
 
+# Reads each flag as applied, because terraform.tfvars can already say true on an install that has not finished the cutover.
 _smithdb_require_enabled() {
   local flag
   for flag in enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled; do
     [[ "$(_read_applied_flag "$flag" true)" == true ]] && continue
-    echo "ERROR: AWS requires $flag = true. Complete the SmithDB cutover before upgrading." >&2
+    echo "ERROR: AWS requires $flag = true, but it is false in the applied Terraform settings." >&2
+    echo "       Finish the SmithDB cutover on 0.18 first. Setting it to true here would hide the traces that are only in ClickHouse." >&2
+    echo "       See SMITHDB.md, \"Upgrade prerequisites\"." >&2
     return 1
   done
 }

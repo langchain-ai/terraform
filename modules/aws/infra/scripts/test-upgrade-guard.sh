@@ -28,6 +28,7 @@ case "$*" in
     [[ "$s" == BROKEN ]] && { echo "Error: backend unreachable"; exit 1; }
     printf '%s\n' "$s" ;;
   *"output -json"*) cat "$FAKE/outputs.json" ;;
+  *"output -raw "*) jq -r --arg key "${!#}" 'if has($key) then .[$key].value else error("no such output") end' "$FAKE/outputs.json" 2>/dev/null ;;
 esac
 FAKE
 chmod +x "$TMP/bin/terraform"
@@ -78,6 +79,13 @@ run "0.18 state with the ALB access log bucket refuses" 1 "still has Terraform-m
 run "the ALB access log policy still refuses with the old option set to false" 1 "still has Terraform-managed ALB access logs" "${R}alb_access_logs_enabled = false\n" 'module.alb.aws_s3_bucket_policy.access_logs[0]' "$V018"
 run "ALB access log public access block under a wrapper module refuses" 1 "still has Terraform-managed ALB access logs" "$R" 'module.langsmith.module.alb.aws_s3_bucket_public_access_block.access_logs[0]' "$V018"
 run "0.18 state with a regular ALB and shared storage passes" 0 "" "$R" 'module.alb.aws_lb.this\nmodule.storage.aws_s3_bucket.bucket\nmodule.other.aws_s3_bucket.access_logs[0]' "$V018"
+# 0.19 needs a finished SmithDB cutover. The applied state shows it, whatever terraform.tfvars says now.
+STAGED='{"enable_smithdb":{"value":true},"smithdb_ingestion_enabled":{"value":true},"smithdb_query_enabled":{"value":false}}'
+NO_SMITHDB='{"enable_smithdb":{"value":false},"smithdb_ingestion_enabled":{"value":false},"smithdb_query_enabled":{"value":false}}'
+CUT_OVER='{"enable_smithdb":{"value":true},"smithdb_ingestion_enabled":{"value":true},"smithdb_query_enabled":{"value":true}}'
+run "0.18 state that queries ClickHouse refuses even with true in terraform.tfvars" 1 "requires smithdb_query_enabled = true" "${R}smithdb_query_enabled = true\n" 'module.eks.x' "$STAGED"
+run "0.18 state without SmithDB refuses even with the setting removed" 1 "requires enable_smithdb = true" "$R" 'module.eks.x' "$NO_SMITHDB"
+run "0.18 state with the SmithDB cutover done passes" 0 "" "$R" 'module.eks.x' "$CUT_OVER"
 echo ""
 echo "passed=$PASS failed=$FAIL"
 (( FAIL == 0 ))
