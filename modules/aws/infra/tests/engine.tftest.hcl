@@ -249,6 +249,158 @@ run "bedrock_access_also_reaches_the_engine_role" {
     )
     error_message = "With enable_bedrock_access, the Engine role should get the same Bedrock policy as the shared role"
   }
+
+  assert {
+    condition = (
+      length(aws_iam_role.llm_gateway) == 0 &&
+      length(aws_iam_role_policy.llm_gateway_bedrock_invoke) == 0 &&
+      length(aws_iam_role_policy.llm_gateway_bedrock) == 0 &&
+      output.llm_gateway_irsa_role_arn == null
+    )
+    error_message = "Without enable_llm_gateway, no LLM Gateway IAM role or policy should be planned"
+  }
+}
+
+run "llm_gateway_without_bedrock_access_creates_no_gateway_role" {
+  command = plan
+
+  variables {
+    enable_llm_gateway    = true
+    enable_bedrock_access = false
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role.llm_gateway) == 0 &&
+      length(aws_iam_role_policy.llm_gateway_bedrock_invoke) == 0 &&
+      length(aws_iam_role_policy.llm_gateway_bedrock) == 0 &&
+      output.llm_gateway_irsa_role_arn == null
+    )
+    error_message = "Without enable_bedrock_access, enable_llm_gateway must not create a dedicated gateway IAM role"
+  }
+}
+
+# The gateway gets its own IRSA role scoped to agentGateway's service account, so neither the shared LangSmith role nor Engine gets Mantle or bearer-token access.
+run "llm_gateway_bedrock_access_uses_a_dedicated_role" {
+  command = plan
+
+  variables {
+    enable_sandboxes      = true
+    enable_engine         = true
+    enable_bedrock_access = true
+    enable_llm_gateway    = true
+  }
+
+  override_resource {
+    target          = aws_iam_role.llm_gateway[0]
+    override_during = plan
+    values = {
+      arn = "arn:aws:iam::123456789012:role/plantest-dev-llm-gateway-irsa"
+    }
+  }
+
+  assert {
+    condition     = aws_iam_role.llm_gateway[0].name == "plantest-dev-llm-gateway-irsa"
+    error_message = "The LLM Gateway role should be <name_prefix>-<environment>-llm-gateway-irsa"
+  }
+
+  assert {
+    condition = (
+      keys(jsondecode(aws_iam_role.llm_gateway[0].assume_role_policy).Statement[0].Condition) == ["StringEquals"] &&
+      jsondecode(aws_iam_role.llm_gateway[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-2.amazonaws.com/id/0123456789ABCDEF:aud"] == "sts.amazonaws.com" &&
+      jsondecode(aws_iam_role.llm_gateway[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-2.amazonaws.com/id/0123456789ABCDEF:sub"] == "system:serviceaccount:langsmith:langsmith-agent-gateway"
+    )
+    error_message = "The LLM Gateway trust policy should use StringEquals on aud and the single langsmith-agent-gateway service account"
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy.llm_gateway_bedrock_invoke[0].role == "plantest-dev-llm-gateway-irsa" &&
+      aws_iam_role_policy.llm_gateway_bedrock_invoke[0].policy == aws_iam_role_policy.langsmith_bedrock[0].policy &&
+      aws_iam_role_policy.llm_gateway_bedrock[0].role == "plantest-dev-llm-gateway-irsa"
+    )
+    error_message = "The LLM Gateway role should carry both the base Bedrock InvokeModel policy and the gateway Bedrock policy"
+  }
+
+  assert {
+    condition = (
+      contains([for s in jsondecode(aws_iam_role_policy.llm_gateway_bedrock[0].policy).Statement : s if s.Sid == "BedrockMantleInference"][0].Action, "bedrock-mantle:CountTokens") &&
+      contains([for s in jsondecode(aws_iam_role_policy.llm_gateway_bedrock[0].policy).Statement : s if s.Sid == "BedrockMantleInference"][0].Action, "bedrock-mantle:CreateInference") &&
+      [for s in jsondecode(aws_iam_role_policy.llm_gateway_bedrock[0].policy).Statement : s if s.Sid == "BedrockRuntimeResponses"][0].Action == [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+      ] &&
+      [for s in jsondecode(aws_iam_role_policy.llm_gateway_bedrock[0].policy).Statement : s if s.Sid == "BedrockRuntimeResponses"][0].Resource == "arn:aws:bedrock:*:123456789012:project/*"
+    )
+    error_message = "The LLM Gateway Bedrock policy must allow bedrock-mantle:CountTokens and Bedrock Runtime Responses InvokeModel on account projects"
+  }
+
+  assert {
+    condition = (
+      !strcontains(aws_iam_role_policy.langsmith_bedrock[0].policy, "CallWithBearerToken") &&
+      !strcontains(aws_iam_role_policy.engine_bedrock_invoke[0].policy, "CallWithBearerToken")
+    )
+    error_message = "Neither the shared LangSmith role nor the Engine role should get the gateway's Bedrock API key access"
+  }
+
+  assert {
+    condition     = output.llm_gateway_irsa_role_arn == "arn:aws:iam::123456789012:role/plantest-dev-llm-gateway-irsa"
+    error_message = "llm_gateway_irsa_role_arn should be the LLM Gateway role's ARN"
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy_attachment.llm_gateway_rds_iam_auth) == 0
+    error_message = "Without postgres_iam_database_user, the LLM Gateway role should not attach the RDS IAM auth policy"
+  }
+}
+
+run "llm_gateway_role_gets_rds_iam_auth_when_configured" {
+  command = plan
+
+  variables {
+    enable_bedrock_access      = true
+    enable_llm_gateway         = true
+    postgres_iam_database_user = "langsmith_iam"
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role_policy_attachment.llm_gateway_rds_iam_auth) == 1 &&
+      aws_iam_role_policy_attachment.llm_gateway_rds_iam_auth[0].role == "plantest-dev-llm-gateway-irsa"
+    )
+    error_message = "With postgres_iam_database_user set, the LLM Gateway role must attach the RDS IAM auth policy"
+  }
+}
+
+run "llm_gateway_trust_subject_follows_release_name_and_truncation" {
+  command = plan
+
+  variables {
+    enable_bedrock_access  = true
+    enable_llm_gateway     = true
+    langsmith_release_name = "acme"
+    langsmith_namespace    = "ls"
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.llm_gateway[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-2.amazonaws.com/id/0123456789ABCDEF:sub"] == "system:serviceaccount:ls:acme-langsmith-agent-gateway"
+    error_message = "The LLM Gateway trust subject should follow the chart's fullname rule and the namespace"
+  }
+}
+
+run "llm_gateway_trust_subject_truncates_long_release_name" {
+  command = plan
+
+  variables {
+    enable_bedrock_access  = true
+    enable_llm_gateway     = true
+    langsmith_release_name = "langsmith-production-eu-central-1-blue-cluster-123456789"
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.llm_gateway[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-2.amazonaws.com/id/0123456789ABCDEF:sub"] == "system:serviceaccount:langsmith:langsmith-production-eu-central-1-blue-cluster-123456789-agent"
+    error_message = "The LLM Gateway trust subject should truncate to 63 characters and strip a trailing dash, matching the chart"
+  }
 }
 
 run "engine_irsa_role_arn_output" {

@@ -1013,7 +1013,7 @@ To move off NGINX, keep the previous release and switch there: choose Envoy Gate
 ## LLM Gateway
 
 `enable_llm_gateway = true` deploys the chart's `agentGateway`, the
-[LLM Gateway](https://docs.langchain.com/langsmith/llm-gateway) (beta; on self-hosted, chart 0.17 only). It lets one
+[LLM Gateway](https://docs.langchain.com/langsmith/llm-gateway) (beta; on self-hosted, chart 0.17.1 or later). It lets one
 LangSmith API key call models across the providers an organization configures, traces every call, and applies spend and
 rate policies centrally. It adds one Deployment and a `/gateway` path on the LangSmith hostname:
 
@@ -1030,16 +1030,29 @@ enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_
 
 To deploy it:
 
-1. With Envoy Gateway as the routing mode (the default), run `make apply`. It adds the `/gateway` path to the streams
-   route; without it, model calls longer than 15 s fail. Skip this step with Istio, NGINX, or classic ALB Ingress.
+1. Run `make plan`, review the infrastructure changes, and run `make apply` in every routing mode. Depending on your
+   configuration, Terraform adds `/gateway` to Envoy Gateway's `langsmith-fleet-streams` HTTPRoute (Envoy only; without
+   it, model calls longer than 15 s fail), creates the dedicated LLM Gateway IAM role when `enable_bedrock_access = true`,
+   and adds the encrypted 100 GiB root disk when `enable_gateway_pii_redaction = true`.
 2. Run `make init-values`.
 3. Run `make deploy`.
 
 After the deploy, an organization admin turns the gateway on for workspaces, adds provider secrets, and grants access, as
 in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
-- **IRSA.** `init-values.sh` writes the gateway into `langsmith-values-overrides.yaml`, with the LangSmith IRSA role on
-  the gateway's service account. The role already trusts every service account in the namespace, so the gateway needs no IAM change.
+- **IRSA and Bedrock access.** When `enable_bedrock_access = true` and `enable_llm_gateway = true`, Terraform creates a
+  dedicated `<name_prefix>-<environment>-llm-gateway-irsa` role whose trust policy allows only the gateway's service
+  account (`<release-fullname>-agent-gateway`) in `langsmith_namespace`, and `init-values.sh` annotates `agentGateway`
+  with that role. Neither the shared LangSmith role (which trusts every service account in the namespace) nor the Engine
+  role gets the gateway's Bedrock API key or Mantle permissions. Per the
+  [Bedrock IAM role docs](https://docs.langchain.com/langsmith/llm-gateway-provider-authentication#use-an-iam-role), the
+  dedicated gateway role grants:
+  - `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on foundation models, inference profiles, and `arn:aws:bedrock:*:<account-id>:project/*` (needed for cross-region OpenAI Responses API calls), plus `bedrock:ListFoundationModels` and `bedrock:GetFoundationModel` on `*`
+  - `bedrock:CallWithBearerToken` and `bedrock-mantle:CallWithBearerToken` on `*` (short-term Bedrock API keys)
+  - `bedrock-mantle:Get*`, `bedrock-mantle:List*`, `bedrock-mantle:CreateInference`, and `bedrock-mantle:CountTokens` on `arn:aws:bedrock-mantle:*:<account-id>:project/*` (read, inference, and token counting without Mantle project management)
+
+  When `enable_bedrock_access = false`, `init-values.sh` annotates `agentGateway` with the shared LangSmith IRSA role.
+  If you manage the role yourself outside `enable_bedrock_access`, attach all three statement groups above to it.
 - **Timeouts.** The chart's frontend allows 900 s on `/gateway` for long model calls. In front of it:
   - Envoy Gateway: Terraform adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute, which removes Envoy's 15 s
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
@@ -1055,6 +1068,11 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
   `mcr.microsoft.com/presidio-analyzer` (tag in the chart's `images.presidioAnalyzerImage.tag`). On a cluster without
   egress to Microsoft's registry, mirror that image and set `images.presidioAnalyzerImage.repository` to the mirror in
   `helm/values/langsmith-values-local.yaml`, which `init-values.sh` merges last.
+- **Node disk with PII redaction.** The Presidio image does not fit beside the LangSmith images on the 20 GiB default
+  root disk of the AL2023 nodes, and the kubelet evicts it. With `enable_gateway_pii_redaction = true`, Terraform gives
+  every node group in `eks_managed_node_groups` that sets no `block_device_mappings` an encrypted 100 GiB gp3 root disk. A group
+  that sets its own disk keeps it. On an existing cluster, the next `make apply` that adds or removes this disk replaces
+  those nodes according to their `update_config` (`max_unavailable = 1` by default).
 
 ---
 
@@ -1491,7 +1509,7 @@ Runs `helm/scripts/init-values.sh`. This script is the bridge between Pass 1 and
    - `enable_insights = true` → `langsmith-values-insights.yaml`
    - `enable_polly = true` → `langsmith-values-polly.yaml`
    - `enable_fleet = true` → `langsmith-values-fleet.yaml`
-   - `enable_llm_gateway = true` → the gateway with the LangSmith IRSA role, and Presidio with `enable_gateway_pii_redaction = true` (see [LLM Gateway](#llm-gateway))
+   - `enable_llm_gateway = true` → the gateway with its dedicated IRSA role when `enable_bedrock_access = true` (or the shared LangSmith IRSA role otherwise), and Presidio with `enable_gateway_pii_redaction = true` (see [LLM Gateway](#llm-gateway))
    - `enable_sso_oidc = true` → `langsmith-values-sso.yaml`
    - `enable_smithdb = true` → `langsmith-values-smithdb.yaml`, and the SmithDB bucket, role, and cache from Terraform
 
@@ -1878,8 +1896,8 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `engine_bedrock_policy_arn` | `""` | no | IAM policy for the Engine role. Empty uses the AWS managed policy `AmazonBedrockMantleInferenceAccess` in the current partition |
 | `engine_sandbox_tenant_id` | `""` | when the shared organization has more than one workspace | Workspace ID that owns Engine's sandboxes |
 | `engine_intelligence_base_url` | `""` | no | Empty keeps the chart default (usage reporting only). `https://beacon.aws.langchain.com/intelligence` runs Engine's models on LangSmith Intelligence |
-| `enable_llm_gateway` | `false` | no | Enable the LLM Gateway (chart `agentGateway`, beta, chart 0.17). With Envoy Gateway, adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute. See [LLM Gateway](#llm-gateway) |
-| `enable_gateway_pii_redaction` | `false` | no | Add Presidio PII redaction for gateway traffic. Requires `enable_llm_gateway` |
+| `enable_llm_gateway` | `false` | no | Enable the LLM Gateway (chart `agentGateway`, beta, chart 0.17.1 or later). With Envoy Gateway, adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute. See [LLM Gateway](#llm-gateway) |
+| `enable_gateway_pii_redaction` | `false` | no | Add Presidio PII redaction for gateway traffic. Requires `enable_llm_gateway`. Gives node groups without their own disk a 100 GiB root disk |
 | `enable_smithdb` | `true` | no | Provision SmithDB PostgreSQL, S3 (no TTL rules on it; compaction handles retention, see [SMITHDB.md](SMITHDB.md#blob-storage)), IRSA, a managed node group, and EBS caches. An install upgraded from 0.17 without SmithDB sets `false` first. See [SMITHDB.md](SMITHDB.md). |
 | `smithdb_ingestion_enabled` | `true` | no | Write new runs to SmithDB. Counts only with `enable_smithdb = true` |
 | `smithdb_query_enabled` | `true` | no | Serve reads from SmithDB. An install with traces in ClickHouse keeps it `false` until they are migrated |
