@@ -178,3 +178,50 @@ run "clickhouse_storage_must_be_whole_gib" {
 
   expect_failures = [var.clickhouse_storage_gi]
 }
+
+# deploy.sh builds langsmith-config from output config_secret, and an install on its own Helm or Argo CD reads the same
+# list: a key a feature needs that is missing here is missing from the Secret.
+run "config_secret_carries_each_features_keys" {
+  command = plan
+
+  module {
+    source = "./modules/values"
+  }
+
+  variables {
+    enable_engine   = true
+    enable_fleet    = true
+    enable_sso_oidc = true
+  }
+
+  assert {
+    condition = toset([for k in output.config_secret.from_secrets_file : k.key]) == toset([
+      "langsmith_license_key", "api_key_salt", "jwt_secret", "initial_org_admin_password", "langsmith_signing_jwks",
+      "agent_builder_encryption_key", "insights_encryption_key", "engine_encryption_key", "engine_usage_signing_secret",
+      "oauth_client_id", "oauth_client_secret", "oauth_issuer_url",
+    ])
+    error_message = "With Engine, Fleet and SSO on, the Secret needs the app's keys, Fleet's, Insights' (Engine runs on it), Engine's two and the three OIDC keys, and nothing else."
+  }
+
+  assert {
+    condition     = [for k in output.config_secret.from_cluster_secrets : "${k.key}=${k.secret}/${k.secret_key}"] == ["blob_storage_access_key=smithdb-config/smithdb_s3_access_key", "blob_storage_access_key_secret=smithdb-config/smithdb_s3_secret_key"]
+    error_message = "Blob storage is on by default and reads SmithDB's RustFS keys from smithdb-config."
+  }
+}
+
+run "config_secret_without_features_holds_the_apps_keys_only" {
+  command = plan
+
+  module {
+    source = "./modules/values"
+  }
+
+  variables {
+    enable_blob_storage = false
+  }
+
+  assert {
+    condition     = length(output.config_secret.from_secrets_file) == 5 && length(output.config_secret.from_cluster_secrets) == 0
+    error_message = "With no feature on, the Secret holds the five app keys and copies nothing from another Secret."
+  }
+}
