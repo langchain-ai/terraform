@@ -14,6 +14,7 @@ set -euo pipefail
 # Removes:
 #   infra/terraform.tfvars                       — live deployment config
 #   infra/terraform.tfstate and its backups      — local state (when not using a remote backend)
+#   infra/terraform.tfstate.d/<workspace>/       — the same files of the selected Terraform workspace
 #   infra/*tfplan*, infra/plan.out               — saved plans, which hold credentials
 #   infra/.pg_password and similar               — local secret files from older versions
 #   helm/values/langsmith-values*.yaml           — the values files make init-values wrote,
@@ -24,7 +25,7 @@ set -euo pipefail
 # Does NOT remove:
 #   infra/backend.tf                    — remote state configuration
 #   infra/terraform.tfvars.example/.minimum  — templates
-#   infra/terraform.tfstate.d/          — state of other Terraform workspaces
+#   infra/terraform.tfstate.d/<other>/  — state of the other Terraform workspaces
 #   helm/values/examples/               — the module's values sources
 #   .terraform/                         — provider cache, not sensitive
 #   ~/.kube/config                      — shared with your other clusters
@@ -61,12 +62,20 @@ _add "$INFRA_DIR"/*tfplan* "$INFRA_DIR/plan.out"
 for _name in pg_password api_key_salt jwt_secret license_key admin_password admin_email; do
   _add "$INFRA_DIR/.$_name"
 done
-for _backup in "$INFRA_DIR/terraform.tfstate.backup" "$INFRA_DIR"/terraform.tfstate.*.backup; do
-  [[ ! -f "$_backup" ]] || BACKUPS+=("$_backup")
+# Local state of a workspace other than default is in its own directory.
+STATE_DIRS=("$INFRA_DIR")
+WORKSPACE="$(terraform -chdir="$INFRA_DIR" workspace show 2>/dev/null </dev/null)" || WORKSPACE=""
+if [[ -n "$WORKSPACE" && "$WORKSPACE" != "default" ]]; then
+  STATE_DIRS+=("$INFRA_DIR/terraform.tfstate.d/$WORKSPACE")
+fi
+for _dir in "${STATE_DIRS[@]}"; do
+  for _backup in "$_dir/terraform.tfstate.backup" "$_dir"/terraform.tfstate.*.backup; do
+    [[ ! -f "$_backup" ]] || BACKUPS+=("$_backup")
+  done
 done
 [[ ${#BACKUPS[@]} -eq 0 ]] || _add "${BACKUPS[@]}"
-# The checks below read these two, so they go last: an interrupted run can then be repeated.
-_add "$INFRA_DIR/terraform.tfstate" "$INFRA_DIR/terraform.tfvars"
+# The checks below read the state files and terraform.tfvars, so they go last: an interrupted run can then be repeated.
+_add "${STATE_DIRS[@]/%//terraform.tfstate}" "$INFRA_DIR/terraform.tfvars"
 
 echo ""
 echo "══════════════════════════════════════════════════════"
@@ -132,15 +141,16 @@ else
   _confirm "Clean anyway?" || { echo "  Aborted."; exit 0; }
 fi
 
-# With a remote backend or another workspace selected, the default local file is a different state from the one above.
-if [[ -f "$INFRA_DIR/terraform.tfstate" ]]; then
-  if ! _local=$(_tracked < "$INFRA_DIR/terraform.tfstate"); then
-    warn "Could not read infra/terraform.tfstate, so it may still track resources."
+# With a remote backend or another workspace selected, a local file is a different state from the one above.
+for _file in "${STATE_DIRS[@]/%//terraform.tfstate}"; do
+  [[ -f "$_file" ]] || continue
+  if ! _local=$(_tracked < "$_file"); then
+    warn "Could not read ${_file#"$GCP_DIR"/}, so it may still track resources."
     _confirm "Delete it anyway?" || { echo "  Aborted."; exit 0; }
   elif [[ -n "$_local" && "$_local" != "none" ]]; then
-    _refuse_tracked "The local file infra/terraform.tfstate" "$_local"
+    _refuse_tracked "The local file ${_file#"$GCP_DIR"/}" "$_local"
   fi
-fi
+done
 
 # ── Secret Manager ────────────────────────────────────────────────────────────
 # Same order Terraform uses: terraform.tfvars, then TF_VAR_*, then the variables.tf default.
@@ -205,8 +215,9 @@ for _file in "${FILES[@]}"; do
 done
 
 echo ""
-if [[ -d "$INFRA_DIR/terraform.tfstate.d" ]]; then
-  warn "Kept infra/terraform.tfstate.d/, which holds the state of other Terraform workspaces."
+if [[ -d "$INFRA_DIR/terraform.tfstate.d" && -n "$(find "$INFRA_DIR/terraform.tfstate.d" -type f)" ]]; then
+  warn "Kept the state of other Terraform workspaces, which can hold credentials:"
+  find "$INFRA_DIR/terraform.tfstate.d" -type f | sed "s|^$GCP_DIR/|     |"
 fi
 info "To redeploy from scratch: make quickstart"
 echo ""

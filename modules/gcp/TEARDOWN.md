@@ -365,7 +365,7 @@ Run this last, from `modules/gcp/`:
 make clean
 ```
 
-It deletes `terraform.tfvars`, local Terraform state and backups, saved plans, and the Helm values files, including your `langsmith-values-local.yaml`. It lists the files and asks before it deletes them.
+It deletes `terraform.tfvars`, the local state and backups of the default and the selected Terraform workspace, saved plans, and the Helm values files, including your `langsmith-values-local.yaml`. It lists the files and asks before it deletes them.
 
 It deletes nothing in GCP. It stops if Terraform state still tracks resources, or if any secret from A7 remains, and prints the commands to delete those secrets. It does not check for the other leftovers in A8.
 

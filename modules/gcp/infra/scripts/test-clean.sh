@@ -32,9 +32,10 @@ FAKE
 cat > "$TMP/bin/terraform" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
+  "-chdir="*" workspace show") echo "${SELECTED:-default}" ;;
   "-chdir="*" state pull")
     case "$PULL" in
-      LOCAL) cat "${1#-chdir=}/terraform.tfstate" 2>/dev/null || true ;;
+      LOCAL) cat "${1#-chdir=}/${SELECTED:+terraform.tfstate.d/$SELECTED/}terraform.tfstate" 2>/dev/null || true ;;
       UNINITIALIZED) echo "Error: Module not installed" >&2; exit 1 ;;
       *) printf '%s' "$PULL" ;;
     esac ;;
@@ -68,11 +69,11 @@ setup() {
 }
 
 # run <name> <want exit> <want message> <all|none: which files are removed> [answers]
-# Reads PULL, SECRETS, and LOOKUP_ERROR.
+# Reads PULL, SELECTED (the workspace), SECRETS, and LOOKUP_ERROR.
 run() {
   local name="$1" want="$2" message="$3" removes="$4" got=0 f problem="" before
   before="$(cd "$M" && find . -type f | sort)"
-  printf '%b' "${5:-}" | PATH="$TMP/bin:$PATH" FAKE="$TMP" PULL="${PULL:-LOCAL}" SECRETS="${SECRETS:-}" LOOKUP_ERROR="${LOOKUP_ERROR:-}" \
+  printf '%b' "${5:-}" | PATH="$TMP/bin:$PATH" FAKE="$TMP" PULL="${PULL:-LOCAL}" SELECTED="${SELECTED:-}" SECRETS="${SECRETS:-}" LOOKUP_ERROR="${LOOKUP_ERROR:-}" \
     bash ${TRACE:+-x} "$M/infra/scripts/clean.sh" > "$TMP/out" 2>&1 || got=$?
   [[ "$got" == "$want" ]] || problem="exit $got, want $want"
   grep -qF -- "$message" "$TMP/out" || problem="$problem; missing message: $message"
@@ -126,8 +127,20 @@ setup; LOOKUP_ERROR="PERMISSION_DENIED: no access" run "a failed secret check bl
 setup; rm "$M/infra/terraform.tfvars"
 run "missing terraform.tfvars blocks it" 1 "terraform.tfvars not found" none "y\ny\n"
 
-setup; mkdir -p "$M/infra/terraform.tfstate.d/other"; echo "$LIVE_STATE" > "$M/infra/terraform.tfstate.d/other/terraform.tfstate"
-KEPT="$KEPT infra/terraform.tfstate.d/other/terraform.tfstate" run "other workspaces' state is kept" 0 "Kept infra/terraform.tfstate.d/" all "y\n"
+# setup_workspaces [state of the selected workspace, feature] also adds another workspace, which is still in use.
+setup_workspaces() {
+  local d
+  setup
+  for d in feature other; do mkdir -p "$M/infra/terraform.tfstate.d/$d"; echo "$LIVE_STATE" > "$M/infra/terraform.tfstate.d/$d/terraform.tfstate.backup"; done
+  echo "$LIVE_STATE" > "$M/infra/terraform.tfstate.d/other/terraform.tfstate"
+  echo "${1:-$EMPTY_STATE}" > "$M/infra/terraform.tfstate.d/feature/terraform.tfstate"
+}
+feature="infra/terraform.tfstate.d/feature/terraform.tfstate infra/terraform.tfstate.d/feature/terraform.tfstate.backup"
+other="infra/terraform.tfstate.d/other/terraform.tfstate infra/terraform.tfstate.d/other/terraform.tfstate.backup"
+setup_workspaces; SELECTED=feature REMOVED="$REMOVED $feature" KEPT="$KEPT $other" run "the selected workspace's state is removed, and others are kept" 0 "Removed: infra/terraform.tfstate.d/feature/terraform.tfstate.backup" all "y\n"
+setup_workspaces; KEPT="$KEPT $feature $other" run "the default workspace leaves the others, and lists them" 0 "     infra/terraform.tfstate.d/feature/terraform.tfstate.backup" all "y\n"
+setup_workspaces "$LIVE_STATE"; SELECTED=feature run "live resources in the selected workspace block it" 1 "still tracks resources" none "y\ny\n"
+setup_workspaces "$LIVE_STATE"; SELECTED=feature PULL="$EMPTY_STATE" run "a live local workspace state blocks it when the state is remote" 1 "infra/terraform.tfstate.d/feature/terraform.tfstate still tracks" none "y\ny\n"
 
 echo "$PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]
