@@ -29,6 +29,7 @@ mock_provider "azurerm" {
   }
   mock_resource "azurerm_user_assigned_identity" {
     defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/langsmith-byoc-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/langsmith-aks-identity"
       principal_id = "66666666-6666-6666-6666-666666666666"
     }
   }
@@ -57,6 +58,11 @@ variables {
 run "byo_iam_without_builds" {
   variables {
     data_planes = { prod = { location = "eastus", byo_iam = true } }
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.langsmith_aks_identity_operator["prod"].scope == azurerm_user_assigned_identity.data_plane["prod/aks"].id && !contains(one(azurerm_role_definition.langsmith_byoc["prod"].permissions).actions, "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action")
+    error_message = "Only the AKS identity may receive the operator grant. The resource group role must exclude the identity assignment action."
   }
 
   assert {
