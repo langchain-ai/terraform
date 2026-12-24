@@ -223,6 +223,14 @@ not from the code. The update makes no change in GCP. Run this apply also when
 deletion protection is already off. Do not rerun the production quickstart
 profile after this edit — it regenerates the tfvars with protection back on.
 
+With `sandbox_runtime_source = "external"`, the same settings protect the sandbox cluster and
+the JuiceFS bucket. Add both to the command above, or the destroy stops at them:
+
+```bash
+  -target=module.sandbox_gke \
+  -target=google_storage_bucket.sandbox_juicefs
+```
+
 > Why not `make apply` here? A full infra apply can re-run Kubernetes/Helm bootstrap paths and recreate components you just removed.
 
 If the stack was applied with `redis_prevent_destroy = true`, Terraform refuses to
@@ -235,6 +243,9 @@ terraform -chdir=infra state mv \
   'module.redis[0].google_redis_instance.langsmith_protected[0]' \
   'module.redis[0].google_redis_instance.langsmith[0]'
 ```
+
+If `sandbox_juicefs_redis_prevent_destroy` was `true`, do the same for the JuiceFS Redis: set it to
+`false` and move `module.sandbox_juicefs_redis[0]` in place of `module.redis[0]`.
 
 ## A6 — Destroy GCP Infrastructure
 
