@@ -254,8 +254,8 @@ AWS Account [icon: aws, color: blue] {
             langsmith-standalone-insights-queue [icon: server, color: gray]
           }
 
-          // ── In-cluster data stores (dev/POC ONLY) ─────
-          // NOT for production — single pod, no HA, no backups
+          // ── In-cluster data stores ─────
+          // ClickHouse runs as a single pod without replication.
           In-Cluster Data Stores [color: red] {
             langsmith-clickhouse [icon: database, color: red]
           }
@@ -333,12 +333,12 @@ langsmith-ingest-queue > RDS PostgreSQL: :5432 Postgres
 langsmith-ingest-queue > S3 Gateway Endpoint: :443 HTTPS
 S3 Gateway Endpoint > S3 Traces Bucket: private AWS fabric (no NAT)
 
-// ── ClickHouse — production path via PrivateLink ─────────────
+// ── ClickHouse — external path via PrivateLink ─────────────
 langsmith-backend --> PrivateLink Endpoint: ClickHouse :9000 (via PrivateLink)
 langsmith-ingest-queue --> PrivateLink Endpoint: ClickHouse :9000
 PrivateLink Endpoint > ClickHouse Endpoint: PrivateLink tunnel
 
-// ── ClickHouse — dev/POC in-cluster path ─────────────────────
+// ── ClickHouse — in-cluster path ─────────────────────
 langsmith-backend > langsmith-clickhouse: :9000 TCP (in-cluster)
 langsmith-ingest-queue > langsmith-clickhouse: :9000 TCP (in-cluster)
 

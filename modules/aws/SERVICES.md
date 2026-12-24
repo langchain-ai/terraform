@@ -50,7 +50,7 @@ AWS-specific: IRSA for cloud access, SSM Parameter Store → ESO → `langsmith-
 ### `langsmith-clickhouse`
 - **What**: Columnar database — trace spans, run metadata, eval results
 - **Type**: StatefulSet · 500Gi PVC (EBS GP3) · requires memory-optimized node
-- **Notes**: In-cluster is for dev/POC only (single pod, no replication, no backups). For production, use external ClickHouse.
+- **Notes**: In-cluster ClickHouse is recommended for production during the transition to SmithDB. It runs as a single pod without replication. Set `clickhouse_source = "external"` to use an endpoint you provide.
 
 ### One-time Jobs (Pass 2)
 | Job | Purpose |

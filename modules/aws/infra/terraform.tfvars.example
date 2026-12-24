@@ -39,13 +39,13 @@
 #
 #   Internal ClickHouse (recommended)
 #     clickhouse_source  = "in-cluster"  ← pod in EKS
-#     → Good for: production deployments.
+#     → Recommended for production during the transition to SmithDB.
 #
 #   External ClickHouse
 #     clickhouse_source  = "external"
 #     → Provide a reachable ClickHouse endpoint. Use make init-values to set up
 #       its connection Secret, not terraform.tfvars.
-#     → Good for: large-scale production with dedicated ClickHouse ops.
+#     → Use when you want to connect to an endpoint you manage.
 #
 # The rest of this file is organized top-to-bottom — fill it out in order.
 
@@ -431,9 +431,9 @@ redis_instance_type = "cache.m6g.xlarge"
 #                  Data is stored on gp3 EBS volumes.
 #
 #   "external"   — Use a ClickHouse Cloud instance or your own self-managed
-#                  ClickHouse deployment. Connection details are configured
-#                  in Helm values (Pass 2), not in this file. Terraform does
-#                  not provision anything for external ClickHouse.
+#                  ClickHouse deployment. Use make init-values to configure
+#                  its connection Secret (Pass 2), not this file. Terraform
+#                  does not provision external ClickHouse.
 clickhouse_source = "in-cluster"
 
 #------------------------------------------------------------------------------

@@ -56,7 +56,7 @@ EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
     keda-metrics-apiserver [icon: kubernetes, color: gray]
 
     // EBS CSI Driver — dynamic EBS volume provisioning
-    // Required for ClickHouse StatefulSet PVCs (dev/POC in-cluster path)
+    // Required for ClickHouse StatefulSet PVCs
     ebs-csi-controller [icon: kubernetes, color: gray]
 
     // Cluster Autoscaler — scales EC2 node groups based on pod pending state
@@ -260,13 +260,11 @@ EKS Cluster [icon: aws-elastic-kubernetes-service, color: blue] {
       langsmith-standalone-insights-queue [icon: server, color: gray]
     }
 
-    // ── In-cluster data stores (dev/POC ONLY) ──────────────
-    // NOT production-grade — single pod per service, no HA, no backups
-    // Use RDS + ElastiCache + external ClickHouse for production
+    // ── In-cluster data stores ──────────────
+    // Use RDS and ElastiCache alongside in-cluster or external ClickHouse
     In-Cluster Data Stores [color: red] {
 
       // ClickHouse StatefulSet — single pod, no replication
-      // Only suitable for dev/POC — will be a bottleneck under load
       langsmith-clickhouse [icon: database, color: red]
     }
 
@@ -340,10 +338,10 @@ langsmith-ingest-queue > S3 Traces Bucket: :443 HTTPS (write payloads)
 langsmith-host-backend > RDS PostgreSQL: :5432 agent state
 
 // ── ClickHouse writes ─────────────────────────────────────────
-// Production: external ClickHouse
+// External ClickHouse (optional)
 langsmith-ingest-queue --> external ClickHouse: :9000 analytics writes
-// Dev/POC: in-cluster ClickHouse
-langsmith-ingest-queue > langsmith-clickhouse: :9000 (dev/POC only)
+// In-cluster ClickHouse (default)
+langsmith-ingest-queue > langsmith-clickhouse: :9000
 
 // ── LangGraph Deployments flow ────────────────────────────────
 langsmith-listener > langsmith-operator: deployment events

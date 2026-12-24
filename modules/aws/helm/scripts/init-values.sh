@@ -397,7 +397,7 @@ else
   echo "  ✗ Deployments (enable_deployments = false)"
 fi
 
-# In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
+# In-cluster ClickHouse runs as the chart's StatefulSet.
 # The chart reads every connection field of an external ClickHouse from the
 # langsmith-clickhouse Secret, so the values hold only the pointer to it. As on
 # 0.17, the details are asked for on the first run only: an earlier overrides

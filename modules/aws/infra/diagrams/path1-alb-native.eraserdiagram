@@ -202,9 +202,8 @@ S3 Gateway Endpoint > S3 Traces Bucket: :443 VPC Gateway (no NAT)
 backend --> ClickHouse endpoint: :9000 TCP (egress via NAT)
 ingestQueue --> ClickHouse endpoint: :9000 TCP (egress via NAT)
 
-// ── ClickHouse — Option B: In-Cluster (dev/POC) ─
+// ── ClickHouse — Option B: In-Cluster ─
 // Single StatefulSet pod — no replication, no backups
-// NOT for production use
 backend > ClickHouse StatefulSet: :9000 TCP (in-cluster)
 ingestQueue > ClickHouse StatefulSet: :9000 TCP (in-cluster)
 ClickHouse StatefulSet > ClickHouse PVC: persistent volume
@@ -241,8 +240,8 @@ legend [position: bottom-right] {
   [color: gray, label: AWS infrastructure and system controllers]
   [color: green, label: LangGraph agent deployments (optional)]
   [color: yellow, label: Async trace ingestion pipeline]
-  [color: red, label: Option B — In-cluster ClickHouse (dev/POC only — no HA)]
-  [color: yellow, label: Option A — external ClickHouse (production)]
+  [color: red, label: Option B — In-cluster ClickHouse (single pod, no HA)]
+  [color: yellow, label: Option A — external ClickHouse (optional)]
   [color: orange, label: Required egress — beacon.langchain.com]
   [color: purple, label: langsmith Kubernetes namespace]
   [color: green, label: S3 — always via VPC Gateway Endpoint (no NAT cost)]
