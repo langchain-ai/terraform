@@ -130,6 +130,11 @@ resource "terraform_data" "validate_inputs" {
     }
 
     precondition {
+      condition     = var.tls_certificate_source != "letsencrypt" || var.langsmith_domain != ""
+      error_message = "langsmith_domain is required when tls_certificate_source = 'letsencrypt'. Without a domain, no certificate is created."
+    }
+
+    precondition {
       condition     = var.tls_certificate_source != "existing" || (var.tls_certificate_crt != "" && var.tls_certificate_key != "")
       error_message = "tls_certificate_crt and tls_certificate_key are required when tls_certificate_source = 'existing'."
     }

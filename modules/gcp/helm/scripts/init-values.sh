@@ -198,7 +198,14 @@ CLUSTER_NAME=$(terraform -chdir="$INFRA_DIR" output -raw cluster_name 2>/dev/nul
   echo "ERROR: Could not read cluster_name. Is 'terraform apply' complete?" >&2; exit 1
 }
 WI_ANNOTATION=$(terraform -chdir="$INFRA_DIR" output -raw workload_identity_annotation 2>/dev/null) || WI_ANNOTATION=""
+# Terraform records the IP once. When the load balancer was slow, the output holds a message instead, so ask the cluster.
+_ipv4_re='^[0-9]+(\.[0-9]+){3}$'
 INGRESS_IP=$(terraform -chdir="$INFRA_DIR" output -raw ingress_ip 2>/dev/null) || INGRESS_IP=""
+if [[ -z "$_domain" && ! "$INGRESS_IP" =~ $_ipv4_re ]]; then
+  INGRESS_IP=$(kubectl get gateway "$_gateway_name" -n envoy-gateway-system \
+    -o jsonpath='{.status.addresses[0].value}' 2>/dev/null) || INGRESS_IP=""
+fi
+[[ "$INGRESS_IP" =~ $_ipv4_re ]] || INGRESS_IP=""
 SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME=$(terraform -chdir="$INFRA_DIR" output -raw sandbox_juicefs_csi_config_secret_name 2>/dev/null) || SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME="juicefs-csi-config"
 
 echo "  storage_bucket_name           = $BUCKET_NAME"
@@ -282,7 +289,7 @@ elif [[ -n "$EXISTING_HOSTNAME" ]]; then
   HOSTNAME="$EXISTING_HOSTNAME"
 elif [[ -n "$_domain" ]]; then
   HOSTNAME="$_domain"
-elif [[ -n "$INGRESS_IP" && "$INGRESS_IP" != "pending" && "$INGRESS_IP" != "not installed" ]]; then
+elif [[ -n "$INGRESS_IP" ]]; then
   HOSTNAME="$INGRESS_IP"
 else
   HOSTNAME=""
@@ -939,7 +946,7 @@ if [[ -z "$HOSTNAME" ]]; then
   echo ""
   echo "WARNING: hostname is empty. Run again after the Envoy Gateway has an external IP:"
   echo "  kubectl get gateway -n envoy-gateway-system -o jsonpath='{.items[0].status.addresses[0].value}'"
-  echo "  Then set langsmith_domain in terraform.tfvars and re-run this script."
+  echo "  If that prints no IP yet, wait and try again. If it does, check that kubectl points at this cluster (make kubeconfig)."
 fi
 echo ""
 echo "Next step: make deploy"
