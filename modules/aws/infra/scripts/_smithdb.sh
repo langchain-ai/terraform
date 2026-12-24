@@ -42,9 +42,9 @@ _clickhouse_removed_check() {
   case "$clickhouse" in
     false) return 0 ;;
     true)
-      echo "ERROR: release $release still has ClickHouse on, and this deploy would turn it off." >&2
+      echo "ERROR: release $release still has ClickHouse on, and 0.19 turns it off." >&2
       echo "       That deletes an in-cluster ClickHouse and its credentials Secret." >&2
-      echo "       On 0.18, finish the steps in SMITHDB.md, \"Upgrade prerequisites\". Then deploy again." >&2 ;;
+      echo "       On 0.18, finish the steps in SMITHDB.md, \"Upgrade prerequisites\". Then upgrade." >&2 ;;
     *) echo "ERROR: could not read the values of release $release, so the ClickHouse check cannot run." >&2 ;;
   esac
   return 1

@@ -1694,8 +1694,8 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 
 0.19 removes ClickHouse. SmithDB handles all trace ingestion and queries.
 A default 0.18 install still runs ClickHouse next to SmithDB. Before you upgrade, finish the steps in [Upgrade prerequisites](SMITHDB.md#upgrade-prerequisites) on 0.18.
-The upgrade guard refuses while a SmithDB setting is `false` in the applied state.
-It cannot see a running ClickHouse, so `make deploy` checks the live Helm release and refuses while ClickHouse is on.
+The upgrade guard refuses while a SmithDB setting is `false` in the applied state, or while the live Helm release still has ClickHouse on.
+`make deploy` checks the release again.
 
 ### Managed CloudTrail
 

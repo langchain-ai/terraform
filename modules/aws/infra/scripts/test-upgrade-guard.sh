@@ -31,7 +31,23 @@ case "$*" in
   *"output -raw "*) jq -r --arg key "${!#}" 'if has($key) then .[$key].value else error("no such output") end' "$FAKE/outputs.json" 2>/dev/null ;;
 esac
 FAKE
-chmod +x "$TMP/bin/terraform"
+# The fake cluster has at most one release. The file release holds its namespace, its name, and clickhouse.enabled, or the word DOWN.
+cat > "$TMP/bin/helm" <<'FAKE'
+#!/usr/bin/env bash
+read -r ns name clickhouse < "$FAKE/release"
+[[ "$ns" != DOWN ]] || { echo "Error: kubernetes cluster unreachable" >&2; exit 1; }
+case "$1" in
+  list) [[ "$*" != *" -n $ns "*"^$name\$"* ]] || echo "$name" ;;
+  get) printf '{"clickhouse":{"enabled":%s}}\n' "$clickhouse" ;;
+esac
+FAKE
+# Only the cluster and region of these tests have a kubeconfig.
+cat > "$TMP/bin/aws" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$*" == "eks update-kubeconfig --name test-eks --region us-west-2 "* ]] || { echo "unexpected aws $*" >&2; exit 1; }
+FAKE
+: > "$TMP/release"
+chmod +x "$TMP/bin/terraform" "$TMP/bin/helm" "$TMP/bin/aws"
 
 # run <name> <want exit> <want message> <tfvars> <state> [outputs json]
 # A refusal must name its reason, so a refusal for the wrong reason fails.
@@ -42,7 +58,7 @@ run() {
   printf '%b' "$state" > "$TMP/state"
   printf '%s' "$outputs_json" > "$TMP/outputs.json"
   local got=0
-  PATH="$TMP/bin:$PATH" FAKE="$TMP" INFRA_DIR="$TMP/infra" HOME="$TMP" \
+  PATH="$TMP/bin:$PATH" FAKE="$TMP" INFRA_DIR="$TMP/infra" HOME="$TMP" RELEASE_NAME="" NAMESPACE="" \
     bash "$GUARD" > "$TMP/out" 2>&1 || got=$?
   if [[ "$got" == "$want" ]] && { [[ -z "$message" ]] || grep -qF -- "$message" "$TMP/out"; }; then
     PASS=$((PASS + 1)); echo "  PASS  $name"
@@ -86,6 +102,21 @@ CUT_OVER='{"enable_smithdb":{"value":true},"smithdb_ingestion_enabled":{"value":
 run "0.18 state that queries ClickHouse refuses even with true in terraform.tfvars" 1 "requires smithdb_query_enabled = true" "${R}smithdb_query_enabled = true\n" 'module.eks.x' "$STAGED"
 run "0.18 state without SmithDB refuses even with the setting removed" 1 "requires enable_smithdb = true" "$R" 'module.eks.x' "$NO_SMITHDB"
 run "0.18 state with the SmithDB cutover done passes" 0 "" "$R" 'module.eks.x' "$CUT_OVER"
+# A default 0.18 install still runs ClickHouse, and only the live release shows it.
+FROM_018='{"cluster_name":{"value":"test-eks"},"firewall_enabled":{"value":false},"smithdb_query_enabled":{"value":true}}'
+ON_019='{"cluster_name":{"value":"test-eks"},"smithdb_query_enabled":{"value":true}}'
+run "the upgrade from 0.18 with no release passes" 0 "" "$R" 'module.eks.x' "$FROM_018"
+echo "langsmith langsmith false" > "$TMP/release"
+run "the upgrade from 0.18 with ClickHouse off passes" 0 "" "$R" 'module.eks.x' "$FROM_018"
+echo "langsmith langsmith true" > "$TMP/release"
+run "the upgrade from 0.18 with ClickHouse on refuses" 1 "release langsmith still has ClickHouse on" "$R" 'module.eks.x' "$FROM_018"
+run "the upgrade from 0.18 without a kubeconfig refuses" 1 "could not get a kubeconfig" 'region = "eu-west-1"\n' 'module.eks.x' "$FROM_018"
+echo "ls-ns ls-prod true" > "$TMP/release"
+run "the release and namespace come from terraform.tfvars" 1 "release ls-prod still has ClickHouse on" "${R}langsmith_release_name = \"ls-prod\"\nlangsmith_namespace = \"ls-ns\"\n" 'module.eks.x' "$FROM_018"
+echo "DOWN" > "$TMP/release"
+run "the upgrade from 0.18 refuses while the cluster cannot be reached" 1 "could not list the Helm releases" "$R" 'module.eks.x' "$FROM_018"
+run "a 0.18 state without a cluster passes without a lookup" 0 "" "$R" 'module.vpc[0].x' '{"firewall_enabled":{"value":false}}'
+run "a later 0.19 apply passes without a lookup" 0 "" "$R" 'module.eks.x' "$ON_019"
 echo ""
 echo "passed=$PASS failed=$FAIL"
 (( FAIL == 0 ))

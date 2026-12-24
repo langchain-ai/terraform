@@ -301,8 +301,9 @@ Before using the AWS 0.19 module, finish these steps on 0.18:
 
    With `clickhouse_source = "external"`, also set `clickhouse.external.enabled` to `false`. Otherwise the chart does not render.
 
-`make apply` and `make quickdeploy` refuse while a SmithDB setting is `false` in the applied state.
-`make deploy` refuses while the live Helm release still has ClickHouse on.
+`make apply` and `make quickdeploy` refuse the upgrade while a SmithDB setting is `false` in the applied state, or while the live Helm release still has ClickHouse on.
+To read the release, that apply needs `aws`, `helm`, `jq`, and access to the cluster.
+`make deploy` checks the release again.
 A plain `terraform apply` or `helm upgrade` skips these checks.
 
 This module does not provide staged rollout or trace backfill.
