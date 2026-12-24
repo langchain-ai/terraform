@@ -308,6 +308,10 @@ helm uninstall envoy-gateway -n envoy-gateway-system 2>/dev/null || true
 
 # 2. Destroy all infrastructure
 terraform -chdir=infra destroy
+
+# 3. After destroy succeeds, delete this deployment's Secret Manager secrets
+#    (TEARDOWN.md, A7), then remove local files.
+make clean
 ```
 
 **Before destroy, verify:**
