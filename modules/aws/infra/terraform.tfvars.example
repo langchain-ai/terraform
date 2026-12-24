@@ -7,6 +7,12 @@
 #
 # LangSmith self-hosted docs: https://docs.smith.langchain.com/self_hosting
 #
+# Will be removed in 0.19, so avoid turning these on for a new install:
+#   - CloudTrail (create_cloudtrail)
+#   - Network Firewall (create_firewall)
+#   - WAF (create_waf)
+#   - ALB access logs (alb_access_logs_enabled)
+#
 # Quick start:
 #
 #   1. Copy this file:
