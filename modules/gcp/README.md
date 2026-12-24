@@ -133,7 +133,8 @@ gcp/
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
 │       ├── manage-secrets.sh   ← Secret Manager CRUD (list/get/set/validate/delete)
-│       └── tf-run.sh           ← Terraform wrapper that auto-sources setup-env.sh
+│       ├── tf-run.sh           ← Terraform wrapper that auto-sources setup-env.sh
+│       └── clean.sh            ← Removes local generated files after teardown (make clean)
 └── helm/
     ├── scripts/
     │   ├── deploy.sh             ← Helm deploy: langsmith-config Secret, the two values files, WI annotation
@@ -718,3 +719,5 @@ terraform destroy
 When SmithDB is enabled, also set `smithdb_metastore_deletion_protection = false`, and either empty the object-store bucket first or set `smithdb_bucket_force_destroy = true`. Only do the latter on disposable stacks - it deletes live trace segments.
 
 Deletion protection is enforced by Cloud SQL itself, not just by Terraform, so editing the tfvars is not enough - apply the change before running the destroy. Cloud SQL also deletes an instance's backups and PITR logs along with the instance, so export anything you need to keep to GCS first. [TEARDOWN.md](TEARDOWN.md) has the commands for both databases.
+
+After the destroy, delete this deployment's Secret Manager secrets ([TEARDOWN.md](TEARDOWN.md), A7), then run `make clean` from `modules/gcp` to remove local state, `terraform.tfvars`, and Helm values.

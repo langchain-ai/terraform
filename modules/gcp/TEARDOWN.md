@@ -300,6 +300,9 @@ gcloud secrets delete "langsmith-${PREFIX}-langsmith-license-key" --project "$PR
 gcloud secrets delete "langsmith-${PREFIX}-jwt-secret" --project "$PROJECT_ID" --quiet
 gcloud secrets delete "langsmith-${PREFIX}-api-key-salt" --project "$PROJECT_ID" --quiet
 gcloud secrets delete "langsmith-${PREFIX}-admin-password" --project "$PROJECT_ID" --quiet
+gcloud secrets delete "langsmith-${PREFIX}-oauth-client-id" --project "$PROJECT_ID" --quiet 2>/dev/null || true
+gcloud secrets delete "langsmith-${PREFIX}-oauth-client-secret" --project "$PROJECT_ID" --quiet 2>/dev/null || true
+gcloud secrets delete "langsmith-${PREFIX}-oauth-issuer-url" --project "$PROJECT_ID" --quiet 2>/dev/null || true
 gcloud secrets delete "langsmith-${PREFIX}-sandbox-callback-signing-jwk" --project "$PROJECT_ID" --quiet 2>/dev/null || true
 gcloud secrets delete "langsmith-${PREFIX}-sandbox-service-auth-secret" --project "$PROJECT_ID" --quiet 2>/dev/null || true
 gcloud secrets delete "langsmith-${PREFIX}-deployments-encryption-key" --project "$PROJECT_ID" --quiet 2>/dev/null || true
@@ -353,6 +356,18 @@ gcloud secrets list --project "$PROJECT_ID" --filter="name~langsmith-$PREFIX-"
 gcloud compute disks list --project "$PROJECT_ID" --filter="name~$PREFIX OR name~clickhouse OR name~^pvc-" \
   --format='value(name,zone,sizeGb,status)'
 ```
+
+## A9 — Remove Local Files
+
+Run this last, from `modules/gcp/`:
+
+```bash
+make clean
+```
+
+It deletes `terraform.tfvars`, local Terraform state and backups, saved plans, and the Helm values files, including your `langsmith-values-local.yaml`. It lists the files and asks before it deletes them.
+
+It deletes nothing in GCP. It stops if Terraform state still tracks resources, or if any secret from A7 remains, and prints the commands to delete those secrets. It does not check for the other leftovers in A8.
 
 ---
 
