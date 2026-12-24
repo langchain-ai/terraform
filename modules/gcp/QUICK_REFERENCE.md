@@ -485,6 +485,10 @@ make uninstall    # or: helm/scripts/uninstall.sh
 
 # 3. Set deletion protection = false in terraform.tfvars, then:
 make destroy
+
+# 4. Delete this deployment's Secret Manager secrets (TEARDOWN.md, A7), then
+#    remove local state, terraform.tfvars, and Helm values:
+make clean
 ```
 
 > Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` before running `make destroy` in production.
