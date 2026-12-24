@@ -184,6 +184,7 @@ locals {
         ebs = {
           volume_size           = 200
           volume_type           = "gp3"
+          encrypted             = true
           delete_on_termination = true
         }
       }
