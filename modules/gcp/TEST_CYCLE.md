@@ -250,7 +250,7 @@ terraform -chdir=infra output keda_installed   # true
 | ESO or KEDA Helm release times out | `context deadline exceeded` on k8s_bootstrap module | Uninstall the stuck release, then re-apply: `helm uninstall external-secrets -n external-secrets` |
 | Cloud SQL private IP allocation fails | `Error: servicenetworking.services.addPeering ... quota exceeded` | The project may have hit the default limit for VPC peering connections. Check in GCP Console → VPC Network → VPC Network Peering. |
 | GKE node pool not ready during apply | Pods `Pending`, StorageClass creation fails | Wait for node pool to become active — typically resolves on re-apply. |
-| `redis_prevent_destroy = true` blocks destroy | `Error: Instance is protected from destroy` | Set `redis_prevent_destroy = false` in terraform.tfvars and re-apply before destroying. |
+| `redis_prevent_destroy = true` blocks destroy | `Error: Instance cannot be destroyed` | Setting `redis_prevent_destroy = false` is not enough. Follow the Redis step in [TEARDOWN.md](TEARDOWN.md) A5b. |
 | Envoy Gateway `Gateway` stuck Pending | `kubectl get gateway -n envoy-gateway-system` shows no address | No HTTPRoute deployed yet — install LangSmith via Helm (Pass 2) to trigger route creation and external IP assignment. |
 | GKE cluster deletion protection | `Error: Cluster has deletion protection enabled` | Set `gke_deletion_protection = false` in terraform.tfvars and re-apply before destroying. |
 

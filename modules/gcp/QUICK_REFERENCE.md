@@ -149,7 +149,7 @@ make apply
 
 # Configure
 cd modules/gcp/infra
-cp terraform.tfvars.example terraform.tfvars
+cp terraform.tfvars.dev terraform.tfvars   # or .production; .example explains every option
 # Edit terraform.tfvars with your values
 
 # Direct Terraform (equivalent)

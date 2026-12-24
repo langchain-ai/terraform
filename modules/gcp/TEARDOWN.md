@@ -221,6 +221,17 @@ profile after this edit — it regenerates the tfvars with protection back on.
 
 > Why not `make apply` here? A full infra apply can re-run Kubernetes/Helm bootstrap paths and recreate components you just removed.
 
+If the stack was applied with `redis_prevent_destroy = true`, Terraform refuses to
+destroy Redis, and an apply with `false` fails with `Instance cannot be destroyed`.
+Set `redis_prevent_destroy = false` in `terraform.tfvars`, then move the instance to
+its unprotected address in state. The move changes nothing in GCP:
+
+```bash
+terraform -chdir=infra state mv \
+  'module.redis[0].google_redis_instance.langsmith_protected[0]' \
+  'module.redis[0].google_redis_instance.langsmith[0]'
+```
+
 ## A6 — Destroy GCP Infrastructure
 
 ```bash

@@ -1,0 +1,107 @@
+# =============================================================================
+# LangSmith on GCP: Production Profile
+# =============================================================================
+# Opinionated defaults for production deployments, sized for about 20 concurrent
+# users and 100 runs per second once ClickHouse is no longer in-cluster (see the
+# ClickHouse section):
+#   https://docs.langchain.com/langsmith/self-host-scale
+# Copy to terraform.tfvars and change the required values:
+#
+#   cp terraform.tfvars.production terraform.tfvars
+#
+# For the full annotated reference with every option explained, see:
+#   terraform.tfvars.example
+# =============================================================================
+
+#------------------------------------------------------------------------------
+# REQUIRED: Change these
+#------------------------------------------------------------------------------
+project_id            = "your-gcp-project-id"
+name_prefix           = "myco" # 1-11 chars, lowercase. Your company/team name.
+environment           = "prod"
+region                = "us-west2" # pick the region closest to your users
+zone                  = "us-west2-a"
+langsmith_admin_email = "admin@example.com"
+langsmith_domain      = "langsmith.example.com" # the only name the gateway answers to
+
+#------------------------------------------------------------------------------
+# Labels: lowercase letters, digits, "_" and "-" only
+#------------------------------------------------------------------------------
+owner       = "platform-team"
+cost_center = "engineering"
+
+#------------------------------------------------------------------------------
+# GKE: counts are per zone, and a region usually has three zones
+#------------------------------------------------------------------------------
+# 2 per zone is 6 nodes with 48 vCPU. The production sizing requests about 14 vCPU
+# and 33 GiB at its minimum replicas and 46 vCPU and 99 GiB at its maximum.
+# Deployments, Agent Builder, Insights and Polly together raise the maximum to
+# about 58 vCPU.
+gke_machine_type        = "e2-standard-8" # 8 vCPU, 32 GB
+gke_node_count          = 2
+gke_min_nodes           = 2
+gke_max_nodes           = 4
+gke_deletion_protection = true # set false and apply before terraform destroy
+
+# The GKE control plane is reachable from any address until this is set.
+# Include every machine that runs terraform or kubectl, and update the list
+# before an address changes, or that machine is locked out.
+# gke_master_authorized_cidrs = [
+#   { cidr_block = "203.0.113.0/24", display_name = "office-and-ci" },
+# ]
+
+#------------------------------------------------------------------------------
+# External Postgres + Redis (required for production)
+#------------------------------------------------------------------------------
+# Password: run `source infra/scripts/setup-env.sh`. Do not write it here.
+postgres_source              = "external"
+postgres_version             = "POSTGRES_18"
+postgres_tier                = "db-custom-4-16384" # 4 vCPU, 16 GB
+postgres_disk_size           = 100                 # GB, grows automatically
+postgres_high_availability   = true                # standby in a second zone
+postgres_deletion_protection = true                # set false and apply before terraform destroy
+
+redis_source            = "external"
+redis_version           = "REDIS_7_2"
+redis_memory_size       = 13 # GB, from the scale guide for this load
+redis_high_availability = true
+redis_prevent_destroy   = true # setting false later is not enough: see A5b in TEARDOWN.md
+
+#------------------------------------------------------------------------------
+# ClickHouse: move off in-cluster before real traffic
+#------------------------------------------------------------------------------
+# In-cluster ClickHouse is one pod on a disk in one zone, with no replication and
+# no backups. It gets the install running, but it is too small for the load above
+# and stops if its zone does. Managed ClickHouse is the production choice:
+#   https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
+clickhouse_source = "in-cluster"
+# clickhouse_source = "langsmith-managed"
+# clickhouse_host   = "your-clickhouse-host.example.com"
+# clickhouse_tls    = true
+# Password: export TF_VAR_clickhouse_password="..."
+
+#------------------------------------------------------------------------------
+# TLS: staged deploy, because Let's Encrypt needs working DNS first
+#------------------------------------------------------------------------------
+# Traffic is unencrypted until step 3, so do not send real data before it.
+#
+# Step 1: Apply with "none" to create the gateway.
+# Step 2: Point langsmith_domain at the gateway IP (terraform output ingress_ip).
+# Step 3: Set the two lines below instead and apply again, then run
+#         make init-values and make deploy. Let's Encrypt must reach the gateway
+#         from the internet on port 80.
+tls_certificate_source = "none"
+# tls_certificate_source = "letsencrypt"
+# letsencrypt_email      = "you@example.com"
+
+#------------------------------------------------------------------------------
+# Storage
+#------------------------------------------------------------------------------
+storage_ttl_short_days = 14
+storage_ttl_long_days  = 400 # about 13 months
+storage_force_destroy  = false
+
+#------------------------------------------------------------------------------
+# Sizing: production profile (several replicas, with autoscaling)
+#------------------------------------------------------------------------------
+sizing_profile = "production"

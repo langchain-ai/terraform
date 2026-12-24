@@ -86,8 +86,8 @@ services_cidr = "10.8.0.0/20"
 #------------------------------------------------------------------------------
 gke_use_autopilot   = false        # Set to true for Autopilot mode
 gke_node_count      = 2            # Initial nodes per zone (Standard mode)
-gke_min_nodes       = 2            # Min nodes for autoscaling
-gke_max_nodes       = 10           # Max nodes for autoscaling
+gke_min_nodes       = 2            # Min nodes per zone: 2 is 6 nodes in a region with 3 zones
+gke_max_nodes       = 10           # Max nodes per zone: 10 is 30 nodes in a region with 3 zones
 # Machine type - ClickHouse requires nodes with 4+ vCPU and 16GB+ RAM
 # Recommended: e2-standard-8 (8 vCPU, 32GB) for medium workloads
 # Minimum: e2-standard-4 (4 vCPU, 16GB) for small workloads
@@ -147,7 +147,7 @@ redis_source            = "external"
 redis_version           = "REDIS_7_2"
 redis_memory_size       = 5    # GB
 redis_high_availability = true # Standard HA tier
-redis_prevent_destroy   = true # Set true to block accidental Redis destruction
+redis_prevent_destroy   = true # Blocks Redis destruction. Setting false later is not enough: see A5b in TEARDOWN.md
 
 #------------------------------------------------------------------------------
 # Optional: Sandboxes
