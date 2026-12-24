@@ -621,10 +621,24 @@ if [[ -z "$TFVARS_ENVIRONMENT" ]]; then
 fi
 info "Checking that the deployment name '$BASE_NAME' is free in account $ACCOUNT_ID..."
 
+# Prints the raw state.
+# Before make init, terraform state pull fails because the modules are not installed, even when nothing was ever applied.
+# Unless something points to state kept elsewhere, the answer is then the default local file, or no state at all.
+_raw_state() {
+  local dir="$SCRIPT_DIR/.."
+  terraform -chdir="$dir" state pull </dev/null 2>/dev/null && return 0
+  [[ -z "${TF_WORKSPACE:-}${TF_DATA_DIR:-}" ]] || return 1
+  [[ ! -e "$dir/terraform.tfstate.d" && ! -e "$dir/.terraform/environment" && ! -e "$dir/.terraform/terraform.tfstate" ]] || return 1
+  if grep -qsE '^[^#]*(backend[[:space:]]+"|cloud[[:space:]]*\{|"(backend|cloud)"[[:space:]]*:)' "$dir"/*.tf "$dir"/*.tf.json; then
+    return 1
+  fi
+  [[ ! -e "$dir/terraform.tfstate" ]] || cat "$dir/terraform.tfstate"
+}
+
 # Prints "<type> <arn>" for each resource this state manages now, leaving out data sources and deposed objects.
 # State holds credentials, so it is piped straight into the parser: it never reaches a shell variable, a temporary file, or a bash -x trace.
 _state_ids() {
-  terraform -chdir="$SCRIPT_DIR/.." state pull </dev/null 2>/dev/null | python3 -c '
+  _raw_state | python3 -c '
 import json, sys
 raw = sys.stdin.read()
 if raw.strip():
@@ -714,7 +728,7 @@ if [[ "$NAMES_TAKEN" -gt 0 ]]; then
   error "Preflight failed: the deployment name '$BASE_NAME' is already in use."
   exit 1
 elif [[ "$STATE_READABLE" == "false" && "$NAMES_UNKNOWN" -gt 0 ]]; then
-  warning "  Run make init so Terraform can read its state, check that python3 is installed, then rerun make preflight."
+  warning "  Run make init so Terraform can read its state, check that python3 is installed, then rerun make preflight before you source setup-env.sh."
 elif [[ "$NAMES_OWNED" -eq 0 && "$NAMES_UNKNOWN" -eq 0 ]]; then
   success "Deployment name '$BASE_NAME' is free"
 fi

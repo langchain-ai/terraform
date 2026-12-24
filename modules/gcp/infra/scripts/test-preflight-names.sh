@@ -39,10 +39,16 @@ case "$*" in
   "billing projects describe"*) echo True ;;
 esac
 FAKE
+# Like the real one, it fails before terraform init, whether or not any state exists.
 cat > "$TMP/bin/terraform" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
-  *"state pull"*) [[ "$STATE" != UNREADABLE ]] || exit 1; printf '%s' "$STATE" ;;
+  *"state pull"*)
+    case "$STATE" in
+      UNINITIALIZED) echo "Error: Module not installed" >&2; exit 1 ;;
+      EMPTY) ;;
+      *) printf '%s' "$STATE" ;;
+    esac ;;
   *) echo '{"terraform_version":"1.9.0"}' ;;
 esac
 FAKE
@@ -69,12 +75,13 @@ state() {
 
 DEFAULT_TFVARS='name_prefix = "acme" # note\nenvironment = "dev"\n'
 
+# An empty <state> is a checkout before terraform init.
 # run <name> <want exit> <want message> <existing> <state> [lookup error] [extra tfvars]
 run() {
   local name="$1" want="$2" message="$3" got=0
   printf 'project_id = "test-project"\n%b' "${7:-$DEFAULT_TFVARS}" > "$TMP/infra/terraform.tfvars"
   rm -f "$TMP/unexpected"
-  PATH="$TMP/bin:$PATH" FAKE="$TMP" HOME="$TMP" PARTIAL="${PARTIAL:-}" EXISTING="$4" STATE="$5" LOOKUP_ERROR="${6:-}" \
+  PATH="$TMP/bin:$PATH" FAKE="$TMP" HOME="$TMP" PARTIAL="${PARTIAL:-}" EXISTING="$4" STATE="${5:-UNINITIALIZED}" LOOKUP_ERROR="${6:-}" \
     bash ${TRACE:+-x} "$TMP/infra/scripts/preflight.sh" -y > "$TMP/out" 2>&1 || got=$?
   if [[ "$got" == "$want" && ! -e "$TMP/unexpected" ]] && grep -qF -- "$message" "$TMP/out" && ! grep -q state-only-value "$TMP/out"; then
     PASS=$((PASS + 1)); echo "  PASS  $name"
@@ -98,7 +105,18 @@ run "a partly applied deployment still fails on the taken name" 1 "GKE cluster '
 run "the same name in another project's state fails" 1 "VPC network 'acme-dev-vpc' already exists" "acme-dev-vpc" "$(state managed "google_compute_network=projects/other/global/networks/acme-dev-vpc")"
 run "a data source does not count as owned" 1 "VPC network 'acme-dev-vpc' already exists" "acme-dev-vpc" "$(state data "google_compute_network=$P/global/networks/acme-dev-vpc")"
 run "secrets alone warn" 0 "setup-env.sh will reuse them" "langsmith-acme-dev-postgres-password" ""
-run "a taken name with unreadable state warns" 0 "Run make init" "$ALL" UNREADABLE
+run "a taken name fails after init with nothing applied" 1 "GKE cluster 'acme-dev-gke' already exists" "$ALL" EMPTY
+printf '%s' "$OWN_ALL" > "$TMP/infra/terraform.tfstate"
+run "local state counts before init" 0 "belongs to this deployment" "$ALL" ""
+rm "$TMP/infra/terraform.tfstate"
+printf '# backend "gcs" {}\n' > "$TMP/infra/backend.tf"
+run "a commented-out backend still fails on a taken name" 1 "GKE cluster 'acme-dev-gke' already exists" "$ALL" ""
+printf 'terraform {\n  backend "gcs" {}\n}\n' > "$TMP/infra/backend.tf"
+run "a remote backend before init warns" 0 "before you source setup-env.sh" "$ALL" ""
+rm "$TMP/infra/backend.tf"
+mkdir "$TMP/infra/terraform.tfstate.d"
+run "other workspaces before init warn" 0 "before you source setup-env.sh" "$ALL" ""
+rmdir "$TMP/infra/terraform.tfstate.d"
 run "a denied lookup warns" 0 "Could not check whether" "" "" "PERMISSION_DENIED: denied on resource (or it was not found)"
 run "a disabled API warns" 0 "because its API is disabled" "" "" "SERVICE_DISABLED: API has not been used in project"
 run "unset names use the Terraform defaults" 1 "VPC network 'ls-prod-vpc' already exists" "ls-prod-vpc" "" "" 'region = "us-west2"\n'

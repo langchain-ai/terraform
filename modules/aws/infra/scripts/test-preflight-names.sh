@@ -48,10 +48,16 @@ case "$*" in
   *--with-decryption*|*put-parameter*) echo "unexpected: $*" >> "$FAKE/unexpected" ;;
 esac
 FAKE
+# Like the real one, it fails before terraform init, whether or not any state exists.
 cat > "$TMP/bin/terraform" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
-  *"state pull"*) [[ "$STATE" != UNREADABLE ]] || exit 1; printf '%s' "$STATE" ;;
+  *"state pull"*)
+    case "$STATE" in
+      UNINITIALIZED) echo "Error: Module not installed" >&2; exit 1 ;;
+      EMPTY) ;;
+      *) printf '%s' "$STATE" ;;
+    esac ;;
   *) echo '{"terraform_version":"1.9.0"}' ;;
 esac
 FAKE
@@ -73,12 +79,13 @@ state() {
 
 DEFAULT_TFVARS='region = "us-west-2"\nname_prefix = "acme" # note\nenvironment = "prod"\n'
 
+# An empty <state> is a checkout before terraform init.
 # run <name> <want exit> <want message> <existing> <state> [lookup error] [tfvars]
 run() {
   local name="$1" want="$2" message="$3" got=0
   printf '%b' "${7:-$DEFAULT_TFVARS}" > "$TMP/infra/terraform.tfvars"
   rm -f "$TMP/unexpected"
-  PATH="$TMP/bin:$PATH" FAKE="$TMP" HOME="$TMP" EXISTING="$4" STATE="$5" LOOKUP_ERROR="${6:-}" \
+  PATH="$TMP/bin:$PATH" FAKE="$TMP" HOME="$TMP" EXISTING="$4" STATE="${5:-UNINITIALIZED}" LOOKUP_ERROR="${6:-}" \
     bash ${TRACE:+-x} "$TMP/infra/scripts/preflight.sh" -y > "$TMP/out" 2>&1 || got=$?
   if [[ "$got" == "$want" && ! -e "$TMP/unexpected" ]] && grep -qF -- "$message" "$TMP/out" && ! grep -q state-only-value "$TMP/out"; then
     PASS=$((PASS + 1)); echo "  PASS  $name"
@@ -104,7 +111,18 @@ run "a partly applied deployment still fails on the taken name" 1 "RDS instance 
 run "the same name in another region's state fails" 1 "EKS cluster 'acme-prod-eks' already exists" "acme-prod-eks" "$(state managed "aws_eks_cluster=arn:aws:eks:us-east-1:$A:cluster/acme-prod-eks")"
 run "a data source does not count as owned" 1 "EKS cluster 'acme-prod-eks' already exists" "acme-prod-eks" "$(state data "$EKS")"
 run "SSM parameters alone warn" 0 "setup-env.sh will reuse them" "/langsmith/acme-prod/postgres-password" ""
-run "a taken name with unreadable state warns" 0 "Run make init" "$ALL" UNREADABLE
+run "a taken name fails after init with nothing applied" 1 "EKS cluster 'acme-prod-eks' already exists" "$ALL" EMPTY
+printf '%s' "$OWN_ALL" > "$TMP/infra/terraform.tfstate"
+run "local state counts before init" 0 "belongs to this deployment" "$ALL" ""
+rm "$TMP/infra/terraform.tfstate"
+printf '# backend "s3" {}\n' > "$TMP/infra/backend.tf"
+run "a commented-out backend still fails on a taken name" 1 "EKS cluster 'acme-prod-eks' already exists" "$ALL" ""
+printf 'terraform {\n  backend "s3" {}\n}\n' > "$TMP/infra/backend.tf"
+run "a remote backend before init warns" 0 "before you source setup-env.sh" "$ALL" ""
+rm "$TMP/infra/backend.tf"
+mkdir "$TMP/infra/terraform.tfstate.d"
+run "other workspaces before init warn" 0 "before you source setup-env.sh" "$ALL" ""
+rmdir "$TMP/infra/terraform.tfstate.d"
 run "a denied lookup warns" 0 "Could not check whether" "" "" AccessDenied
 run "an unset environment uses the Terraform default" 1 "EKS cluster 'acme-dev-eks' already exists" "acme-dev-eks" "" "" 'name_prefix = "acme"\n'
 run "an unset name_prefix fails" 1 "name_prefix is not set" "" "" "" 'environment = "dev"\n'
