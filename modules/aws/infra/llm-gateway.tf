@@ -90,3 +90,11 @@ resource "aws_iam_role_policy" "llm_gateway_bedrock" {
   role   = aws_iam_role.llm_gateway[0].name
   policy = local.llm_gateway_bedrock_policy
 }
+
+# The gateway opens PostgreSQL at startup, so it needs rds-db:connect when IAM database authentication is enabled.
+resource "aws_iam_role_policy_attachment" "llm_gateway_rds_iam_auth" {
+  count = var.enable_llm_gateway && var.enable_bedrock_access && var.postgres_source == "external" && var.postgres_iam_database_authentication_enabled && var.postgres_iam_database_user != null ? 1 : 0
+
+  role       = aws_iam_role.llm_gateway[0].name
+  policy_arn = module.postgres[0].rds_iam_auth_policy_arn
+}

@@ -347,6 +347,29 @@ run "llm_gateway_bedrock_access_uses_a_dedicated_role" {
     condition     = output.llm_gateway_irsa_role_arn == "arn:aws:iam::123456789012:role/plantest-dev-llm-gateway-irsa"
     error_message = "llm_gateway_irsa_role_arn should be the LLM Gateway role's ARN"
   }
+
+  assert {
+    condition     = length(aws_iam_role_policy_attachment.llm_gateway_rds_iam_auth) == 0
+    error_message = "Without postgres_iam_database_user, the LLM Gateway role should not attach the RDS IAM auth policy"
+  }
+}
+
+run "llm_gateway_role_gets_rds_iam_auth_when_configured" {
+  command = plan
+
+  variables {
+    enable_bedrock_access      = true
+    enable_llm_gateway         = true
+    postgres_iam_database_user = "langsmith_iam"
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role_policy_attachment.llm_gateway_rds_iam_auth) == 1 &&
+      aws_iam_role_policy_attachment.llm_gateway_rds_iam_auth[0].role == "plantest-dev-llm-gateway-irsa"
+    )
+    error_message = "With postgres_iam_database_user set, the LLM Gateway role must attach the RDS IAM auth policy"
+  }
 }
 
 run "llm_gateway_trust_subject_follows_release_name_and_truncation" {

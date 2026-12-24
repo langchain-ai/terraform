@@ -129,6 +129,10 @@ _enable_sandboxes=false
 _tfvar_is_true "enable_sandboxes" && _enable_sandboxes=true
 _enable_engine=false
 _tfvar_is_true "enable_engine" && _enable_engine=true
+_enable_llm_gateway=false
+_tfvar_is_true "enable_llm_gateway" && _enable_llm_gateway=true
+_enable_bedrock_access=false
+_tfvar_is_true "enable_bedrock_access" && _enable_bedrock_access=true
 _direct_fleet_enabled=false
 _tfvar_is_true "enable_fleet" && _direct_fleet_enabled=true
 _direct_polly_enabled=false
@@ -158,15 +162,20 @@ if [[ "$_enable_engine" == "true" && "$_enable_sandboxes" != "true" ]]; then
   exit 1
 fi
 
-# The Engine IRSA role trusts the service account names that Terraform makes from
-# langsmith_release_name and langsmith_namespace. A different release or namespace
-# gives pods with no AWS credentials, and Bedrock calls then fail.
-if [[ "$_enable_engine" == "true" ]]; then
+# The Engine and LLM Gateway IRSA roles trust the service account names that Terraform makes from langsmith_release_name and langsmith_namespace.
+# A different release or namespace gives pods with no AWS credentials, and Bedrock calls then fail.
+if [[ "$_enable_engine" == "true" || ( "$_enable_llm_gateway" == "true" && "$_enable_bedrock_access" == "true" ) ]]; then
   _tf_release_name=$(_parse_tfvar "langsmith_release_name") || _tf_release_name="langsmith"
   _tf_namespace=$(_parse_tfvar "langsmith_namespace") || _tf_namespace="langsmith"
   if [[ "$RELEASE_NAME" != "$_tf_release_name" || "$NAMESPACE" != "$_tf_namespace" ]]; then
-    echo "ERROR: enable_engine = true, but this deploy uses release '$RELEASE_NAME' in namespace '$NAMESPACE'." >&2
-    echo "       The Engine IRSA role trusts release '$_tf_release_name' in namespace '$_tf_namespace'" >&2
+    _strict_irsa_features="enable_engine = true"
+    if [[ "$_enable_engine" != "true" ]]; then
+      _strict_irsa_features="enable_llm_gateway = true with enable_bedrock_access = true"
+    elif [[ "$_enable_llm_gateway" == "true" && "$_enable_bedrock_access" == "true" ]]; then
+      _strict_irsa_features="enable_engine = true and enable_llm_gateway = true with enable_bedrock_access = true"
+    fi
+    echo "ERROR: $_strict_irsa_features, but this deploy uses release '$RELEASE_NAME' in namespace '$NAMESPACE'." >&2
+    echo "       The dedicated IRSA role trusts release '$_tf_release_name' in namespace '$_tf_namespace'" >&2
     echo "       (langsmith_release_name and langsmith_namespace in terraform.tfvars)." >&2
     echo "       Set RELEASE_NAME and NAMESPACE to these values, or change terraform.tfvars and run 'make apply'." >&2
     exit 1

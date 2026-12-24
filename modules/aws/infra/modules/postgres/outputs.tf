@@ -33,3 +33,8 @@ output "security_group_id" {
   description = "Security group ID attached to the RDS instance (created by this module, or the supplied existing_security_group_id)"
   value       = local.security_group_id
 }
+
+output "rds_iam_auth_policy_arn" {
+  description = "ARN of the RDS IAM authentication policy (null when IAM auth is disabled or iam_database_user is unset)"
+  value       = var.iam_database_authentication_enabled && var.iam_database_user != null ? aws_iam_policy.rds_iam_auth[0].arn : null
+}
