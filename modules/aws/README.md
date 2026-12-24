@@ -26,7 +26,7 @@ A [Makefile](Makefile) wraps all commands — run `make help` to see available t
 
 > **As of LangSmith v0.18, blob storage is required.** The module creates the S3 bucket and points LangSmith at it.
 
-**SmithDB is the required trace store for both tiers.** It handles all trace ingestion and queries. Before upgrading to 0.19, complete the cutover to SmithDB on an earlier release. See [Upgrade prerequisites](SMITHDB.md#upgrade-prerequisites).
+**SmithDB is the required trace store for both tiers.** It handles all trace ingestion and queries. Before upgrading to 0.19, complete the cutover to SmithDB and remove ClickHouse on 0.18. See [Upgrade prerequisites](SMITHDB.md#upgrade-prerequisites).
 
 ---
 
@@ -717,6 +717,8 @@ Before it touches the cluster, `make deploy` stops when:
 - the applied Terraform settings disable SmithDB, trace ingestion, or trace queries;
 - a values file from the 0.17 layout is still in `helm/values` (see [Move from the 0.17 values layout](#move-from-the-017-values-layout)).
 
+After it points kubectl at the cluster, `make deploy` also stops when the live Helm release still has ClickHouse on. See [Upgrade prerequisites](SMITHDB.md#upgrade-prerequisites).
+
 Each message names the fix. In most cases it is `make init-values`.
 
 ### Use the rendered files in your own CI/CD
@@ -735,7 +737,7 @@ helm upgrade --install langsmith langchain/langsmith \
   --set-string images.sandboxHostImage.tag=<chart-appVersion>   # only with enable_sandboxes = true
 ```
 
-`deploy.sh` also does work that the values do not hold: it applies the ESO `ExternalSecret` (`make apply-eso`), checks the SSO and storage cutovers, and refreshes the hostname from the ALB. A pipeline that skips `deploy.sh` must do those steps, or run `make apply-eso` first. With Helm 4, add `--server-side=false` (see [`make deploy`](#make-deploy), Step 8).
+`deploy.sh` also does work that the values do not hold: it applies the ESO `ExternalSecret` (`make apply-eso`), checks the SSO cutover and that the live release has ClickHouse off, and refreshes the hostname from the ALB. A pipeline that skips `deploy.sh` must do those steps, or run `make apply-eso` first. With Helm 4, add `--server-side=false` (see [`make deploy`](#make-deploy), Step 8).
 
 ### Move from the 0.17 values layout
 
@@ -1681,8 +1683,19 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 
 0.19 removes these options. For each one still in use, `make apply` and `make quickdeploy` refuse until you finish its steps on 0.18.
 
-0.19 also removes the `enable_nginx_ingress` input, which 0.18 accepted only as `false`.
-Remove it from `terraform.tfvars`. If it stays there, Terraform only warns.
+0.19 also removes these inputs. Remove them from `terraform.tfvars`. If one stays there, Terraform only warns.
+
+- `enable_nginx_ingress`, which 0.18 accepted only as `false`
+- `clickhouse_source`
+- `fleet_storage`, `polly_storage`, `insights_storage`, `enable_standalone_polly`, and `enable_standalone_insights`
+- `smithdb_metastore_source`, `smithdb_existing_metastore_security_group_id`, and `smithdb_manage_byo_security_group_rules`
+
+### ClickHouse
+
+0.19 removes ClickHouse. SmithDB handles all trace ingestion and queries.
+A default 0.18 install still runs ClickHouse next to SmithDB. Before you upgrade, finish the steps in [Upgrade prerequisites](SMITHDB.md#upgrade-prerequisites) on 0.18.
+The upgrade guard refuses while a SmithDB setting is `false` in the applied state.
+It cannot see a running ClickHouse, so `make deploy` checks the live Helm release and refuses while ClickHouse is on.
 
 ### Managed CloudTrail
 

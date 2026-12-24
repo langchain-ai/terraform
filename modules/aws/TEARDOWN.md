@@ -77,6 +77,13 @@ cd aws/helm
 
 **Sandboxes / JuiceFS (chart 0.16 releases):** chart 0.16 ships the JuiceFS CSI driver in the LangSmith Helm release. Uninstalling the release before the JuiceFS PVCs leaves mount pods holding `juicefs.com/finalizer` with no controller left to clear it, so `kubectl delete` blocks past the grace period and never returns. `uninstall.sh` therefore deletes the sandbox-host workload and the JuiceFS claims first, while the driver is still running, and force-clears any pod still in `Terminating` afterwards. Chart 0.17 has no CSI driver: sandbox-host mounts JuiceFS itself, so these steps find no claims or mount pods and change nothing.
 
+**Leftover ClickHouse volume:** an install upgraded from 0.18 can still have a `data-langsmith-clickhouse-*` claim. Terraform does not track its EBS volume, and `uninstall.sh` does not delete the claim. When you no longer need the data, delete the claim before `terraform destroy`, while the EBS CSI driver still runs. Otherwise the volume can stay in your account and keep billing.
+
+```bash
+kubectl get pvc -n langsmith | grep clickhouse
+kubectl delete pvc <claim-name> -n langsmith
+```
+
 **Separate sandbox cluster:** with `sandbox_runtime_source = "external"`, the script first uninstalls the `langsmith-sandbox` release from the sandbox cluster (the `sandbox_cluster_name` output), then removes the `langsmith` release, the reverse of the install order. If Terraform output cannot name the sandbox cluster, the script says so before it asks to proceed; uninstall the runtime from that cluster yourself first:
 
 ```bash

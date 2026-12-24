@@ -15,11 +15,11 @@ Every other service runs the chart's own requests, limits and replica count, and
 
 ## Capacity
 
-Render the chart with your generated values to size the LangSmith node group for the services you run. Include the replicas your autoscalers can add at peak load. SmithDB runs on its own node group, sized in [SMITHDB.md](../../../SMITHDB.md).
+Rendered from chart 0.18.39, the core services request 18.5 CPU and 37 GiB across 20 pods at minimum replicas, and 38.5 CPU at maximum. Deployments, Fleet, LangSmith Chat, and Insights together add about 10 CPU and 21 GiB at minimum replicas, and 13 CPU at maximum. SmithDB runs on its own node group, sized in [SMITHDB.md](../../../SMITHDB.md).
 
-For reference, Deployments, Fleet, LangSmith Chat, and Insights together add about 10 CPU and 21 GiB at minimum replicas, and 13 CPU at maximum, when rendered from chart 0.18.2.
+To size the LangSmith node group for other services or replica counts, render the chart with your generated values. Include the replicas your autoscalers can add at peak load.
 
-Cluster Autoscaler adds LangSmith nodes, up to the node group's `max_size`, as the HPA and KEDA scale out. The Terraform default and both QuickStart profiles set `max_size` to 10. If the node group reaches its limit before it has capacity for the replicas that HPA and KEDA add, those replicas stay `Pending`.
+Cluster Autoscaler adds LangSmith nodes, up to the node group's `max_size`, as the HPA and KEDA scale out. On `m6a.2xlarge` nodes the sizing runs on 3 to 4 nodes at minimum replicas and needs up to 7 at maximum. The Terraform default and both QuickStart profiles set `max_size` to 10. If the node group reaches its limit before it has capacity for the replicas that HPA and KEDA add, those replicas stay `Pending`.
 
 ## Sizing beyond the pattern
 

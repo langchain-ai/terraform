@@ -85,7 +85,7 @@ resources and cache sizes. By default, caches use gp3
 
 **Scheduling.** `make init-values` writes the node selector and tolerations for the
 SmithDB group (`langsmith-nodepool/smithdb`) into
-`langsmith-values-overrides.yaml`, for every SmithDB service, the metastore
+`langsmith-values-overrides.yaml`, for every SmithDB service and the metastore
 migration Job. `make deploy` does not add them.
 
 **Tier and node size.** The SmithDB example, `helm/values/examples/langsmith-values-smithdb.yaml`,
@@ -286,10 +286,26 @@ kubectl exec -n langsmith deploy/langsmith-smithdb-query -- df -h /data
 
 ## Upgrade prerequisites
 
-Before using the AWS 0.19 module, complete the SmithDB cutover on an earlier
-release. Verify the existing deployment already uses SmithDB for both trace
-ingestion and queries and that any required historical data is present. This
-module does not provide staged rollout or trace backfill.
+Before using the AWS 0.19 module, finish these steps on 0.18:
+
+1. Complete the SmithDB cutover. Verify that the deployment uses SmithDB for both trace ingestion and queries, and that any required historical data is present.
+2. Remove ClickHouse. A default 0.18 install still runs it next to SmithDB.
+   Follow [Decommission ClickHouse](https://docs.langchain.com/langsmith/self-host-smithdb-decommission-clickhouse), which includes a backup and 7 days with no ClickHouse reads.
+   Put the Helm values from that guide in `helm/values/langsmith-values-local.yaml`, then run `make init-values` and `make deploy`.
+   The last change turns ClickHouse off:
+
+   ```yaml
+   clickhouse:
+     enabled: false
+   ```
+
+   With `clickhouse_source = "external"`, also set `clickhouse.external.enabled` to `false`. Otherwise the chart does not render.
+
+`make apply` and `make quickdeploy` refuse while a SmithDB setting is `false` in the applied state.
+`make deploy` refuses while the live Helm release still has ClickHouse on.
+A plain `terraform apply` or `helm upgrade` skips these checks.
+
+This module does not provide staged rollout or trace backfill.
 
 For version upgrades, follow the [LangSmith upgrade guide](https://docs.langchain.com/langsmith/self-host-upgrades)
 and contact [LangChain Support](https://support.langchain.com) for assistance.
