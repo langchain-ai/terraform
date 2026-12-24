@@ -339,7 +339,9 @@ check_case() {
   want_host=$(case_hostname "$name")
   want_url="https://$want_host"
   [[ "$name" != tls-none ]] || want_url="http://$want_host"
-  [[ "$(value "$dir" config hostname || true)" == "$want_host" ]] || echo "config.hostname is not $want_host"
+  [[ "$(value "$dir" config hostname || true)" == "$want_url" ]] || echo "config.hostname is not $want_url"
+  grep -qxF "  LANGSMITH_PUBLIC_API_ENDPOINT: \"$want_url/api\"" "$out" || echo "LangSmith does not advertise $want_url/api"
+  grep -qE "^ +- \"?$want_host\"?\$" "$out" || echo "the HTTPRoute does not match the bare name $want_host"
   [[ "$(value "$dir" config deployment url || true)" == "$want_url" ]] || echo "config.deployment.url is not $want_url"
   [[ "$(value "$dir" config existingSecretName || true)" == langsmith-config ]] ||
     echo "config.existingSecretName is not langsmith-config"
@@ -542,7 +544,7 @@ deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass 
 grep -q 'Terraform now resolves langsmith_domain to "other.example.com"' "$dir/check.err" ||
   problems+=("the checks do not name langsmith_domain")
 run_init "$dir" || problems+=("init-values.sh failed after the domain changed: $(tail -n 1 "$dir/init.log")")
-[[ "$(value "$dir" config hostname || true)" == other.example.com ]] ||
+[[ "$(value "$dir" config hostname || true)" == https://other.example.com ]] ||
   problems+=("a re-run does not replace the hostname with the new langsmith_domain")
 report "a langsmith_domain change after make init-values stops deploy.sh, and a re-run takes it" ${problems[@]+"${problems[@]}"}
 
@@ -553,14 +555,31 @@ problems=()
 dir="$TEST_TMP/gateway-ip"
 make_case ip "$dir"
 run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
-_values_set_strings "$dir/values/$_VALUES_OVERRIDES" "config.hostname=34.0.0.20" \
+_values_set_strings "$dir/values/$_VALUES_OVERRIDES" "config.hostname=https://34.0.0.20" \
   "config.deployment.url=https://34.0.0.20" 2> "$dir/set.err" || problems+=("_values_set_strings failed: $(head -1 "$dir/set.err")")
-[[ "$(value "$dir" config hostname || true)" == 34.0.0.20 ]] || problems+=("the hostname is not the new Gateway IP")
+[[ "$(value "$dir" config hostname || true)" == https://34.0.0.20 ]] || problems+=("the hostname is not the new Gateway IP")
 [[ "$(value "$dir" config deployment url || true)" == https://34.0.0.20 ]] || problems+=("config.deployment.url is not the new Gateway IP")
 deploy_checks "$dir" 2> "$dir/check.err" || problems+=("deploy.sh's checks stop after the Gateway IP refresh: $(head -1 "$dir/check.err")")
 run_init "$dir" || problems+=("init-values.sh failed after the refresh: $(tail -n 1 "$dir/init.log")")
-[[ "$(value "$dir" config hostname || true)" == 34.0.0.20 ]] || problems+=("a re-run of init-values.sh lost the refreshed Gateway IP")
+[[ "$(value "$dir" config hostname || true)" == https://34.0.0.20 ]] || problems+=("a re-run of init-values.sh lost the refreshed Gateway IP")
 report "the Gateway IP refresh keeps the file sealed and current" ${problems[@]+"${problems[@]}"}
+
+# A bare hostname is what earlier versions wrote.
+problems=()
+dir="$TEST_TMP/protocol"
+make_case ip "$dir"
+for spec in none:http letsencrypt:https none:http; do
+  sed -i.bak "s/^tls_certificate_source.*/tls_certificate_source = \"${spec%%:*}\"/" "$dir/infra/terraform.tfvars"
+  for run in first second; do
+    run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+    [[ "$(value "$dir" config hostname || true)" == "${spec#*:}://34.0.0.10" ]] ||
+      problems+=("${spec%%:*}, $run run: config.hostname is $(value "$dir" config hostname || true)")
+  done
+done
+_values_set_strings "$dir/values/$_VALUES_OVERRIDES" "config.hostname=34.0.0.10" 2>/dev/null || problems+=("_values_set_strings failed")
+run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+[[ "$(value "$dir" config hostname || true)" == http://34.0.0.10 ]] || problems+=("a bare hostname does not get its protocol")
+report "a re-run writes the protocol of tls_certificate_source once" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/legacy"

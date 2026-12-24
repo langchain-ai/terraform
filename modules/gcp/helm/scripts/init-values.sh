@@ -264,6 +264,8 @@ echo ""
 EXISTING_HOSTNAME=""
 if [[ -f "$OUT_FILE" ]]; then
   EXISTING_HOSTNAME=$(_values_get "$OUT_FILE" -- config hostname) || EXISTING_HOSTNAME=""
+  # The file holds the protocol too. HOSTNAME stays bare, and the protocol is added again below.
+  EXISTING_HOSTNAME="${EXISTING_HOSTNAME#*://}"
 fi
 
 if [[ -n "$EXISTING_HOSTNAME" && -n "$_domain" && "$EXISTING_HOSTNAME" != "$_domain" ]]; then
@@ -810,7 +812,8 @@ fi
 # GCS), with Workload Identity, so no access keys are written.
 cat > "$_frag_dir/core.yaml" << YAML
 config:
-  hostname: "${HOSTNAME}"
+  # With the protocol: the chart gives a bare name https://, which nothing answers when TLS is off.
+  hostname: "${HOSTNAME:+${_protocol}://${HOSTNAME}}"
   initialOrgAdminEmail: "${ADMIN_EMAIL}"${_auth_block}
   deployment:
     # URL used by the operator to build agent deployment endpoints.

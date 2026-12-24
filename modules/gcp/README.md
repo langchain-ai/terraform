@@ -323,6 +323,8 @@ After it points kubectl at the cluster, and before the Helm upgrade, `make deplo
 
 Each message names the fix. In most cases it is `make init-values`. For an install without `langsmith_domain`, `make deploy` writes a changed Gateway IP into the hostname of the overrides file through the same merge, so the file stays sealed.
 
+`make init-values` writes `config.hostname` with its protocol, `http://` when `tls_certificate_source = "none"` and `https://` otherwise. Earlier versions wrote the name alone, and the chart then advertised `https://` to SDK clients, OAuth callbacks, and Fleet even with TLS off. To correct an existing install that has a domain and no TLS, run `make init-values`, then `make deploy`. If `langsmith-values-local.yaml` sets `config.hostname`, include the protocol there.
+
 ### Use the rendered files in your own CI/CD
 
 The two files are complete Helm values. A pipeline can apply them without `deploy.sh`:

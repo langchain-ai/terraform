@@ -383,15 +383,17 @@ if [[ -n "$_live_gateway_ip" && -n "$_langsmith_domain" ]]; then
   fi
 elif [[ -n "$_live_gateway_ip" ]]; then
   _configured_hostname=$(_values_get "$BASE_FILE" "$ENV_FILE" -- config hostname) || _configured_hostname=""
-  if [[ -n "$_configured_hostname" && "$_configured_hostname" != "$_live_gateway_ip" ]]; then
-    _current_url=$(_values_get "$BASE_FILE" "$ENV_FILE" -- config deployment url) || _current_url=""
-    _protocol="http"
-    [[ "$_current_url" == https://* ]] && _protocol="https"
+  _current_url=$(_values_get "$BASE_FILE" "$ENV_FILE" -- config deployment url) || _current_url=""
+  _protocol="http"
+  [[ "$_current_url" == https://* ]] && _protocol="https"
+  # A hostname without its protocol, as earlier versions wrote it, is stale too: the chart
+  # gives it https://, also when TLS is off.
+  if [[ -n "$_configured_hostname" && "$_configured_hostname" != "${_protocol}://${_live_gateway_ip}" ]]; then
     echo "WARNING: config.hostname is stale."
     echo "  Configured: $_configured_hostname"
     echo "  Gateway IP: $_live_gateway_ip"
     echo "  Updating $_VALUES_OVERRIDES before deploy..."
-    _values_set_strings "$ENV_FILE" "config.hostname=${_live_gateway_ip}" \
+    _values_set_strings "$ENV_FILE" "config.hostname=${_protocol}://${_live_gateway_ip}" \
       "config.deployment.url=${_protocol}://${_live_gateway_ip}" || exit 1
     # The sandbox runtime reaches the API through the same address.
     if [[ "$_external_sandbox_runtime" == "true" && -f "$SANDBOX_VALUES_FILE" ]]; then
@@ -931,7 +933,9 @@ echo "Access LangSmith:"
 echo "  Port-forward:  kubectl port-forward svc/${RELEASE_NAME}-frontend -n ${NAMESPACE} 8080:80"
 echo "  Then open:     http://localhost:8080"
 if [[ -n "$_hostname" ]]; then
-  echo "  URL:           https://${_hostname}"
+  [[ "$_hostname" == *://* ]] || _hostname="https://${_hostname}"
+  echo "  URL:           ${_hostname}"
+  _hostname="${_hostname#*://}"
 fi
 if [[ -n "$_gateway_ip" && "$_gateway_ip" != "$_hostname" ]]; then
   echo "  Gateway IP:    ${_gateway_ip}"
