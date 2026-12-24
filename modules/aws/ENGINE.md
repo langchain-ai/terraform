@@ -21,6 +21,8 @@ model credentials.
   preflight, `init-values.sh`, and `deploy.sh` all reject Engine without Sandboxes.
 - `config.hostname` served with TLS at an address that the sandboxes can reach. Set
   `langsmith_domain`. The chart rejects `localhost` and in-cluster addresses.
+- With a narrowed `alb_allowed_cidr_blocks`, an ALB rule that admits Engine's own traffic.
+  See [Restricted ALB](#restricted-alb).
 - Outbound HTTPS from the cluster to `beacon.langchain.com` and to the Bedrock
   Mantle endpoint of the region that Engine uses (`bedrock-mantle.<region>.api.aws`,
   `bedrock-mantle.us-east-1.api.aws` by default).
@@ -56,7 +58,7 @@ model credentials.
 | Step | Engine adds |
 |---|---|
 | `setup-env.sh` | `engine-encryption-key` (a Fernet key) and `engine-usage-signing-secret` (64 hex characters) in SSM under `/langsmith/<name_prefix>-<environment>/`, exported as `TF_VAR_langsmith_engine_encryption_key` and `TF_VAR_langsmith_engine_usage_signing_secret`. The script creates each key when it is not in SSM, also while `enable_engine = false`, as it does for the other add-on keys. On later runs, it uses the stored values. `manage-ssm.sh` lists both keys and treats them as stable keys. |
-| `terraform apply` | The IAM role `<name_prefix>-<environment>-engine-irsa`. Its trust policy allows only the two Engine service accounts in `langsmith_namespace` (`StringEquals` on `sub` and `aud`). For the default release name, these are `langsmith-standalone-insights-api-server` and `langsmith-standalone-insights-queue`. For another `langsmith_release_name`, Terraform uses the chart's naming rule. [Engine IAM role](#engine-iam-role) lists its policies. The output `engine_irsa_role_arn` holds the role ARN. |
+| `terraform apply` | The IAM role `<name_prefix>-<environment>-engine-irsa`. Its trust policy allows only the two Engine service accounts in `langsmith_namespace` (`StringEquals` on `sub` and `aud`). For the default release name, these are `langsmith-standalone-insights-api-server` and `langsmith-standalone-insights-queue`. For another `langsmith_release_name`, Terraform uses the chart's naming rule. [Engine IAM role](#engine-iam-role) lists its policies. The output `engine_irsa_role_arn` holds the role ARN. With a narrowed `alb_allowed_cidr_blocks`, also the NAT gateway address on the ALB security group (see [Restricted ALB](#restricted-alb)). |
 | `init-values.sh` | Merges into `langsmith-values-overrides.yaml`: `helm/values/examples/langsmith-values-engine.yaml` (`engine.enabled`, `engine.workloadIdentityProviders: [bedrock]`, and the sizing of the shared deployment), the default requests and limits of the shared deployment, the `eks.amazonaws.com/role-arn` annotation for the Engine role on `engineInsightsAgent.apiServer` and `engineInsightsAgent.queue`, and `engine.sandboxTenantId` and `engine.intelligenceBaseUrl` when you set them. The Engine example merges before the Insights example, so the Insights settings win on the shared deployment. |
 | `apply-eso.sh` | The `engine_encryption_key` and `engine_usage_signing_secret` keys in the `langsmith-config` Secret, from the two SSM parameters. During a key rotation, also `engine_encryption_key_previous` (see [Keys](#keys)). The script adds each key only when its SSM parameter exists. |
 | `deploy.sh` | Stops when `langsmith-config` does not have both keys. Stops when `RELEASE_NAME` or `NAMESPACE` is not the same as `langsmith_release_name` or `langsmith_namespace`, because the role trusts only those names. Waits for `standalone-insights-api-server`. |
@@ -64,6 +66,25 @@ model credentials.
 The keys never go into Helm values. The chart reads them from `langsmith-config`
 (`config.existingSecretName`), and it rejects `engine.usageSigningSecret` next to
 `config.existingSecretName`.
+
+## Restricted ALB
+
+Engine's pods and sandboxes call `config.hostname`.
+With an internet-facing ALB, those calls leave the VPC and come back from a public address.
+When `alb_allowed_cidr_blocks` does not include `0.0.0.0/0`, the ALB must admit that address:
+
+| Setup | What admits Engine |
+|---|---|
+| Terraform creates the VPC and the ALB security group | Terraform adds the NAT gateway address as a `/32`. |
+| Existing VPC (`create_vpc = false`) | Add the public egress addresses of `private_subnets` to `alb_allowed_cidr_blocks`, each as a `/32`. |
+| Your own ALB security group (`alb_existing_security_group_id`) | Allow the same addresses on that group, on the ALB's ports. Terraform writes no rules on it. |
+| `engine_alb_allow_nat_egress = false` | Nothing. Use this only when Engine and its sandboxes reach LangSmith another way. |
+
+`terraform plan` warns when the list is narrowed and Terraform adds no address: an existing VPC, or `engine_alb_allow_nat_egress = false`.
+It cannot check the rules on your own security group.
+
+Every workload behind the NAT gateway shares its address, sandbox code included, so all of them can then reach the ALB.
+LangSmith's own authentication still applies.
 
 ## Engine IAM role
 
@@ -255,7 +276,8 @@ same four deployments. See the
 ## Turn off Engine
 
 Set `enable_engine = false`, then run `make apply && make init-values && make deploy`.
-Terraform deletes the Engine role. `make init-values` no longer merges the Engine
+Terraform deletes the Engine role, and removes the NAT address that Engine added to a
+restricted ALB. `make init-values` no longer merges the Engine
 values into `langsmith-values-overrides.yaml`. The two SSM parameters and the two keys
 in `langsmith-config` stay. With Insights off, Terraform also drops the
 `langsmith_insights` Secrets; the database stays on RDS until you drop it.

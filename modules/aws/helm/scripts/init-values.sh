@@ -56,8 +56,6 @@ if [[ ! -f "$INFRA_DIR/terraform.tfvars" ]]; then
   exit 1
 fi
 
-_stop_if_nginx_applied || exit 1
-
 if ! command -v helm >/dev/null 2>&1; then
   echo "ERROR: helm is not installed. init-values.sh merges the values files with it." >&2
   exit 1

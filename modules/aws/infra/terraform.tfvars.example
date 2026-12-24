@@ -218,9 +218,9 @@ postgres_username = "langsmith"
 #   db.r6g.xlarge =  4 vCPU, 32 GB RAM  (large production)
 postgres_instance_type = "db.t3.large"
 
-# Major version. A new install takes the default, 18. An install created on 0.17
-# runs 16 and must say so, because RDS refuses the major upgrade in place: see
-# ../README.md, "Keep the RDS PostgreSQL version".
+# Major version.
+# A new install takes the default, 18.
+# If an existing instance runs another major version, pin it here: see ../README.md, "Keep the RDS PostgreSQL version".
 # postgres_engine_version = "16"
 
 # Storage — starts at this size and auto-scales up to the max.
@@ -575,8 +575,16 @@ langsmith_namespace = "langsmith"
 #
 # alb_allowed_cidr_blocks = ["10.0.0.0/8", "172.16.0.0/12"]
 #   Restricts which IPs can reach ports 80/443 on the ALB security group.
-#   Defaults to ["0.0.0.0/0"] (open). Set to your VPN/office CIDRs for
-#   internal or limited-access deployments.
+#   Defaults to ["0.0.0.0/0"] (open).
+#   Set to your VPN/office CIDRs for internal or limited-access deployments.
+#   With Engine enabled, a restricted internet-facing ALB security group managed by Terraform also allows the managed VPC's NAT public IPs as /32s.
+#   This admits every workload sharing those IPs, including sandbox code.
+#   Set engine_alb_allow_nat_egress = false to skip Engine's automatic additions if Engine and its sandboxes can reach LangSmith another way.
+#   A separate sandbox cluster uses the same IPs, so it does not need sandbox_alb_allow_nat_egress when Engine adds them.
+#   For a BYO VPC, add the public egress addresses of private_subnets to alb_allowed_cidr_blocks yourself.
+#   For a supplied ALB security group, allow those addresses on that group.
+#   See "Restricted ALB" in ../ENGINE.md.
+# engine_alb_allow_nat_egress = true
 #
 # GOING PUBLIC LATER:
 #   1. Set alb_scheme = "internet-facing"  (switches to public subnets)
@@ -604,9 +612,9 @@ langsmith_namespace = "langsmith"
 #     alb_allowed_cidr_blocks as much as you like. This is the recommended setup.
 #
 #   alb_scheme = "internet-facing"
-#     The call leaves via the NAT gateway and returns as public traffic, so only
-#     alb_allowed_cidr_blocks can match it. Either add your NAT egress address
-#     there yourself, or set the flag below to have Terraform add it.
+#     The call leaves via the NAT gateway and returns as public traffic, so only alb_allowed_cidr_blocks can match it.
+#     With Engine enabled, Terraform already adds the NAT address (see engine_alb_allow_nat_egress above).
+#     Without Engine, set the flag below to have Terraform add it.
 #
 # sandbox_alb_allow_nat_egress = true
 #   Appends the NAT gateway Elastic IPs to alb_allowed_cidr_blocks. Read this

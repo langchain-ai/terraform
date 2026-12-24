@@ -160,7 +160,7 @@ variable "create_gp3_storage_class" {
 
 variable "eks_managed_node_group_defaults" {
   type        = any
-  description = "Default configuration for EKS managed node groups. Merged over the v20 IMDS, monitoring, and AMI pins in the EKS module, so a partial override keeps those pins. Group settings still win."
+  description = "Default configuration for EKS managed node groups. Merged over the v20 IMDS, monitoring, and AMI pins in the EKS module, so a partial override keeps those pins. Node groups use the private subnets unless this sets subnet_ids. Group settings still win."
   default = {
     ami_type = "AL2023_x86_64_STANDARD"
   }
@@ -534,7 +534,7 @@ variable "alb_scheme" {
 
 variable "alb_allowed_cidr_blocks" {
   type        = list(string)
-  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS. Defaults to open. Restrict to VPN/office CIDRs for internal or limited-access deployments."
+  description = "CIDR blocks allowed to reach the ALB on HTTP/HTTPS.\nDefaults to open.\nRestrict to VPN/office CIDRs for internal or limited-access deployments.\nWith Engine enabled, a restricted internet-facing ALB security group managed by Terraform also allows the managed VPC NAT public IPs by default, admitting any workload sharing them.\nSet engine_alb_allow_nat_egress = false to skip the Engine additions."
   default     = ["0.0.0.0/0"]
 }
 
@@ -560,11 +560,13 @@ variable "alb_existing_security_group_id" {
 # re-exposes the LangSmith API to anything running in the VPC, which is usually
 # the opposite of why alb_allowed_cidr_blocks was narrowed.
 #
+# Leave this false when Engine already adds the same addresses (see engine_alb_allow_nat_egress).
+#
 # Prefer alb_scheme = "internal", or terminate the sandbox callback on a
 # separate internal load balancer, and leave this false.
 variable "sandbox_alb_allow_nat_egress" {
   type        = bool
-  description = "Append the NAT gateway Elastic IPs to alb_allowed_cidr_blocks so separate-cluster sandboxes can reach the LangSmith API through an internet-facing ALB. Grants ALB access to every workload sharing the NAT gateway, including untrusted sandbox code. Prefer alb_scheme = 'internal'."
+  description = "Append the NAT gateway Elastic IPs to alb_allowed_cidr_blocks so separate-cluster sandboxes can reach the LangSmith API through an internet-facing ALB. Grants ALB access to every workload sharing the NAT gateway, including untrusted sandbox code. Not needed when Engine already adds them (engine_alb_allow_nat_egress). Prefer alb_scheme = 'internal'."
   default     = false
 }
 
@@ -942,17 +944,6 @@ variable "enable_istio_gateway" {
   default     = false
 }
 
-variable "enable_nginx_ingress" {
-  type        = bool
-  description = "Removed in 0.18. Accepted only as false, which earlier QuickStart runs wrote into every terraform.tfvars, so those files still plan."
-  default     = false
-
-  validation {
-    condition     = var.enable_nginx_ingress == false
-    error_message = "enable_nginx_ingress was removed in 0.18. Applying this release would delete the NGINX controller and leave the ALB with nothing behind it. Keep the previous release until the deployment has moved to Envoy Gateway, Istio, or ALB, then remove this setting. See README.md, \"Moving off NGINX ingress\"."
-  }
-}
-
 #------------------------------------------------------------------------------
 # cert-manager (IRSA for Route 53 DNS-01 TLS)
 #------------------------------------------------------------------------------
@@ -1147,8 +1138,15 @@ variable "smithdb_node_root_volume_size_gb" {
 #------------------------------------------------------------------------------
 variable "enable_engine" {
   type        = bool
-  description = "Enable LangSmith Engine (chart 0.17+). Creates an IRSA role for Engine's API server and queue, with Amazon Bedrock Mantle access and the shared role's LangSmith bucket access. Makes init-values.sh merge langsmith-values-engine.yaml into langsmith-values-overrides.yaml. Requires enable_sandboxes = true and a license with the Engine entitlement."
+  description = "Enable LangSmith Engine (chart 0.17+).\nCreates an IRSA role for Engine's API server and queue, with Amazon Bedrock Mantle access and the shared role's LangSmith bucket access.\nMakes init-values.sh merge langsmith-values-engine.yaml into langsmith-values-overrides.yaml.\nRequires enable_sandboxes = true and a license with the Engine entitlement.\nSee engine_alb_allow_nat_egress for automatic NAT access to a restricted internet-facing ALB, including access from sandbox code."
   default     = false
+}
+
+variable "engine_alb_allow_nat_egress" {
+  type        = bool
+  description = "Automatically allow the managed VPC's NAT public IPs on a restricted internet-facing ALB security group managed by Terraform when Engine is enabled.\nThis allows every workload sharing those IPs to reach the ALB, including sandbox code.\nDisable only if Engine and its sandboxes can reach LangSmith another way.\nDoes not override sandbox_alb_allow_nat_egress."
+  default     = true
+  nullable    = false
 }
 
 variable "engine_bedrock_policy_arn" {

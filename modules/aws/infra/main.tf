@@ -126,7 +126,7 @@ resource "terraform_data" "validate_inputs" {
         !local.external_sandbox_runtime
         || var.alb_scheme == "internal"
         || local.alb_allowlist_is_open
-        || var.sandbox_alb_allow_nat_egress
+        || length(local.alb_nat_egress_cidrs) > 0
       )
       error_message = "with sandbox_runtime_source = \"external\", sandboxes cannot reach the LangSmith API: alb_scheme is 'internet-facing' and alb_allowed_cidr_blocks is narrowed, so the sandbox cluster's callback (which egresses via the NAT gateway) is blocked. Preferred fix: set alb_scheme = 'internal'. Otherwise add your NAT egress address to alb_allowed_cidr_blocks, or set sandbox_alb_allow_nat_egress = true to add it automatically — note that this grants ALB access to everything sharing the NAT gateway, including untrusted sandbox code."
     }
@@ -248,6 +248,19 @@ check "envoy_gateway_kubernetes_range" {
   }
 }
 
+# Warn, not fail: alb_allowed_cidr_blocks may already list the egress addresses, and Terraform cannot tell.
+check "engine_reaches_restricted_alb" {
+  assert {
+    condition = (
+      !var.enable_engine
+      || var.alb_scheme == "internal"
+      || local.alb_allowlist_is_open
+      || length(local.alb_nat_egress_cidrs) > 0
+    )
+    error_message = "Engine may not reach LangSmith: alb_allowed_cidr_blocks is narrowed, and Terraform adds no NAT address for Engine. Admit the public egress addresses of the EKS nodes in that list, or on your own ALB security group. Ignore this if you already did, or if Engine and its sandboxes reach LangSmith another way. See ENGINE.md, \"Restricted ALB\"."
+  }
+}
+
 module "vpc" {
   source = "./modules/vpc"
 
@@ -273,6 +286,8 @@ data "aws_subnet" "cluster" {
   id       = each.value
 }
 
+# The node groups use the private subnets only, so their traffic leaves through the NAT gateway.
+# A node in a public subnet would leave with its own public IP, which alb_nat_egress_cidrs does not cover.
 module "eks" {
   source = "./modules/eks"
 
@@ -280,6 +295,7 @@ module "eks" {
   cluster_version                 = var.eks_cluster_version
   vpc_id                          = local.vpc_id
   subnet_ids                      = concat(local.private_subnets, local.public_subnets)
+  node_subnet_ids                 = local.private_subnets
   tags                            = local.common_tags
   create_gp3_storage_class        = var.create_gp3_storage_class
   eks_managed_node_group_defaults = var.eks_managed_node_group_defaults

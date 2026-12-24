@@ -378,6 +378,59 @@ run "a_narrowed_internet_facing_alb_is_rejected" {
   expect_failures = [terraform_data.validate_inputs]
 }
 
+# Engine and the sandbox cluster leave through the same NAT gateway, so one ALB entry serves both.
+run "engines_nat_entry_admits_the_sandbox_cluster_to_a_narrowed_alb" {
+  command = plan
+
+  variables {
+    enable_engine           = true
+    alb_allowed_cidr_blocks = ["198.51.100.0/24"]
+  }
+
+  override_resource {
+    target          = module.vpc[0].module.vpc.aws_eip.nat[0]
+    override_during = plan
+    values          = { public_ip = "203.0.113.5" }
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24", "203.0.113.5/32"])
+    error_message = "Engine did not admit the NAT address that the sandbox cluster also leaves from"
+  }
+}
+
+run "a_narrowed_alb_is_rejected_when_engine_opts_out_of_the_nat_entry" {
+  command = plan
+
+  variables {
+    enable_engine               = true
+    engine_alb_allow_nat_egress = false
+    alb_allowed_cidr_blocks     = ["198.51.100.0/24"]
+  }
+
+  expect_failures = [terraform_data.validate_inputs, check.engine_reaches_restricted_alb]
+}
+
+run "the_sandbox_opt_in_admits_the_nat_to_a_narrowed_alb" {
+  command = plan
+
+  variables {
+    sandbox_alb_allow_nat_egress = true
+    alb_allowed_cidr_blocks      = ["198.51.100.0/24"]
+  }
+
+  override_resource {
+    target          = module.vpc[0].module.vpc.aws_eip.nat[0]
+    override_during = plan
+    values          = { public_ip = "203.0.113.5" }
+  }
+
+  assert {
+    condition     = local.alb_ingress_cidr_blocks == tolist(["198.51.100.0/24", "203.0.113.5/32"])
+    error_message = "sandbox_alb_allow_nat_egress did not admit the NAT address"
+  }
+}
+
 run "a_customer_managed_bucket_key_is_granted_to_the_sandbox_role" {
   command = plan
 

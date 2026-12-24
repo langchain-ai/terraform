@@ -314,8 +314,7 @@ log_has "QuickStart names the one sizing" "$TMP/defaults.log" "LangSmith runs on
 
 echo "7. Update mode keeps the PostgreSQL version pin"
 
-# A 0.17 install pins postgres_engine_version to its running 16; a new one
-# leaves it to the 18 default.
+# An existing install keeps its PostgreSQL version pin; a new one uses the default.
 lacks_key "a new install leaves postgres_engine_version to its default" "$DEFAULT_INFRA/terraform.tfvars" "postgres_engine_version"
 PG_INFRA="$TMP/pg-engine"
 mkdir -p "$PG_INFRA"
@@ -327,28 +326,6 @@ if awk '$1 == "postgres_engine_version" { found = ($3 == "\"16\"") } END { exit 
 else
   bad "update mode keeps postgres_engine_version = 16"
 fi
-
-echo "8. Update mode stops on a file that runs NGINX ingress, and accepts a false one"
-NGINX_INFRA="$TMP/nginx"
-mkdir -p "$NGINX_INFRA"
-{ cat "$REUSE_INFRA/terraform.tfvars"; printf 'enable_nginx_ingress = true\n'; } > "$NGINX_INFRA/terraform.tfvars"
-cp "$NGINX_INFRA/terraform.tfvars" "$TMP/nginx.before"
-# A full set of answers, so a wizard that failed to stop would finish and
-# rewrite the file rather than exit at the end of its input.
-if INFRA_DIR="$NGINX_INFRA" bash "$SRC" < "$TMP/update.answers" > "$TMP/nginx.log" 2>&1; then
-  bad "an NGINX file stops the update (wizard exited 0)"
-else
-  ok "an NGINX file stops the update"
-fi
-log_has "the stop names the removed setting" "$TMP/nginx.log" "sets enable_nginx_ingress = true"
-if cmp -s "$TMP/nginx.before" "$NGINX_INFRA/terraform.tfvars"; then
-  ok "the NGINX file is left unchanged"
-else
-  bad "the NGINX file is left unchanged"
-fi
-sed 's/^enable_nginx_ingress = true$/enable_nginx_ingress = false/' "$TMP/nginx.before" > "$NGINX_INFRA/terraform.tfvars"
-run_wizard "a false written by an earlier QuickStart does not stop the update" "$NGINX_INFRA" \
-  "$TMP/update.answers" "$TMP/nginx-false.log"
 
 echo ""
 echo "passed=$PASS failed=$FAIL"

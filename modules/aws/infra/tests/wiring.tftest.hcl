@@ -500,6 +500,52 @@ run "create_vpc_false_plans_no_vpc" {
   }
 }
 
+# ── Node placement ───────────────────────────────────────────────────────────
+# A node in a public subnet leaves with its own public IP, so a restricted ALB blocks Engine even with the NAT address on its allowlist.
+
+run "node_groups_stay_out_of_the_public_subnets" {
+  command = plan
+
+  variables {
+    enable_sandboxes                 = true
+    sandbox_juicefs_redis_auth_token = "fixture-not-a-real-token-0123456789"
+    create_vpc                       = false
+    vpc_id                           = "vpc-00000000000000001"
+    vpc_cidr_block                   = "10.0.0.0/16"
+    private_subnets                  = ["subnet-00000000000000001", "subnet-00000000000000002"]
+    public_subnets                   = ["subnet-00000000000000003", "subnet-00000000000000004"]
+  }
+
+  assert {
+    condition = { for name, group in module.eks.eks_managed_node_group_inputs : name => jsonencode(group.subnet_ids) } == {
+      for name in ["default", "sandbox_host", "smithdb"] : name => jsonencode(["subnet-00000000000000001", "subnet-00000000000000002"])
+    }
+    error_message = "a node group can use a public subnet, where its traffic does not leave through the NAT gateway"
+  }
+}
+
+# An install that already chose its node subnets must not have its node groups replaced by an upgrade.
+run "node_subnets_in_the_group_defaults_are_kept" {
+  command = plan
+
+  variables {
+    create_vpc      = false
+    vpc_id          = "vpc-00000000000000001"
+    vpc_cidr_block  = "10.0.0.0/16"
+    private_subnets = ["subnet-00000000000000001", "subnet-00000000000000002"]
+    public_subnets  = ["subnet-00000000000000003", "subnet-00000000000000004"]
+    eks_managed_node_group_defaults = {
+      ami_type   = "AL2023_x86_64_STANDARD"
+      subnet_ids = ["subnet-00000000000000001", "subnet-00000000000000003"]
+    }
+  }
+
+  assert {
+    condition     = jsonencode(module.eks.eks_managed_node_group_inputs["default"].subnet_ids) == jsonencode(["subnet-00000000000000001", "subnet-00000000000000003"])
+    error_message = "the module replaced the subnet_ids set in eks_managed_node_group_defaults"
+  }
+}
+
 # ── EKS network mode ─────────────────────────────────────────────────────────
 # custom-networking moves pods to their own subnets.
 # Everything downstream (the vpc-cni add-on and the pod CIDRs in the security group rules) keys off pod_subnet_ids_by_az and pod_cidr_blocks, so the runs assert those two and the subnets behind them.

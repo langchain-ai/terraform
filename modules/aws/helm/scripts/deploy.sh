@@ -29,7 +29,6 @@ source "$MODULE_DIR/infra/scripts/_common.sh"
 source "$SCRIPT_DIR/_values.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
-_stop_if_nginx_applied || exit 1
 source "$MODULE_DIR/infra/scripts/_smithdb.sh"
 _smithdb_require_enabled || exit 1
 
