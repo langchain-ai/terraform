@@ -912,12 +912,30 @@ resource "google_service_account_iam_member" "byo_iam_service_account_user" {
   member             = "serviceAccount:${google_service_account.provisioner.email}"
 }
 
+locals {
+  gar_image_mirror_project = var.gar_image_mirror_repository == null ? null : coalesce(var.gar_image_mirror_repository.project_id, var.project_id)
+
+  # Node accounts read every repository in project_id through their project
+  # role, so they need a grant only on a repository in another project.
+  gar_image_mirror_readers = var.byo_iam && local.gar_image_mirror_project != null && local.gar_image_mirror_project != var.project_id ? toset(["langsmith-node", "langsmith-sandbox-host"]) : toset([])
+}
+
 resource "google_artifact_registry_repository_iam_member" "byo_iam_image_mirror" {
   count = var.byo_iam && var.gar_image_mirror_repository != null ? 1 : 0
 
-  project    = var.project_id
+  project    = local.gar_image_mirror_project
   location   = var.gar_image_mirror_repository.location
   repository = var.gar_image_mirror_repository.repository_id
   role       = "roles/artifactregistry.writer"
   member     = "serviceAccount:${google_service_account.byo_iam["langsmith-image-mirror"].email}"
+}
+
+resource "google_artifact_registry_repository_iam_member" "byo_iam_image_mirror_reader" {
+  for_each = local.gar_image_mirror_readers
+
+  project    = local.gar_image_mirror_project
+  location   = var.gar_image_mirror_repository.location
+  repository = var.gar_image_mirror_repository.repository_id
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.byo_iam[each.key].email}"
 }

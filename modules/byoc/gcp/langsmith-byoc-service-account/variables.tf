@@ -93,12 +93,18 @@ variable "scale_to_zero" {
 }
 
 variable "gar_image_mirror_repository" {
-  description = "A Google Artifact Registry (GAR) Docker repository in project_id that LangSmith copies its images into, so the data plane pulls them from it. GAR only: other registries are not set up through this module. With byo_iam, creates the langsmith-image-mirror service account with roles/artifactregistry.writer on this repository. See the README."
+  description = "A Google Artifact Registry (GAR) Docker repository that LangSmith copies its images into, so the data plane pulls them from it. GAR only: other registries are not set up through this module. The repository is in project_id unless its own project_id names another project, which requires byo_iam. With byo_iam, creates the langsmith-image-mirror service account with roles/artifactregistry.writer on this repository. See the README."
   type = object({
+    project_id    = optional(string)
     location      = string
     repository_id = string
   })
   default = null
+
+  validation {
+    condition     = var.gar_image_mirror_repository == null || coalesce(try(var.gar_image_mirror_repository.project_id, null), var.project_id) == var.project_id || var.byo_iam
+    error_message = "A repository in another project requires byo_iam."
+  }
 
   validation {
     condition     = var.gar_image_mirror_repository == null || can(regex("^[a-z][a-z0-9-]*[a-z0-9]$", var.gar_image_mirror_repository.location))
