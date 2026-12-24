@@ -173,7 +173,7 @@ run "chart_version_rejects_the_previous_line" {
   command = plan
 
   variables {
-    langsmith_helm_chart_version = "0.16.11"
+    langsmith_helm_chart_version = "0.17.11"
   }
 
   expect_failures = [

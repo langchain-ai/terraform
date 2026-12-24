@@ -26,7 +26,7 @@ A [Makefile](Makefile) wraps all commands — run `make help` to see available t
 
 > **As of LangSmith v0.18, blob storage is required.** The module creates the S3 bucket and points LangSmith at it.
 >
-> **In-cluster ClickHouse is recommended for production during the transition to SmithDB.** It runs as a single StatefulSet. Customers who prefer a managed ClickHouse lifecycle can use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+> **In-cluster ClickHouse is recommended for production during the transition to SmithDB.** It runs as a single StatefulSet. Alternatively, set `clickhouse_source = "external"` to use your own endpoint.
 
 ---
 
@@ -870,6 +870,13 @@ helm upgrade --install langsmith langchain/langsmith \
 ```
 
 `deploy.sh` also does work that the values do not hold: it applies the ESO `ExternalSecret` (`make apply-eso`), checks the SSO and storage cutovers, checks that the external ClickHouse Secret exists, and refreshes the hostname from the ALB. A pipeline that skips `deploy.sh` must do those steps, or run `make apply-eso` first. With Helm 4, add `--server-side=false` (see [`make deploy`](#make-deploy), Step 8).
+
+### Upgrade an existing ClickHouse configuration
+
+If you set `clickhouse_source = "external"` with Insights off, earlier versions ignored that setting. The upgrade now honors it. If the Helm release owns `langsmith-clickhouse`, `make init-values` stops before writing values because Helm would delete that Secret. This also applies if you previously configured an external endpoint through Helm values and let the chart create its Secret.
+
+- **Keep in-cluster ClickHouse:** set `clickhouse_source = "in-cluster"` in `infra/terraform.tfvars`.
+- **Use external ClickHouse:** follow [Connect to an external ClickHouse database](https://docs.langchain.com/langsmith/self-host-external-clickhouse) to create a Secret in the LangSmith namespace under a different name, with the `clickhouse_host`, `clickhouse_port`, `clickhouse_native_port`, `clickhouse_user`, `clickhouse_password`, `clickhouse_db`, and `clickhouse_tls` keys. Set `clickhouse.external.existingSecretName` in [`helm/values/langsmith-values-local.yaml`](helm/values/langsmith-values-local.yaml.example) to that name. Verify the external endpoint has the data you need before running `make init-values` and `make deploy`. The upgrade does not copy data.
 
 ### Move from the 0.17 values layout
 
