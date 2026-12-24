@@ -28,6 +28,14 @@ run "external_secrets_webhook_keeps_a_replica_through_a_drain" {
   }
 
   assert {
+    condition = (
+      helm_release.external_secrets.name == "external-secrets" && helm_release.external_secrets.namespace == "external-secrets" &&
+      anytrue([for s in helm_release.external_secrets.set : s.name == "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn" && s.value == var.eso_irsa_role_arn])
+    )
+    error_message = "the External Secrets service account must match the ESO role's trust policy and carry its ARN"
+  }
+
+  assert {
     condition     = helm_release.external_secrets.version == "2.1.0"
     error_message = "The External Secrets chart is not pinned to 2.1.0, so check the webhook value names below"
   }
