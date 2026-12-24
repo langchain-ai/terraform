@@ -421,6 +421,20 @@ CHEOF
     echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
     exit 1
   fi
+  if [[ -z "$_ch_ref" && "$_ch_state" == present ]]; then
+    if ! _ch_owner=$(kubectl get secret langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
+      -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'); then
+      echo "ERROR: could not check Helm ownership of the Secret langsmith-clickhouse." >&2
+      exit 1
+    fi
+    if [[ "$_ch_owner" == "${RELEASE_NAME:-langsmith}" ]]; then
+      echo "ERROR: the Helm release $_ch_owner owns the Secret langsmith-clickhouse; the Helm upgrade would delete it." >&2
+      echo '       To stay in-cluster, set clickhouse_source = "in-cluster" in terraform.tfvars.' >&2
+      echo "       To switch, create a Secret with a different name and set clickhouse.external.existingSecretName in $_VALUES_LOCAL." >&2
+      echo '       No ClickHouse data is copied.' >&2
+      exit 1
+    fi
+  fi
   if [[ "$_ch_state" == missing ]]; then
     if [[ ! -t 0 ]]; then
       echo "ERROR: clickhouse_source = external, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
