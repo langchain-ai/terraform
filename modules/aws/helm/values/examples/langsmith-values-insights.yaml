@@ -2,7 +2,7 @@
 #
 # init-values.sh merges this file into ../langsmith-values-overrides.yaml when
 # enable_insights = true. ClickHouse follows clickhouse_source in terraform.tfvars:
-#   - in-cluster: the chart runs ClickHouse as a StatefulSet (dev/POC only).
+#   - in-cluster: the chart runs ClickHouse as a StatefulSet.
 #   - external: the chart reads every connection field from the langsmith-clickhouse
 #     Secret, so the values hold only the pointer to it. init-values.sh asks for the
 #     connection details while that Secret does not exist, and creates it:
