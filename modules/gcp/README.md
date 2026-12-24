@@ -113,6 +113,7 @@ gcp/
 │   ├── variables.tf        ← All input variables with defaults
 │   ├── locals.tf           ← Naming: {prefix}-{env}-{resource}-{suffix}
 │   ├── outputs.tf          ← Cluster, DB, Redis, Storage, Helm command outputs
+│   ├── terraform.tfvars.*  ← Settings files to copy: dev, production, minimum, and the full example
 │   └── modules/
 │       ├── networking/     ← VPC, subnet, Cloud Router, Cloud NAT, private service connection
 │       ├── k8s-cluster/    ← GKE Standard/Autopilot, node pool, Workload Identity
@@ -131,6 +132,7 @@ gcp/
 │       ├── preflight.sh        ← Pre-Terraform tooling/auth/API checks
 │       ├── quickstart.sh       ← Interactive setup wizard — generates terraform.tfvars
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
+│       ├── test-tfvars-templates.sh ← Plans with each terraform.tfvars.<profile> file (make test-tfvars-templates)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
 │       ├── manage-secrets.sh   ← Secret Manager CRUD (list/get/set/validate/delete)
 │       └── tf-run.sh           ← Terraform wrapper that auto-sources setup-env.sh
@@ -157,12 +159,21 @@ See [Helm values](#helm-values) for who writes each file and how to change a val
 
 ## Configuration
 
-Copy and populate the variables file:
+Copy the file closest to what you need, then change the values under `REQUIRED`:
+
+| File | Use it for |
+|---|---|
+| `terraform.tfvars.dev` | Development and testing. Small, serves HTTP on the gateway IP, with deletion protection off |
+| `terraform.tfvars.production` | Production. High availability and deletion protection. Sized for about 20 concurrent users and 100 runs per second once ClickHouse is no longer in-cluster |
+| `terraform.tfvars.minimum` | The lowest cost that keeps LangSmith running. Not for real use |
+| `terraform.tfvars.example` | The reference, with every option explained |
 
 ```bash
 cd gcp/infra
-cp terraform.tfvars.example terraform.tfvars
+cp terraform.tfvars.dev terraform.tfvars
 ```
+
+Node counts are per zone. A region usually has three zones, so `gke_min_nodes = 2` is six nodes.
 
 Minimum required variables:
 
@@ -713,7 +724,7 @@ cd gcp/infra
 terraform destroy
 ```
 
-> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` in `terraform.tfvars` before running `terraform destroy` in production.
+> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` in `terraform.tfvars` before running `terraform destroy` in production. To delete the traces bucket too, set `storage_force_destroy = true`. Apply the changes first, as in [TEARDOWN.md](TEARDOWN.md).
 
 When SmithDB is enabled, also set `smithdb_metastore_deletion_protection = false`, and either empty the object-store bucket first or set `smithdb_bucket_force_destroy = true`. Only do the latter on disposable stacks - it deletes live trace segments.
 

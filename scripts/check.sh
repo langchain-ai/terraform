@@ -244,6 +244,10 @@ for rel in "${roots[@]}"; do
 
   (cd "$dir" && terraform validate -no-color) || fail 1
 
+  if [ "$rel" = modules/gcp/infra ]; then
+    bash "$dir/scripts/test-tfvars-templates.sh" || fail $?
+  fi
+
   if command -v tflint >/dev/null 2>&1; then
     # The provider plugin pin lives in modules/<provider>/.tflint.hcl. tflint
     # only looks for .tflint.hcl in its working directory (and then $HOME) --

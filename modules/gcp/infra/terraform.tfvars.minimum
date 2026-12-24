@@ -3,7 +3,7 @@
 # =============================================================================
 # ABSOLUTE MINIMUM — NOT FOR ANY REAL WORKLOAD.
 #
-# Smallest possible footprint: single e2-standard-4 node, reduced Cloud SQL
+# Smallest possible footprint: one e2-standard-4 node per zone, reduced Cloud SQL
 # and Memorystore instance types, minimum sizing profile for Helm. Exists to
 # keep LangSmith alive at the lowest possible cost for cost parking, CI smoke
 # tests, or single-user demos.
@@ -30,7 +30,7 @@ zone                  = "us-west2-a"
 langsmith_admin_email = "admin@example.com"
 
 #------------------------------------------------------------------------------
-# GKE — single node, autoscales to 2 during deploys
+# GKE — counts are per zone: 1 is three nodes in a region with three zones
 #------------------------------------------------------------------------------
 gke_machine_type    = "e2-standard-4"   # 4 vCPU, 16 GB — floor for LangSmith
 gke_node_count      = 1
@@ -64,6 +64,7 @@ clickhouse_source = "in-cluster"
 # TLS — start with HTTP
 #------------------------------------------------------------------------------
 tls_certificate_source = "none"
+langsmith_domain       = "" # empty serves on the gateway IP
 
 #------------------------------------------------------------------------------
 # Storage — short retention, this isn't production data

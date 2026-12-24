@@ -1,0 +1,97 @@
+# =============================================================================
+# LangSmith on GCP: Dev Profile
+# =============================================================================
+# Opinionated defaults for development and testing. Deletion protection is off
+# and terraform destroy deletes the data, so do not keep data you need in it.
+# TEARDOWN.md has the steps to run before terraform destroy.
+# Copy to terraform.tfvars and change the required values to get started:
+#
+#   cp terraform.tfvars.dev terraform.tfvars
+#
+# For the full annotated reference with every option explained, see:
+#   terraform.tfvars.example
+# =============================================================================
+
+#------------------------------------------------------------------------------
+# REQUIRED: Change these
+#------------------------------------------------------------------------------
+project_id            = "your-gcp-project-id"
+name_prefix           = "myco" # 1-11 chars, lowercase. Your company/team name.
+environment           = "dev"
+region                = "us-west2"
+zone                  = "us-west2-a"
+langsmith_admin_email = "admin@example.com"
+
+#------------------------------------------------------------------------------
+# Labels: lowercase letters, digits, "_" and "-" only
+#------------------------------------------------------------------------------
+owner       = "platform-team"
+cost_center = "engineering"
+
+#------------------------------------------------------------------------------
+# GKE: counts are per zone, and a region usually has three zones
+#------------------------------------------------------------------------------
+# 1 per zone is 3 nodes with 12 vCPU and 48 GB. The dev sizing and the GKE system
+# pods together request about 7 vCPU and 20 GiB, in-cluster ClickHouse included.
+# With Deployments, Agent Builder, Insights and Polly that is about 12 vCPU: use
+# e2-standard-8.
+gke_machine_type        = "e2-standard-4" # 4 vCPU, 16 GB
+gke_node_count          = 1
+gke_min_nodes           = 1
+gke_max_nodes           = 2
+gke_deletion_protection = false # required for clean terraform destroy
+
+# An allowlist is optional for dev. It locks you out when your own address
+# changes, until you update it and apply again.
+# gke_master_authorized_cidrs = [
+#   { cidr_block = "203.0.113.42/32", display_name = "my-laptop" },
+# ]
+
+#------------------------------------------------------------------------------
+# External Postgres + Redis (recommended even for dev)
+#------------------------------------------------------------------------------
+# Password: run `source infra/scripts/setup-env.sh`. Do not write it here.
+postgres_source              = "external"
+postgres_version             = "POSTGRES_18"
+postgres_tier                = "db-custom-2-8192" # 2 vCPU, 8 GB
+postgres_disk_size           = 20                 # GB, grows automatically
+postgres_high_availability   = false
+postgres_deletion_protection = false # required for clean terraform destroy
+
+redis_source            = "external"
+redis_version           = "REDIS_7_2"
+redis_memory_size       = 2 # GB
+redis_high_availability = false
+
+#------------------------------------------------------------------------------
+# ClickHouse: in-cluster for dev
+#------------------------------------------------------------------------------
+clickhouse_source = "in-cluster"
+
+#------------------------------------------------------------------------------
+# TLS: start with HTTP on the gateway IP, upgrade later
+#------------------------------------------------------------------------------
+# To add HTTPS: point a DNS record at the gateway IP (terraform output
+# ingress_ip), then set the three values below instead and apply again.
+# Let's Encrypt must reach the gateway from the internet on port 80.
+tls_certificate_source = "none"
+langsmith_domain       = "" # empty serves on the gateway IP
+# tls_certificate_source = "letsencrypt"
+# letsencrypt_email      = "you@example.com"
+# langsmith_domain       = "langsmith-dev.example.com"
+
+#------------------------------------------------------------------------------
+# Storage: short retention, and the buckets go with the stack
+#------------------------------------------------------------------------------
+storage_ttl_short_days = 7
+storage_ttl_long_days  = 90
+storage_force_destroy  = true # terraform destroy deletes the traces in the bucket
+
+# The same for SmithDB. Only applies when enable_smithdb = true.
+smithdb_metastore_deletion_protection = false
+smithdb_bucket_force_destroy          = true
+
+#------------------------------------------------------------------------------
+# Sizing: dev profile (small requests, for development, CI and demos)
+#------------------------------------------------------------------------------
+sizing_profile = "dev"

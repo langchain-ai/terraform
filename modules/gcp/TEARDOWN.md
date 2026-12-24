@@ -57,6 +57,8 @@ Pass 2              — Uninstall LangSmith Helm release
 Pass 1              — Destroy all GCP infrastructure (terraform destroy)
 ```
 
+> **Authorized networks:** With `gke_master_authorized_cidrs` set, check that your current public IP is in the list before you start, and again before A6. If the cluster is unreachable, `make uninstall` can leave the Helm release in `uninstalling`, and `make destroy` skips the Gateway delete. Add the new address to `terraform.tfvars`, and apply it with `-target=module.gke_cluster`. Then repeat the step.
+
 ## A1 — Remove LangGraph Platform Deployments (if enabled)
 
 If Pass 3 (LangSmith Deployments) was enabled, remove LGP resources before uninstalling Helm.
@@ -195,6 +197,7 @@ not enough on its own — the change has to be applied before the destroy.
 # terraform.tfvars
 gke_deletion_protection      = false
 postgres_deletion_protection = false
+storage_force_destroy        = true # the destroy deletes the traces; without it, it stops at a bucket that holds any
 
 # Only when enable_smithdb = true and smithdb_metastore_source = "create"
 smithdb_metastore_deletion_protection = false
@@ -209,6 +212,7 @@ terraform -chdir=infra apply \
   -target=module.gke_cluster \
   -target=module.cloudsql \
   -target=module.smithdb \
+  -target=module.storage \
   -target=module.networking
 ```
 
@@ -219,7 +223,29 @@ not from the code. The update makes no change in GCP. Run this apply also when
 deletion protection is already off. Do not rerun the production quickstart
 profile after this edit — it regenerates the tfvars with protection back on.
 
+With `sandbox_runtime_source = "external"`, the same settings protect the sandbox cluster and
+the JuiceFS bucket. Add both to the command above, or the destroy stops at them:
+
+```bash
+  -target=module.sandbox_gke \
+  -target=google_storage_bucket.sandbox_juicefs
+```
+
 > Why not `make apply` here? A full infra apply can re-run Kubernetes/Helm bootstrap paths and recreate components you just removed.
+
+If the stack was applied with `redis_prevent_destroy = true`, Terraform refuses to
+destroy Redis, and an apply with `false` fails with `Instance cannot be destroyed`.
+Set `redis_prevent_destroy = false` in `terraform.tfvars`, then move the instance to
+its unprotected address in state. The move changes nothing in GCP:
+
+```bash
+terraform -chdir=infra state mv \
+  'module.redis[0].google_redis_instance.langsmith_protected[0]' \
+  'module.redis[0].google_redis_instance.langsmith[0]'
+```
+
+If `sandbox_juicefs_redis_prevent_destroy` was `true`, do the same for the JuiceFS Redis: set it to
+`false` and move `module.sandbox_juicefs_redis[0]` in place of `module.redis[0]`.
 
 ## A6 — Destroy GCP Infrastructure
 
