@@ -179,7 +179,7 @@ def workload(name, count=1, ready=None, labels=None):
         "replicas": count, "updatedReplicas": count, "readyReplicas": count if ready is None else ready, "observedGeneration": 4}}
 
 def hpa(name, active="True", labels=None):
-    return {"metadata": meta(name, labels), "spec": {"minReplicas": 3, "maxReplicas": 10},
+    return {"metadata": meta(name, labels), "spec": {"minReplicas": 3, "maxReplicas": 10, "scaleTargetRef": {"kind": "Deployment", "name": name}},
             "status": {"currentReplicas": 3, "conditions": conditions(AbleToScale="True", ScalingActive=active)}}
 
 def scaled(name, ready="True", labels=None):
@@ -265,6 +265,10 @@ expect() {
   [[ "$rc" == "$want_rc" ]] || problems+=" exit code $rc, not $want_rc;"
   [[ "$failures" == - ]] || grep -q " $failures failed, $warnings warning" <<< "$out" || problems+=" not $failures failed and $warnings warnings;"
   for text in "$@"; do
+    if [[ "$text" == "! "* ]]; then
+      ! grep -qF -- "${text#! }" <<< "$out" || problems+=" unexpected \"${text#! }\";"
+      continue
+    fi
     grep -qF -- "$text" <<< "$out" || problems+=" missing \"$text\";"
   done
   if [[ -z "$problems" ]]; then
@@ -376,14 +380,16 @@ expect "a change the cluster has not acted on yet fails" 1 1 0 "langsmith-fronte
 healthy; change 'objects["deployments"].append(workload("langsmith-playground", 0))'
 expect "an optional service scaled to zero passes" 0 0 0
 healthy; change 'objects["deployments"].remove(get("deployments", "langsmith-queue")); objects["deployments"].append(workload("langsmith-queue", 0))'
-expect "a core service scaled to zero fails" 1 1 0 "langsmith-queue is scaled to 0"
+expect "a core service scaled to zero fails" 1 1 0 "langsmith-queue is scaled to 0" "! langsmith-queue ready"
+change 'objects["hpa"].append(hpa("langsmith-queue", "False")); status(get("hpa", "langsmith-queue")["status"], "ScalingActive", "False", reason="FailedGetResourceMetric")'
+expect "its autoscaler, still without metrics, is not a second failure" 1 1 0 "langsmith-queue is paused"
 
 healthy; change 'get("hpa", "langsmith-backend")["status"]["currentReplicas"] = 10'
 expect "an autoscaler at its maximum is a warning" 0 0 1 "langsmith-backend is at its maximum of 10 replicas"
 healthy; change 'status(get("hpa", "langsmith-backend")["status"], "ScalingActive", "False", reason="FailedGetResourceMetric")'
 expect "an autoscaler without metrics fails" 1 1 0 "langsmith-backend cannot read its metrics" "FailedGetResourceMetric"
 healthy; change 'status(get("hpa", "langsmith-backend")["status"], "ScalingActive", "False", reason="ScalingDisabled")'
-expect "an autoscaler paused at zero replicas passes" 0 0 0 "langsmith-backend is paused"
+expect "an autoscaler that has not noticed its service is back passes" 0 0 0 "langsmith-backend was not checked" "! langsmith-backend is paused"
 healthy; change 'status(get("scaledobjects", "langsmith-queue")["status"], "Ready", "False")'
 expect "a ScaledObject that is not Ready fails" 1 1 0 "ScaledObject langsmith-queue is not Ready"
 healthy; change 'del objects["scaledobjects"]'

@@ -26,7 +26,8 @@
 #   LANGSMITH_URL=https://langsmith.example.com make test-e2e   # a proxy or your own ingress in front
 #   CURL_CA_BUNDLE=/path/to/ca.pem make test-e2e                # a certificate from a private CA
 #
-# Exit 0 when every check passes, 1 when one fails or the cluster cannot be read. A warning does not fail the run.
+# Exit 0 when every check passes, 1 when one fails or the cluster cannot be read (make itself then exits 2).
+# A warning does not fail the run.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -177,7 +178,10 @@ fi
 while IFS='|' read -r _name _want _total _ready _updated _generation _observed; do
   [[ -n "$_name" ]] || continue
   _want="${_want:-1}"
-  if [[ "${_ready:-0}" -lt "$_want" ]]; then
+  if [[ "$_want" -eq 0 ]]; then
+    # A required service at 0 has already failed above.
+    [[ "$_required" == *" ${_name#"$RELEASE_NAME-"} "* ]] || skip "$_name is scaled to 0"
+  elif [[ "${_ready:-0}" -lt "$_want" ]]; then
     bad "$_name has ${_ready:-0} of $_want replicas ready. If it is still starting or scaling up, wait a few minutes and test again."
   elif [[ "${_updated:-0}" -lt "$_want" ]]; then
     bad "$_name has ${_updated:-0} of $_want replicas on the current version"
@@ -192,7 +196,7 @@ done <<< "$_workloads"
 # ── 3. Autoscaling ────────────────────────────────────────────────────────────
 header "Autoscaling"
 _hpas=$(_list hpa \
-  '{range .items[*]}{.metadata.name}|{.spec.minReplicas}|{.spec.maxReplicas}|{.status.currentReplicas}|{.status.conditions[?(@.type=="ScalingActive")].status}|{.status.conditions[?(@.type=="ScalingActive")].reason}{"\n"}{end}') \
+  '{range .items[*]}{.metadata.name}|{.spec.minReplicas}|{.spec.maxReplicas}|{.status.currentReplicas}|{.status.conditions[?(@.type=="ScalingActive")].status}|{.status.conditions[?(@.type=="ScalingActive")].reason}|{.spec.scaleTargetRef.name}{"\n"}{end}') \
   || { _hpas=""; bad "Could not read the autoscalers: $(tail -1 "$_ERRORS")"; }
 _scaled=$(_list scaledobjects \
   '{range .items[*]}{.metadata.name}|{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}') || {
@@ -201,10 +205,13 @@ _scaled=$(_list scaledobjects \
   grep -q "doesn't have a resource type" "$_ERRORS" || bad "Could not read the ScaledObjects: $(tail -1 "$_ERRORS")"
 }
 [[ -n "$_hpas$_scaled" ]] || info "The release has no autoscalers"
-while IFS='|' read -r _name _min _max _current _active _reason; do
+while IFS='|' read -r _name _min _max _current _active _reason _target; do
   [[ -n "$_name" ]] || continue
-  if [[ "$_reason" == "ScalingDisabled" ]]; then
-    ok "$_name is paused, because its service is scaled to 0"
+  # The autoscaler can take minutes to notice a scale to or from 0, so the service's own count decides.
+  if grep -q "^$_target|0|" <<< "$_workloads"; then
+    skip "$_name is paused, because its service is scaled to 0"
+  elif [[ "$_reason" == "ScalingDisabled" ]]; then
+    skip "$_name was not checked: it still reports its service as scaled to 0. Wait a few minutes and test again."
   elif [[ "$_active" != "True" ]]; then
     bad "$_name cannot read its metrics, so it does not scale (${_reason:-no reason given}). Just after a deploy, wait a few minutes and test again."
   elif [[ "$_max" -gt "${_min:-1}" && "${_current:-0}" -ge "$_max" ]]; then
