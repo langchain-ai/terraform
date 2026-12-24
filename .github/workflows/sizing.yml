@@ -8,7 +8,8 @@ on:
     paths:
       - "utils/langsmith-sizing/**"
       - "utils/langsmith-load-test/**"
-      - ".claude/skills/langsmith-sizing/**"
+      - ".agents/skills/langsmith-sizing/**"
+      - ".claude/skills"
       - ".claude/agents/langsmith-sizing.md"
       - ".github/workflows/sizing.yml"
   push:
@@ -17,7 +18,8 @@ on:
     paths:
       - "utils/langsmith-sizing/**"
       - "utils/langsmith-load-test/**"
-      - ".claude/skills/langsmith-sizing/**"
+      - ".agents/skills/langsmith-sizing/**"
+      - ".claude/skills"
       - ".claude/agents/langsmith-sizing.md"
       - ".github/workflows/sizing.yml"
   # Weekly, with no change to the repository: the docs the model cites move on their own.
