@@ -111,7 +111,7 @@ esac
 cat "$file"
 STUB
 # The external ClickHouse Secret exists, and the ALB Ingress has no address yet.
-# CLICKHOUSE_SECRET (present, missing, error) sets the answer for the ClickHouse
+# CLICKHOUSE_SECRET (present, helm-owned, missing, error) sets the answer for the ClickHouse
 # Secret, and KUBECTL_LOG names a file that records each call.
 cat > "$STUB_BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
@@ -120,6 +120,9 @@ case "$*" in
   "get secret langsmith-clickhouse "*)
     case "${CLICKHOUSE_SECRET:-present}" in
       present) exit 0 ;;
+      helm-owned)
+        if [[ "$*" == *'meta\.helm\.sh/release-name'* ]]; then printf '%s' langsmith; fi
+        exit 0 ;;
       missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
       *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
     esac ;;
@@ -205,7 +208,7 @@ case_tfvars() {
     fleet) echo 'enable_fleet = true' ;;
     polly) echo 'enable_polly = true' ;;
     insights) echo 'enable_insights = true' ;;
-    clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
+    clickhouse-external) printf '%s\n' 'enable_insights = false' 'clickhouse_source = "external"' ;;
     engine) printf '%s\n' 'enable_sandboxes = true' 'enable_engine = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
@@ -824,6 +827,9 @@ grep -q 'kubectl could not check namespace langsmith for the Secret langsmith-cl
 grep -q 'The connection to the server' "$dir/init.log" || problems+=("the stop does not print kubectl's message")
 ! grep -q 'ClickHouse host' "$dir/init.log" || problems+=("a kubectl failure led to the prompt")
 [[ -z "$(ls -A "$dir/values")" ]] || problems+=("a stopped first run wrote values files")
+(export CLICKHOUSE_SECRET=helm-owned; run_init "$dir") && problems+=("init-values.sh accepted a Helm-owned ClickHouse Secret")
+grep -q 'Helm upgrade would delete it' "$dir/init.log" || problems+=("the stop does not explain why the Helm-owned Secret cannot be reused")
+[[ -z "$(ls -A "$dir/values")" ]] || problems+=("a run with a Helm-owned Secret wrote values files")
 run_init "$dir" || problems+=("a first run with the Secret in place failed: $(tail -n 1 "$dir/init.log")")
 (export CLICKHOUSE_SECRET=error KUBECTL_LOG="$dir/kubectl.log"; run_init "$dir") ||
   problems+=("a re-run needs the cluster: $(tail -n 1 "$dir/init.log")")

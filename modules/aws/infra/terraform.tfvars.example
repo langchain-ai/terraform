@@ -45,13 +45,13 @@
 #
 #   Internal ClickHouse (recommended)
 #     clickhouse_source  = "in-cluster"  ← pod in EKS
-#     → Good for: production deployments.
+#     → Recommended for production during the transition to SmithDB.
 #
-#   External ClickHouse (fully managed)
+#   External ClickHouse
 #     clickhouse_source  = "external"
-#     → Requires a ClickHouse Cloud subscription or self-managed ClickHouse.
-#       Connection details are configured in Helm values, not here.
-#     → Good for: large-scale production with dedicated ClickHouse ops.
+#     → Provide a reachable ClickHouse endpoint. Use make init-values to set up
+#       its connection Secret, not terraform.tfvars.
+#     → Use when you want to connect to an endpoint you manage.
 #
 # The rest of this file is organized top-to-bottom — fill it out in order.
 
@@ -437,9 +437,9 @@ redis_instance_type = "cache.m6g.xlarge"
 #                  Data is stored on gp3 EBS volumes.
 #
 #   "external"   — Use a ClickHouse Cloud instance or your own self-managed
-#                  ClickHouse deployment. Connection details are configured
-#                  in Helm values (Pass 2), not in this file. Terraform does
-#                  not provision anything for external ClickHouse.
+#                  ClickHouse deployment. Use make init-values to configure
+#                  its connection Secret (Pass 2), not this file. Terraform
+#                  does not provision external ClickHouse.
 clickhouse_source = "in-cluster"
 
 #------------------------------------------------------------------------------
@@ -793,7 +793,7 @@ enable_istio_gateway = false
 
 # Domains allowed for outbound internet traffic when create_firewall = true.
 # Add more entries if LangSmith components need additional external endpoints
-# (e.g. LangChain Managed ClickHouse, external model providers, package registries).
+# (e.g. external ClickHouse, external model providers, package registries).
 # Default covers the LangSmith beacon/telemetry endpoint only.
 #
 # With sandbox_runtime_source = "external", langsmith_domain is appended
