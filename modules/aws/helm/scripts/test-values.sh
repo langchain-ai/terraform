@@ -180,9 +180,11 @@ sandbox_cluster_name=values-test-sandbox
 sandbox_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-sandbox
 sandbox_runtime_secret_name=langsmith-sandbox-runtime
 sandbox_service_account_name=langsmith-sandbox-host
-engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
+engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine
+llm_gateway_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-llm-gateway'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
+LLM_GATEWAY_ROLE="arn:aws:iam::123456789012:role/values-test-llm-gateway"
 
 CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes llm-gateway sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
@@ -209,7 +211,7 @@ case_tfvars() {
     engine) printf '%s\n' 'enable_sandboxes = true' 'enable_engine = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
-    llm-gateway) printf '%s\n' 'enable_llm_gateway = true' 'enable_gateway_pii_redaction = true' ;;
+    llm-gateway) printf '%s\n' 'enable_llm_gateway = true' 'enable_gateway_pii_redaction = true' 'enable_bedrock_access = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     telemetry) echo 'enable_usage_telemetry = true' ;;
     custom-ca) echo 'langsmith_custom_ca_secret_name = "langsmith-ca"   # the key defaults to ca.crt' ;;
@@ -607,7 +609,7 @@ check_case() {
     llm-gateway)
       has "$out" Deployment langsmith-agent-gateway || echo "llm-gateway: langsmith-agent-gateway Deployment is not rendered"
       has "$out" Deployment langsmith-presidio-analyzer || echo "llm-gateway: langsmith-presidio-analyzer Deployment is not rendered"
-      expect_role "$out" langsmith-agent-gateway "$IRSA_ROLE" || true
+      expect_role "$out" langsmith-agent-gateway "$LLM_GATEWAY_ROLE" || true
       ;;
     sso)
       [[ "$(value "$dir" config oauth enabled || true)" == true ]] || echo "config.oauth.enabled is not true"

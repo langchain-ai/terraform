@@ -701,8 +701,6 @@ kubectl get pods -n kube-system
 
 ### Optional dedicated sandbox cluster
 
-**Encrypted host disk.** The sandbox-host nodes' 200 GiB root disk is encrypted. On an install that ran Sandboxes with an unencrypted disk, the next `make apply` replaces those nodes according to their `update_config` (`max_unavailable = 1` by default), in whichever cluster runs them, and sandboxes running on a node stop when it is replaced. A `sandbox_host_node_group_overrides` that sets `block_device_mappings` keeps its own disk.
-
 `enable_sandboxes = true` uses the main EKS cluster by default. To isolate the privileged Firecracker runtime, select the dedicated-cluster topology:
 
 ```hcl
@@ -1027,24 +1025,27 @@ To deploy it:
 
 1. Run `make plan`, review the infrastructure changes, and run `make apply` in every routing mode. Depending on your
    configuration, Terraform adds `/gateway` to Envoy Gateway's `langsmith-fleet-streams` HTTPRoute (Envoy only; without
-   it, model calls longer than 15 s fail), attaches the gateway Bedrock policy when `enable_bedrock_access = true`, and
-   adds the encrypted 100 GiB root disk when `enable_gateway_pii_redaction = true`.
+   it, model calls longer than 15 s fail), creates the dedicated LLM Gateway IAM role when `enable_bedrock_access = true`,
+   and adds the encrypted 100 GiB root disk when `enable_gateway_pii_redaction = true`.
 2. Run `make init-values`.
 3. Run `make deploy`.
 
 After the deploy, an organization admin turns the gateway on for workspaces, adds provider secrets, and grants access, as
 in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
-- **IRSA and Bedrock access.** `init-values.sh` writes the gateway into `langsmith-values-overrides.yaml`, with the LangSmith IRSA role on
-  the gateway's service account. The role already trusts every service account in the namespace. When
-  `enable_bedrock_access = true` and `enable_llm_gateway = true`, Terraform also attaches a separate `langsmith-llm-gateway-bedrock-access`
-  policy to that shared role (never to the Engine role) so the gateway can call Amazon Bedrock without stored credentials, per the
-  [Bedrock IAM role docs](https://docs.langchain.com/langsmith/llm-gateway-provider-authentication#use-an-iam-role). In addition to the
-  `InvokeModel` actions from `enable_bedrock_access`, that policy grants:
+- **IRSA and Bedrock access.** When `enable_bedrock_access = true` and `enable_llm_gateway = true`, Terraform creates a
+  dedicated `<name_prefix>-<environment>-llm-gateway-irsa` role whose trust policy allows only the gateway's service
+  account (`<release-fullname>-agent-gateway`) in `langsmith_namespace`, and `init-values.sh` annotates `agentGateway`
+  with that role. Neither the shared LangSmith role (which trusts every service account in the namespace) nor the Engine
+  role gets the gateway's Bedrock API key or Mantle permissions. Per the
+  [Bedrock IAM role docs](https://docs.langchain.com/langsmith/llm-gateway-provider-authentication#use-an-iam-role), the
+  dedicated gateway role grants:
+  - `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on foundation models, inference profiles, and `arn:aws:bedrock:*:<account-id>:project/*` (needed for cross-region OpenAI Responses API calls), plus `bedrock:ListFoundationModels` and `bedrock:GetFoundationModel` on `*`
   - `bedrock:CallWithBearerToken` and `bedrock-mantle:CallWithBearerToken` on `*` (short-term Bedrock API keys)
-  - `bedrock-mantle:Get*`, `bedrock-mantle:List*`, and `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:*:<account-id>:project/*` (read and inference only, without Mantle project management)
+  - `bedrock-mantle:Get*`, `bedrock-mantle:List*`, `bedrock-mantle:CreateInference`, and `bedrock-mantle:CountTokens` on `arn:aws:bedrock-mantle:*:<account-id>:project/*` (read, inference, and token counting without Mantle project management)
 
-  If you manage the role yourself outside `enable_bedrock_access`, attach those two statements to it, plus `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the foundation models and inference profiles you use.
+  When `enable_bedrock_access = false`, `init-values.sh` annotates `agentGateway` with the shared LangSmith IRSA role.
+  If you manage the role yourself outside `enable_bedrock_access`, attach all three statement groups above to it.
 - **Timeouts.** The chart's frontend allows 900 s on `/gateway` for long model calls. In front of it:
   - Envoy Gateway: Terraform adds `/gateway` to the `langsmith-fleet-streams` HTTPRoute, which removes Envoy's 15 s
     request timeout on that path. Terraform creates the route only when `langsmith_domain` is set. Without a domain,
@@ -1501,7 +1502,7 @@ Runs `helm/scripts/init-values.sh`. This script is the bridge between Pass 1 and
    - `enable_insights = true` → `langsmith-values-insights.yaml`
    - `enable_polly = true` → `langsmith-values-polly.yaml`
    - `enable_fleet = true` → `langsmith-values-fleet.yaml`
-   - `enable_llm_gateway = true` → the gateway with the LangSmith IRSA role, and Presidio with `enable_gateway_pii_redaction = true` (see [LLM Gateway](#llm-gateway))
+   - `enable_llm_gateway = true` → the gateway with its dedicated IRSA role when `enable_bedrock_access = true` (or the shared LangSmith IRSA role otherwise), and Presidio with `enable_gateway_pii_redaction = true` (see [LLM Gateway](#llm-gateway))
    - `enable_sso_oidc = true` → `langsmith-values-sso.yaml`
    - `enable_smithdb = true` → `langsmith-values-smithdb.yaml`, and the SmithDB bucket, role, and cache from Terraform
 

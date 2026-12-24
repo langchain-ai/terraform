@@ -15,6 +15,7 @@ TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
 FAILURES=0
 IRSA_ARN="arn:aws:iam::123456789012:role/llmgw-test-langsmith"
+LLM_GATEWAY_IRSA_ARN="arn:aws:iam::123456789012:role/llmgw-test-llm-gateway-irsa"
 
 mkdir -p "$TEST_TMP/bin"
 # Outputs come from MOCK_TF_* variables; an unset one fails like a missing output.
@@ -30,6 +31,7 @@ esac
 case "$key" in
   bucket_name) echo "llmgw-test-bucket" ;;
   langsmith_irsa_role_arn) echo "$MOCK_IRSA_ARN" ;;
+  llm_gateway_irsa_role_arn) [[ -n "${MOCK_LLM_GATEWAY_IRSA_ARN:-}" ]] && echo "$MOCK_LLM_GATEWAY_IRSA_ARN" || exit 1 ;;
   enable_envoy_gateway) echo "$MOCK_TF_ENVOY" ;;
   enable_istio_gateway) echo "false" ;;
   *) exit 1 ;;
@@ -135,6 +137,24 @@ else
   if [[ -n "$(lb_attributes "$root/helm/values/langsmith-values-overrides.yaml")" ]]; then
     fail "Envoy run wrote an ALB annotation"
   fi
+fi
+
+# With enable_bedrock_access = true, agentGateway gets the dedicated gateway IRSA role instead of the shared role.
+root=$(new_tree bedrock-dedicated-role $'enable_llm_gateway = true\nenable_bedrock_access = true')
+if ! MOCK_LLM_GATEWAY_IRSA_ARN="$LLM_GATEWAY_IRSA_ARN" run_init "$root" false; then
+  fail "Bedrock dedicated role run failed: $(tail -5 "$root/out.log")"
+else
+  gw=$(block agentGateway "$root/helm/values/langsmith-values-overrides.yaml")
+  grep -Eq "eks\.amazonaws\.com/role-arn: [\"']?${LLM_GATEWAY_IRSA_ARN}[\"']?\$" <<< "$gw" \
+    || fail "agentGateway did not receive the dedicated LLM Gateway IRSA role"
+fi
+
+# Missing llm_gateway_irsa_role_arn output is refused when both flags are true.
+root=$(new_tree bedrock-missing-output $'enable_llm_gateway = true\nenable_bedrock_access = true')
+if MOCK_LLM_GATEWAY_IRSA_ARN="" run_init "$root" false; then
+  fail "missing llm_gateway_irsa_role_arn exited 0"
+elif ! grep -q 'llm_gateway_irsa_role_arn is empty' "$root/out.log"; then
+  fail "missing llm_gateway_irsa_role_arn failed without the expected error"
 fi
 
 if (( FAILURES > 0 )); then

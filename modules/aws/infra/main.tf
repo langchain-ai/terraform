@@ -568,37 +568,6 @@ locals {
       }
     ]
   })
-
-  # The LLM Gateway turns the shared role's credentials into short-term Bedrock API keys and calls Bedrock and Bedrock Mantle with them.
-  # See https://docs.langchain.com/langsmith/llm-gateway-provider-authentication#use-an-iam-role
-  # This is a separate policy so that only the shared role gets it, and only with the gateway on: the Engine role never does.
-  langsmith_llm_gateway_bedrock_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      # Neither action supports a narrower resource.
-      {
-        Sid    = "BedrockApiKeys"
-        Effect = "Allow"
-        Action = [
-          "bedrock:CallWithBearerToken",
-          "bedrock-mantle:CallWithBearerToken",
-        ]
-        Resource = "*"
-      },
-      # The docs grant bedrock-mantle:*, which includes managing Mantle projects.
-      # These are only the read and inference actions of the AWS managed AmazonBedrockMantleInferenceAccess.
-      {
-        Sid    = "BedrockMantleInference"
-        Effect = "Allow"
-        Action = [
-          "bedrock-mantle:Get*",
-          "bedrock-mantle:List*",
-          "bedrock-mantle:CreateInference",
-        ]
-        Resource = "arn:aws:bedrock-mantle:*:${data.aws_caller_identity.current.account_id}:project/*"
-      }
-    ]
-  })
 }
 
 resource "aws_iam_role_policy" "langsmith_bedrock" {
@@ -608,15 +577,6 @@ resource "aws_iam_role_policy" "langsmith_bedrock" {
   role = module.eks.langsmith_irsa_role_name
 
   policy = local.langsmith_bedrock_policy
-}
-
-resource "aws_iam_role_policy" "langsmith_llm_gateway_bedrock" {
-  count = var.create_langsmith_irsa_role && var.enable_bedrock_access && var.enable_llm_gateway ? 1 : 0
-
-  name = "langsmith-llm-gateway-bedrock-access"
-  role = module.eks.langsmith_irsa_role_name
-
-  policy = local.langsmith_llm_gateway_bedrock_policy
 }
 
 # Trust is scoped to exactly one ServiceAccount, not a wildcard over the
