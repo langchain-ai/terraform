@@ -9,7 +9,7 @@ type: "troubleshooting"
 
 > Check the [LangSmith Self-Hosted Changelog](https://docs.langchain.com/langsmith/self-hosted-changelog) before upgrading for breaking changes and required variable updates.
 
-Run `aws eks update-kubeconfig --region <region> --name <cluster-name>` before using any `kubectl` commands.
+Run `source infra/scripts/set-kubeconfig.sh` before using any `kubectl` commands.
 
 ---
 
@@ -55,7 +55,7 @@ error: You must be logged in to the server (Unauthorized)
 **Fix:**
 
 ```bash
-aws eks update-kubeconfig --region <region> --name <cluster-name>
+source infra/scripts/set-kubeconfig.sh
 kubectl cluster-info
 
 # Verify the identity being used
@@ -689,7 +689,7 @@ When the webhook needs more time, for example while the cluster autoscaler adds 
 ### Cluster access
 
 ```bash
-aws eks update-kubeconfig --region <region> --name <cluster-name>
+source infra/scripts/set-kubeconfig.sh
 kubectl config current-context
 kubectl get nodes -o wide
 aws sts get-caller-identity
