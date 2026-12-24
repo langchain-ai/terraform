@@ -270,6 +270,8 @@ clickhouse_source = "in-cluster"
 # Optional: LangSmith Configuration
 #------------------------------------------------------------------------------
 langsmith_namespace = "langsmith"
+# The gateway answers only to this name. Set your own, or "" to serve on the
+# gateway IP. Leaving it out keeps the placeholder langsmith.example.com.
 langsmith_domain    = "langsmith.example.com"
 
 # License key (sensitive — use environment variable, not this file)
@@ -291,6 +293,7 @@ langsmith_helm_chart_version = ""
 #
 # Pass 1 — HTTP only (get the Gateway IP):
 #   tls_certificate_source = "none"
+#   langsmith_domain       = ""
 #   terraform apply
 #   # Note the gateway IP from terraform output or: kubectl get gateway -n envoy-gateway-system
 #   # Point your DNS A record to the gateway IP, then wait for DNS to propagate.
@@ -298,6 +301,7 @@ langsmith_helm_chart_version = ""
 # Pass 2 — Enable TLS:
 #   tls_certificate_source = "letsencrypt"
 #   letsencrypt_email       = "you@example.com"
+#   langsmith_domain        = "langsmith.example.com"   # The name you pointed at the gateway IP
 #   terraform apply
 #   # cert-manager will provision the certificate automatically.
 #

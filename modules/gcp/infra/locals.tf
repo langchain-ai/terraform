@@ -323,6 +323,9 @@ locals {
   #----------------------------------------------------------------------------
   # Computed Values
   #----------------------------------------------------------------------------
+  # The ingress IP output can hold a placeholder such as "pending", which must not end up in a URL.
+  gateway_ip     = var.install_ingress ? try(regex("^[0-9.]+$", module.ingress[0].external_ip), "") : ""
+  langsmith_host = var.langsmith_domain != "" ? var.langsmith_domain : local.gateway_ip
 
   #----------------------------------------------------------------------------
   # Feature Flags

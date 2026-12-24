@@ -864,3 +864,114 @@ run "in_cluster_redis_plans_nothing" {
     error_message = "redis_source = in-cluster still planned Memorystore"
   }
 }
+
+# ── LangSmith URL ────────────────────────────────────────────────────────────
+
+run "url_without_tls_or_domain_uses_the_gateway_ip" {
+  command = plan
+
+  override_module {
+    target  = module.ingress
+    outputs = { external_ip = "203.0.113.10" }
+  }
+
+  variables {
+    install_ingress        = true
+    tls_certificate_source = "none"
+    langsmith_domain       = ""
+  }
+
+  assert {
+    condition     = output.langsmith_url == "http://203.0.113.10"
+    error_message = "langsmith_url is not the gateway IP over http"
+  }
+  assert {
+    condition     = strcontains(output.next_steps, "Not needed: langsmith_domain is empty")
+    error_message = "next_steps asks for a DNS record with no domain set"
+  }
+}
+
+run "url_before_the_gateway_has_an_ip_is_not_a_broken_link" {
+  command = plan
+
+  override_module {
+    target  = module.ingress
+    outputs = { external_ip = "pending" }
+  }
+
+  variables {
+    install_ingress        = true
+    tls_certificate_source = "none"
+    langsmith_domain       = ""
+  }
+
+  assert {
+    condition     = output.langsmith_url == "No langsmith_domain set and no gateway IP yet"
+    error_message = "langsmith_url is built from a placeholder"
+  }
+}
+
+run "url_with_tls_uses_the_domain" {
+  command = plan
+
+  variables {
+    install_ingress        = false
+    tls_certificate_source = "letsencrypt"
+    letsencrypt_email      = "ops@example.com"
+    langsmith_domain       = "langsmith.example.com"
+  }
+
+  assert {
+    condition     = output.langsmith_url == "https://langsmith.example.com"
+    error_message = "langsmith_url is not the domain over https"
+  }
+  assert {
+    condition     = strcontains(output.next_steps, "Point langsmith.example.com →")
+    error_message = "next_steps does not name the domain to point at the gateway"
+  }
+}
+
+run "url_without_an_ingress_does_not_mention_a_gateway" {
+  command = plan
+
+  variables {
+    install_ingress        = false
+    tls_certificate_source = "none"
+    langsmith_domain       = ""
+  }
+
+  assert {
+    condition     = output.langsmith_url == "No langsmith_domain set"
+    error_message = "langsmith_url mentions a gateway that is not installed"
+  }
+  assert {
+    condition     = strcontains(output.next_steps, "Set langsmith_domain to the name your ingress serves")
+    error_message = "next_steps does not ask for the domain of the external ingress"
+  }
+}
+
+run "letsencrypt_without_a_domain_is_rejected" {
+  command = plan
+
+  variables {
+    tls_certificate_source = "letsencrypt"
+    letsencrypt_email      = "ops@example.com"
+    langsmith_domain       = ""
+  }
+
+  expect_failures = [terraform_data.validate_inputs]
+}
+
+run "a_region_with_two_digits_is_accepted" {
+  command = plan
+
+  variables {
+    region = "europe-west12"
+    zone   = "europe-west12-a"
+  }
+
+  assert {
+    condition     = strcontains(output.next_steps, "--region europe-west12")
+    error_message = "the region does not reach the cluster credentials command"
+  }
+}

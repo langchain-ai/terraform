@@ -130,6 +130,7 @@ gcp/
 │       ├── _common.sh          ← Shared helpers (tfvar parser, color/status helpers)
 │       ├── preflight.sh        ← Pre-Terraform tooling/auth/API checks
 │       ├── quickstart.sh       ← Interactive setup wizard — generates terraform.tfvars
+│       ├── test-quickstart.sh  ← Tests for the wizard (make test-quickstart)
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
 │       ├── manage-secrets.sh   ← Secret Manager CRUD (list/get/set/validate/delete)
@@ -434,7 +435,7 @@ make deploy
 | `storage_ttl_long_days` | `400` | no | GCS TTL for `ttl_l/` prefix |
 | `storage_force_destroy` | `false` | no | Allow bucket deletion with objects inside |
 | `langsmith_namespace` | `langsmith` | no | Kubernetes namespace for LangSmith |
-| `langsmith_domain` | `langsmith.example.com` | no | Fully qualified domain name |
+| `langsmith_domain` | `langsmith.example.com` | when letsencrypt | Fully qualified domain name, and the only name the gateway answers to. `""` serves on the gateway IP |
 | `langsmith_license_key` | `""` | no | License key — use `TF_VAR_langsmith_license_key` |
 | `langsmith_helm_chart_version` | `""` | no | Pin Helm chart version (empty = the pinned `~0.18.0` line; must be on the 0.18 line) |
 | `install_ingress` | `true` | no | Install Envoy Gateway via Terraform |

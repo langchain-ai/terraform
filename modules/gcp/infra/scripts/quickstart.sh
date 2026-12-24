@@ -46,9 +46,9 @@ _ask() {
     fi
     read -r _REPLY
     _REPLY="${_REPLY:-$default}"
-    # Reject shell metacharacters that could cause injection in heredocs
-    if [[ "$_REPLY" =~ [\`\$\!\\] ]]; then
-      _red "  ERROR: value must not contain \`, \$, !, or \\ characters. Try again."
+    # Answers are written into quoted strings in terraform.tfvars, where a quote ends the string and %{ starts a template.
+    if [[ "$_REPLY" =~ [\`\"\$\!\\] || "$_REPLY" == *"%{"* ]]; then
+      _red "  ERROR: enter a plain value without quotes, \`, \$, !, %{, or \\. Try again."
       echo ""
       continue
     fi
@@ -77,25 +77,46 @@ _ask_choice() {
     printf "    %d) %s\n" "$i" "$opt"
     ((i++))
   done
-  printf "  Choice: "
-  read -r _CHOICE
-  if ! [[ "$_CHOICE" =~ ^[0-9]+$ ]] || (( _CHOICE < 1 || _CHOICE > ${#options[@]} )); then
-    _red "Invalid selection."; echo ""
-    exit 1
-  fi
-}
-
-_ask_int() {
-  local prompt="$1" default="${2:-}"
   while true; do
-    _ask "$prompt" "$default"
-    if [[ "$_REPLY" =~ ^[0-9]+$ ]]; then
-      break
-    fi
-    _red "  ERROR: must be a number. Try again."
+    printf "  Choice: "
+    read -r _CHOICE
+    [[ "$_CHOICE" =~ ^[1-9]$ ]] && (( _CHOICE <= ${#options[@]} )) && break
+    _red "  ERROR: enter a number from 1 to ${#options[@]}. Try again."
     echo ""
   done
 }
+
+# The checks below ask again for an answer that terraform plan, GCP, or the gateway would refuse.
+
+# _ask_valid <prompt> <default> <regex> <what a valid answer is>
+_ask_valid() {
+  while true; do
+    _ask "$1" "$2"
+    [[ "$_REPLY" =~ $3 ]] && break
+    _red "  ERROR: $4. Try again."
+    echo ""
+  done
+}
+
+# _ask_int <prompt> <default> <min> <max>
+_ask_int() {
+  while true; do
+    _ask "$1" "$2"
+    if [[ "$_REPLY" =~ ^[0-9]{1,6}$ ]]; then
+      _REPLY=$((10#$_REPLY))
+      (( _REPLY >= $3 && _REPLY <= $4 )) && break
+    fi
+    _red "  ERROR: must be a whole number from $3 to $4. Try again."
+    echo ""
+  done
+}
+
+EMAIL_PATTERN='^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+# The last part starts with a letter, so an IP address is not a domain: a Gateway listener hostname cannot be an IP.
+DOMAIN_PATTERN='^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$'
+# Labels go on GCP resources and Kubernetes objects, so a value follows both sets of rules.
+LABEL_PATTERN='^([a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?)?$'
+LABEL_RULES="must be up to 63 lowercase letters, digits, '_' or '-', starting and ending with a letter or digit (write name@example.com as name_example_com)"
 
 _section() {
   echo ""
@@ -144,47 +165,36 @@ _section "2. GCP Project & Naming"
 # Try to auto-detect project from gcloud
 _default_project=$(gcloud config get-value project 2>/dev/null) || _default_project=""
 
-_ask "GCP project ID" "${_default_project}"
+_ask_valid "GCP project ID" "${_default_project}" '^[a-z][a-z0-9-]{4,28}[a-z0-9]$' \
+  "must be 6-30 lowercase letters, numbers, or hyphens, starting with a letter"
 PROJECT_ID="$_REPLY"
 
-while true; do
-  _ask "Company/team prefix (max 11 chars, lowercase)" "myco"
-  NAME_PREFIX="$_REPLY"
-  if [[ ${#NAME_PREFIX} -le 11 ]] && [[ "$NAME_PREFIX" =~ ^[a-z][a-z0-9-]*$ ]]; then
-    break
-  fi
-  _red "  ERROR: must be 1-11 lowercase alphanumeric chars (may include hyphens, must start with a letter)."
-  echo ""
-done
+_ask_valid "Company/team prefix (max 11 chars, lowercase)" "myco" '^[a-z][a-z0-9-]{0,10}$' \
+  "must be 1-11 lowercase letters, numbers, or hyphens, starting with a letter"
+NAME_PREFIX="$_REPLY"
 
-if [[ "$PROFILE" == "prod" ]]; then
-  _ask "Environment" "prod"
-else
-  _ask "Environment (dev, staging, test, uat)" "dev"
-fi
+_ask_valid "Environment (dev, staging, prod, test, uat)" "$PROFILE" '^(dev|staging|prod|test|uat)$' \
+  "must be one of: dev, staging, prod, test, uat"
 ENVIRONMENT="$_REPLY"
 
-_ask "GCP region" "us-west2"
+_ask_valid "GCP region" "us-west2" '^[a-z]+-[a-z]+[0-9]+$' "must be a region such as us-west2"
 REGION="$_REPLY"
 
 # Zone: default to first zone in the region
 _default_zone="${REGION}-a"
-_ask "GCP zone (for zonal resources)" "$_default_zone"
+_ask_valid "GCP zone (for zonal resources)" "$_default_zone" "^${REGION}-[a-z]\$" "must be a zone in ${REGION}"
 ZONE="$_REPLY"
 
-_ask "Owner (team or person, for labels)" "platform-team"
+_ask_valid "Owner (team or person, for labels)" "platform-team" "$LABEL_PATTERN" "$LABEL_RULES"
 OWNER="$_REPLY"
 
-_ask "Cost center (for billing, leave blank to skip)" ""
+_ask_valid "Cost center (for billing, leave blank to skip)" "" "$LABEL_PATTERN" "$LABEL_RULES"
 COST_CENTER="$_REPLY"
 
-while true; do
-  _ask "Initial org admin email" "${LANGSMITH_ADMIN_EMAIL:-}"
-  ADMIN_EMAIL="$_REPLY"
-  [[ -n "$ADMIN_EMAIL" ]] && break
-  _red "  ERROR: this value is required. Try again."
-  echo ""
-done
+_default_email="${LANGSMITH_ADMIN_EMAIL:-}"
+[[ "$_default_email" =~ $EMAIL_PATTERN ]] || _default_email=""
+_ask_valid "Initial org admin email" "$_default_email" "$EMAIL_PATTERN" "must be an email address"
+ADMIN_EMAIL="$_REPLY"
 
 echo ""
 printf "  Resources will be named: $(_cyan "${NAME_PREFIX}-${ENVIRONMENT}")-{resource}\n"
@@ -222,11 +232,12 @@ if [[ "$USE_AUTOPILOT" == "false" ]]; then
   echo ""
   _ask "Machine type" "$MACHINE_TYPE"
   MACHINE_TYPE="$_REPLY"
-  _ask_int "Initial node count" "$NODE_COUNT"
+  _ask_int "Initial node count" "$NODE_COUNT" 1 100
   NODE_COUNT="$_REPLY"
-  _ask_int "Min nodes (autoscaling)" "$NODE_MIN"
+  _ask_int "Min nodes (autoscaling)" "$NODE_MIN" 1 1000
   NODE_MIN="$_REPLY"
-  _ask_int "Max nodes (autoscaling)" "$NODE_MAX"
+  (( NODE_MAX >= NODE_MIN )) || NODE_MAX="$NODE_MIN"
+  _ask_int "Max nodes (autoscaling)" "$NODE_MAX" "$NODE_MIN" 1000
   NODE_MAX="$_REPLY"
 fi
 
@@ -278,7 +289,7 @@ if [[ "$PG_SOURCE" == "external" ]]; then
   echo ""
   _ask "Cloud SQL tier (vCPU-RAM in MB)" "$PG_TIER"
   PG_TIER="$_REPLY"
-  _ask_int "Cloud SQL disk size (GB)" "$PG_DISK"
+  _ask_int "Cloud SQL disk size (GB)" "$PG_DISK" 10 65536
   PG_DISK="$_REPLY"
   if [[ "$PROFILE" == "prod" ]]; then
     _ask_yn "Enable Cloud SQL HA (REGIONAL)?" "y" && PG_HA="true" || PG_HA="false"
@@ -290,7 +301,7 @@ fi
 REDIS_MEMORY=5
 if [[ "$REDIS_SOURCE" == "external" ]]; then
   [[ "$PROFILE" != "prod" ]] && REDIS_MEMORY=2
-  _ask_int "Memorystore memory size (GB)" "$REDIS_MEMORY"
+  _ask_int "Memorystore memory size (GB)" "$REDIS_MEMORY" 1 300
   REDIS_MEMORY="$_REPLY"
 fi
 
@@ -312,7 +323,7 @@ fi
 
 if [[ "$CH_SOURCE" != "in-cluster" ]]; then
   echo ""
-  _ask "ClickHouse host" ""
+  _ask_valid "ClickHouse host" "" '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' "must be a host name, without https:// or a port"
   CH_HOST="$_REPLY"
   # Not prompted for: a password belongs in the environment, not in tfvars.
   # infra/main.tf requires it whenever clickhouse_source != "in-cluster", so
@@ -341,7 +352,7 @@ case "$_CHOICE" in
   1)
     TLS_SOURCE="letsencrypt"
     echo ""
-    _ask "Email for Let's Encrypt registration" ""
+    _ask_valid "Email for Let's Encrypt registration" "" "$EMAIL_PATTERN" "must be an email address"
     LE_EMAIL="$_REPLY"
     ;;
   2)
@@ -359,11 +370,16 @@ case "$_CHOICE" in
     ;;
 esac
 
-if [[ "$TLS_SOURCE" != "none" ]]; then
-  echo ""
-  _ask "LangSmith domain (e.g. langsmith.example.com)" ""
-  DOMAIN="$_REPLY"
+echo ""
+if [[ "$TLS_SOURCE" == "letsencrypt" ]]; then
+  _ask_valid "LangSmith domain" "" "$DOMAIN_PATTERN" "Let's Encrypt needs a domain name, such as langsmith.example.com"
+else
+  _blank="blank = use the gateway IP"
+  [[ "$TLS_SOURCE" == "existing" ]] && _blank="$_blank, which your certificate must cover"
+  _ask_valid "LangSmith domain ($_blank)" "" "^\$|$DOMAIN_PATTERN" \
+    "must be a domain name, such as langsmith.example.com, or blank"
 fi
+DOMAIN="$_REPLY"
 
 INSTALL_INGRESS="true"
 
@@ -445,9 +461,9 @@ TTL_SHORT=14
 TTL_LONG=400
 
 if [[ "$PROFILE" == "prod" ]]; then
-  _ask_int "Short-lived trace TTL (days, ttl_s/ prefix)" "14"
+  _ask_int "Short-lived trace TTL (days, ttl_s/ prefix)" "14" 1 3650
   TTL_SHORT="$_REPLY"
-  _ask_int "Long-lived trace TTL (days, ttl_l/ prefix)" "400"
+  _ask_int "Long-lived trace TTL (days, ttl_l/ prefix)" "400" 1 3650
   TTL_LONG="$_REPLY"
 else
   printf "  $(_dim "Using defaults: short=14d, long=400d. Edit terraform.tfvars to change.")\n"
@@ -556,7 +572,8 @@ tls_certificate_source = "${TLS_SOURCE}"
 TFVARS
 
 [[ -n "$LE_EMAIL" ]] && echo "letsencrypt_email      = \"${LE_EMAIL}\"" >> "$OUTPUT"
-[[ -n "$DOMAIN" ]]   && echo "langsmith_domain       = \"${DOMAIN}\""   >> "$OUTPUT"
+# Always written: without it, Terraform uses langsmith.example.com and the gateway answers to that name only.
+echo "langsmith_domain       = \"${DOMAIN}\"" >> "$OUTPUT"
 
 cat >> "$OUTPUT" << TFVARS
 
@@ -622,7 +639,7 @@ printf "  %-22s %s\n" "PostgreSQL:" "$PG_SOURCE"
 printf "  %-22s %s\n" "Redis:"      "$REDIS_SOURCE"
 printf "  %-22s %s\n" "ClickHouse:" "$CH_SOURCE"
 printf "  %-22s %s\n" "TLS:"        "$TLS_SOURCE"
-[[ -n "$DOMAIN" ]] && printf "  %-22s %s\n" "Domain:" "$DOMAIN"
+printf "  %-22s %s\n" "Domain:"     "${DOMAIN:-none (gateway IP)}"
 printf "  %-22s %s\n" "Features:"   "deployments=${ENABLE_DEPLOYMENTS}  agent_builder=${ENABLE_AGENT_BUILDER}  insights=${ENABLE_INSIGHTS}"
 printf "  %-22s %s\n" "SmithDB:"    "$ENABLE_SMITHDB${_smithdb_sizing:+ (${_smithdb_sizing}, ${_smithdb_cache}, dual write)}"
 

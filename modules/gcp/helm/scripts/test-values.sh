@@ -98,6 +98,7 @@ STUB
 # The external ClickHouse Secret exists.
 # CLICKHOUSE_SECRET (present, missing, error) sets the answer for the ClickHouse
 # Secret, and KUBECTL_LOG names a file that records each call.
+# GATEWAY_IP is the address of this deployment's Gateway.
 cat > "$STUB_BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
 [[ -z "${KUBECTL_LOG:-}" ]] || echo "kubectl $*" >> "$KUBECTL_LOG"
@@ -108,6 +109,7 @@ case "$*" in
       missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
       *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
     esac ;;
+  "get gateway vt-test-gateway "*) printf '%s' "${GATEWAY_IP:-}"; exit 0 ;;
 esac
 echo "values test: unexpected kubectl $*" >&2
 exit 1
@@ -561,6 +563,19 @@ deploy_checks "$dir" 2> "$dir/check.err" || problems+=("deploy.sh's checks stop 
 run_init "$dir" || problems+=("init-values.sh failed after the refresh: $(tail -n 1 "$dir/init.log")")
 [[ "$(value "$dir" config hostname || true)" == 34.0.0.20 ]] || problems+=("a re-run of init-values.sh lost the refreshed Gateway IP")
 report "the Gateway IP refresh keeps the file sealed and current" ${problems[@]+"${problems[@]}"}
+
+# When the load balancer is slow, Terraform records a message in place of the IP.
+problems=()
+dir="$TEST_TMP/slow-gateway-ip"
+make_case ip "$dir"
+printf 'WARNING: External IP not available yet' > "$dir/infra/outputs/ingress_ip"
+run_init "$dir" || problems+=("init-values.sh failed without an IP: $(tail -n 1 "$dir/init.log")")
+[[ -z "$(value "$dir" config hostname || true)" ]] || problems+=("the message is written as the hostname")
+grep -q 'WARNING: hostname is empty' "$dir/init.log" || problems+=("the empty hostname is not reported")
+(export GATEWAY_IP=34.0.0.30; run_init "$dir") || problems+=("a re-run failed: $(tail -n 1 "$dir/init.log")")
+[[ "$(value "$dir" config hostname || true)" == 34.0.0.30 ]] || problems+=("a re-run does not take the IP from the cluster")
+[[ "$(value "$dir" config deployment url || true)" == https://34.0.0.30 ]] || problems+=("config.deployment.url is not the IP from the cluster")
+report "a Gateway IP that arrives after terraform apply is taken from the cluster" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/legacy"
