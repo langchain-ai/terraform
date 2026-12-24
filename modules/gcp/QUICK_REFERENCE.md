@@ -120,7 +120,7 @@ sizing_profile = "production"   # default | minimum | dev | production | product
 |---|---|
 | `default` | Chart defaults — quick tests, no overlay applied |
 | `minimum` | Absolute floor — fits e2-standard-4; use for cost parking or CI smoke tests |
-| `dev` | Single replica, minimal resources — dev/CI environments |
+| `dev` | Single replica, no autoscaling, minimal resources — dev/CI environments |
 | `production` | Multi-replica with HPA — recommended for real workloads |
 | `production-large` | High-memory / high-CPU — 50+ users or 1000+ traces/sec |
 

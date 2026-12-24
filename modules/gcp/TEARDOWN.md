@@ -57,6 +57,8 @@ Pass 2              — Uninstall LangSmith Helm release
 Pass 1              — Destroy all GCP infrastructure (terraform destroy)
 ```
 
+> **Authorized networks:** With `gke_master_authorized_cidrs` set, check that your current public IP is in the list before you start, and again before A6. If the cluster is unreachable, `make uninstall` can leave the Helm release in `uninstalling`, and `make destroy` skips the Gateway delete. Add the new address to `terraform.tfvars`, and apply it with `-target=module.gke_cluster`. Then repeat the step.
+
 ## A1 — Remove LangGraph Platform Deployments (if enabled)
 
 If Pass 3 (LangSmith Deployments) was enabled, remove LGP resources before uninstalling Helm.

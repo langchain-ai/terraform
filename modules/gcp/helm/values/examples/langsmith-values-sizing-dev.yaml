@@ -28,6 +28,11 @@
 # Covers ALL chart components including infrastructure (ClickHouse, operator,
 # agent-builder servers) — not just the application pods.
 #
+# Why autoscaling is turned off per component:
+#   langsmith-values.yaml turns it on. The queue's liveness probe starts a Python
+#   process every minute, and on the small CPU request below that alone holds the
+#   queue at its maximum replicas, on an idle install.
+#
 # Kept deliberately in step with the AWS and Azure dev profiles. Divergence
 # here is what produced the GCP-only playground/listener/fleet-tool-server
 # OOM crashloops on chart 0.16.
@@ -46,6 +51,9 @@ backend:
       limits:
         cpu: "1"
         memory: "2Gi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 frontend:
   deployment:
@@ -57,6 +65,9 @@ frontend:
       limits:
         cpu: "500m"
         memory: "512Mi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 platformBackend:
   deployment:
@@ -68,6 +79,9 @@ platformBackend:
       limits:
         cpu: "1"
         memory: "1Gi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 playground:
   deployment:
@@ -83,6 +97,9 @@ playground:
       limits:
         cpu: "500m"
         memory: "2Gi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 queue:
   deployment:
@@ -94,6 +111,9 @@ queue:
       limits:
         cpu: "1"
         memory: "2Gi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 ingestQueue:
   deployment:
@@ -116,6 +136,9 @@ aceBackend:
       limits:
         cpu: "500m"
         memory: "1Gi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 # -- Deployments feature components --------------------------------------------
 
@@ -129,6 +152,9 @@ hostBackend:
       limits:
         cpu: "1"
         memory: "1Gi"
+  autoscaling:
+    hpa:
+      enabled: false
 
 listener:
   deployment:

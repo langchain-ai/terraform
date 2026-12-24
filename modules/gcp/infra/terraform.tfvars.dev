@@ -31,9 +31,10 @@ cost_center = "engineering"
 #------------------------------------------------------------------------------
 # GKE: counts are per zone, and a region usually has three zones
 #------------------------------------------------------------------------------
-# 1 per zone is 3 nodes with 12 vCPU and 48 GB. The dev sizing requests about
-# 7 vCPU and 19 GiB, in-cluster ClickHouse included. With Deployments, Agent
-# Builder, Insights and Polly it requests about 11 vCPU: use e2-standard-8.
+# 1 per zone is 3 nodes with 12 vCPU and 48 GB. The dev sizing and the GKE system
+# pods together request about 7 vCPU and 20 GiB, in-cluster ClickHouse included.
+# With Deployments, Agent Builder, Insights and Polly that is about 12 vCPU: use
+# e2-standard-8.
 gke_machine_type        = "e2-standard-4" # 4 vCPU, 16 GB
 gke_node_count          = 1
 gke_min_nodes           = 1

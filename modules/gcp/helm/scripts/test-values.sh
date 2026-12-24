@@ -167,7 +167,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sizing-dev sso in-cluster-db ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -193,6 +193,7 @@ case_tfvars() {
     smithdb) printf '%s\n' 'enable_smithdb = true' 'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' ;;
     sizing-production) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' ;;
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
+    sizing-dev) echo 'sizing_profile = "dev"' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     in-cluster-db) printf '%s\n' 'postgres_source = "in-cluster"' 'redis_source = "in-cluster"' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
@@ -424,6 +425,12 @@ check_case() {
       ;;
     sizing-production) expect_order "$dir" production ;;
     sizing-minimum) expect_order "$dir" minimum ;;
+    sizing-dev)
+      expect_order "$dir" dev
+      if grep -q '^kind: HorizontalPodAutoscaler' "$out"; then
+        echo "the dev profile runs an autoscaler"
+      fi
+      ;;
     sso)
       [[ "$(value "$dir" config oauth enabled || true)" == true ]] || echo "config.oauth.enabled is not true"
       [[ "$(value "$dir" config basicAuth enabled || true)" == false ]] || echo "config.basicAuth.enabled is not false"
