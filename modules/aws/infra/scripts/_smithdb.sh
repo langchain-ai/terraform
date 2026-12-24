@@ -23,6 +23,30 @@ _smithdb_require_enabled() {
   done
 }
 
+# _clickhouse_removed_check <release> <namespace>
+# A default 0.18 install runs ClickHouse next to SmithDB, so the SmithDB flags do not show whether ClickHouse was removed. Only the live release does.
+# Returns 0 for a new install or a release with ClickHouse off, and 1, with the reason, otherwise. A failed lookup returns 1.
+# The status flags stand in for helm list -a, which Helm 4 removed.
+_clickhouse_removed_check() {
+  local release="$1" namespace="$2" found clickhouse
+  found=$(helm list -n "$namespace" --deployed --failed --pending --filter "^${release}\$" -q) || {
+    echo "ERROR: could not list the Helm releases in $namespace, so the ClickHouse check cannot run." >&2
+    return 1
+  }
+  [[ -n "$found" ]] || return 0
+  clickhouse=$(helm get values "$release" -n "$namespace" --all -o json |
+    jq -r 'if .clickhouse then .clickhouse.enabled != false else false end') || clickhouse=""
+  case "$clickhouse" in
+    false) return 0 ;;
+    true)
+      echo "ERROR: release $release still has ClickHouse on, and this deploy would turn it off." >&2
+      echo "       That deletes an in-cluster ClickHouse and its credentials Secret." >&2
+      echo "       On 0.18, finish the steps in SMITHDB.md, \"Upgrade prerequisites\". Then deploy again." >&2 ;;
+    *) echo "ERROR: could not read the values of release $release, so the ClickHouse check cannot run." >&2 ;;
+  esac
+  return 1
+}
+
 # Node scheduling comes from the generated overrides (see _smithdb_pool_scheduling).
 # --set-json replaces a map, whereas another YAML overlay merges it, so the legacy
 # service resources are cleared here: the chart tier controls EBS workloads, while

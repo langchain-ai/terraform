@@ -151,6 +151,46 @@ jq -e '
 ' "$TEST_DIR/values.json" >/dev/null
 echo "PASS: generated overrides schedule SmithDB on the managed pool"
 
+# deploy.sh must not turn off a ClickHouse that the live release still runs.
+# The fake helm is on PATH only inside the subshell, so the real helm above is untouched. Like Helm 4, it has no list -a.
+# A refusal must name its reason.
+mkdir "$TEST_DIR/helm-bin"
+cat > "$TEST_DIR/helm-bin/helm" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  list)
+    [[ " $* " != *" -a "* ]] || { echo "Error: unknown shorthand flag: 'a' in -a" >&2; exit 1; }
+    [[ "$CASE" != list_failure ]] || exit 1
+    [[ "$CASE" == new_install ]] || echo langsmith ;;
+  get)
+    case "$CASE" in
+      clickhouse_off) echo '{"clickhouse":{"enabled":false}}' ;;
+      clickhouse_on) echo '{"clickhouse":{"enabled":true}}' ;;
+      chart_without_the_switch) echo '{"clickhouse":{"external":{"enabled":false}}}' ;;
+      chart_without_clickhouse) echo '{"smithdb":{"enabled":true}}' ;;
+      *) exit 1 ;;
+    esac ;;
+  *) echo "Unexpected helm call: $*" >&2; exit 2 ;;
+esac
+MOCK
+chmod +x "$TEST_DIR/helm-bin/helm"
+for CASE in new_install clickhouse_off chart_without_clickhouse clickhouse_on chart_without_the_switch list_failure values_failure; do
+  export CASE
+  case "$CASE" in
+    new_install|clickhouse_off|chart_without_clickhouse) want="" ;;
+    list_failure) want="could not list the Helm releases" ;;
+    values_failure) want="could not read the values" ;;
+    *) want="still has ClickHouse on" ;;
+  esac
+  if (PATH="$TEST_DIR/helm-bin:$PATH" _clickhouse_removed_check langsmith langsmith) 2> "$TEST_DIR/clickhouse.err"; then
+    [[ -z "$want" ]] || { echo "FAIL: the ClickHouse check accepted $CASE"; exit 1; }
+  elif [[ -z "$want" ]] || ! grep -qF "$want" "$TEST_DIR/clickhouse.err"; then
+    echo "FAIL: the ClickHouse check refused $CASE"; cat "$TEST_DIR/clickhouse.err"; exit 1
+  fi
+  echo "PASS: ClickHouse check, $CASE"
+done
+
 # deploy.sh stops when the tier's largest pod fits no SmithDB node. The fake kubectl
 # is on PATH only inside the subshell, and reports approximate EKS allocatable values
 # for each instance type. An unknown tier is left to the chart, without a node lookup.

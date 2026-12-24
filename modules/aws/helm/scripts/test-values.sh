@@ -777,6 +777,18 @@ found=$(grep -oE -- '(^|[[:space:](])(-f|--values|--set-file)[ =]"?[^ )]*' "$TES
   problems+=("deploy.sh passes these values files to the LangSmith release: ${found//$'\n'/, }; want only the two files")
 report "deploy.sh applies only the two values files" ${problems[@]+"${problems[@]}"}
 
+# deploy.sh checks for a live ClickHouse after it points kubectl at this cluster
+# and before the Helm upgrade of the LangSmith release.
+problems=()
+order=$(awk -v kube='_use_cluster_kubeconfig "$_cluster_name"' '
+  index($0, kube) == 1 && !k { k = NR }
+  /^_clickhouse_removed_check / && !c { c = NR }
+  /helm upgrade --install "\$RELEASE_NAME"/ && !u { u = NR }
+  END { print (k && c > k && u > c) ? "ok" : "kubeconfig " k ", check " c ", upgrade " u }
+' "$SCRIPT_DIR/deploy.sh")
+[[ "$order" == ok ]] || problems+=("the lines are out of order: $order")
+report "deploy.sh checks for a live ClickHouse before the Helm upgrade" ${problems[@]+"${problems[@]}"}
+
 # ── The example files ─────────────────────────────────────────────────────────
 # The base values set the sizing, and the feature overlays merge after them, so a
 # sizing key in an overlay would override the base values without notice.

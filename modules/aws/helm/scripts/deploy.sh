@@ -250,6 +250,9 @@ _custom_ca_secret_check "$NAMESPACE" "$_custom_ca_secret" "$_custom_ca_key" || e
 "$SCRIPT_DIR/preflight-check.sh"
 echo ""
 
+# Here, after kubectl and helm point at this cluster and before anything in it changes.
+_clickhouse_removed_check "$RELEASE_NAME" "$NAMESPACE" || exit 1
+
 # Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
 # chart 0.17 deletes. If the upgrade removes the driver while those volumes are
 # mounted, kubelet can no longer unmount them and the old sandbox-host pods hang in
