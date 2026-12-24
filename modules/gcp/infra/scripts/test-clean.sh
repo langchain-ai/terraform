@@ -100,6 +100,8 @@ setup "$DATA_STATE"; run "data sources do not block it" 0 "Removed: infra/terraf
 
 setup "$LIVE_STATE"; run "live resources block it" 1 "module.redis.google_redis_instance.this" none "y\ny\n"
 setup "$LIVE_STATE"; TRACE=1 run "bash -x does not print the state" 1 "still tracks resources" none "y\ny\n"
+many="$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf ', {"mode": "managed", "type": "terraform_data", "name": "r%s", "instances": [{}]}' "$i"; done)"
+setup "{\"resources\": [${many#, }]}"; run "a long list of live resources is shortened" 1 "... and 2 more" none "y\ny\n"
 setup "$DEPOSED_STATE"; run "a deposed resource blocks it" 1 "still tracks resources" none "y\ny\n"
 setup; PULL="$LIVE_STATE" run "live resources in remote state block it" 1 "still tracks resources" none "y\ny\n"
 setup "$LIVE_STATE"; PULL="$EMPTY_STATE" run "a live local state blocks it when another state is selected" 1 "infra/terraform.tfstate" none "y\ny\n"
@@ -111,7 +113,7 @@ PULL=UNINITIALIZED run "unreadable remote state can be overridden" 0 "Removed: i
 setup "not json"; PULL="$EMPTY_STATE" run "a damaged local state stops by default" 0 "Could not read infra/terraform.tfstate" none "\n"
 
 setup; rm "$M/infra/terraform.tfstate"
-run "a plain yes does not delete backups without a state" 0 "Aborted" none "y\ny\n"
+run "a plain yes does not delete backups without a state" 0 "No Terraform state found here" none "y\ny\n"
 run "backups without a state need the typed confirmation" 0 "Removed: infra/terraform.tfstate.backup" all "DELETE BACKUPS\ny\n"
 
 # setup-env.sh decides which secrets exist, so each key it can store must block the cleanup.
@@ -120,6 +122,7 @@ keys="$(sed -nE 's/^[[:space:]]*_sm_secret "([a-z-]+)".*/\1/p' "$SCRIPT_DIR/setu
 for key in $keys; do
   setup; SECRETS="langsmith-acme-dev-$key" run "a remaining $key blocks it" 1 "gcloud secrets delete langsmith-acme-dev-$key --project test-project" none "y\ny\n"
 done
+setup; SECRETS="langsmith-acme-dev-jwt-secret" run "the delete commands come with a warning about live deployments" 1 "still running needs these secrets" none "y\ny\n"
 setup; SECRETS="acme-dev-langsmith" run "a remaining Terraform secret blocks it" 1 "gcloud secrets delete acme-dev-langsmith " none "y\ny\n"
 setup; SECRETS="langsmith-acme-dev-two-jwt-secret langsmith-acme-jwt-secret other-acme-dev-langsmith" run "similar deployments' secrets do not block it" 0 "Removed: infra/terraform.tfvars" all "y\n"
 setup "" 'project_id = "test-project"\n'; SECRETS="langsmith-ls-prod-jwt-secret" run "unset names use the Terraform defaults" 1 "langsmith-ls-prod-jwt-secret" none "y\ny\n"

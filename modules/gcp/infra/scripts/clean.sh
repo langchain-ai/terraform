@@ -126,13 +126,22 @@ else:
 }
 
 _refuse_tracked() {
-  fail "$1 still tracks resources; refusing to clean. Run 'make destroy' first."
-  printf "%s\n" "$2" | sed 's/^/     /'
+  local count
+  count=$(grep -c . <<< "$2")
+  fail "$1 still tracks resources ($count); refusing to clean. Run 'make destroy' first."
+  sed -n '1,10s/^/     /p' <<< "$2"
+  [[ "$count" -le 10 ]] || echo "     ... and $((count - 10)) more"
   exit 1
 }
 
 if _state=$(_raw_state | _tracked); then
-  [[ -z "$_state" || "$_state" == "none" ]] || _refuse_tracked "Terraform state" "$_state"
+  if [[ "$_state" == "none" ]]; then
+    warn "No Terraform state found here, so nothing proves the infrastructure is gone."
+  elif [[ -n "$_state" ]]; then
+    _refuse_tracked "Terraform state" "$_state"
+  else
+    pass "Terraform state tracks no resources"
+  fi
 else
   # Without this way out, a deleted backend or .terraform/ would leave credentials on disk for good.
   _state=""
@@ -187,7 +196,8 @@ for _name in "${SECRET_KEYS[@]/#/langsmith-${BASE_NAME}-}" "${BASE_NAME}-langsmi
 done
 if [[ ${#_remaining[@]} -gt 0 ]]; then
   fail "${#_remaining[@]} secret(s) of this deployment remain in Secret Manager; refusing to clean."
-  info "Deleting a secret cannot be undone. If you no longer need them, run these, then 'make clean' again:"
+  warn "A deployment that is still running needs these secrets, and deleting them cannot be undone."
+  info "Only after 'make destroy' has finished, run these, then 'make clean' again:"
   for _name in "${_remaining[@]}"; do
     echo "     gcloud secrets delete $_name --project $PROJECT_ID"
   done
