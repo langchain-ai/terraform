@@ -63,26 +63,8 @@ INFRA_DIR="${LANGSMITH_INFRA_DIR:-$MODULE_DIR/infra}"
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 EXAMPLES_DIR="$HELM_DIR/values/examples"
 
-# ── tfvars parser ─────────────────────────────────────────────────────────────
-# Values are cut at the closing quote, or at an inline # for bare booleans and
-# numbers. Without that, `enable_smithdb = true  # step 9` reads as "true#step9"
-# and every gate below silently stays off. Keep identical to the other copies.
-_parse_tfvar() {
-  awk -v key="$1" '
-    $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-      sub(/^[^=]*=[[:space:]]*/, "")
-      if (substr($0, 1, 1) == "\"") { sub(/^"/, ""); sub(/".*$/, "") }
-      else { sub(/#.*$/, ""); gsub(/[[:space:]]+$/, "") }
-      print; exit
-    }
-  ' "$INFRA_DIR/terraform.tfvars" 2>/dev/null || true
-}
-_tfvar_is_true() {
-  local val
-  val=$(_parse_tfvar "$1")
-  [[ "$val" == "true" ]]
-}
-
+# shellcheck source=../../infra/scripts/_common.sh
+source "$MODULE_DIR/infra/scripts/_common.sh"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
 
@@ -140,6 +122,10 @@ _clickhouse_source=$(_parse_tfvar "clickhouse_source")
 _clickhouse_source="${_clickhouse_source:-in-cluster}"
 _sizing_profile=$(_parse_tfvar "sizing_profile")
 _sizing_profile="${_sizing_profile:-default}"
+_custom_ca_secret=$(_parse_tfvar "langsmith_custom_ca_secret_name")
+_custom_ca_key=$(_parse_tfvar "langsmith_custom_ca_secret_key")
+_custom_ca_key="${_custom_ca_key:-ca.crt}"
+_custom_ca_block=$(_custom_ca_values_block "$_custom_ca_secret" "$_custom_ca_key")
 _gateway_name="${_name_prefix}-${_environment}-gateway"
 _enable_smithdb=false
 _tfvar_is_true "enable_smithdb" && _enable_smithdb=true
@@ -186,6 +172,7 @@ echo "  redis_source           = $_redis_source"
 echo "  clickhouse_source      = $_clickhouse_source"
 echo "  sizing_profile         = $_sizing_profile"
 echo "  enable_smithdb         = $_enable_smithdb"
+[[ -z "$_custom_ca_secret" ]] || echo "  custom CA bundle       = ${_custom_ca_secret}/${_custom_ca_key}"
 echo ""
 
 # ── Terraform outputs ─────────────────────────────────────────────────────────
@@ -816,7 +803,7 @@ config:
     # URL used by the operator to build agent deployment endpoints.
     # Must match config.hostname with correct protocol — wrong value keeps
     # deployments stuck in DEPLOYING state.
-    url: "${_protocol}://${HOSTNAME}"
+    url: "${_protocol}://${HOSTNAME}"${_custom_ca_block}
   blobStorage:
     bucketName: "${BUCKET_NAME}"
     region: "${_region}"
@@ -919,9 +906,10 @@ _values_plan_tfvars project_id name_prefix environment region tls_certificate_so
   langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
   enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
   enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \
-  smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url
+  smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url \
+  langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key
 _values_plan_resolved langsmith_domain "$_domain"
-_values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh
+_values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh infra/scripts/_common.sh
 
 _values_write "$VALUES_DIR" "$EXAMPLES_DIR" || exit 1
 echo "Written: $VALUES_DIR/$_VALUES_BASE (the base values, from examples/)"

@@ -9,7 +9,7 @@
 
 .PHONY: help quickstart status status-quick setup-env secrets init plan apply destroy tf \
         preflight kubeconfig \
-        init-values test-values deploy uninstall deploy-all \
+        init-values test-values test-custom-ca deploy uninstall deploy-all \
         patch-lgp
 
 INFRA_DIR := infra
@@ -93,6 +93,9 @@ init-values: ## Write the two Helm values files from Terraform outputs
 
 test-values: ## Run init-values for each feature and check the two values files against the chart (needs helm)
 	$(HELM_DIR)/scripts/test-values.sh
+
+test-custom-ca: ## Test the custom CA values block and the deploy.sh Secret check (no cloud calls)
+	$(INFRA_DIR)/scripts/test-custom-ca.sh
 
 deploy: ## Deploy LangSmith via Helm
 	$(HELM_DIR)/scripts/deploy.sh

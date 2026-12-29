@@ -96,6 +96,7 @@ esac
 cat "$file"
 STUB
 # The external ClickHouse Secret exists.
+# CA_SECRET_KEYS lists the keys of the CA bundle Secret, which is missing when it is unset.
 # CLICKHOUSE_SECRET (present, missing, error) sets the answer for the ClickHouse
 # Secret, and KUBECTL_LOG names a file that records each call.
 cat > "$STUB_BIN/kubectl" <<'STUB'
@@ -108,6 +109,10 @@ case "$*" in
       missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
       *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
     esac ;;
+  "get secret langsmith-ca -n langsmith "* | "get secret local-ca -n langsmith "*)
+    [[ -n "${CA_SECRET_KEYS:-}" ]] || { echo "Error from server (NotFound): secrets \"$3\" not found" >&2; exit 1; }
+    printf '%s ' $CA_SECRET_KEYS
+    exit 0 ;;
 esac
 echo "values test: unexpected kubectl $*" >&2
 exit 1
@@ -167,7 +172,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso custom-ca in-cluster-db ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -194,6 +199,7 @@ case_tfvars() {
     sizing-production) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' ;;
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
+    custom-ca) printf '%s\n' 'langsmith_custom_ca_secret_name = "langsmith-ca"   # a comment' 'langsmith_custom_ca_secret_key = "bundle.pem"' ;;
     in-cluster-db) printf '%s\n' 'postgres_source = "in-cluster"' 'redis_source = "in-cluster"' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
       'enable_insights = true' 'enable_polly = true' 'enable_sandboxes = true' 'enable_smithdb = true' \
@@ -372,6 +378,8 @@ check_case() {
       [[ "$(value "$dir" config blobStorage bucketName || true)" == values-test-blob ]] || echo "config.blobStorage.bucketName is not values-test-blob"
       [[ "$(_values_resolved "$dir/values/$_VALUES_OVERRIDES" langsmith_domain)" == "$([[ "$name" == ip ]] || echo langsmith.example.com)" ]] ||
         echo "the header does not record the langsmith_domain output"
+      [[ -z "$(value "$dir" config customCa secretName || true)" ]] || echo "config.customCa is set although no CA bundle is named"
+      ! grep -q 'custom-ca-certificates.crt' "$out" || echo "the chart mounts a CA bundle although none is named"
       ;;
     deployments|tls-none)
       [[ "$(value "$dir" config deployment tlsEnabled || true)" == "$([[ "$name" == tls-none ]] && echo false || echo true)" ]] ||
@@ -429,6 +437,18 @@ check_case() {
       [[ "$(value "$dir" config basicAuth enabled || true)" == false ]] || echo "config.basicAuth.enabled is not false"
       grep -q 'name: langsmith-config$' <<< "$(manifest "$out" Deployment langsmith-backend | grep -A4 'name: OAUTH_CLIENT_ID$')" ||
         echo "the backend does not read OAUTH_CLIENT_ID from the Secret langsmith-config"
+      ;;
+    custom-ca)
+      [[ "$(value "$dir" config customCa secretName || true)" == langsmith-ca ]] || echo "config.customCa.secretName is not langsmith-ca"
+      [[ "$(value "$dir" config customCa secretKey || true)" == bundle.pem ]] || echo "config.customCa.secretKey is not bundle.pem"
+      # platform-backend signs users in, so it is the pod that calls an OIDC provider.
+      local svc
+      for svc in backend platform-backend; do
+        grep -q '/etc/ssl/certs/custom-ca-certificates.crt' <<< "$(manifest "$out" Deployment "langsmith-$svc" | grep -A1 'name: SSL_CERT_FILE$')" ||
+          echo "langsmith-$svc: SSL_CERT_FILE does not point at the CA bundle"
+        grep -q 'secretName: "*langsmith-ca"*$' <<< "$(manifest "$out" Deployment "langsmith-$svc")" ||
+          echo "langsmith-$svc: the Secret langsmith-ca is not mounted"
+      done
       ;;
     in-cluster-db)
       [[ "$(value "$dir" postgres external enabled || true)" == false ]] || echo "postgres.external.enabled is not false"
@@ -533,6 +553,52 @@ deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass 
 grep -q 'terraform.tfvars has enable_polly = "true"' "$dir/check.err" || problems+=("the checks do not name enable_polly")
 report "a terraform.tfvars change after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
 
+# Without these stops, a CA bundle or key set after make init-values would deploy without it.
+problems=()
+rm -f "$dir/values/$_VALUES_OVERRIDES"
+run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+for line in 'langsmith_custom_ca_secret_name = "langsmith-ca"' 'langsmith_custom_ca_secret_key = "bundle.pem"'; do
+  printf '%s\n' "$line" | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
+  deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass after terraform.tfvars got $line")
+  grep -qF "terraform.tfvars has $line" "$dir/check.err" || problems+=("the checks do not name $line")
+  run_init "$dir" || problems+=("init-values.sh failed with $line: $(tail -n 1 "$dir/init.log")")
+  [[ "$(value "$dir" config customCa secretKey || true)" == "$([[ "$line" == *bundle.pem* ]] && echo bundle.pem || echo ca.crt)" ]] ||
+    problems+=("config.customCa.secretKey is wrong after $line")
+done
+grep -q 'script infra/scripts/_common.sh sha256' "$dir/values/$_VALUES_OVERRIDES" || problems+=("the header does not record _common.sh, which writes the customCa block")
+report "a CA bundle or key set in terraform.tfvars after make init-values stops deploy.sh, and the key defaults to ca.crt" ${problems[@]+"${problems[@]}"}
+
+# The Secret check that deploy.sh runs, on written values files.
+# ca_check <keys in the Secret> <status> <text>: runs the check and records a problem unless both match.
+ca_check() {
+  local status=0
+  (export PATH="$STUB_BIN:$PATH" CA_SECRET_KEYS="$1"
+    _custom_ca_values_check langsmith "$dir/values/$_VALUES_BASE" "$dir/values/$_VALUES_OVERRIDES") > "$dir/ca.log" 2>&1 || status=$?
+  [[ "$status" == "$2" ]] || problems+=("the CA check returned $status, want $2, for a Secret with the keys '$1'")
+  if [[ -n "$3" ]]; then
+    grep -qF -- "$3" "$dir/ca.log" || problems+=("the CA check does not print: $3")
+  else
+    [[ ! -s "$dir/ca.log" ]] || problems+=("the CA check is not silent: $(head -1 "$dir/ca.log")")
+  fi
+}
+problems=()
+ca_check "ca.crt bundle.pem" 0 "CA bundle langsmith-ca/bundle.pem found in langsmith"
+ca_check "ca.crt" 1 "Secret langsmith-ca has no key bundle.pem"
+ca_check "" 1 "create secret generic langsmith-ca --from-file=bundle.pem=ca-bundle.pem"
+printf 'config:\n  customCa:\n    secretName: local-ca\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" || problems+=("init-values.sh failed with a CA bundle in the local file: $(tail -n 1 "$dir/init.log")")
+ca_check "bundle.pem" 0 "CA bundle local-ca/bundle.pem found in langsmith"
+dir="$TEST_TMP/ca-local"
+make_case default "$dir"
+run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+ca_check "" 0 ""
+printf 'config:\n  customCa:\n    secretName: local-ca\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" || problems+=("init-values.sh failed with only a Secret name in the local file: $(tail -n 1 "$dir/init.log")")
+ca_check "ca.crt" 1 "Set config.customCa.secretKey in langsmith-values-local.yaml too"
+printf 'config: [\n' > "$dir/values/$_VALUES_OVERRIDES"
+ca_check "ca.crt" 1 "helm could not merge the values files"
+report "the CA bundle check reads the values files, and stops on a missing Secret, a missing key, no key set, or an unreadable file" ${problems[@]+"${problems[@]}"}
+
 problems=()
 dir="$TEST_TMP/domain"
 make_case default "$dir"
@@ -629,17 +695,18 @@ found=$(grep -oE -- '(^|[[:space:](])(-f|--values|--set-file)[ =]"?[^ )]*' "$TES
   problems+=("deploy.sh passes these values files to the LangSmith release: ${found//$'\n'/, }; want only the two files")
 report "deploy.sh applies only the two values files" ${problems[@]+"${problems[@]}"}
 
-# deploy.sh checks the ClickHouse Secret after it points kubectl at this cluster
-# and before the Helm upgrade of the LangSmith release.
+# deploy.sh checks both Secrets after it points kubectl at this cluster and before it upgrades the LangSmith release.
 problems=()
 order=$(awk -v kube='"$SCRIPT_DIR/get-kubeconfig.sh"' '
   index($0, kube) == 1 && !k { k = NR }
   /^_values_clickhouse_secret_check / && !c { c = NR }
+  /^_custom_ca_values_check "\$NAMESPACE" "\$BASE_FILE" "\$ENV_FILE" \|\| exit 1$/ && !a { a = NR }
+  /^source "\$MODULE_DIR\/infra\/scripts\/_common.sh"$/ && !s { s = NR }
   /helm upgrade --install "\$RELEASE_NAME"/ && !u { u = NR }
-  END { print (k && c > k && u > c) ? "ok" : "kubeconfig " k ", check " c ", upgrade " u }
+  END { print (k && c > k && u > c && s && k > s && a > k && u > a) ? "ok" : "_common.sh " s ", kubeconfig " k ", ClickHouse check " c ", CA check " a ", upgrade " u }
 ' "$SCRIPT_DIR/deploy.sh")
 [[ "$order" == ok ]] || problems+=("the lines are out of order: $order")
-report "deploy.sh checks the ClickHouse Secret in this cluster before the Helm upgrade" ${problems[@]+"${problems[@]}"}
+report "deploy.sh checks the ClickHouse and CA bundle Secrets in this cluster before the Helm upgrade" ${problems[@]+"${problems[@]}"}
 
 # ── The example files ─────────────────────────────────────────────────────────
 problems=()
