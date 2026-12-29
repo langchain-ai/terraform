@@ -688,6 +688,30 @@ variable "langsmith_release_name" {
   default     = "langsmith"
 }
 
+# tflint-ignore: terraform_unused_declarations
+variable "langsmith_custom_ca_secret_name" {
+  type        = string
+  description = "Optional. A Secret in the LangSmith namespace holding a CA bundle (the chart's config.customCa), for endpoints a private CA signed, such as an OIDC provider behind an internal CA. Include the public roots in the bundle. Create the Secret with kubectl before make deploy. The scripts read this from terraform.tfvars only, so a TF_VAR_ value has no effect. Empty turns it off."
+  default     = ""
+
+  validation {
+    condition     = var.langsmith_custom_ca_secret_name == "" || (length(var.langsmith_custom_ca_secret_name) <= 253 && can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", var.langsmith_custom_ca_secret_name)))
+    error_message = "langsmith_custom_ca_secret_name must be empty or a valid Kubernetes Secret name: dot-separated parts of lowercase letters, digits and '-', each starting and ending with a letter or digit, at most 253 characters."
+  }
+}
+
+# tflint-ignore: terraform_unused_declarations
+variable "langsmith_custom_ca_secret_key" {
+  type        = string
+  description = "The key in langsmith_custom_ca_secret_name that holds the PEM bundle. Read by helm/scripts/; Terraform only validates it."
+  default     = "ca.crt"
+
+  validation {
+    condition     = can(regex("^[-._a-zA-Z0-9]{1,253}$", var.langsmith_custom_ca_secret_key)) && var.langsmith_custom_ca_secret_key != "." && !startswith(var.langsmith_custom_ca_secret_key, "..")
+    error_message = "langsmith_custom_ca_secret_key must be 1 to 253 characters of letters, digits, '-', '_' and '.', and cannot be '.' or start with '..'."
+  }
+}
+
 #------------------------------------------------------------------------------
 # Optional GCP modules
 #------------------------------------------------------------------------------

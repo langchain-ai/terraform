@@ -34,18 +34,8 @@ HELM_DIR="$SCRIPT_DIR/.."
 MODULE_DIR="$(cd "$HELM_DIR/.." && pwd)"
 INFRA_DIR="${LANGSMITH_INFRA_DIR:-$MODULE_DIR/infra}"
 
-# Defined here rather than further down because CHART_VERSION resolution below
-# needs it, and the chart-line guard runs before the old definition site.
-_parse_tfvar() {
-  awk -v key="$1" '
-    $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-      sub(/^[^=]*=[[:space:]]*/, "")
-      if (substr($0, 1, 1) == "\"") { sub(/^"/, ""); sub(/".*$/, "") }
-      else { sub(/#.*$/, ""); gsub(/[[:space:]]+$/, "") }
-      print; exit
-    }
-  ' "$INFRA_DIR/terraform.tfvars" 2>/dev/null || true
-}
+# shellcheck source=../../infra/scripts/_common.sh
+source "$MODULE_DIR/infra/scripts/_common.sh"
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
@@ -174,12 +164,6 @@ if [[ -n "$_legacy_files" ]]; then
   exit 1
 fi
 
-# ── tfvars helpers ────────────────────────────────────────────────────────────
-# Values are cut at the closing quote, or at an inline # for bare booleans and
-# numbers, so a commented flag line still reads as a flag. Keep identical to the
-# other copies of this function.
-_tfvar_is_true() { local v; v=$(_parse_tfvar "$1"); [[ "$v" == "true" ]]; }
-
 # SmithDB on this module needs chart 0.17, which the line guard above already
 # guarantees for every deploy, so there is no SmithDB-specific version gate
 # here. These flags drive the values chain and the rollout wait below.
@@ -299,6 +283,8 @@ echo ""
 # Here, after kubectl points at this cluster: make init-values asks for the
 # external ClickHouse details on its first run only.
 _values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
+
+_custom_ca_values_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
 
 # Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
 # chart 0.17 deletes. If the upgrade removes the driver while those volumes are

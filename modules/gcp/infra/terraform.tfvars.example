@@ -335,6 +335,14 @@ letsencrypt_email = "your-email@example.com"
 # Name for the TLS secret in Kubernetes
 tls_secret_name = "langsmith-tls"
 
+# Private CA: only if LangSmith's pods call something a private CA signed, such as an OIDC provider behind an internal CA.
+# Create the Secret yourself before make deploy:
+#   kubectl -n langsmith create secret generic langsmith-ca --from-file=ca.crt=ca-bundle.pem
+# Put the public roots in the bundle too, because it can replace the default trust store and the pods also call Google Cloud Storage.
+# Set it here, not as TF_VAR_...: init-values.sh reads terraform.tfvars only.
+# langsmith_custom_ca_secret_name = "langsmith-ca"
+# langsmith_custom_ca_secret_key  = "ca.crt"
+
 #------------------------------------------------------------------------------
 # Optional: Ingress Configuration
 #------------------------------------------------------------------------------
@@ -409,6 +417,7 @@ enable_usage_telemetry = false
 # and flipping it on before an admin account exists locks you out of the UI.
 # Set up SCIM (if you're using it) after this, since SCIM's user matching
 # depends on the OIDC provider this creates.
+# If a private CA signed your provider's certificate, set langsmith_custom_ca_secret_name first (see Private CA above).
 enable_sso_oidc = false
 
 #------------------------------------------------------------------------------

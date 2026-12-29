@@ -133,6 +133,7 @@ gcp/
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
 │       ├── manage-secrets.sh   ← Secret Manager CRUD (list/get/set/validate/delete)
+│       ├── test-custom-ca.sh   ← Tests of the custom CA bundle helpers (make test-custom-ca)
 │       └── tf-run.sh           ← Terraform wrapper that auto-sources setup-env.sh
 └── helm/
     ├── scripts/
@@ -272,6 +273,31 @@ make deploy
 
 `make init-values` reads the `enable_*` flags and `sizing_profile` from `terraform.tfvars`. An unset flag is off. To apply the two files from your own pipeline instead of `deploy.sh`, see [Use the rendered files in your own CI/CD](#use-the-rendered-files-in-your-own-cicd).
 
+### Custom CA bundle (private CA)
+
+If LangSmith's pods call anything that a private CA signed, such as an OIDC provider behind an internal CA, they need the CA bundle. Browsers trust your CA through your organization's devices; the pods do not. This is separate from TLS on LangSmith's own address.
+
+1) Put these certificates in one PEM file: your root and intermediate certificates, and the public roots (for example your OS CA bundle).
+2) Store the file in a Secret, and name the Secret in `terraform.tfvars`:
+
+```hcl
+langsmith_custom_ca_secret_name = "langsmith-ca"   # the key defaults to ca.crt (langsmith_custom_ca_secret_key)
+```
+
+```bash
+kubectl -n langsmith create secret generic langsmith-ca --from-file=ca.crt=ca-bundle.pem
+make init-values
+make deploy
+```
+
+`make init-values` writes the chart's `config.customCa` from it. `make deploy` stops before the Helm upgrade when the Secret or its key is missing, and prints the command that creates it. With `langsmith_custom_ca_secret_name` unset, nothing changes.
+
+- **Include the public roots.** The bundle can replace the default trust store of a pod, and every GCP install calls Google Cloud Storage. An online license also calls Beacon, and the playground calls the model providers.
+- **Which pods get it:** backend, platform-backend, host-backend, queue, ingest-queue, listener and playground; the Fleet, Insights and Polly workloads; the sandbox host and JuiceFS format Job of the in-cluster runtime; and the backend migration and bootstrap Jobs. SmithDB and its metastore migration Job get it from chart 0.18.31.
+- **Which pods do not:** the frontend, the operator, ace-backend, the in-cluster databases, the agent deployments that the operator creates, and an external sandbox runtime (`sandbox_runtime_source = "external"`), which runs from its own chart.
+- **Certificates that you made yourself:** Python in the backend rejects a CA certificate without a Subject Key Identifier, and a server certificate without an Authority Key Identifier ("Missing Authority Key Identifier"), even when curl accepts them. OpenSSL 3.2 and later add both by default. The LibreSSL that ships with macOS does not.
+- **To change the bundle later,** create a Secret with a new name, set that name, and run `make init-values` and `make deploy` again. That restarts the pods that use it. A running pod keeps the bundle it started with, so editing the Secret in place has no effect until the pod restarts.
+
 ### Verify and configure DNS
 
 ```bash
@@ -319,7 +345,7 @@ Before it touches the cluster, `make deploy` stops when:
 - the `langsmith_domain` output differs from the file, because Terraform creates the Gateway listener for that domain;
 - a values file from the 0.17 layout is still in `helm/values` (see [Move from the 0.17 values layout](#move-from-the-017-values-layout)).
 
-After it points kubectl at the cluster, and before the Helm upgrade, `make deploy` also stops when the values turn on an external ClickHouse and the namespace has no Secret of the name they read (`langsmith-clickhouse`). `make init-values` asks for the ClickHouse details on its first run only. A later run finds the Secret name in the earlier overrides file, or in `langsmith-values-local.yaml`, and does not contact the cluster.
+After it points kubectl at the cluster, and before the Helm upgrade, `make deploy` also stops when the values turn on an external ClickHouse and the namespace has no Secret of the name they read (`langsmith-clickhouse`). `make init-values` asks for the ClickHouse details on its first run only. A later run finds the Secret name in the earlier overrides file, or in `langsmith-values-local.yaml`, and does not contact the cluster. It stops in the same place when the values name a CA bundle and the namespace has no such Secret, or the Secret lacks the key (see [Custom CA bundle](#custom-ca-bundle-private-ca)).
 
 Each message names the fix. In most cases it is `make init-values`. For an install without `langsmith_domain`, `make deploy` writes a changed Gateway IP into the hostname of the overrides file through the same merge, so the file stays sealed.
 
@@ -339,7 +365,7 @@ helm upgrade --install langsmith langchain/langsmith \
   --set-string images.sandboxHostImage.tag=<chart-appVersion>   # only with enable_sandboxes = true
 ```
 
-`deploy.sh` also refreshes an IP-based hostname from the Gateway, checks the sandbox values, the chart line, and that the external ClickHouse Secret exists, and annotates `langsmith-ksa` for Workload Identity after the upgrade. A pipeline that skips `deploy.sh` must do those steps.
+`deploy.sh` also refreshes an IP-based hostname from the Gateway, checks the sandbox values, the chart line, that the external ClickHouse Secret exists, and that the CA bundle Secret exists and has its key, and annotates `langsmith-ksa` for Workload Identity after the upgrade. A pipeline that skips `deploy.sh` must do those steps.
 
 ### Move from the 0.17 values layout
 
@@ -439,6 +465,8 @@ Terraform also creates the NetworkPolicy `allow-keda-to-postgres`, which admits 
 | `langsmith_domain` | `langsmith.example.com` | no | Fully qualified domain name |
 | `langsmith_license_key` | `""` | no | License key — use `TF_VAR_langsmith_license_key` |
 | `langsmith_helm_chart_version` | `""` | no | Pin Helm chart version (empty = the pinned `~0.18.0` line; must be on the 0.18 line) |
+| `langsmith_custom_ca_secret_name` | `""` | no | A Secret in the LangSmith namespace holding a CA bundle, for endpoints a private CA signed. See [Custom CA bundle](#custom-ca-bundle-private-ca) |
+| `langsmith_custom_ca_secret_key` | `ca.crt` | no | The key in that Secret that holds the PEM bundle |
 | `install_ingress` | `true` | no | Install Envoy Gateway via Terraform |
 | `ingress_type` | `envoy` | no | Ingress type: `envoy`, `istio`, or `other` |
 | `tls_certificate_source` | `none` | no | `none`, `letsencrypt`, or `existing` |
