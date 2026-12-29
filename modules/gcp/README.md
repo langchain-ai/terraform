@@ -388,6 +388,8 @@ make init-values   # merges the Deployments values, with config.deployment.url a
 make deploy
 ```
 
+Terraform also creates the NetworkPolicy `allow-keda-to-postgres`, which admits the `keda` namespace to the LangSmith namespace on TCP 5432. KEDA polls the PostgreSQL of each agent deployment to scale its queue workers, and the default NetworkPolicy of the LangSmith namespace would otherwise block that. On an install that ran agents before this policy existed, KEDA picks up the change at its next retry, up to about 17 minutes after the apply.
+
 ---
 
 ## Variable Reference

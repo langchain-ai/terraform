@@ -712,6 +712,62 @@ run "sandboxes_keep_only_the_critical_pods_quota" {
   }
 }
 
+# ── KEDA ─────────────────────────────────────────────────────────────────────
+
+# KEDA reads the PostgreSQL of each LangSmith deployment, which the default
+# NetworkPolicy of the namespace blocks.
+run "keda_reaches_the_deployment_databases" {
+  command = plan
+
+  variables {
+    enable_langsmith_deployment = true
+  }
+
+  assert {
+    condition = jsonencode(module.k8s_bootstrap.keda_postgres_ingress) == jsonencode({
+      target   = "langsmith"
+      excludes = []
+      rules    = [{ from = ["keda"], ports = ["TCP/5432"] }]
+    })
+    error_message = "With KEDA installed, a policy in namespace langsmith should admit namespace keda on TCP 5432 only, got ${jsonencode(module.k8s_bootstrap.keda_postgres_ingress)}"
+  }
+}
+
+# With sandboxes on Dataplane V2 the default policy leaves platform-backend
+# unselected, so that sandbox-host can reach it. A policy that selects a pod
+# isolates it, so the KEDA policy has to leave it unselected too.
+run "keda_policy_does_not_isolate_platform_backend" {
+  command = plan
+
+  variables {
+    enable_langsmith_deployment = true
+    enable_sandboxes            = true
+    gke_network_policy_provider = "DATA_PLANE_V2"
+  }
+
+  assert {
+    condition = jsonencode(module.k8s_bootstrap.keda_postgres_ingress) == jsonencode({
+      target   = "langsmith"
+      excludes = ["app.kubernetes.io/component NotIn langsmith-platform-backend"]
+      rules    = [{ from = ["keda"], ports = ["TCP/5432"] }]
+    })
+    error_message = "With sandboxes on Dataplane V2, the KEDA policy should not select platform-backend, got ${jsonencode(module.k8s_bootstrap.keda_postgres_ingress)}"
+  }
+}
+
+run "no_keda_policy_without_keda" {
+  command = plan
+
+  variables {
+    enable_langsmith_deployment = false
+  }
+
+  assert {
+    condition     = module.k8s_bootstrap.keda_postgres_ingress == null
+    error_message = "enable_langsmith_deployment = false still planned a NetworkPolicy for KEDA"
+  }
+}
+
 # ── SmithDB metastore TLS ────────────────────────────────────────────────────
 # The created-metastore default (Auth Proxy) is in smithdb_plans_its_own_node_pool.
 
