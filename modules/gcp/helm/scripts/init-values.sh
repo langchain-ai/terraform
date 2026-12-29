@@ -202,7 +202,8 @@ WI_ANNOTATION=$(terraform -chdir="$INFRA_DIR" output -raw workload_identity_anno
 _ipv4_re='^[0-9]+(\.[0-9]+){3}$'
 INGRESS_IP=$(terraform -chdir="$INFRA_DIR" output -raw ingress_ip 2>/dev/null) || INGRESS_IP=""
 if [[ -z "$_domain" && ! "$INGRESS_IP" =~ $_ipv4_re ]]; then
-  INGRESS_IP=$(kubectl get gateway "$_gateway_name" -n envoy-gateway-system \
+  # Without a timeout, an unreachable cluster holds this for 150 seconds. kubectl tries five times.
+  INGRESS_IP=$(kubectl get gateway "$_gateway_name" -n envoy-gateway-system --request-timeout=5s \
     -o jsonpath='{.status.addresses[0].value}' 2>/dev/null) || INGRESS_IP=""
 fi
 [[ "$INGRESS_IP" =~ $_ipv4_re ]] || INGRESS_IP=""

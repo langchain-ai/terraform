@@ -109,7 +109,7 @@ case "$*" in
       missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
       *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
     esac ;;
-  "get gateway vt-test-gateway "*) printf '%s' "${GATEWAY_IP:-}"; exit 0 ;;
+  "get gateway vt-test-gateway "*" --request-timeout="*) printf '%s' "${GATEWAY_IP:-}"; exit 0 ;;
 esac
 echo "values test: unexpected kubectl $*" >&2
 exit 1
