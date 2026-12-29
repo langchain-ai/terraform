@@ -90,9 +90,9 @@ With an `lcl_` license key this is a startup dependency, not only a reporting on
 |---|---|
 | Beacon answers | Continues |
 | Beacon is unreachable, and `platform-backend` is not running yet | Stops with an error |
-| Beacon is unreachable, and `platform-backend` is already running with this license key | Warns and continues, because the cached license still works |
-| Beacon is unreachable, and `platform-backend` is running with another license key, or its key cannot be read | Stops with an error, because the cached license only covers the key it was fetched with |
-| The check pod cannot run, for example because its image cannot be pulled | Warns and continues |
+| Beacon is unreachable, and `platform-backend` is already running, and the `langsmith-config` Secret holds this license key | Warns and continues, because a license cached for this key still works |
+| Beacon is unreachable, and `platform-backend` is already running, but the Secret holds another license key or cannot be read | Stops with an error, because the cached license only covers the key it was fetched with |
+| The check cannot run, for example because the pod's image cannot be pulled | Warns and continues |
 
 The check does not send the license key, so it cannot tell whether the key is valid. The pod uses `curlimages/curl` from Docker Hub. If the cluster cannot pull it, set `BEACON_CHECK_IMAGE` to another image with curl. If LangSmith reaches Beacon through a proxy that the pod does not use, run `SKIP_BEACON_CHECK=true make deploy`. The same goes for a network that inspects TLS, when LangSmith is set up to trust its certificate authority: the pod does not trust it, so the check fails with curl error 60. On a first install, the pod carries the chart's `platform-backend` labels, so a network policy that selects them applies to it too. The check does not cover a policy that selects other labels, such as ones you add in `platformBackend.deployment.labels`. On a running install the pod has its own label, so such a policy can make the warning wrong. To run only the check, once the cluster exists:
 
@@ -387,7 +387,7 @@ Earlier releases never passed this flag to LangSmith, so `false` had no effect. 
 | Report | With `false` |
 |---|---|
 | Daily usage summary, including voice usage and your organization's security contacts | Stops |
-| Sandbox usage | Stops |
+| Sandbox usage | Pauses. LangSmith still records it, and sends everything it recorded if you turn reporting back on, which can be billed at once |
 | Agent Server usage billed through a self-hosted API key | Stops |
 | Trace counts | Continues |
 | Run and node counts that agent servers send with an `lcl_` license key | Continues |

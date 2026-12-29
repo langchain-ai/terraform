@@ -984,7 +984,8 @@ if [[ "$_enable_usage_telemetry" == "false" ]]; then
   done
   echo ""
   if [[ -z "$_still_reporting" ]]; then
-    echo "NOTE: enable_usage_telemetry = false turns off the daily usage summary, sandbox usage, and agent usage billed through a self-hosted API key."
+    echo "NOTE: enable_usage_telemetry = false turns off the daily usage summary and agent usage billed through a self-hosted API key."
+    echo "      It pauses sandbox usage, which is still recorded and is sent all at once if you turn reporting back on."
     echo "      Trace counts, and the run and node counts that agent servers send with an lcl_ license key, are still reported."
     echo "      To report everything, set enable_usage_telemetry = true and run make init-values again."
   else

@@ -133,6 +133,8 @@ An install that moves from a `v0.17.*` tag to `v0.18.*` also has Terraform chang
 - Azure: [Upgrading an existing deployment](modules/azure/README.md#upgrading-an-existing-deployment), [Move from the 0.17 values layout](modules/azure/README.md#move-from-the-017-values-layout), and [INGRESS_CONTROLLERS.md](modules/azure/INGRESS_CONTROLLERS.md) for a deployment that runs ingress-nginx.
 - GCP: [Move from the 0.17 values layout](modules/gcp/README.md#move-from-the-017-values-layout), [Upgrade an install that sets `enable_usage_telemetry = false`](modules/gcp/README.md#upgrade-an-install-that-sets-enable_usage_telemetry--false) and [SmithDB version upgrades](modules/gcp/SMITHDB.md#version-upgrades).
 
+An upgrade within `v0.18.*` on GCP also needs a check when `terraform.tfvars` sets `enable_usage_telemetry = false`: refer to [Upgrade an install that sets `enable_usage_telemetry = false`](modules/gcp/README.md#upgrade-an-install-that-sets-enable_usage_telemetry--false).
+
 ### Maintenance branches
 
 The current chart line is developed on `main`. When the pinned line moves, the outgoing

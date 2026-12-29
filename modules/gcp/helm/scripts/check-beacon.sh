@@ -29,6 +29,7 @@ NAMESPACE="${NAMESPACE:-langsmith}"
 RELEASE_NAME="${RELEASE_NAME:-langsmith}"
 BEACON_CHECK_IMAGE="${BEACON_CHECK_IMAGE:-docker.io/curlimages/curl:8.11.1}"
 BEACON_URL="https://beacon.langchain.com"
+_timeout="${BEACON_CHECK_TIMEOUT:-100}"
 
 if [[ "${SKIP_BEACON_CHECK:-}" == "true" ]]; then
   echo "  Beacon check skipped (SKIP_BEACON_CHECK=true)"
@@ -52,8 +53,11 @@ _not_run() {
 }
 
 echo "Checking the connection from the cluster to beacon.langchain.com..."
-_ready=$(kubectl get deployment "${RELEASE_NAME}-platform-backend" -n "$NAMESPACE" \
-  -o jsonpath='{.status.readyReplicas}' 2>/dev/null) || _ready=""
+# A missing Deployment prints nothing and succeeds, so a failure means that the state of LangSmith is unknown.
+if ! _ready=$(kubectl get deployment "${RELEASE_NAME}-platform-backend" -n "$NAMESPACE" --ignore-not-found \
+  -o jsonpath='{.status.readyReplicas}' 2>/dev/null); then
+  _not_run "kubectl could not read the ${RELEASE_NAME}-platform-backend Deployment"
+fi
 # LangSmith caches a license for each key, so the cache covers an outage only when this key is the one already deployed.
 _same_key=false
 if [[ "${_ready:-0}" -gt 0 ]]; then
@@ -62,7 +66,7 @@ if [[ "${_ready:-0}" -gt 0 ]]; then
   [[ "$_deployed_key" != "$TF_VAR_langsmith_license_key" ]] || _same_key=true
 fi
 # Network policies select pods by label, so the pod carries the labels of platform-backend.
-# A running install keeps its own label, because the platform-backend Services would send traffic to the pod.
+# On a running install it does not, because the autoscaler and the disruption budget of platform-backend would count it.
 _labels="app.kubernetes.io/name: langsmith-beacon-check"
 if [[ "${_ready:-0}" -eq 0 ]]; then
   _labels="app.kubernetes.io/name: langsmith
@@ -78,7 +82,7 @@ metadata:
     $_labels
 spec:
   restartPolicy: Never
-  activeDeadlineSeconds: 120
+  activeDeadlineSeconds: $((_timeout + 20))
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -106,7 +110,7 @@ YAML
 fi
 
 # The default leaves time to pull the image and for all three curl attempts.
-_deadline=$((SECONDS + ${BEACON_CHECK_TIMEOUT:-100}))
+_deadline=$((SECONDS + _timeout))
 _exit_code=""
 _waiting=""
 while (( SECONDS < _deadline )); do
@@ -137,7 +141,7 @@ fi
 
 if [[ "$_same_key" == true ]]; then
   echo "  WARNING: the cluster cannot reach beacon.langchain.com (${_curl_error:-curl exit code $_exit_code})." >&2
-  echo "           LangSmith keeps running on its cached license, but only until that license expires." >&2
+  echo "           LangSmith keeps running if it has already started with this license key, but only until its cached license expires." >&2
   echo "           Allow HTTPS egress to beacon.langchain.com:443." >&2
   echo "           The deploy continues." >&2
   exit 0

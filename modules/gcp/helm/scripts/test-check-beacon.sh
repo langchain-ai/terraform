@@ -22,7 +22,7 @@ case "$1 $2" in
     cat > "$POD_FILE"
     if [[ -n "${CREATE_ERROR:-}" ]]; then echo "$CREATE_ERROR" >&2; exit 1; fi ;;
   "get pod") printf '%s' "$POD_STATE" ;;
-  "get deployment") [[ -n "${READY:-}" ]] || exit 1; printf '%s' "$READY" ;;
+  "get deployment") [[ -z "${GET_ERROR:-}" ]] || exit 1; printf '%s' "${READY:-}" ;;
   "get secret") [[ -n "${DEPLOYED_KEY:-}" ]] || exit 1; printf '%s' "$DEPLOYED_KEY" | base64 ;;
   "logs "*) echo "curl: (28) Connection timed out after 10002 milliseconds" ;;
   "delete pod") ;;
@@ -34,7 +34,7 @@ chmod +x "$TEST_TMP/bin/kubectl" "$TEST_TMP/bin/sleep"
 
 failed=0
 LICENSE_MARK="test-only-license"
-# run_case <label> <expected exit> <expected text> <pod created: yes|no> [NAME=value...]
+# run_case <label> <expected exit> <expected text> <pod created: yes, no, or lookup when only the Deployment is read> [NAME=value...]
 run_case() {
   local label="$1" want_exit="$2" want_text="$3" want_pod="$4" out rc=0 problems=()
   shift 4
@@ -49,6 +49,8 @@ run_case() {
   if [[ "$want_pod" == yes ]]; then
     grep -q '^kubectl create ' "$TEST_TMP/log" || problems+=("no check pod was created")
     grep -q '^kubectl delete pod langsmith-beacon-check-' "$TEST_TMP/log" || problems+=("the check pod was not deleted")
+  elif [[ "$want_pod" == lookup ]]; then
+    grep -q '^kubectl create ' "$TEST_TMP/log" && problems+=("a check pod was created")
   elif [[ -s "$TEST_TMP/log" ]]; then
     problems+=("kubectl ran although the check should be skipped")
   fi
@@ -79,7 +81,7 @@ if ! grep -q '^    app.kubernetes.io/name: langsmith$' "$TEST_TMP/pod" || ! grep
   echo "FAIL: on a first install, the pod does not carry the platform-backend labels that network policies select"
 fi
 run_case "unreachable with no ready platform-backend: the deploy stops" 1 "this deploy stops here" yes POD_STATE="6|" READY=0
-run_case "unreachable on a running install: a warning" 0 "keeps running on its cached license" yes POD_STATE="28|" READY=2 \
+run_case "unreachable on a running install: a warning" 0 "if it has already started with this license key" yes POD_STATE="28|" READY=2 \
   RELEASE_NAME=ls DEPLOYED_KEY="lcl_$LICENSE_MARK"
 if ! grep -q '^kubectl get deployment ls-platform-backend ' "$TEST_TMP/log"; then
   failed=1
@@ -95,9 +97,14 @@ run_case "unreachable and the deployed key cannot be read: the deploy stops" 1 "
   POD_STATE="28|" READY=2
 run_case "an untrusted certificate: the deploy stops and names TLS inspection" 1 "the network inspects TLS" yes POD_STATE="60|"
 run_case "the image cannot be pulled: a warning, not a Beacon failure" 0 "did not run (ImagePullBackOff)" yes POD_STATE="|ImagePullBackOff"
+if [[ "$(grep -c '^kubectl get pod ' "$TEST_TMP/log")" != 1 ]]; then
+  failed=1
+  echo "FAIL: the check keeps waiting for an image that cannot be pulled"
+fi
 run_case "the pod never starts: a warning, not a Beacon failure" 0 "did not run (timed out)" yes POD_STATE="|"
 run_case "the container is killed: a warning, not a Beacon failure" 0 "failed with exit code 137" yes POD_STATE="137|"
 run_case "the pod is refused: a warning with the reason" 0 "exceeded quota" yes CREATE_ERROR="pods is forbidden: exceeded quota"
+run_case "the state of LangSmith is unknown: a warning, and no pod" 0 "could not read the langsmith-platform-backend Deployment" lookup GET_ERROR=1
 run_case "an offline license: skipped" 0 "only an lcl_ license key" no TF_VAR_langsmith_license_key="offline-$LICENSE_MARK"
 run_case "SKIP_BEACON_CHECK: skipped" 0 "SKIP_BEACON_CHECK=true" no SKIP_BEACON_CHECK=true
 run_case "BEACON_CHECK_IMAGE and NAMESPACE are used" 0 "is reachable" yes BEACON_CHECK_IMAGE="registry.example.com/curl:1" NAMESPACE=other
