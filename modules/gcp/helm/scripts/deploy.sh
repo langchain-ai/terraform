@@ -49,6 +49,8 @@ _parse_tfvar() {
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_gateway-route.sh
+source "$SCRIPT_DIR/_gateway-route.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
@@ -715,6 +717,19 @@ if ! helm upgrade --install "$RELEASE_NAME" langchain/langsmith \
   exit 1
 fi
 
+# The gateway serves as soon as its pods start, so its route goes in before the waits below.
+# A failure is repeated at the end, after the rest of the deploy.
+_gateway_route_failed=false
+_gateway_route_error() {
+  echo "ERROR: could not update the /gateway route of the LLM Gateway." >&2
+  echo "       LangSmith is deployed, but gateway calls can fail, or be cut off after 15 s." >&2
+  echo "       Run make deploy again." >&2
+}
+if ! _gateway_route_sync "$RELEASE_NAME" "$NAMESPACE"; then
+  _gateway_route_failed=true
+  _gateway_route_error
+fi
+
 echo ""
 echo "LangSmith deployed. Waiting for core pods..."
 echo ""
@@ -737,6 +752,7 @@ fi
 [[ "$_enable_fleet" == "true" ]]              && _core_deployments+=("langsmith-standalone-fleet-api-server")
 [[ "$_enable_standalone_polly" == "true" ]]   && _core_deployments+=("langsmith-standalone-polly-api-server")
 [[ "$_enable_standalone_insights" == "true" ]] && _core_deployments+=("langsmith-standalone-insights-api-server")
+[[ -n "$_gateway_deployment" ]]               && _core_deployments+=("$_gateway_deployment")
 
 # SmithDB pods wait on the cluster autoscaler adding a node to the tainted
 # SmithDB pools, which is slower than a normal rollout on a warm cluster.
@@ -768,6 +784,15 @@ if [[ ${#_smithdb_deployments[@]} -gt 0 ]]; then
       _all_ready=false
     fi
   done
+fi
+
+# Presidio's image is about 6 GB, so a new node can take several minutes to pull it.
+if [[ -n "$_presidio_deployment" ]] &&
+  ! kubectl rollout status "deployment/$_presidio_deployment" -n "$NAMESPACE" --timeout=10m 2>/dev/null; then
+  echo "  ⏳ $_presidio_deployment not ready within 10m (its image may still be downloading)"
+  echo "     PII redaction may not be active yet, so names, locations and group affiliations can reach the model provider unredacted."
+  echo "     Before you rely on redaction, check: kubectl rollout status deployment/$_presidio_deployment -n $NAMESPACE"
+  _all_ready=false
 fi
 
 if [[ "$_enable_sandboxes" == "true" && "$_external_sandbox_runtime" != "true" ]]; then
@@ -960,4 +985,9 @@ if [[ "$_smithdb_enabled" == "true" ]]; then
   else
     echo "  Next stage: set smithdb_ingestion_enabled = true in infra/terraform.tfvars, then make deploy-all"
   fi
+fi
+
+if [[ "$_gateway_route_failed" == "true" ]]; then
+  _gateway_route_error
+  exit 1
 fi

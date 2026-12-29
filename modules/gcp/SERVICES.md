@@ -123,6 +123,24 @@ Secret Manager for optional secret storage (no SSM/ESO required for core secrets
 
 ---
 
+## LLM Gateway (optional, beta)
+
+### `langsmith-agent-gateway`
+- **What**: LLM Gateway. One LangSmith API key calls models across the configured providers, and every call is traced
+- **Enabled by**: `enable_llm_gateway = true` in terraform.tfvars (default: false)
+- **Exposes**: Port 8083, served at `/gateway` on the LangSmith hostname. `make deploy` applies its HTTPRoute, `langsmith-llm-gateway`, outside the Helm release
+- **HPA**: 1–5 replicas (CPU ≥ 50%, Mem ≥ 70%) · **Workload Identity**
+- **Notes**: See [LLM Gateway](README.md#llm-gateway)
+
+### `langsmith-presidio-analyzer`
+- **What**: Presidio analyzer. Finds names, locations and group affiliations for gateway policies that redact PII
+- **Enabled by**: `enable_gateway_pii_redaction = true` in terraform.tfvars (default: false). Requires `enable_llm_gateway = true`
+- **Exposes**: Port 3000, inside the cluster only
+- **HPA**: None (1 replica)
+- **Notes**: Its image is about 6 GB. While it is down or still starting, the details it finds are not redacted
+
+---
+
 ## Cluster Infrastructure (Pass 1 — Terraform-provisioned)
 
 ### Envoy Gateway
@@ -160,6 +178,7 @@ Secret Manager for optional secret storage (no SSM/ESO required for core secrets
 | `langsmith-host-backend` | Same | GCS `storage.objectAdmin` |
 | `langsmith-listener` | Same | GCS `storage.objectAdmin` |
 | `langsmith-ksa` (operator pods) | Same | GCS `storage.objectAdmin` |
+| `langsmith-agent-gateway` (optional) | Same | GCS `storage.objectAdmin` |
 | `langsmith-smithdb` (optional) | `iam.gke.io/gcp-service-account: <smithdb gsa>` | GCS `storage.objectAdmin` on the SmithDB bucket only |
 
 GSA is defined by the `iam` module and output as `workload_identity_annotation`.

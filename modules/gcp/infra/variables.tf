@@ -1075,6 +1075,22 @@ variable "enable_fleet" {
   default     = false
 }
 
+variable "enable_llm_gateway" {
+  type        = bool
+  description = "Enable the LLM Gateway (chart agentGateway, beta): one LangSmith API key calls models across the configured providers, every call is traced, and spend and rate policies apply centrally. Serves /gateway on the LangSmith hostname."
+  default     = false
+}
+
+variable "enable_gateway_pii_redaction" {
+  type        = bool
+  description = "Run the Presidio analyzer beside the LLM Gateway and make PII redaction available to every organization. Nothing is redacted until an organization admin adds a data protection policy that uses it. Requires enable_llm_gateway = true."
+  default     = false
+  validation {
+    condition     = !var.enable_gateway_pii_redaction || var.enable_llm_gateway
+    error_message = "enable_gateway_pii_redaction = true requires enable_llm_gateway = true: Presidio only serves the gateway."
+  }
+}
+
 variable "enable_standalone_polly" {
   type        = bool
   description = "Enable Polly standalone deployment (chart v0.15+). Does NOT require enable_deployments. Reuses langsmith_polly_encryption_key."
