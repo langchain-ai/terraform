@@ -26,6 +26,7 @@ Gives the LangSmith control plane access to deploy BYOC data planes in **your Az
    Then set `create_service_principal = false` before the first `terraform apply`. The module only reads the service principal and needs no Entra ID permission.
 4. Terraform `>= 1.11.0`, AzureRM `>= 4.42.0, < 5.0.0`, and AzureAD `~> 3.0`.
 5. The external ID from **Settings > Data Planes** in LangSmith. LangSmith compares it with the description of each role assignment to verify that you own the subscription.
+6. Optional: the `EncryptionAtHost` feature on that subscription. LangSmith can then encrypt the temp and cache disks of the AKS nodes at the host. Run `az feature register --namespace Microsoft.Compute --name EncryptionAtHost`, wait for the state `Registered`, run `az provider register --namespace Microsoft.Compute`, then ask LangSmith to turn on host encryption.
 
 ## Usage
 
