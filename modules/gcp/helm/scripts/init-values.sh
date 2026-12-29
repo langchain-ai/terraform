@@ -813,6 +813,10 @@ listener:
 operator:
   serviceAccount:
     annotations:
+      iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\"
+agentGateway:
+  serviceAccount:
+    annotations:
       iam.gke.io/gcp-service-account: \"${WI_ANNOTATION}\""
 fi
 
@@ -887,10 +891,6 @@ fi
 # deploy.sh applies the /gateway route.
 if [[ "$_enable_llm_gateway" == "true" ]]; then
   printf 'agentGateway:\n  enabled: true\n' > "$_frag_dir/llm-gateway.yaml"
-  if [[ -n "$WI_ANNOTATION" ]]; then
-    printf '  serviceAccount:\n    annotations:\n      iam.gke.io/gcp-service-account: "%s"\n' \
-      "$WI_ANNOTATION" >> "$_frag_dir/llm-gateway.yaml"
-  fi
   if [[ "$_enable_gateway_pii_redaction" == "true" ]]; then
     printf 'presidioAnalyzer:\n  enabled: true\n' >> "$_frag_dir/llm-gateway.yaml"
   fi
@@ -929,7 +929,7 @@ for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet" \
   fi
 done
 if [[ "$_enable_llm_gateway" == "true" ]]; then
-  _values_plan_file generated "$_frag_dir/llm-gateway.yaml" "the LLM Gateway, its Workload Identity and PII redaction"
+  _values_plan_file generated "$_frag_dir/llm-gateway.yaml" "the LLM Gateway and PII redaction"
 fi
 if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file generated "$_frag_dir/smithdb-sizing.yaml" "SmithDB sizing from terraform output smithdb_helm_values"

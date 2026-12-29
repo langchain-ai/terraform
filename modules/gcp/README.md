@@ -487,7 +487,7 @@ enable_llm_gateway           = true
 enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_llm_gateway
 ```
 
-On an existing install, run `make apply` once so that the gateway can read and write the LangSmith bucket. Then run `make init-values` and `make deploy`. After the deploy, an organization admin adds provider secrets and grants access, as in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
+On an existing install, run `make apply` once so that the gateway's service account can use the LangSmith Google service account. Then run `make init-values` and `make deploy`. After the deploy, an organization admin adds provider secrets and grants access, as in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
 - **Identity.** The gateway's service account, `langsmith-agent-gateway`, uses the LangSmith Google service account through Workload Identity.
 - **Timeouts.** Envoy ends a request after 15 s by default. `make deploy` applies the HTTPRoute `langsmith-llm-gateway`, which turns that limit off for `/gateway` only. The chart's frontend allows 900 s. If you deploy the values files with your own CI/CD, apply this route there too, with the hostname of the `langsmith` HTTPRoute.
