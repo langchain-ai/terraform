@@ -237,7 +237,7 @@ After the move, check that `make plan` shows no unexpected changes. Then delete 
 
 **One prefix per install.** Two installs that share a prefix share one state, and an apply for the second install would replace the resources of the first one. `make init` refuses a file without a prefix, and an example that is not filled in.
 
-**When a command stops.** Terraform reads `backend.hcl` only on init. If the file was added, changed or deleted since the last successful init, `make plan`, `make apply`, `make destroy`, `make tf`, `tf-run.sh`, `make init-values` and `make deploy` stop. Otherwise they would use the old state. A `terraform` command that you run yourself does not have this check. Choose the init that fits:
+**When a command stops.** Terraform reads `backend.hcl` only on init. If the file was added, changed or deleted since the last successful init, `make plan`, `make apply`, `make destroy`, `make tf`, `tf-run.sh`, `make init-values`, `make deploy`, `make uninstall` and `make kubeconfig` stop. Otherwise they would use the old state. A `terraform` command that you run yourself does not have this check. Choose the init that fits:
 
 | What you want | Command |
 |---|---|

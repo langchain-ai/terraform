@@ -33,7 +33,12 @@ echo "$*" >> "$CALLS"
 [[ -z "${FAKE_TF_EDITS:-}" ]] || echo "# edited" >> "$FAKE_TF_EDITS"
 exit "${FAKE_TF_EXIT:-0}"
 EOF
-chmod +x "$TEST_TMP/bin/terraform"
+# The Helm scripts must not reach a real cluster from this test.
+for tool in gcloud kubectl helm; do
+  # shellcheck disable=SC2016 # the generated script expands these
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "$CALLS"\n' "$tool" > "$TEST_TMP/bin/$tool"
+done
+chmod +x "$TEST_TMP"/bin/*
 export CALLS PATH="$TEST_TMP/bin:$PATH"
 unset MAKEFLAGS MAKELEVEL ARGS
 
@@ -49,7 +54,7 @@ check() { # check <name> <command...>: passes when the command succeeds
   fi
 }
 not() { ! "$@"; }
-mk() { rm -f "$CALLS"; make -C "$GCP" "$@" > "$OUT" 2>&1; }
+mk() { rm -f "$CALLS"; make -C "$GCP" "$@" > "$OUT" 2>&1 < /dev/null; }
 called() { grep -qF -- "$1" "$CALLS" 2>/dev/null; }
 reset() { rm -f "$HCL" "$OVERRIDE"; }
 use_bucket() { printf 'bucket = "%s"\nprefix = "langsmith/acme-prod"\n' "$1" > "$HCL"; }
@@ -77,11 +82,11 @@ echo "a run stops while Terraform would not use backend.hcl"
 # stops <case> <text>: every command that uses the state refuses, prints <text>, and does not reach Terraform or Secret Manager.
 stops() {
   local target
-  for target in plan apply destroy "tf ARGS=apply" init-values deploy; do
+  for target in plan apply destroy "tf ARGS=apply" init-values deploy uninstall kubeconfig; do
     # shellcheck disable=SC2086 # the target and its ARGS are separate words
     check "$1: make $target stops" not mk ${target}
     check "$1: make $target says what to do" grep -qF -- "$2" "$OUT"
-    check "$1: make $target does not run terraform" test ! -e "$CALLS"
+    check "$1: make $target reaches neither terraform nor the cluster" test ! -e "$CALLS"
   done
   rm -f "$CALLS"
   check "$1: tf-run.sh apply stops" not bash "$GCP/infra/scripts/tf-run.sh" apply 2> "$OUT"
@@ -90,6 +95,9 @@ stops() {
 reset
 use_bucket acme-state
 stops "added after the last init" 'make init ARGS="-reconfigure"'
+check "get-kubeconfig.sh runs with a cluster name, because it needs no state" \
+  bash "$GCP/helm/scripts/get-kubeconfig.sh" acme-gke us-west2 acme-project > "$OUT" 2>&1
+check "get-kubeconfig.sh fetches that cluster" called "get-credentials acme-gke"
 check "make init runs" mk init
 for target in plan apply destroy "tf ARGS=apply"; do
   # shellcheck disable=SC2086 # the target and its ARGS are separate words

@@ -5,7 +5,7 @@
 # See LICENSE at the root of this repository for full license text.
 
 # backend-check.sh: refuses to use Terraform state from the wrong location.
-# make plan, make apply, make destroy, make tf, tf-run.sh, make init-values and make deploy run it first.
+# make plan, make apply, make destroy, make tf, tf-run.sh, make init-values, make deploy, make uninstall and make kubeconfig run it first.
 #
 # Terraform reads infra/backend.hcl only on init.
 # After that file is added, edited or deleted, Terraform keeps using the old location until the next successful make init, while the operator thinks the new one is in use.

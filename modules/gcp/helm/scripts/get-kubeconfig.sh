@@ -26,6 +26,7 @@ REGION="${2:-}"
 PROJECT="${3:-}"
 
 if [[ -z "$CLUSTER_NAME" ]]; then
+  bash "$INFRA_DIR/scripts/backend-check.sh"
   CLUSTER_NAME="$(terraform -chdir="$INFRA_DIR" output -raw cluster_name 2>/dev/null || true)"
 fi
 if [[ -z "$REGION" ]]; then
