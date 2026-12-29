@@ -393,9 +393,12 @@ enable_insights = false
 # Requires: enable_deployments = true and Polly entitlement in your license
 enable_polly = false
 
-# Usage telemetry — extended usage reporting (PHONE_HOME_USAGE_REPORTING_ENABLED)
-# Enables additional product analytics sent back to LangChain
-enable_usage_telemetry = false
+# Usage telemetry: reports usage to LangChain (PHONE_HOME_USAGE_REPORTING_ENABLED)
+# false turns off the daily usage summary and agent usage billed through a self-hosted API key.
+# It pauses sandbox usage, which is still recorded and is sent all at once if you turn reporting back on.
+# Trace counts, and the run and node counts of agent servers with an lcl_ license key, are still reported.
+# An lcl_ license key still needs beacon.langchain.com, whatever this is set to.
+enable_usage_telemetry = true
 
 # SSO login via any standard OIDC provider (config.oauth.enabled) — Entra ID,
 # Okta, Auth0, Google Workspace, etc. all work through the same generic

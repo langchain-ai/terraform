@@ -167,7 +167,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip telemetry-off all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -195,6 +195,7 @@ case_tfvars() {
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     in-cluster-db) printf '%s\n' 'postgres_source = "in-cluster"' 'redis_source = "in-cluster"' ;;
+    telemetry-off) echo 'enable_usage_telemetry = false' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
       'enable_insights = true' 'enable_polly = true' 'enable_sandboxes = true' 'enable_smithdb = true' \
       'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' 'enable_sso_oidc = true' ;;
@@ -334,7 +335,7 @@ expect_order() {
 # ── Checks for each case ──────────────────────────────────────────────────────
 # check_case <name> <dir> <out>: prints one line for each problem.
 check_case() {
-  local name="$1" dir="$2" out="$3" spec key tfvars want_host want_url
+  local name="$1" dir="$2" out="$3" spec key tfvars want_host want_url want_usage
   tfvars=" $(case_tfvars "$name" | tr '\n' ' ')"
   want_host=$(case_hostname "$name")
   want_url="https://$want_host"
@@ -349,6 +350,17 @@ check_case() {
   done
   [[ "$(value "$dir" gateway name || true)" == vt-test-gateway ]] || echo "gateway.name is not vt-test-gateway"
   expect_identity "$out" langsmith-backend "$WI_SA" || true
+  # The three services that read the setting get it, and nothing else does, so false restarts no database and no sandbox-host.
+  want_usage=0
+  if [[ "$name" == telemetry-off ]]; then
+    want_usage=3
+    for spec in platform-backend queue ingest-queue; do
+      grep -A1 'name: PHONE_HOME_USAGE_REPORTING_ENABLED$' <<< "$(manifest "$out" Deployment "langsmith-$spec")" \
+        | grep 'value: "false"' >/dev/null || echo "langsmith-$spec: PHONE_HOME_USAGE_REPORTING_ENABLED is not false"
+    done
+  fi
+  [[ "$(grep -c 'name: PHONE_HOME_USAGE_REPORTING_ENABLED$' "$out" || true)" == "$want_usage" ]] ||
+    echo "PHONE_HOME_USAGE_REPORTING_ENABLED is not set on exactly $want_usage services"
   for spec in polly:polly insights:insights fleet:fleet; do
     if [[ "$tfvars" == *" enable_${spec%%:*} = true "* || "$tfvars" == *" enable_standalone_${spec%%:*} = true "* ]]; then
       has "$out" Deployment "langsmith-standalone-${spec#*:}-api-server" || echo "${spec%%:*} is on, but its api-server is not rendered"
@@ -514,6 +526,44 @@ cp "$dir/values/$_VALUES_OVERRIDES" "$dir/kept.yaml"
 run_init "$dir" || problems+=("init-values.sh failed on a re-run: $(tail -n 1 "$dir/init.log")")
 cmp -s "$dir/kept.yaml" "$dir/values/$_VALUES_OVERRIDES" || problems+=("a re-run with the local file wrote different bytes")
 report "langsmith-values-local.yaml is merged last, survives a re-run, and cannot turn off host-backend under Fleet" ${problems[@]+"${problems[@]}"}
+
+problems=()
+telemetry_dir="$TEST_TMP/telemetry"
+make_case telemetry-off "$telemetry_dir"
+run_init "$telemetry_dir" || problems+=("init-values.sh failed: $(tail -n 1 "$telemetry_dir/init.log")")
+grep -q 'Trace counts.* are still reported' "$telemetry_dir/init.log" || problems+=("init-values.sh does not say what false leaves on")
+cp "$telemetry_dir/infra/terraform.tfvars" "$telemetry_dir/tfvars-off"
+sed 's/^enable_usage_telemetry = false/enable_usage_telemetry = true/' "$telemetry_dir/tfvars-off" > "$telemetry_dir/infra/terraform.tfvars"
+deploy_checks "$telemetry_dir" 2> "$telemetry_dir/check.err" && problems+=("deploy.sh's checks pass after the flag changed")
+grep -q 'enable_usage_telemetry' "$telemetry_dir/check.err" || problems+=("the checks do not name enable_usage_telemetry")
+for bad in 'false // off' null; do
+  sed "s|^enable_usage_telemetry = false|enable_usage_telemetry = $bad|" "$telemetry_dir/tfvars-off" > "$telemetry_dir/infra/terraform.tfvars"
+  run_init "$telemetry_dir" && problems+=("init-values.sh accepts enable_usage_telemetry = $bad")
+  grep -q 'must be true or false' "$telemetry_dir/init.log" || problems+=("no clear error for enable_usage_telemetry = $bad")
+done
+cp "$telemetry_dir/tfvars-off" "$telemetry_dir/infra/terraform.tfvars"
+report "enable_usage_telemetry = false is announced, a change stops deploy.sh, and only true and false are accepted" ${problems[@]+"${problems[@]}"}
+
+# local_env_case <label> <warning, or none> <local values>: the flag is false and the local file sets environment lists.
+local_env_case() {
+  local label="$1" want="$2"
+  problems=()
+  printf '%s\n' "$3" > "$telemetry_dir/values/$_VALUES_LOCAL"
+  run_init "$telemetry_dir" || problems+=("init-values.sh failed: $(tail -n 1 "$telemetry_dir/init.log")")
+  render "$telemetry_dir" "$telemetry_dir/out.yaml" || problems+=("the chart does not render: $(tail -n 1 "$telemetry_dir/out.yaml.err")")
+  if [[ "$want" == none ]]; then
+    grep -q 'has no effect on' "$telemetry_dir/init.log" && problems+=("a warning although reporting is off")
+  else
+    grep -q "has no effect on: $want\$" "$telemetry_dir/init.log" || problems+=("no warning that names $want")
+  fi
+  report "$label" ${problems[@]+"${problems[@]}"}
+}
+usage_var='name: PHONE_HOME_USAGE_REPORTING_ENABLED, value:'
+local_env_case "telemetry off, unrelated local commonEnv: no warning" none 'commonEnv: [{name: OTHER, value: "1"}]'
+local_env_case "telemetry off, also off in a local commonEnv: renders without a duplicate" none "commonEnv: [{$usage_var \"false\"}]"
+local_env_case "telemetry off, on in a local commonEnv: a warning" "platformBackend, queue, ingestQueue" "commonEnv: [{$usage_var \"true\"}]"
+local_env_case "telemetry off, also off in a local extraEnv: renders without a duplicate" none "queue: {deployment: {extraEnv: [{$usage_var \"false\"}]}}"
+local_env_case "telemetry off, a local extraEnv drops the setting: a warning" queue 'queue: {deployment: {extraEnv: [{name: OTHER, value: "1"}]}}'
 
 problems=()
 printf 'extraKey: by-hand\n' >> "$dir/values/$_VALUES_OVERRIDES"

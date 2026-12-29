@@ -84,14 +84,25 @@ Beacon is not the only destination such a policy has to allow. The cluster also 
 
 With an `lcl_` license key this is a startup dependency, not only a reporting one. `platform-backend` exchanges the key with Beacon before it starts and caches the result in Redis. A first install has no cache, so when Beacon is unreachable `platform-backend` refuses to start, logging `failed to fetch license and no cached license available`, and the services behind it crash-loop. A later outage falls back to the cached license, but only until that license expires: it carries its own expiry date, after which `platform-backend` needs Beacon again.
 
-To check the path from inside the cluster before the Helm deploy:
+`make deploy` checks this before it changes the cluster. With an `lcl_` key, it starts a small pod in the LangSmith namespace that connects to Beacon, then deletes it:
+
+| Result | What `make deploy` does |
+|---|---|
+| Beacon answers | Continues |
+| Beacon is unreachable, and `platform-backend` is not running yet | Stops with an error |
+| Beacon is unreachable, and `platform-backend` is already running, and the `langsmith-config` Secret holds this license key | Warns and continues, because a license cached for this key still works |
+| Beacon is unreachable, and `platform-backend` is already running, but the Secret holds another license key or cannot be read | Stops with an error, because the cached license only covers the key it was fetched with |
+| The check cannot run, for example because the pod's image cannot be pulled | Warns and continues |
+
+The check does not send the license key, so it cannot tell whether the key is valid. The pod uses `curlimages/curl` from Docker Hub. If the cluster cannot pull it, set `BEACON_CHECK_IMAGE` to another image with curl. If LangSmith reaches Beacon through a proxy that the pod does not use, run `SKIP_BEACON_CHECK=true make deploy`. The same goes for a network that inspects TLS, when LangSmith is set up to trust its certificate authority: the pod does not trust it, so the check fails with curl error 60. On a first install, the pod carries the chart's `platform-backend` labels, so a network policy that selects them applies to it too. The check does not cover a policy that selects other labels, such as ones you add in `platformBackend.deployment.labels`. On a running install the pod has its own label, so such a policy can make the warning wrong. To run only the check, once the cluster exists:
 
 ```bash
-kubectl run beacon-check --rm -i --restart=Never --image=curlimages/curl -- \
-  curl -sS -o /dev/null -w '%{http_code}\n' https://beacon.langchain.com
+make kubeconfig
+source infra/scripts/setup-env.sh
+./helm/scripts/check-beacon.sh
 ```
 
-Any HTTP status, such as `200` or `404`, means the cluster reached Beacon. `000` is not a status: curl made no connection at all, which means a timeout, a refused connection or a TLS failure, so something on the path is dropping or intercepting the traffic. Allow Beacon by name, with an FQDN or application rule. The IP table on LangSmith Cloud's documentation page lists LangSmith Cloud's own outbound addresses, not Beacon's, so it is no substitute.
+Allow Beacon by name, with an FQDN or application rule. The IP table on LangSmith Cloud's documentation page lists LangSmith Cloud's own outbound addresses, not Beacon's, so it is no substitute.
 
 ### Authenticate
 
@@ -142,6 +153,7 @@ gcp/
     │   ├── _values.sh            ← Merge, seal, and check the values files (same on every cloud)
     │   ├── test-values.sh        ← Render each feature against the chart (make test-values)
     │   ├── preflight-check.sh    ← Pre-deploy validation (tools, cluster, values)
+    │   ├── check-beacon.sh       ← Checks that the cluster can reach beacon.langchain.com
     │   └── uninstall.sh          ← Helm uninstall + operator resource cleanup
     └── values/
         ├── langsmith-values.yaml               ← Base values (written by make init-values)
@@ -366,6 +378,32 @@ mkdir -p ~/langsmith-values-0.17
 
 5) Run `make init-values`, then `make deploy`. Delete the 0.17 `values-overrides.yaml` when you no longer need it, because it holds plaintext secrets.
 
+### Upgrade an install that sets `enable_usage_telemetry = false`
+
+Earlier releases never passed this flag to LangSmith, so `false` had no effect. `terraform.tfvars.example` also set it to `false`, so your `terraform.tfvars` can hold that line without anyone having chosen it. Now `false` takes effect at the next `make init-values` and `make deploy`.
+
+#### What `enable_usage_telemetry = false` turns off
+
+| Report | With `false` |
+|---|---|
+| Daily usage summary, including voice usage and your organization's security contacts | Stops |
+| Sandbox usage | Pauses. LangSmith still records it, and sends everything it recorded if you turn reporting back on, which can be billed at once |
+| Agent Server usage billed through a self-hosted API key | Stops |
+| Trace counts | Continues |
+| Run and node counts that agent servers send with an `lcl_` license key | Continues |
+| Logs, metrics and traces for troubleshooting (`config.telemetry` in the chart) | Continues |
+
+The change restarts `platform-backend`, `queue` and `ingest-queue`, the only services that read the setting. Waiting jobs stay in Redis, and a job that is interrupted by a normal shutdown goes back to the queue and starts again. A job can be lost if its pod is killed before the shutdown finishes and the job has no retries left, so deploy at a quiet time. It does not restart the in-cluster databases or `sandbox-host`.
+
+An `extraEnv` for one of those services in `langsmith-values-local.yaml` replaces the generated setting, because Helm does not merge lists. `make init-values` then prints a warning that names the service. Add `PHONE_HOME_USAGE_REPORTING_ENABLED` with the value `"false"` to that list.
+
+Before you upgrade, check the line:
+
+- **To report everything, as before**, remove the line or set `enable_usage_telemetry = true`.
+- **To turn off the reports above**, keep `false`.
+
+An install that does not set the flag, or sets it to `true`, keeps reporting, and this change does not restart anything.
+
 ---
 
 ## Pass 3 — LangSmith Deployments (Optional)
@@ -450,6 +488,7 @@ make deploy
 | `enable_agent_builder` | `false` | no | Deprecated (chart v0.15+) — `config.agentBuilder.*` is superseded by `enable_fleet` (`fleet.*`) |
 | `enable_insights` | `false` | no | Enables Insights without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_insights` is preferred |
 | `enable_polly` | `false` | no | Enables Polly without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_polly` is preferred |
+| `enable_usage_telemetry` | `true` | no | Reports usage to LangChain. `false` turns off [part of it](#what-enable_usage_telemetry--false-turns-off). It does not affect license verification, which still needs `beacon.langchain.com` with an `lcl_` key |
 | `owner` | `platform-team` | no | Owner label applied to all resources |
 | `cost_center` | `""` | no | Cost center label for billing attribution |
 | `product` | `""` | no | Product label (e.g. `"langsmith"`); omitted when blank |

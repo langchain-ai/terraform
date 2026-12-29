@@ -92,7 +92,7 @@ enable_fleet               = true   # standalone Agent Builder (replaces enable_
 enable_standalone_polly    = true   # standalone Polly        (replaces enable_polly)
 enable_standalone_insights = true   # standalone Insights     (replaces enable_insights)
 
-# Usage telemetry (optional)
+# Usage telemetry: on by default, false turns off part of the usage reporting to LangChain
 enable_usage_telemetry = true
 ```
 
