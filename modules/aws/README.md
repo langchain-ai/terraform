@@ -127,7 +127,7 @@ aws/
 │   │   ├── backend-check.sh    ← Stops plan/apply/destroy/quickdeploy until init has used backend.hcl
 │   │   ├── manage-ssm.sh       ← Interactive SSM parameter manager
 │   │   ├── migrate-ssm.sh      ← Migrate SSM params from legacy paths
-│   │   ├── preflight.sh        ← Pre-Terraform AWS permission checks
+│   │   ├── preflight.sh        ← Pre-Terraform AWS permission and name checks
 │   │   ├── quickstart.sh       ← Interactive setup wizard
 │   │   ├── set-kubeconfig.sh   ← Update KUBECONFIG for EKS
 │   │   ├── setup-env.sh        ← Create/manage secrets in SSM Parameter Store
@@ -673,6 +673,10 @@ cd terraform/aws
 
 # Generate terraform.tfvars interactively (re-run safe — Enter accepts current values):
 make quickstart
+
+# Check permissions, and that the deployment name is not already in use.
+# Run it before setup-env.sh, which reuses any secrets it finds under that name.
+make preflight
 
 # Create and populate secrets in SSM Parameter Store
 # (must be sourced — Make can't do this; run `make setup-env` for the exact command)

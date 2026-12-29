@@ -106,6 +106,8 @@ The operator who runs `make setup-env` also needs `ssm:PutParameter` and `ssm:Ge
 
 Run `make preflight`. It confirms credentials with `aws sts get-caller-identity`, prints the account, identity, and region, and then makes one read-only call per service. A denial on any required service stops the script with exit 1 and names the actions that service needs.
 
+It also exits 1 when the EKS cluster, RDS instance, ElastiCache replication group, or External Secrets IAM role for your `name_prefix` and `environment` already exists and is not in your Terraform state. IAM role names are account-wide, so the same name in another region also counts. A name it cannot look up is a warning, not a failure.
+
 | Service | Call the script makes | Required |
 |---------|----------------------|----------|
 | EC2 | `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeAvailabilityZones`, `ec2:DescribeVpcEndpoints` | Yes |

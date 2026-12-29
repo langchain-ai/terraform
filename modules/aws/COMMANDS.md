@@ -21,7 +21,7 @@ Every terraform-backed target accepts an `ARGS` variable that is appended to the
 
 | Command | Description |
 |---------|-------------|
-| `make preflight` | Pre-Terraform preflight — verifies AWS credentials, IAM permissions, and required CLI tools |
+| `make preflight` | Pre-Terraform preflight — verifies AWS credentials, IAM permissions, required CLI tools, and that no other deployment uses the same name. Run it before `setup-env.sh` |
 | `make preflight-post` | Post-infra preflight (run after `make apply`) — checks kubectl context, cluster reachability, SSM params populated, Helm values files present, TLS config |
 | `make preflight-ssm` | Check SSM params only — narrower scope than `preflight-post`; run after `make setup-env` to confirm all parameters are in SSM before `make plan` |
 
