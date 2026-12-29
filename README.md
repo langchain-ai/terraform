@@ -144,12 +144,11 @@ their own series without colliding.
 | --- | --- | --- | --- |
 | 0.18 | `main` | `v0.18.*` | current |
 | 0.17 | `release/0.17` | `v0.17.*` | maintenance |
-| 0.16 | `release/0.16` | `v0.16.*` | maintenance |
-| 0.15 | `release/0.15` | `v0.15.*` | retired |
+| 0.16 | `release/0.16` | `v0.16.*` | retired |
 
-A retired line gets no more fixes or tags. Its tags stay, so an install pinned to one
-keeps working; to get fixes, move to a maintained line. `0.15` is retired, and its last
-tag is `v0.15.33`.
+A retired line gets no more fixes or tags.
+Its tags stay, so an install pinned to one keeps working; to get fixes, move to a maintained line.
+`0.16` is retired, and its last tag is `v0.16.141`.
 
 Deploying or upgrading within a maintenance line works exactly as before — check out its
 latest tag, not the branch:
@@ -170,7 +169,7 @@ a line still under test from cutting tags.
 
 The per-release history is published in [GitHub Releases](https://github.com/langchain-ai/terraform/releases).
 
-> Tags are immutable. Use `pre-terraform-migration` only for the legacy pre-`0.15` state (see [History](#history)).
+> Tags are immutable.
 
 ## Documentation
 

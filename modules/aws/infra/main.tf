@@ -325,6 +325,7 @@ module "eks" {
   eks_addons                      = var.eks_addons
   pod_subnet_ids_by_az            = local.pod_subnet_ids_by_az
   cluster_enabled_log_types       = var.eks_cluster_enabled_log_types
+  cluster_log_retention_days      = var.eks_cluster_log_retention_days
   enable_istio_gateway            = var.enable_istio_gateway
 }
 
@@ -341,6 +342,7 @@ module "sandbox_eks" {
   public_cluster_enabled      = var.enable_public_eks_cluster
   public_access_cidrs         = var.eks_public_access_cidrs
   cluster_enabled_log_types   = var.eks_cluster_enabled_log_types
+  cluster_log_retention_days  = var.eks_cluster_log_retention_days
   tags                        = merge(local.common_tags, { component = "sandbox" })
 
   # The in-cluster sandbox-host node group's role is <base_name>-sandbox-host.
@@ -848,6 +850,21 @@ module "cloudtrail" {
   tags                  = local.common_tags
 }
 
+module "monitoring" {
+  source = "./modules/monitoring"
+  count  = var.create_monitoring ? 1 : 0
+
+  name            = local.base_name
+  alarm_topic_arn = var.monitoring_alarm_topic_arn
+  # The Redis module runs one cache cluster, the node that ElastiCache reports on.
+  redis_clusters = { redis = one(module.redis[0].member_cluster_ids) }
+  postgres_instances = merge(
+    { postgres = { identifier = module.postgres[0].identifier, allocated_storage_gb = var.postgres_storage_gb } },
+    var.enable_smithdb ? { metastore = { identifier = module.smithdb[0].metastore_identifier, allocated_storage_gb = var.smithdb_metastore_allocated_storage } } : {},
+  )
+  tags = local.common_tags
+}
+
 module "waf" {
   source = "./modules/waf"
   count  = var.create_waf ? 1 : 0
@@ -915,9 +932,47 @@ module "k8s_bootstrap" {
 
   eso_irsa_role_arn = aws_iam_role.eso.arn
 
-  enable_envoy_gateway     = local.enable_envoy_gateway
-  enable_istio_gateway     = var.enable_istio_gateway
-  gateway_target_group_arn = module.alb.gateway_target_group_arn != null ? module.alb.gateway_target_group_arn : ""
+  enable_envoy_gateway = local.enable_envoy_gateway
+
+  # Optional mirrors for the add-ons (empty: each pulls from its project's registry).
+  addon_mirrors = {
+    keda = {
+      image_registry                   = var.keda_image_registry
+      image_registry_keeps_source_host = var.keda_image_registry_keeps_source_host
+      image_pull_secret_name           = var.keda_image_pull_secret_name
+      chart_repository                 = var.keda_chart_repository
+      chart_repository_username        = var.keda_chart_repository_username
+    }
+    cert_manager = {
+      image_registry                   = var.cert_manager_image_registry
+      image_registry_keeps_source_host = var.cert_manager_image_registry_keeps_source_host
+      image_pull_secret_name           = var.cert_manager_image_pull_secret_name
+      chart_repository                 = var.cert_manager_chart_repository
+      chart_repository_username        = var.cert_manager_chart_repository_username
+    }
+    external_secrets = {
+      image_registry                   = var.external_secrets_image_registry
+      image_registry_keeps_source_host = var.external_secrets_image_registry_keeps_source_host
+      image_pull_secret_name           = var.external_secrets_image_pull_secret_name
+      chart_repository                 = var.external_secrets_chart_repository
+      chart_repository_username        = var.external_secrets_chart_repository_username
+    }
+    envoy_gateway = {
+      image_registry                   = var.envoy_gateway_image_registry
+      image_registry_keeps_source_host = var.envoy_gateway_image_registry_keeps_source_host
+      image_pull_secret_name           = var.envoy_gateway_image_pull_secret_name
+      chart_repository                 = var.envoy_gateway_chart_repository
+      chart_repository_username        = var.envoy_gateway_chart_repository_username
+    }
+  }
+  keda_chart_repository_password             = var.keda_chart_repository_password
+  cert_manager_chart_repository_password     = var.cert_manager_chart_repository_password
+  external_secrets_chart_repository_password = var.external_secrets_chart_repository_password
+  envoy_gateway_chart_repository_password    = var.envoy_gateway_chart_repository_password
+  gateway_api_crds_url                       = var.gateway_api_crds_url
+  envoy_gateway_crds_url                     = var.envoy_gateway_crds_url
+  enable_istio_gateway                       = var.enable_istio_gateway
+  gateway_target_group_arn                   = module.alb.gateway_target_group_arn != null ? module.alb.gateway_target_group_arn : ""
 
   # cert-manager DNS-01 (Route 53 / Istio Gateway)
   # Pass create_cert_manager_irsa as a static bool so count= expressions in
@@ -1023,7 +1078,7 @@ resource "kubernetes_secret_v1" "sandbox_juicefs_config" {
 }
 
 #------------------------------------------------------------------------------
-# Standalone Agent Features (chart v0.15+) — Fleet / Polly / Insights
+# Standalone Agent Features: Fleet / Polly / Insights
 #------------------------------------------------------------------------------
 # Each standalone feature runs its own api-server + queue against a dedicated
 # logical database on the shared RDS instance and a dedicated logical DB index
@@ -1253,9 +1308,9 @@ resource "kubernetes_secret" "standalone_insights_redis" {
 }
 
 #------------------------------------------------------------------------------
-# SmithDB (chart 0.16+) — dedicated metastore, object store, IRSA, and the
-# Kubernetes secrets the chart consumes. Node groups are wired into module.eks
-# above. The Helm release (smithdb.enabled) is deployed in Pass 2.
+# SmithDB: dedicated metastore, object store, IRSA, and the Kubernetes secrets the chart consumes.
+# Node groups are wired into module.eks above.
+# The Helm release (smithdb.enabled) is deployed in Pass 2.
 #------------------------------------------------------------------------------
 
 locals {

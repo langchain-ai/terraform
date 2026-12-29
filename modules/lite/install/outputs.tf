@@ -54,6 +54,12 @@ output "plan" {
       set_by_person = local.retention_set
     }
     features = local.features
+    # Which stores are the operator's (settings.stores) and which run in the cluster, by the StatefulSet the
+    # datastores chart names for it: what a box waits for before LangSmith installs.
+    stores = {
+      own        = [for k, v in local.own : k if v]
+      in_cluster = [for s in [["postgres", "postgres-langsmith"], ["redis", "redis-langsmith"], ["object_store", "rustfs"]] : s[1] if !local.own[s[0]]]
+    }
     pods     = local.pods
     k8s      = local.k8s
     releases = local.release_order
@@ -111,4 +117,14 @@ output "setting_keys" {
 output "settings" {
   value       = var.settings
   description = "The settings with every default filled in: what a shape reads of them (its access mode, its name)."
+}
+
+output "missing_credentials" {
+  value = concat(
+    local.own.postgres && nonsensitive(local.cred.postgres_password == "") ? ["postgres_password"] : [],
+    local.own.redis && nonsensitive(local.cred.redis_password == "") ? ["redis_password"] : [],
+    local.own.object_store && nonsensitive(local.cred.object_store_access_key == "") ? ["object_store_access_key"] : [],
+    local.own.object_store && local.object_store.type == "s3" && nonsensitive(local.cred.object_store_secret_key == "") ? ["object_store_secret_key"] : [],
+  )
+  description = "The store_credentials a store of the operator's own needs and was not given: the shapes refuse to plan with any."
 }

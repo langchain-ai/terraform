@@ -15,7 +15,8 @@
 #   for       how long it must hold before the alert fires
 #   severity  urgent (runs are lost or users see errors now) or non-urgent (respond in a working day)
 #   no_data   alerting when a missing series is itself the failure; otherwise a missing series is quiet
-#   when      data_disk: only when the data has a disk of its own
+#   when      data_disk: only when the data has a disk of its own; postgres or redis: only when that store runs
+#             in the cluster, whose exporter and pod it reads (settings.stores)
 #   zero_when_absent  a series that appears only on its first event: its tile reads 0, not "not read"
 #   past_flush  warn and crit are for SmithDB's own 500 ms flush; the install's flush past it is added, since a
 #             write waits for its flush (smithdb_merge; a cloud disk's 3 s put a healthy box past alert 7's 2 s)
@@ -45,6 +46,7 @@ signals:
 
   - id: redis-evictions
     tab: Ingestion
+    when: redis
     title: Redis evicted keys (alert 1)
     expr: sum(increase(redis_evicted_keys_total[5m])) or vector(0)
     unit: short
@@ -77,6 +79,7 @@ signals:
 
   - id: redis-memory
     tab: Ingestion
+    when: redis
     title: Redis memory of maxmemory (alert 3)
     expr: 100 * max(redis_memory_used_bytes) / max(redis_memory_max_bytes)
     unit: percent
@@ -221,6 +224,7 @@ signals:
 
   - id: metastore-connections
     tab: Stores and pods
+    when: postgres
     title: Postgres connections of max_connections (alert 6)
     expr: 100 * sum(pg_stat_activity_count) / max(pg_settings_max_connections)
     unit: percent
@@ -232,6 +236,7 @@ signals:
 
   - id: metastore-cpu
     tab: Stores and pods
+    when: postgres
     title: Postgres CPU of its limit (alert 6)
     expr: 100 * sum(rate(container_cpu_usage_seconds_total{namespace="{data}",pod=~"postgres.*",container!=""}[15m])) / sum(kube_pod_container_resource_limits{namespace="{data}",pod=~"postgres.*",resource="cpu"})
     unit: percent

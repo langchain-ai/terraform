@@ -184,14 +184,16 @@ Known limits, each a deliberate corner cut:
   that provider is shown to start with it.
 - **Plaintext inside the install.** Traffic between pods is unencrypted (Postgres `sslmode=disable`), the
   exporters hold the stores' passwords, and one RustFS key serves both buckets; network policy keeps them
-  in. The upgrade path is TLS between pods and read-only exporter roles.
+  in. The upgrade path is TLS between pods and read-only exporter roles. A store of your own (`stores`) is
+  reached over TLS by default.
 - **With `access = ip`** browsers meet a self-signed certificate; with `tunnel`, put Cloudflare Access in
   front of the hostname, since LangSmith's login is then on the internet.
 - **Not built:** SSO (ready, not configured: [OPERATE.md, Reaching it](OPERATE.md#reaching-it)), your own
-  certificate, and Postgres and the object store outside the install. LangChain's docs call one RustFS on one
-  volume fit for proof and test ([Configure blob
-  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)); LangSmith already reaches an
-  external Postgres and S3, so a managed database and bucket a tenant is the first production step.
+  certificate, and workload identity for a store of your own. LangChain's docs call one RustFS on one volume
+  fit for proof and test ([Configure blob
+  storage](https://docs.langchain.com/langsmith/self-host-blob-storage)), so a managed database and bucket a
+  tenant (`stores`, [OPERATE.md, Stores of your own](OPERATE.md#stores-of-your-own)) is the first production
+  step.
 
 ## Beside the other modules
 

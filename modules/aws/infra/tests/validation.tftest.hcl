@@ -48,6 +48,9 @@ run "enums_reject_an_unlisted_value" {
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"
     eks_cluster_support_type = "PREMIUM"
+    observability_collector  = "grafana"
+
+    eks_cluster_log_retention_days = 42
   }
 
   expect_failures = [
@@ -61,6 +64,8 @@ run "enums_reject_an_unlisted_value" {
     var.smithdb_cache_storage,
     var.eks_network_mode,
     var.eks_cluster_support_type,
+    var.observability_collector,
+    var.eks_cluster_log_retention_days,
   ]
 }
 
@@ -122,7 +127,7 @@ run "names_and_ids_reject_a_malformed_value" {
     acm_certificate_arn          = "arn:aws:acm:us-east-2:123456789012:certificate"
     cert_manager_hosted_zone_id  = "hostedzone/Z00000000000000000001"
     dns_existing_zone_id         = "hostedzone/Z00000000000000000001"
-    langsmith_helm_chart_version = "0.15.0"
+    langsmith_helm_chart_version = "0.17.0"
   }
 
   expect_failures = [
@@ -137,13 +142,40 @@ run "names_and_ids_reject_a_malformed_value" {
   ]
 }
 
+# monitoring_alarm_topic_arn has two validations, and its region one reads
+# var.region, which Terraform skips while region itself is invalid. So each gets a
+# run of its own, with a valid region. An SQS ARN fails only the ARN check.
+run "monitoring_alarm_topic_arn_rejects_a_malformed_value" {
+  command = plan
+
+  variables {
+    region                     = "us-west-2"
+    monitoring_alarm_topic_arn = "arn:aws:sqs:us-west-2:123456789012:langsmith-alarms"
+  }
+
+  expect_failures = [var.monitoring_alarm_topic_arn]
+}
+
+# A well-formed topic in another region passes the ARN check and fails the region
+# one: AWS refuses the alarm at apply (PutMetricAlarm: "Invalid region").
+run "monitoring_alarm_topic_arn_rejects_another_region" {
+  command = plan
+
+  variables {
+    region                     = "us-west-2"
+    monitoring_alarm_topic_arn = "arn:aws:sns:us-east-1:123456789012:langsmith-alarms"
+  }
+
+  expect_failures = [var.monitoring_alarm_topic_arn]
+}
+
 # The chart version regex moves with every chart line cut, so it is also checked
 # from the other side: the previous line must fail and the pinned line must pass.
 run "chart_version_rejects_the_previous_line" {
   command = plan
 
   variables {
-    langsmith_helm_chart_version = "0.16.11"
+    langsmith_helm_chart_version = "0.17.11"
   }
 
   expect_failures = [

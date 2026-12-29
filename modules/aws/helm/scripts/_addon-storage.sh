@@ -47,7 +47,7 @@ _addon_storage_cutover_check() {
   local release="$1" namespace="$2" found live section feature key in_cluster
   shift 2
   (( $# )) || return 0
-  found=$(helm list -a -n "$namespace" --filter "^${release}\$" -q) || {
+  found=$(_helm_release_listed "$release" "$namespace") || {
     echo "ERROR: could not list the Helm releases in $namespace, so the add-on storage check cannot run." >&2
     echo "       Check cluster access (make kubeconfig), or set fleet_storage / polly_storage / insights_storage = \"external\" in terraform.tfvars." >&2
     return 1

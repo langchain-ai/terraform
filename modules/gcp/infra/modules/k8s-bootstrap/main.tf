@@ -283,7 +283,8 @@ resource "kubernetes_storage_class_v1" "smithdb_cache" {
 # Network Policy (restrict traffic)
 #------------------------------------------------------------------------------
 # Default-deny-style ingress: only the langsmith and envoy-gateway namespaces may
-# reach LangSmith pods. Always created. When default_deny_excluded_component is set
+# reach LangSmith pods, apart from the exceptions below.
+# Always created. When default_deny_excluded_component is set
 # (GKE Dataplane V2 + sandboxes), that one component (platform-backend) is excluded
 # from the selector so the host-networked, node-sourced sandbox-host can reach it —
 # a standard NetworkPolicy can't authorize node traffic on Cilium (an ipBlock does
@@ -356,6 +357,53 @@ resource "kubernetes_network_policy" "sandbox_host_ingress" {
             cidr = from.value
           }
         }
+      }
+    }
+
+    policy_types = ["Ingress"]
+  }
+}
+
+# KEDA's operator (the release below, namespace keda) polls the PostgreSQL of
+# each LangSmith deployment on 5432 to scale its queue workers. Those databases
+# run in this namespace. Without this rule, langsmith-default drops the poll, and
+# KEDA never creates the HPA of the queue workers, not even for CPU. The rule
+# selects by port, so it also covers a LangSmith PostgreSQL in this namespace.
+# It leaves out the same component as langsmith-default: any policy that selects
+# a pod isolates it, so selecting platform-backend here would cut off sandbox-host
+# and everything else that calls it. NotIn also matches pods without the label,
+# such as those databases.
+resource "kubernetes_network_policy" "langsmith_allow_keda_postgres" {
+  count = var.install_keda ? 1 : 0
+
+  metadata {
+    name      = "allow-keda-to-postgres"
+    namespace = kubernetes_namespace.langsmith.metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      dynamic "match_expressions" {
+        for_each = var.default_deny_excluded_component != "" ? [1] : []
+        content {
+          key      = "app.kubernetes.io/component"
+          operator = "NotIn"
+          values   = [var.default_deny_excluded_component]
+        }
+      }
+    }
+
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            "kubernetes.io/metadata.name" = helm_release.keda[0].namespace
+          }
+        }
+      }
+      ports {
+        protocol = "TCP"
+        port     = "5432"
       }
     }
 

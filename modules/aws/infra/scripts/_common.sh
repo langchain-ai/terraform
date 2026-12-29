@@ -19,6 +19,7 @@
 #   _confirm <prompt>         — Yes/no prompt that defaults to no
 #   _custom_ca_values_block <secret> <key>        — The config.customCa values block, or nothing
 #   _custom_ca_secret_check <ns> <secret> <key>   — deploy.sh check that the CA Secret exists
+#   _helm_release_listed <release> <ns>           — Print the release name if it exists in any status
 #   Color helpers: _bold, _green, _red, _yellow, _cyan, _dim
 #   Status helpers: pass, warn, fail, skip, info, header, action
 
@@ -116,6 +117,26 @@ _read_applied_flag() {
     val=$(_parse_tfvar "$key") || val="$default"
   fi
   echo "$val"
+}
+
+# Prints the SmithDB ingest and query enablement gates as "<ingestion> <query>", each true or false, as Terraform resolves them for make plan.
+# Terraform reads TF_VAR_*, terraform.tfvars, and the *.auto.tfvars and .json files in its own order, so no script parses them.
+# A gate left out takes its variable default.
+# Prints Terraform's error and returns 1 when Terraform cannot read them, such as for a value that is not true or false.
+_smithdb_gates() {
+  local out
+  if ! out=$(echo 'format("%t %t", var.smithdb_ingestion_enabled, var.smithdb_query_enabled)' |
+    terraform -chdir="$INFRA_DIR" console -no-color 2>&1); then
+    echo "$out" >&2
+    return 1
+  fi
+  # Warnings come before the value, so only the last line is the answer.
+  out=$(tail -n 1 <<< "$out" | tr -d '"')
+  if [[ ! "$out" =~ ^(true|false)\ (true|false)$ ]]; then
+    echo "ERROR: terraform console answered \"$out\" for the SmithDB ingest and query enablement gates." >&2
+    return 1
+  fi
+  echo "$out"
 }
 
 # 0.18 removed NGINX ingress. An enable_nginx_ingress output of true, left in
@@ -277,4 +298,14 @@ _custom_ca_secret_check() {
     return 1
   fi
   pass "CA bundle ${_secret}/${_key} found in ${_ns}"
+}
+
+# ── Helm release lookup ──────────────────────────────────────────────────────
+# Prints the release name when the release exists in any status, and nothing when it does not.
+# Helm 4 rejects the old -a flag, so the status flags are listed instead, and they work on Helm 3 and Helm 4 alike.
+# A failed or pending release counts, so an interrupted upgrade still gets the cutover checks.
+# Returns non-zero when helm cannot list the releases.
+_helm_release_listed() {
+  helm list --deployed --failed --pending --superseded --uninstalled --uninstalling \
+    -n "$2" --filter "^${1}\$" -q
 }

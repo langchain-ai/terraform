@@ -15,6 +15,7 @@ variable "settings" {
     payload_kib_per_run = optional(number, 40)
 
     code_evaluators = optional(bool, false)
+    llm_evaluators  = optional(bool, false)
     observability   = optional(bool)
     mission_control = optional(bool)
     resources       = optional(map(object({ cpu_m = number, mem_mi = number, lim_cpu_m = number, lim_mem_mi = number })), {})
@@ -43,6 +44,32 @@ variable "settings" {
     access      = optional(string, "localhost")
     domain      = optional(string, "")
     admin_email = optional(string, "admin@langsmith.lite")
+
+    stores = optional(object({
+      postgres = optional(object({
+        host               = string
+        port               = optional(number, 5432)
+        user               = string
+        database           = optional(string, "langsmith")
+        metastore_database = optional(string, "smithdb_metastore")
+        tls                = optional(bool, true)
+      }))
+      redis = optional(object({
+        host     = string
+        port     = number
+        database = optional(number, 0)
+        tls      = optional(bool, true)
+        mode     = optional(string, "standalone")
+      }))
+      object_store = optional(object({
+        type           = string
+        endpoint       = optional(string, "")
+        region         = optional(string, "us-east-1")
+        account        = optional(string, "")
+        smithdb_bucket = optional(string, "smithdb")
+        blobs_bucket   = optional(string, "langsmith-blobs")
+      }))
+    }), {})
   })
   default     = {}
   description = <<-EOT
@@ -58,7 +85,12 @@ variable "settings" {
     readers                   People reading traces at once; sizes the frontend and backend. Unset: the size's.
     payload_kib_per_run       Average KiB a run sends, its inputs and outputs; the stores keep about 1.2 times it
                               (sizes.yaml, storage). Unset: 40, the application traffic Lite is measured with.
-    code_evaluators           Run ace-backend, which executes custom code evaluators. Off: Lite is tracing.
+    code_evaluators           Run ace-backend, which executes the custom code evaluators LangSmith runs itself: online
+                              on traces, or bound to a dataset on each experiment. Off: Lite is tracing. Evaluators run
+                              in your own code with the SDK need neither switch (README.md, Which evaluations run).
+    llm_evaluators            Run playground, which calls a model provider for LLM-as-a-judge evaluators LangSmith runs
+                              itself and for the Playground. Needs egress to the provider and its key in the workspace's
+                              secrets.
     observability             Prometheus, Grafana and the exporters of its own. Unset: the size's on a box (off at xs);
                               off on a cluster, which watches every tenant from one stack.
     mission_control           Mission Control of its own. Unset: as observability.
@@ -94,6 +126,24 @@ variable "settings" {
                               Encrypt; tunnel: a Cloudflare Tunnel to domain. A tenant is dns, on its own ingress.
     domain                    The hostname for dns and tunnel.
     admin_email               The first organization admin's login; its password is generated.
+    stores                    A store of the operator's own in place of the one Lite runs beside LangSmith, each on its
+                              own: a managed Postgres, Redis or object store. One left out runs in the cluster as before.
+                              Its credentials are never here: store_credentials. Its backups, monitoring and size are
+                              then its provider's (OPERATE.md, Stores of your own).
+      postgres                host and user; port, database and metastore_database (SmithDB's metastore, a second
+                              database the user owns, made before the install) default to 5432, langsmith and
+                              smithdb_metastore. tls (default true) asks sslmode=require, as Azure Database for
+                              PostgreSQL and RDS do.
+      redis                   host and port (Azure Managed Redis serves TLS on 10000, Azure Cache for Redis on 6380);
+                              database 0 and tls (rediss://) by default. mode: standalone (default); cluster for a
+                              Redis Cluster endpoint the client discovers the nodes from (Azure Managed Redis's OSS
+                              cluster policy, ElastiCache's configuration endpoint); cluster_safe for one that takes the
+                              standalone client but refuses cross-slot commands (Azure Managed Redis's Enterprise
+                              cluster policy). LangSmith needs noeviction: a store that evicts drops queued runs.
+      object_store            type s3 or azure, for LangSmith's blobs and SmithDB's objects alike, in two buckets
+                              (containers on Azure), smithdb_bucket and blobs_bucket, made before the install. s3: an
+                              https endpoint, empty for AWS, and region. azure: account, the storage account; endpoint
+                              only to override the account's blob URL.
   EOT
 
   validation {
@@ -156,6 +206,35 @@ variable "settings" {
     condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.settings.admin_email))
     error_message = "admin_email must be an email address."
   }
+  validation {
+    condition = (
+      try(var.settings.stores.object_store, null) == null ? true :
+      var.settings.stores.object_store.type == "s3" ? (var.settings.stores.object_store.endpoint == "" || startswith(var.settings.stores.object_store.endpoint, "https://")) :
+      var.settings.stores.object_store.type == "azure" ? var.settings.stores.object_store.account != "" :
+      false
+    )
+    error_message = "stores.object_store.type must be s3 or azure; an s3 endpoint must be https:// (empty for AWS); azure needs account, the storage account."
+  }
+  validation {
+    condition     = try(var.settings.stores.redis, null) == null ? true : contains(["standalone", "cluster", "cluster_safe"], var.settings.stores.redis.mode)
+    error_message = "stores.redis.mode must be standalone, cluster or cluster_safe."
+  }
+}
+
+# The credentials of the stores in settings.stores, never in a tfvars: the shape's .secrets.env carries them
+# as STORE_CREDENTIALS, one JSON object, which bin/lite passes as TF_VAR_store_credentials.
+# ponytail: static credentials only; workload identity (the chart's iamAuthProvider, Azure Workload Identity on the
+# object store) is the upgrade path, and needs a ServiceAccount annotation per tenant.
+variable "store_credentials" {
+  type = object({
+    postgres_password       = optional(string, "")
+    redis_password          = optional(string, "")
+    object_store_access_key = optional(string, "")
+    object_store_secret_key = optional(string, "")
+  })
+  default     = {}
+  sensitive   = true
+  description = "postgres_password, redis_password, and the object store's object_store_access_key with object_store_secret_key (S3), or object_store_access_key alone (Azure, the storage account key)."
 }
 
 variable "platform" {

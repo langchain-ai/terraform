@@ -11,7 +11,7 @@
 #
 # Reads:
 #   - aws/infra/terraform.tfvars    → name_prefix, environment, region, tls_certificate_source,
-#                                     and the enable_* flags
+#                                     the enable_* flags, and observability_collector
 #   - terraform output              → bucket_name, langsmith_irsa_role_arn, alb outputs,
 #                                     engine_irsa_role_arn, and the SmithDB and sandbox outputs
 #   - helm/values/examples/         → the base values and the values of each enabled feature
@@ -86,8 +86,11 @@ _enable_istio_gateway=$(_read_applied_flag "enable_istio_gateway" false)
 
 # The defaults match variables.tf, for a run before the first apply.
 _enable_smithdb=$(_read_applied_flag "enable_smithdb" true)
-_smithdb_ingestion_enabled=$(_read_applied_flag "smithdb_ingestion_enabled" true)
-_smithdb_query_enabled=$(_read_applied_flag "smithdb_query_enabled" true)
+# The ingest/query enablement gates change no infrastructure, so they come from the Terraform inputs, and changing one needs no apply.
+_smithdb_gates=$(_smithdb_gates) || exit 1
+read -r _smithdb_ingestion_resolved _smithdb_query_resolved <<< "$_smithdb_gates"
+_smithdb_ingestion_enabled=$_smithdb_ingestion_resolved
+_smithdb_query_enabled=$_smithdb_query_resolved
 _smithdb_metastore_use_ssl=$(_parse_tfvar "smithdb_metastore_use_ssl") || _smithdb_metastore_use_ssl="true"
 
 # The gates default to true and count only with SmithDB on (as in outputs.tf).
@@ -275,6 +278,17 @@ _tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
 _tfvar_is_true "enable_llm_gateway"         && _enable_llm_gateway=true
 _tfvar_is_true "enable_gateway_pii_redaction" && _enable_gateway_pii_redaction=true
 
+# The collector names an example file below, and Terraform's validation has not
+# run on the tfvars text this script reads, so only a listed value may pass.
+_observability_collector=$(_parse_tfvar "observability_collector") || _observability_collector="none"
+case "$_observability_collector" in
+  none|prometheus|datadog) ;;
+  *)
+    echo "ERROR: observability_collector must be \"none\", \"prometheus\", or \"datadog\" in terraform.tfvars." >&2
+    exit 1
+    ;;
+esac
+
 # Engine runs every analysis in a sandbox, and the chart rejects Engine without them.
 if [[ "$_enable_engine" == "true" && "$_enable_sandboxes" != "true" ]]; then
   echo "ERROR: enable_engine requires enable_sandboxes = true in terraform.tfvars." >&2
@@ -386,96 +400,107 @@ else
   echo "  ✗ Deployments (enable_deployments = false)"
 fi
 
-# Insights. In-cluster ClickHouse runs as the chart's StatefulSet (dev/POC only).
+# In-cluster ClickHouse runs as the chart's StatefulSet.
 # The chart reads every connection field of an external ClickHouse from the
 # langsmith-clickhouse Secret, so the values hold only the pointer to it. As on
 # 0.17, the details are asked for on the first run only: an earlier overrides
 # file or langsmith-values-local.yaml that names the Secret means it was set up,
 # and a re-run then needs no cluster. deploy.sh checks that the Secret exists.
-if [[ "$_enable_insights" == "true" ]]; then
-  echo "  ✔ Insights (ClickHouse: $_clickhouse_source)"
-  if [[ "$_clickhouse_source" != "in-cluster" ]]; then
-    cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
+if [[ "$_clickhouse_source" == "external" ]]; then
+  cat > "$_frag_dir/clickhouse.yaml" <<'CHEOF'
 clickhouse:
   external:
     enabled: true
     existingSecretName: "langsmith-clickhouse"
 CHEOF
-    _ch_ref=""
-    for _ch_file in "$VALUES_DIR/$_VALUES_OVERRIDES" "$VALUES_DIR/$_VALUES_LOCAL"; do
-      [[ -z "$_ch_ref" && -f "$_ch_file" ]] || continue
-      _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
-    done
-    _ch_state=present
-    if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
-      echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
+  _ch_ref=""
+  for _ch_file in "$VALUES_DIR/$_VALUES_OVERRIDES" "$VALUES_DIR/$_VALUES_LOCAL"; do
+    [[ -z "$_ch_ref" && -f "$_ch_file" ]] || continue
+    _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
+  done
+  _ch_state=present
+  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
+    echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
+    echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
+    exit 1
+  fi
+  if [[ -z "$_ch_ref" && "$_ch_state" == present ]]; then
+    if ! _ch_owner=$(kubectl get secret langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
+      -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'); then
+      echo "ERROR: could not check Helm ownership of the Secret langsmith-clickhouse." >&2
+      exit 1
+    fi
+    if [[ "$_ch_owner" == "${RELEASE_NAME:-langsmith}" ]]; then
+      echo "ERROR: the Helm release $_ch_owner owns the Secret langsmith-clickhouse; the Helm upgrade would delete it." >&2
+      echo '       To stay in-cluster, set clickhouse_source = "in-cluster" in terraform.tfvars.' >&2
+      echo "       To switch, create a Secret with a different name and set clickhouse.external.existingSecretName in $_VALUES_LOCAL." >&2
+      echo '       No ClickHouse data is copied.' >&2
+      exit 1
+    fi
+  fi
+  if [[ "$_ch_state" == missing ]]; then
+    if [[ ! -t 0 ]]; then
+      echo "ERROR: clickhouse_source = external, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
+      echo "       Run make init-values in a terminal to enter the ClickHouse connection details." >&2
+      exit 1
+    fi
+    echo ""
+    echo "  Enter the external ClickHouse connection details."
+    printf "  ClickHouse host: "
+    read -r _ch_host
+    if [[ -z "$_ch_host" ]]; then
+      echo "ERROR: ClickHouse host is required." >&2
+      exit 1
+    fi
+    printf "  ClickHouse port [8123]: "
+    read -r _ch_port
+    _ch_port="${_ch_port:-8123}"
+    printf "  ClickHouse native port [9000]: "
+    read -r _ch_native_port
+    _ch_native_port="${_ch_native_port:-9000}"
+    if ! [[ "$_ch_port" =~ ^[0-9]+$ && "$_ch_native_port" =~ ^[0-9]+$ ]]; then
+      echo "ERROR: ClickHouse ports must be numeric." >&2
+      exit 1
+    fi
+    printf "  ClickHouse database [default]: "
+    read -r _ch_db
+    _ch_db="${_ch_db:-default}"
+    printf "  ClickHouse username [default]: "
+    read -r _ch_user
+    _ch_user="${_ch_user:-default}"
+    printf "  ClickHouse password: "
+    read -rs _ch_pass
+    echo ""
+    printf "  Enable TLS? [Y/n]: "
+    read -r _ch_tls
+    _ch_tls="${_ch_tls:-Y}"
+    [[ "$_ch_tls" =~ ^[Yy] ]] && _ch_tls_val="true" || _ch_tls_val="false"
+
+    # The password goes through a file only its owner can read, never
+    # --from-literal: argv is world-readable in the process list for as long
+    # as kubectl runs. The EXIT trap removes $_frag_dir and the file.
+    _ch_pass_file="$_frag_dir/clickhouse-password"
+    (umask 077 && printf '%s' "$_ch_pass" > "$_ch_pass_file")
+    unset _ch_pass
+
+    echo ""
+    echo "  Creating langsmith-clickhouse K8s Secret..."
+    # A failure stops here, before any overrides file names a Secret that the
+    # next run would then take as set up.
+    if ! kubectl create secret generic langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
+      --from-literal=clickhouse_host="${_ch_host}" \
+      --from-literal=clickhouse_port="${_ch_port}" \
+      --from-literal=clickhouse_native_port="${_ch_native_port}" \
+      --from-literal=clickhouse_user="${_ch_user}" \
+      --from-file=clickhouse_password="$_ch_pass_file" \
+      --from-literal=clickhouse_db="${_ch_db}" \
+      --from-literal=clickhouse_tls="${_ch_tls_val}" \
+      --dry-run=client -o yaml | kubectl apply -f -; then
+      echo "ERROR: could not create the Secret langsmith-clickhouse in namespace ${NAMESPACE:-langsmith} (message above)." >&2
       echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
       exit 1
     fi
-    if [[ "$_ch_state" == missing ]]; then
-      if [[ ! -t 0 ]]; then
-        echo "ERROR: clickhouse_source = external, and namespace ${NAMESPACE:-langsmith} has no Secret langsmith-clickhouse." >&2
-        echo "       Run make init-values in a terminal to enter the ClickHouse connection details." >&2
-        exit 1
-      fi
-      echo ""
-      echo "  Insights requires an external ClickHouse instance."
-      printf "  ClickHouse host: "
-      read -r _ch_host
-      if [[ -z "$_ch_host" ]]; then
-        echo "ERROR: ClickHouse host is required." >&2
-        exit 1
-      fi
-      printf "  ClickHouse port [8123]: "
-      read -r _ch_port
-      _ch_port="${_ch_port:-8123}"
-      printf "  ClickHouse native port [9000]: "
-      read -r _ch_native_port
-      _ch_native_port="${_ch_native_port:-9000}"
-      if ! [[ "$_ch_port" =~ ^[0-9]+$ && "$_ch_native_port" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: ClickHouse ports must be numeric." >&2
-        exit 1
-      fi
-      printf "  ClickHouse database [default]: "
-      read -r _ch_db
-      _ch_db="${_ch_db:-default}"
-      printf "  ClickHouse username [default]: "
-      read -r _ch_user
-      _ch_user="${_ch_user:-default}"
-      printf "  ClickHouse password: "
-      read -rs _ch_pass
-      echo ""
-      printf "  Enable TLS? [Y/n]: "
-      read -r _ch_tls
-      _ch_tls="${_ch_tls:-Y}"
-      [[ "$_ch_tls" =~ ^[Yy] ]] && _ch_tls_val="true" || _ch_tls_val="false"
-
-      # The password goes through a file only its owner can read, never
-      # --from-literal: argv is world-readable in the process list for as long
-      # as kubectl runs. The EXIT trap removes $_frag_dir and the file.
-      _ch_pass_file="$_frag_dir/clickhouse-password"
-      (umask 077 && printf '%s' "$_ch_pass" > "$_ch_pass_file")
-      unset _ch_pass
-
-      echo ""
-      echo "  Creating langsmith-clickhouse K8s Secret..."
-      # A failure stops here, before any overrides file names a Secret that the
-      # next run would then take as set up.
-      if ! kubectl create secret generic langsmith-clickhouse -n "${NAMESPACE:-langsmith}" \
-        --from-literal=clickhouse_host="${_ch_host}" \
-        --from-literal=clickhouse_port="${_ch_port}" \
-        --from-literal=clickhouse_native_port="${_ch_native_port}" \
-        --from-literal=clickhouse_user="${_ch_user}" \
-        --from-file=clickhouse_password="$_ch_pass_file" \
-        --from-literal=clickhouse_db="${_ch_db}" \
-        --from-literal=clickhouse_tls="${_ch_tls_val}" \
-        --dry-run=client -o yaml | kubectl apply -f -; then
-        echo "ERROR: could not create the Secret langsmith-clickhouse in namespace ${NAMESPACE:-langsmith} (message above)." >&2
-        echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
-        exit 1
-      fi
-      echo "  Secret langsmith-clickhouse created/updated."
-    fi
+    echo "  Secret langsmith-clickhouse created/updated."
   fi
 fi
 
@@ -497,7 +522,9 @@ else
   echo "  ✗ LangSmith Chat (formerly Polly) (enable_polly = false)"
 fi
 
-if [[ "$_enable_insights" != "true" ]]; then
+if [[ "$_enable_insights" == "true" ]]; then
+  echo "  ✔ Insights"
+else
   echo "  ✗ Insights (enable_insights = false)"
 fi
 
@@ -658,7 +685,7 @@ ingress:
   fi
 fi
 
-# ── Standalone agent feature overrides (chart v0.15+) ────────────────────────
+# ── Standalone agent feature overrides ────────────────────────────────────────
 # Each enabled standalone feature needs IRSA annotations on the service accounts
 # the chart creates. Its Fernet encryption key comes from the langsmith-config
 # Secret, which ESO syncs from SSM, so no key goes into a values file. Features
@@ -723,8 +750,7 @@ polly:
   enabled: false"
 fi
 
-# Chart 0.16 moved the Insights workload settings, the service accounts included,
-# to `engineInsightsAgent` (below).
+# The Insights workload settings, the service accounts included, live in `engineInsightsAgent` (below).
 if [[ "$_enable_insights" != "true" ]]; then
   _standalone_block+="
 insights:
@@ -1105,9 +1131,9 @@ if [[ "$_enable_engine" == "true" ]]; then
 fi
 if [[ "$_enable_insights" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-insights.yaml"
-  if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
-    _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the external ClickHouse Secret, from clickhouse_source"
-  fi
+fi
+if [[ -f "$_frag_dir/clickhouse.yaml" ]]; then
+  _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the external ClickHouse Secret, from clickhouse_source"
 fi
 if [[ "$_enable_polly" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-polly.yaml"
@@ -1126,7 +1152,10 @@ if [[ "$_enable_sso_oidc" == "true" ]]; then
 fi
 if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
-  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity, node group and gates from Terraform outputs"
+  _values_plan_file generated "$_smithdb_overrides" "SmithDB storage, identity and node group from Terraform outputs, and the ingest/query enablement gates from the Terraform inputs"
+fi
+if [[ "$_observability_collector" != "none" ]]; then
+  _values_plan_file example "$EXAMPLES_DIR/langsmith-values-observability-${_observability_collector}.yaml"
 fi
 _values_plan_local "$VALUES_DIR"
 
@@ -1170,13 +1199,15 @@ _values_plan_tfvars name_prefix environment region tls_certificate_source acm_ce
   sandbox_service_url_base_url enable_envoy_gateway enable_istio_gateway \
   enable_deployments enable_insights enable_polly enable_usage_telemetry enable_fleet \
   enable_sandboxes enable_engine enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction \
-  engine_sandbox_tenant_id \
-  engine_intelligence_base_url enable_smithdb smithdb_ingestion_enabled smithdb_query_enabled \
+  observability_collector engine_sandbox_tenant_id \
+  engine_intelligence_base_url enable_smithdb \
   smithdb_metastore_use_ssl smithdb_cache_storage \
   langsmith_custom_ca_secret_name langsmith_custom_ca_secret_key
 _values_plan_resolved enable_envoy_gateway "$_enable_envoy_gateway"
 _values_plan_resolved enable_istio_gateway "$_enable_istio_gateway"
 _values_plan_resolved enable_smithdb "$_enable_smithdb"
+_values_plan_resolved smithdb_ingestion_enabled "$_smithdb_ingestion_resolved"
+_values_plan_resolved smithdb_query_enabled "$_smithdb_query_resolved"
 _values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh \
   helm/scripts/_addon-storage.sh infra/scripts/_smithdb.sh
 

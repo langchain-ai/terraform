@@ -33,6 +33,13 @@ ssh_host = "lite.example.internal"
 # data_path = "/srv/langsmith"
 # machine   = { cpu = 8, memory_gi = 32, disk_gi = 40, data_disk_gi = 600 }
 
+# Stores of your own in place of Lite's, each on its own (OPERATE.md, Stores of your own); their credentials go
+# in installs/<name>/.secrets.env as STORE_CREDENTIALS={...}, never here. In lite = { ... }:
+#   stores = {
+#     postgres     = { host = "acme.postgres.database.azure.com", user = "langsmith" }
+#     object_store = { type = "azure", account = "acmelite" }
+#   }
+
 # With lite.access = dns: the email Let's Encrypt registers the certificate to, and who may reach it.
 # acme_email   = "ops@example.com"
 # access_cidrs = ["0.0.0.0/0"] # HTTPS on AWS, Azure or Google Cloud with ip or dns; dns makes port 80 public

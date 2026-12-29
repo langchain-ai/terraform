@@ -90,6 +90,8 @@ tf() {
       case "${line%%=*}" in
         LANGSMITH_LICENSE_KEY) export TF_VAR_langsmith_license_key="${line#*=}" ;;
         TUNNEL_TOKEN) export TF_VAR_tunnel_token="${line#*=}" ;;
+        # One JSON object, a box's store_credentials or a cluster's keyed by tenant (OPERATE.md, Stores of your own).
+        STORE_CREDENTIALS) export TF_VAR_store_credentials="${line#*=}" ;;
       esac
     done <"$SECRETS_FILE"
   fi

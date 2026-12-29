@@ -254,13 +254,13 @@ variable "resolved" {
   description = "Written to box/resolved.auto.tfvars.json by make plan (lib/versions.sh): the exact versions pins.yaml's lines resolve to, their appVersions, and the chart's own Prometheus scrape values at that release. null in the offline tests, where each chart keeps its line."
 }
 
-#--- Secrets: from box/.secrets.env as TF_VAR_ variables, never in a tfvars ---
+#--- Secrets: from box/installs/<name>/.secrets.env as TF_VAR_ variables, never in a tfvars ---
 
 variable "langsmith_license_key" {
   type        = string
   default     = ""
   sensitive   = true
-  description = "The LangSmith license key. make up asks for it once and keeps it in box/.secrets.env (make secrets changes it); bin/lite passes it to Terraform as TF_VAR_langsmith_license_key."
+  description = "The LangSmith license key. make up asks for it once and keeps it in box/installs/<name>/.secrets.env (make secrets changes it); bin/lite passes it to Terraform as TF_VAR_langsmith_license_key."
 }
 
 variable "tunnel_token" {
@@ -268,6 +268,18 @@ variable "tunnel_token" {
   default     = ""
   sensitive   = true
   description = "access = tunnel: the Cloudflare Tunnel's token. make secrets saves it."
+}
+
+variable "store_credentials" {
+  type = object({
+    postgres_password       = optional(string, "")
+    redis_password          = optional(string, "")
+    object_store_access_key = optional(string, "")
+    object_store_secret_key = optional(string, "")
+  })
+  default     = {}
+  sensitive   = true
+  description = "lite.stores: the credentials of the stores of your own (install/variables.tf, store_credentials), from box/installs/<name>/.secrets.env's STORE_CREDENTIALS line as TF_VAR_store_credentials."
 }
 
 variable "azure_resource_group" {

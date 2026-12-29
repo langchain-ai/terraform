@@ -1,8 +1,6 @@
-# smithdb: cloud dependencies for the in-chart SmithDB component of self-hosted
-# LangSmith (chart 0.16+). Provisions the dedicated metastore Postgres, the
-# object-store S3 bucket, and the IRSA role the SmithDB pods use for S3 access.
-# The Kubernetes secrets and node groups that consume these are wired in the
-# infra root; the Helm release itself is deployed in Pass 2 (helm/ or app/).
+# smithdb: cloud dependencies for the in-chart SmithDB component of self-hosted LangSmith.
+# Provisions the dedicated metastore Postgres, the object-store S3 bucket, and the IRSA role the SmithDB pods use for S3 access.
+# The Kubernetes secrets and node groups that consume these are wired in the infra root; the Helm release itself is deployed in Pass 2 (helm/ or app/).
 
 variable "name" {
   type        = string

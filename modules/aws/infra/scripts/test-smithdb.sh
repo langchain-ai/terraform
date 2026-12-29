@@ -2,6 +2,7 @@
 # Behavioral tests for the SmithDB helpers. All Kubernetes commands are mocked.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/_common.sh"
 source "$SCRIPT_DIR/_smithdb.sh"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT
@@ -162,6 +163,9 @@ cat > "$TEST_DIR/helm-bin/helm" <<'MOCK'
 set -euo pipefail
 case "$1" in
   list)
+    for arg in "$@"; do
+      [[ "$arg" != -a ]] || { echo "Error: unknown shorthand flag: 'a' in -a" >&2; exit 1; }
+    done
     [[ "$CASE" != list_failure ]] || exit 1
     [[ "$CASE" == new_install ]] || echo langsmith ;;
   get)

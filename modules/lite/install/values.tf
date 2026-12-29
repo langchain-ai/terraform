@@ -15,18 +15,20 @@ locals {
     tolerations  = var.platform.placement.tolerations
   }))
 
-  # The chart has no switch for playground (prompts against model providers, not tracing) or ace-backend
-  # (code evaluators), so a service Lite does not run gets replicas = 0. Built through JSON because a
-  # conditional's two branches must be objects of the same shape.
+  # The chart has no switch for playground (model calls: LLM-as-a-judge and the Playground) or ace-backend
+  # (code evaluators), so each runs only with its setting (llm_evaluators, code_evaluators) and otherwise gets
+  # replicas = 0. Built through JSON because a conditional's two branches must be objects of the same shape.
   services = ["platformBackend", "ingestQueue", "queue", "playground", "aceBackend"]
 
   # Every LangSmith and SmithDB pod waits until Postgres accepts connections. A new pod can be refused
   # before k3s's network policy admits its IP, and some callers give up on the first refusal.
-  # Postgres is installed by the datastores release.
+  # Postgres is installed by the datastores release, or is the operator's (settings.stores).
   wait_for_postgres = [{
-    name    = "wait-for-postgres"
-    image   = local.pins.images.postgres
-    command = ["sh", "-c", "until pg_isready -q -h ${local.postgres.host} -p ${local.postgres.port}; do sleep 1; done"]
+    name  = "wait-for-postgres"
+    image = local.pins.images.postgres
+    # Bounded and named: with a Postgres of the operator's, a wrong host or a closed firewall held every pod in
+    # Init for the install's 30 minutes with nothing saying why. The pod restarts and waits again.
+    command = ["sh", "-c", "for i in $(seq 300); do pg_isready -q -h ${local.postgres.host} -p ${local.postgres.port} && exit 0; sleep 1; done; echo \"Postgres at ${local.postgres.host}:${local.postgres.port} did not answer in 300 s\"; exit 1"]
     resources = {
       requests = { cpu = "10m", memory = "16Mi" }
       limits   = { cpu = "100m", memory = "64Mi" }
@@ -69,14 +71,23 @@ locals {
         initialOrgAdminEmail = local.s.admin_email
         hostname             = local.public_url
         basicAuth            = { enabled = true }
-        blobStorage = {
-          external             = { enabled = true }
-          engine               = "S3"
-          bucketName           = local.s3.blobs
-          apiURL               = local.s3.endpoint
-          s3UsePathStyle       = true
-          minBlobStorageSizeKb = tostring(local.s.blob_min_kb)
-        }
+        # RustFS or an S3 of the operator's, or Azure Blob: the chart reads either's keys from langsmith-config
+        # under its own names (secrets.tf). Path style for RustFS and any endpoint given; AWS's own S3 takes
+        # virtual hosts. Through JSON, as the services above: the two branches are objects of different shapes.
+        blobStorage = merge(
+          { external = { enabled = true }, minBlobStorageSizeKb = tostring(local.s.blob_min_kb) },
+          jsondecode(local.object_store.type == "azure" ? jsonencode({
+            engine                         = "Azure"
+            azureStorageAccountName        = local.object_store.account
+            azureStorageContainerName      = local.object_store.blobs
+            azureStorageServiceUrlOverride = local.object_store.endpoint
+            }) : jsonencode({
+            engine         = "S3"
+            bucketName     = local.object_store.blobs
+            apiURL         = local.object_store.endpoint != "" ? local.object_store.endpoint : "https://s3.${local.object_store.region}.amazonaws.com"
+            s3UsePathStyle = local.object_store.endpoint != ""
+          })),
+        )
         # One pair of TTLs drives LangSmith, SmithDB's retention (the chart reads longlived) and the blob
         # bucket's expiry.
         ttl = {
@@ -102,7 +113,14 @@ locals {
         deployment  = merge({ replicas = 1, resources = local.k8s.frontend }, local.pin)
       }
       postgres = { external = { enabled = true, existingSecretName = "langsmith-postgres" } }
-      redis    = { external = { enabled = true, existingSecretName = "langsmith-redis" } }
+      # A Redis Cluster takes the cluster client and the discovery endpoint in the same connection_url; an Azure
+      # Enterprise cluster takes the standalone client with cluster-safe commands (the chart's clusterSafeMode).
+      redis = { external = {
+        enabled            = true
+        existingSecretName = "langsmith-redis"
+        cluster            = { enabled = local.redis.mode == "cluster" }
+        clusterSafeMode    = local.redis.mode == "cluster_safe"
+      } }
       # Every product beyond tracing off, and ClickHouse, the store SmithDB replaces.
       clickhouse         = { enabled = false }
       insights           = { enabled = false }
@@ -126,18 +144,20 @@ locals {
             databaseSecretKey = "smithdb_metastore_db"
             usernameSecretKey = "smithdb_metastore_user"
             passwordSecretKey = "smithdb_metastore_password"
+            port              = tostring(local.postgres.port)
+            useSsl            = local.postgres.tls
           }
-          objectStore = {
-            type   = "s3"
-            bucket = local.s3.smithdb
+          objectStore = merge({ type = local.object_store.type, bucket = local.object_store.smithdb }, jsondecode(local.object_store.type == "azure" ? jsonencode({
+            azure = { accountName = local.object_store.account, endpoint = local.object_store.endpoint, accessKeySecretKey = "smithdb_azure_access_key" }
+            }) : jsonencode({
             s3 = {
-              region                   = local.s3.region
-              endpoint                 = local.s3.endpoint
-              allowHttp                = true
+              region                   = local.object_store.region
+              endpoint                 = local.object_store.endpoint
+              allowHttp                = !local.own.object_store
               accessKeyIdSecretKey     = "smithdb_s3_access_key"
               secretAccessKeySecretKey = "smithdb_s3_secret_key"
             }
-          }
+          })))
         }
         unified = { deployment = merge(local.pin, {
           resources = local.k8s.smithdb
@@ -177,42 +197,44 @@ locals {
     tolerations       = try(local.pin.tolerations, [])
     # The exporters read the stores from the observability namespace.
     allowedNamespaces = [local.ns.langsmith, local.ns.observe]
+    # A store of the operator's own is not run here (settings.stores); with all three theirs, the release
+    # renders nothing but stays, so a store can return to the cluster without a change of releases.
     postgres = { image = local.pins.images.postgres, instances = {
       langsmith = {
-        enabled        = true
+        enabled        = !local.own.postgres
         namespace      = local.ns.data
         database       = local.postgres.database
         username       = local.postgres.user
         databases      = [local.postgres.metastore]
         maxConnections = local.postgres_max_connections
         replicas       = 1
-        resources      = local.k8s.postgres
+        resources      = try(local.k8s.postgres, null)
         volumeSize     = "${local.volumes.postgres}Gi"
       }
       smithdb = { enabled = false }
     } }
     redis = { instances = {
       langsmith = {
-        enabled         = true
+        enabled         = !local.own.redis
         namespace       = local.ns.data
         persistence     = "rdb"
         maxmemoryPolicy = "noeviction"
         replicas        = 1
         # The chart sets maxmemory to three quarters of this limit: the plan's redis_maxmemory_mi.
-        resources  = local.k8s.redis
+        resources  = try(local.k8s.redis, null)
         volumeSize = "${local.volumes.redis}Gi"
       }
       juicefs = { enabled = false }
     } }
     rustfs = {
-      enabled                   = true
+      enabled                   = !local.own.object_store
       namespace                 = local.ns.data
       image                     = local.pins.images.rustfs
-      buckets                   = [local.s3.smithdb, local.s3.blobs]
-      ttlBuckets                = [local.s3.blobs]
+      buckets                   = [local.object_store.smithdb, local.object_store.blobs]
+      ttlBuckets                = [local.object_store.blobs]
       ttlDays                   = { short = local.short_ttl, long = local.long_ttl }
       abortIncompleteUploadDays = 7
-      resources                 = local.k8s.rustfs
+      resources                 = try(local.k8s.rustfs, null)
       volumeSize                = "${local.volumes.object_store}Gi"
     }
   }
@@ -246,7 +268,7 @@ locals {
 
 locals {
   redis_exporter_values = {
-    redisAddress = "redis://${local.redis_host}:6379"
+    redisAddress = "redis://${local.redis.host}:${local.redis.port}"
     auth         = { enabled = true, secret = { name = "redis-exporter", key = "password" } }
     resources    = try(local.k8s["redis-exporter"], null)
     service      = { annotations = { "prometheus.io/scrape" = "true", "prometheus.io/port" = "9121" } }
@@ -283,7 +305,7 @@ locals {
     guard     = try(replace(sig.guard, "{ns}", local.ns.langsmith), null)
     warn      = try(sig.warn + local.past_flush[try(sig.past_flush, false)], null)
     crit      = try(sig.crit + local.past_flush[try(sig.past_flush, false)], null)
-  }) if try(sig.when, "") != "data_disk" || local.data_mount != "/"]
+  }) if(try(sig.when, "") != "data_disk" || local.data_mount != "/") && !try(local.own[sig.when], false)]
   alerting_signals = [for sig in local.signals : sig if sig.crit != null]
 
   datasource = { name = "prometheus" }

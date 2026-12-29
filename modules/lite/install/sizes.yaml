@@ -43,6 +43,9 @@ model:
     backend: { work: readers, base: 0.013, per_unit: 0.0012, mem_mi: 973, lim_cpu_m: 2000 }
     # Not tracing: runs only with code_evaluators.
     aceBackend: { work: fixed, base: 0.001, per_unit: 0, mem_mi: 128, lim_cpu_m: 250, feature: code_evaluators }
+    # Not tracing: runs only with llm_evaluators. ponytail: not measured by Lite; 0.1 core and the chart's 1 GiB
+    # request, its CPU limit; measure it under an evaluator's load and set resources, or record it here.
+    playground: { work: fixed, base: 0.08, per_unit: 0, mem_mi: 854, lim_cpu_m: 1000, feature: llm_evaluators }
   # SmithDB's and RustFS's CPU follow the same model at the rated rate, measured the same way: SmithDB 8.8 to
   # 14.6 millicores a run/s from s to l and 12.4 on xs's ladder, RustFS 2.1 to 2.7. Their memory, limits and volumes are the
   # size's (sizes, below), and each CPU limit is at least twice its request.

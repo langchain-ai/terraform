@@ -14,6 +14,11 @@ output "address" {
   value       = aws_db_instance.this.address
 }
 
+output "identifier" {
+  description = "RDS instance identifier, the DBInstanceIdentifier dimension of its CloudWatch metrics."
+  value       = aws_db_instance.this.identifier
+}
+
 output "port" {
   description = "RDS instance port."
   value       = aws_db_instance.this.port

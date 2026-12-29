@@ -92,7 +92,7 @@ jobs:
         run: |
           latest="$(git tag --list "v${LINE}.*" --sort=-v:refname | head -1)"
           if [[ -z "$latest" ]]; then
-            # First cut on this line (e.g. v0.15.0).
+            # First cut on this line (e.g. v0.18.0).
             next="v${LINE}.0"
           else
             patch="${latest##*.}"

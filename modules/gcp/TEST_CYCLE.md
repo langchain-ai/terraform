@@ -230,12 +230,16 @@ kubectl get certificate -n langsmith
 enable_langsmith_deployment = true
 ```
 
-**Expected plan**: KEDA Helm release.
+**Expected plan**: KEDA Helm release, and the NetworkPolicy `allow-keda-to-postgres`.
 
 **Verify**:
 ```bash
 kubectl get pods -n keda
+kubectl get networkpolicy allow-keda-to-postgres -n langsmith
 terraform -chdir=infra output keda_installed   # true
+
+# Once an agent is deployed: READY is True for each ScaledObject
+kubectl get scaledobject -n langsmith
 ```
 
 ---

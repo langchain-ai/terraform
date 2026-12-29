@@ -35,6 +35,9 @@ COMPACTION_WORKER="keda:1:10"
 # The small tier's per-replica requests in the chart's tier table, as
 # workload:cpu:memory.
 SMALL_TIER="query:4:8Gi ingestion:4:8Gi compaction:2:4Gi compaction-worker:8:16Gi cluster-manager:250m:256Mi"
+# The Deployments the observability overlays annotate, with SmithDB in its default topology.
+OBSERVED="langsmith-platform-backend langsmith-ingest-queue langsmith-smithdb-query langsmith-smithdb-ingestion
+  langsmith-smithdb-compaction langsmith-smithdb-compaction-worker langsmith-smithdb-cluster-manager"
 
 command -v helm >/dev/null 2>&1 || { echo "ERROR: helm is not installed" >&2; exit 2; }
 
@@ -82,6 +85,7 @@ STUB_BIN="$TEST_TMP/bin"
 mkdir -p "$STUB_BIN"
 # terraform -chdir=<infra> output -raw|-json <name> answers from <infra>/outputs/
 # and fails, as an empty state does, for a missing output or any other command.
+# terraform console answers with the line in <infra>/console, as Terraform prints a string, and fails with the line in <infra>/console.err.
 cat > "$STUB_BIN/terraform" <<'STUB'
 #!/usr/bin/env bash
 dir=""
@@ -92,6 +96,11 @@ for a in "$@"; do
     *) args+=("$a") ;;
   esac
 done
+if [[ "${args[0]:-}" == console ]]; then
+  [[ ! -f "$dir/console.err" ]] || { cat "$dir/console.err" >&2; exit 1; }
+  printf '"%s"\n' "$(cat "$dir/console")"
+  exit 0
+fi
 [[ "${args[0]:-}" == output ]] || exit 1
 case "${args[1]:-}" in
   -raw) file="$dir/outputs/${args[2]:-}" ;;
@@ -102,7 +111,7 @@ esac
 cat "$file"
 STUB
 # The external ClickHouse Secret exists, and the ALB Ingress has no address yet.
-# CLICKHOUSE_SECRET (present, missing, error) sets the answer for the ClickHouse
+# CLICKHOUSE_SECRET (present, helm-owned, missing, error) sets the answer for the ClickHouse
 # Secret, and KUBECTL_LOG names a file that records each call.
 cat > "$STUB_BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
@@ -111,6 +120,9 @@ case "$*" in
   "get secret langsmith-clickhouse "*)
     case "${CLICKHOUSE_SECRET:-present}" in
       present) exit 0 ;;
+      helm-owned)
+        if [[ "$*" == *'meta\.helm\.sh/release-name'* ]]; then printf '%s' langsmith; fi
+        exit 0 ;;
       missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
       *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
     esac ;;
@@ -175,7 +187,7 @@ engine_irsa_role_arn=arn:aws:iam::123456789012:role/values-test-engine'
 IRSA_ROLE="arn:aws:iam::123456789012:role/values-test"
 ENGINE_ROLE="arn:aws:iam::123456789012:role/values-test-engine"
 
-CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress all"
+CASES="default smithdb-off deployments tls-none fleet polly insights clickhouse-external engine sandboxes sso telemetry custom-ca local-ssd istio alb-ingress observability-prometheus observability-datadog instance-admins all"
 # The external sandbox runtime and the unified SmithDB layout ship with chart 0.18,
 # and deploy.sh refuses an external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -196,7 +208,7 @@ case_tfvars() {
     fleet) echo 'enable_fleet = true' ;;
     polly) echo 'enable_polly = true' ;;
     insights) echo 'enable_insights = true' ;;
-    clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
+    clickhouse-external) printf '%s\n' 'enable_insights = false' 'clickhouse_source = "external"' ;;
     engine) printf '%s\n' 'enable_sandboxes = true' 'enable_engine = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
@@ -206,9 +218,11 @@ case_tfvars() {
     local-ssd|local-ssd-unified) echo 'smithdb_cache_storage = "local-ssd"' ;;
     istio) printf '%s\n' 'enable_envoy_gateway = false' 'enable_istio_gateway = true' ;;
     alb-ingress) echo 'enable_envoy_gateway = false' ;;
+    observability-prometheus) echo 'observability_collector = "prometheus"' ;;
+    observability-datadog) echo 'observability_collector = "datadog"' ;;
     all) printf '%s\n' 'enable_deployments = true' 'enable_fleet = true' 'enable_polly = true' \
       'enable_insights = true' 'enable_sandboxes = true' 'enable_engine = true' \
-      'enable_sso_oidc = true' 'enable_usage_telemetry = true' ;;
+      'enable_sso_oidc = true' 'enable_usage_telemetry = true' 'observability_collector = "prometheus"' ;;
   esac
 }
 
@@ -225,6 +239,7 @@ case_outputs() {
 case_local() {
   case "$1" in
     local-ssd-unified) printf 'smithdb:\n  topology: unified\n' ;;
+    instance-admins) printf 'config:\n  superAdmins:\n    - platform-oncall@example.com\n' ;;
   esac
 }
 
@@ -237,6 +252,8 @@ make_case() {
     [[ -n "$line" ]] || continue
     printf '%s' "${line#*=}" > "$dir/infra/outputs/${line%%=*}"
   done <<< "$(printf '%s\n' "$BASE_OUTPUTS"; case_outputs "$name")"
+  # BASE_TFVARS sets the query enablement gate, and the ingest one takes its default.
+  echo "true true" > "$dir/infra/console"
   local_values=$(case_local "$name")
   [[ -z "$local_values" ]] || printf '%s\n' "$local_values" > "$dir/values/$_VALUES_LOCAL"
 }
@@ -270,10 +287,14 @@ deploy_checks() (
   PATH="$STUB_BIN:$PATH"
   _stop_if_nginx_applied || exit 1
   _values_check "$MODULE_DIR" "$1/values" || exit 1
+  gates=$(_smithdb_gates) || exit 1
+  read -r ingestion query <<< "$gates"
   drift=$(_values_resolved_drift "$1/values/$_VALUES_OVERRIDES" \
     "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
     "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-    "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+    "enable_smithdb=$(_read_applied_flag enable_smithdb true)" \
+    "smithdb_ingestion_enabled=$ingestion" \
+    "smithdb_query_enabled=$query")
   [[ -z "$drift" ]] || { echo "$drift" >&2; exit 1; }
 )
 
@@ -441,6 +462,48 @@ expect_shared_storage() {
   done
 }
 
+# Prints the pod template of a Deployment.
+pod_template() {
+  manifest "$1" Deployment "$2" | awk '/^  template:/ { t = 1 } t'
+}
+
+# Prints the container names of the pod template on stdin.
+containers_of() {
+  awk '/^      containers:/ { c = 1; next } c && /^      [^ ]/ { c = 0 } c && /^        - name: / { print $3 }'
+}
+
+# The scrape annotations reach the pod, on a port its container declares. Helm
+# drops a key the chart does not read without an error, so a renamed key or port
+# upstream would otherwise leave the pod unscraped.
+expect_scrape() {
+  local out="$1" name="$2" pod port
+  pod=$(pod_template "$out" "$name")
+  [[ -n "$pod" ]] || { echo "$name: no Deployment rendered"; return 1; }
+  grep -q '^        prometheus.io/scrape: "true"$' <<< "$pod" || { echo "$name: the pod has no prometheus.io/scrape annotation"; return 1; }
+  port=$(awk '$1 == "prometheus.io/port:" { gsub(/"/, "", $2); print $2; exit }' <<< "$pod")
+  [[ -n "$port" ]] || { echo "$name: the pod has no prometheus.io/port annotation"; return 1; }
+  grep -qE "containerPort: $port\$" <<< "$pod" || { echo "$name: no container declares the scrape port $port"; return 1; }
+}
+
+# Each Datadog check names a container of its pod and reads a port that pod
+# declares: the Agent runs a check only for the container the annotation names.
+expect_datadog_checks() {
+  local out="$1" name="$2" pod containers check port found=0
+  pod=$(pod_template "$out" "$name")
+  [[ -n "$pod" ]] || { echo "$name: no Deployment rendered"; return 1; }
+  containers=$(containers_of <<< "$pod")
+  while read -r check; do
+    [[ -n "$check" ]] || continue
+    found=1
+    grep -qx "$check" <<< "$containers" || { echo "$name: a Datadog check names container $check, which the pod does not run"; return 1; }
+  done < <(awk '$1 ~ /^ad\.datadoghq\.com\/.+\.checks:$/ { k = $1; sub(/^ad\.datadoghq\.com\//, "", k); sub(/\.checks:$/, "", k); print k }' <<< "$pod")
+  (( found )) || { echo "$name: the pod has no Datadog check annotation"; return 1; }
+  while read -r port; do
+    [[ -n "$port" ]] || continue
+    grep -qE "containerPort: $port\$" <<< "$pod" || { echo "$name: no container declares the check port $port"; return 1; }
+  done < <(grep -oE '%%host%%:[0-9]+' <<< "$pod" | cut -d: -f2 | sort -u)
+}
+
 # ── Checks for each case ──────────────────────────────────────────────────────
 # check_case <name> <dir> <out>: prints one line for each problem.
 check_case() {
@@ -448,6 +511,13 @@ check_case() {
   [[ "$name" != tls-none ]] || want_host="http://langsmith.example.com"
   [[ "$(value "$dir" config hostname || true)" == "$want_host" ]] || echo "config.hostname is not $want_host"
   expect_blob_storage "$out" values-test-blob || true
+  # Instance admins get installation-wide power, so only the operator's own list names them.
+  if [[ "$name" == instance-admins ]]; then
+    grep -qF 'INSTANCE_ADMIN_EMAILS: "[\"platform-oncall@example.com\"]"' "$out" ||
+      echo "the superAdmins list in the local file does not reach INSTANCE_ADMIN_EMAILS"
+  else
+    ! grep -q 'INSTANCE_ADMIN_EMAILS' "$out" || echo "an instance admin is rendered although no values file lists one"
+  fi
   for spec in polly:polly insights:insights fleet:fleet; do
     if [[ " $(case_tfvars "$name" | tr '\n' ' ')" == *" enable_${spec%%:*} = true "* ]]; then
       has "$out" Deployment "langsmith-standalone-${spec#*:}-api-server" || echo "${spec%%:*} is on, but its api-server is not rendered"
@@ -481,6 +551,8 @@ check_case() {
           IFS=: read -r workload cpu memory <<< "$spec"
           expect_requests "$out" "langsmith-smithdb-$workload" "$cpu" "$memory" || true
         done
+        ! grep -qE 'prometheus\.io/|ad\.datadoghq\.com/' "$out" ||
+          echo "observability_collector is unset, but scrape annotations are rendered"
       else
         ! has "$out" Deployment langsmith-smithdb-compaction-worker || echo "SmithDB is off, but its compaction worker is rendered"
         ! grep -q 'langsmith-nodepool/smithdb' "$out" || echo "SmithDB is off, but its node group appears"
@@ -568,11 +640,24 @@ check_case() {
       grep -q 'alb.ingress.kubernetes.io/group.name: "\?values-test-test"\?' <<< "$msg" || echo "ALB: no group.name annotation"
       grep -q 'alb.ingress.kubernetes.io/certificate-arn: "\?arn:aws:acm:' <<< "$msg" || echo "ALB: no certificate-arn annotation"
       ;;
+    observability-prometheus)
+      for workload in $OBSERVED; do
+        expect_scrape "$out" "$workload" || true
+      done
+      ! grep -q 'ad\.datadoghq\.com/' "$out" || echo "prometheus: Datadog checks are rendered as well"
+      ;;
+    observability-datadog)
+      for workload in $OBSERVED; do
+        expect_datadog_checks "$out" "$workload" || true
+      done
+      ! grep -q 'prometheus\.io/' "$out" || echo "datadog: prometheus.io annotations are rendered as well"
+      ;;
     all)
       for spec in fleet polly insights; do
         expect_shared_storage "$out" "$spec" || true
       done
       expect_role "$out" langsmith-standalone-insights-api-server "$ENGINE_ROLE" || true
+      expect_scrape "$out" langsmith-platform-backend || true
       ;;
   esac
 }
@@ -675,6 +760,17 @@ deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass 
 grep -q 'terraform.tfvars has langsmith_custom_ca_secret_name = "langsmith-ca"' "$dir/check.err" || problems+=("the checks do not name langsmith_custom_ca_secret_name")
 report "a CA bundle added to terraform.tfvars after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
 
+# observability_collector names an example file, so a value off the list stops
+# init-values.sh before it writes anything.
+problems=()
+dir="$TEST_TMP/collector-off-list"
+make_case default "$dir"
+printf 'observability_collector = "../x"\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
+run_init "$dir" && problems+=("init-values.sh ran with observability_collector = \"../x\"")
+grep -q 'observability_collector must be' "$dir/init.log" || problems+=("the stop does not name observability_collector")
+[[ -z "$(ls -A "$dir/values")" ]] || problems+=("a stopped run wrote values files")
+report "an observability_collector value off the list stops init-values.sh" ${problems[@]+"${problems[@]}"}
+
 problems=()
 dir="$TEST_TMP/legacy"
 make_case default "$dir"
@@ -693,6 +789,31 @@ grep -q 'langsmith-values-sizing-production.yaml .*no example of this name' "$di
 deploy_checks "$dir" 2> /dev/null && problems+=("deploy.sh's checks pass with 0.17 files in helm/values")
 report "files from the 0.17 layout stop init-values.sh and deploy.sh" ${problems[@]+"${problems[@]}"}
 
+problems=()
+dir="$TEST_TMP/smithdb-gates"
+make_case default "$dir"
+echo "true false" > "$dir/infra/console"
+if ! run_init "$dir"; then
+  problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+elif ! render "$dir" "$dir/render.yaml"; then
+  problems+=("the chart rejected the two files: $(head -1 "$dir/render.yaml.err")")
+else
+  config=$(manifest "$dir/render.yaml" ConfigMap langsmith-config)
+  grep -q '^  SMITHDB_QUERY_ENABLED: "false"$' <<< "$config" ||
+    problems+=("the query enablement gate is not the value Terraform resolves, while terraform.tfvars says true")
+  grep -q '^  SMITHDB_INGESTION_ENABLED: "true"$' <<< "$config" || problems+=("the ingest enablement gate is not the value Terraform resolves")
+  deploy_checks "$dir" 2> "$dir/check.err" || problems+=("deploy.sh's checks stop: $(head -1 "$dir/check.err")")
+  echo "true true" > "$dir/infra/console"
+  deploy_checks "$dir" 2> /dev/null && problems+=("deploy.sh's checks pass after Terraform resolves the query enablement gate to another value")
+fi
+dir="$TEST_TMP/smithdb-gate-error"
+make_case default "$dir"
+echo 'The argument "smithdb_query_enabled" was already set.' > "$dir/infra/console.err"
+run_init "$dir" && problems+=("init-values.sh ran on when Terraform could not read the ingest/query enablement gates")
+grep -q 'was already set' "$dir/init.log" || problems+=("the stop does not show Terraform's error")
+[[ -z "$(ls -A "$dir/values")" ]] || problems+=("init-values.sh wrote values files when Terraform could not read the gates")
+report "the ingest/query enablement gates are the values Terraform resolves, and make deploy stops when they change" ${problems[@]+"${problems[@]}"}
+
 # External ClickHouse: the details are asked for on the first run only, and a
 # kubectl failure is not a missing Secret.
 problems=()
@@ -706,6 +827,9 @@ grep -q 'kubectl could not check namespace langsmith for the Secret langsmith-cl
 grep -q 'The connection to the server' "$dir/init.log" || problems+=("the stop does not print kubectl's message")
 ! grep -q 'ClickHouse host' "$dir/init.log" || problems+=("a kubectl failure led to the prompt")
 [[ -z "$(ls -A "$dir/values")" ]] || problems+=("a stopped first run wrote values files")
+(export CLICKHOUSE_SECRET=helm-owned; run_init "$dir") && problems+=("init-values.sh accepted a Helm-owned ClickHouse Secret")
+grep -q 'Helm upgrade would delete it' "$dir/init.log" || problems+=("the stop does not explain why the Helm-owned Secret cannot be reused")
+[[ -z "$(ls -A "$dir/values")" ]] || problems+=("a run with a Helm-owned Secret wrote values files")
 run_init "$dir" || problems+=("a first run with the Secret in place failed: $(tail -n 1 "$dir/init.log")")
 (export CLICKHOUSE_SECRET=error KUBECTL_LOG="$dir/kubectl.log"; run_init "$dir") ||
   problems+=("a re-run needs the cluster: $(tail -n 1 "$dir/init.log")")
@@ -767,7 +891,7 @@ key_paths() {
 problems=()
 for overlay in "$EXAMPLES_DIR"/langsmith-values-*.yaml; do
   found=$(key_paths "$overlay" \
-    | grep -E '^(queue|ingestQueue)(\.|$)|^(frontend|backend)\.(deployment\.replicas|autoscaling)(\.|$)|^smithdb\.compactionWorker\.autoscaling(\.|$)' \
+    | grep -E '^(queue|ingestQueue|frontend|backend)\.(deployment\.replicas|autoscaling)(\.|$)|^smithdb\.compactionWorker\.autoscaling(\.|$)' \
     | head -1) || true
   [[ -z "$found" ]] || problems+=("${overlay##*/} sets $found; only langsmith-values.yaml may")
 done

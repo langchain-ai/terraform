@@ -53,6 +53,12 @@ variable "cluster_enabled_log_types" {
   default     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
 }
 
+variable "cluster_log_retention_days" {
+  type        = number
+  description = "Days that CloudWatch keeps the sandbox cluster's control plane logs. 0 keeps them forever."
+  default     = 90
+}
+
 variable "tags" {
   type        = map(string)
   description = "Tags applied to sandbox EKS resources"

@@ -3,7 +3,7 @@
 # Release guard: parse and validate the pinned chart MAJOR.MINOR line from
 # every provider's deploy.sh.
 #
-# Prints the agreed line (e.g. "0.15") to stdout on success.
+# Prints the agreed line (e.g. "0.18") to stdout on success.
 # Exits non-zero if any provider is unpinned or the providers disagree.
 #
 # The pinned line is the single source of truth for the release tag's
@@ -23,7 +23,7 @@ for p in "${PROVIDERS[@]}"; do
     exit 1
   fi
 
-  # Match the pinned default: CHART_VERSION="${CHART_VERSION:-~0.15.1}"
+  # Match the pinned default: CHART_VERSION="${CHART_VERSION:-~0.18.0}"
   pin="$(grep -oE 'CHART_VERSION:-~[0-9]+\.[0-9]+\.[0-9]+' "$f" | head -1 || true)"
   if [[ -z "$pin" ]]; then
     echo "::error::$p deploy.sh is not line-pinned (expected CHART_VERSION:-~MAJOR.MINOR.PATCH)" >&2

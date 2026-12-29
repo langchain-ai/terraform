@@ -38,6 +38,9 @@ admin_cidrs = ["203.0.113.7/32"] # who may reach the cluster's API server: your 
 # Each tenant: a Lite of its own, on its own domain and its own ingress (an A record to that ingress's load
 # balancer, which make up prints, or keeps itself with dns_zone). nodes = "dedicated" puts it on a node pool of its size's machine, tainted for it alone; on an
 # existing cluster name the node: node = "worker-7".
+# A tenant's stores of its own: stores = { postgres = {...}, redis = {...}, object_store = {...} }, each on its own,
+# with their credentials in cluster/.secrets.env as STORE_CREDENTIALS={"<tenant>": {...}} (OPERATE.md, Stores of
+# your own).
 tenants = {
   customer-a = { size = "xs", nodes = "dedicated", domain = "a.langsmith.example.com", short_ttl_days = 30, long_ttl_days = 90 }
   customer-b = { size = "xs", domain = "b.langsmith.example.com", short_ttl_days = 14, long_ttl_days = 30 }

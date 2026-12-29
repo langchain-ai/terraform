@@ -36,10 +36,14 @@ _stop_if_nginx_applied || exit 1
 # Stop before anything touches the cluster: the 0.17 layout, a missing or
 # hand-edited values file, or one that make init-values wrote for other inputs.
 _values_check "$MODULE_DIR" "$VALUES_DIR" || exit 1
+_smithdb_gates=$(_smithdb_gates) || exit 1
+read -r _smithdb_ingestion_resolved _smithdb_query_resolved <<< "$_smithdb_gates"
 _values_stale=$(_values_resolved_drift "$ENV_FILE" \
   "enable_envoy_gateway=$(_read_applied_flag enable_envoy_gateway false)" \
   "enable_istio_gateway=$(_read_applied_flag enable_istio_gateway false)" \
-  "enable_smithdb=$(_read_applied_flag enable_smithdb true)")
+  "enable_smithdb=$(_read_applied_flag enable_smithdb true)" \
+  "smithdb_ingestion_enabled=$_smithdb_ingestion_resolved" \
+  "smithdb_query_enabled=$_smithdb_query_resolved")
 if [[ -n "$_values_stale" ]]; then
   echo "ERROR: $_VALUES_OVERRIDES is out of date:" >&2
   sed 's/^/         /' <<< "$_values_stale" >&2
@@ -73,19 +77,6 @@ CHART_VERSION="${CHART_VERSION:-~0.18.0}"
 # the sandbox cluster. That chart has no version setting here: it is the newest
 # one whose appVersion equals the langsmith chart's, resolved below.
 _sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source="in-cluster"
-
-_chart_version_supports_sandboxes() {
-  local version
-  version="$(printf '%s' "$1" | tr -d '[:space:]')"
-  version="${version#\~>}"
-  version="${version#\~}"
-  version="${version#v}"
-
-  case "$version" in
-    0.1[6-9].*|0.[2-9][0-9].*|[1-9].*|[1-9][0-9]*.*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
 
 # Checks the sandbox values in the two values files. External runtime: the
 # langsmith release runs no sandbox-host, so its values carry
@@ -129,30 +120,6 @@ if [[ "$_chart_line" != "0.18" ]]; then
   exit 1
 fi
 
-# Preflight: reject values still carrying the chart 0.15 schema. They can reach the
-# overrides file only from langsmith-values-local.yaml. The chart does reject them,
-# but its error names the key, not the file that carries it.
-_legacy_files=""
-for _vf in "$VALUES_DIR"/*.yaml; do
-  [[ -f "$_vf" ]] || continue
-  if awk '
-      /^[A-Za-z_]/ { top = $1; sub(":", "", top) }
-      top == "config"  && /^  (insights|polly):/ { found = 1 }
-      top == "backend" && /^  agentBootstrap:/   { found = 1 }
-      END { exit !found }
-    ' "$_vf"; then
-    _legacy_files+="         $(basename "$_vf")
-"
-  fi
-done
-if [[ -n "$_legacy_files" ]]; then
-  echo "ERROR: these values files use the chart 0.15 schema, which chart 0.16 rejects:" >&2
-  printf '%s' "$_legacy_files" >&2
-  echo "       config.insights, config.polly and backend.agentBootstrap were removed." >&2
-  echo "       Remove them from $_VALUES_LOCAL, then run 'make init-values'." >&2
-  exit 1
-fi
-
 # ── Resolve environment from terraform.tfvars ─────────────────────────────────
 _environment=$(_parse_tfvar "environment") || _environment="${LANGSMITH_ENV:-}"
 _name_prefix=$(_parse_tfvar "name_prefix") || _name_prefix=""
@@ -168,13 +135,6 @@ _direct_polly_enabled=false
 _tfvar_is_true "enable_polly" && _direct_polly_enabled=true
 _direct_insights_enabled=false
 _tfvar_is_true "enable_insights" && _direct_insights_enabled=true
-
-if [[ "$_enable_sandboxes" == "true" ]]; then
-  if ! _chart_version_supports_sandboxes "$CHART_VERSION"; then
-    echo "ERROR: enable_sandboxes = true requires chart 0.16.0 or newer; got CHART_VERSION=$CHART_VERSION." >&2
-    exit 1
-  fi
-fi
 
 # sandboxes.external ships with chart 0.18, and the runtime chart is picked below by
 # this chart's appVersion, so the langsmith chart must be one exact version on
@@ -267,34 +227,6 @@ echo ""
 # Here, after kubectl points at this cluster: make init-values asks for the
 # external ClickHouse details on its first run only.
 _values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
-
-# Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
-# chart 0.17 deletes. If the upgrade removes the driver while those volumes are
-# mounted, kubelet can no longer unmount them and the old sandbox-host pods hang in
-# Terminating on juicefs.com/finalizer. Draining needs the driver alive, so stop
-# here until no JuiceFS claim or mount pod is left. Checked whatever
-# enable_sandboxes says: turning the flag off does not remove a running driver.
-# Keep identical to the GCP copy.
-if kubectl get daemonset juicefs-csi-node -n "$NAMESPACE" >/dev/null 2>&1; then
-  _jfs_workloads=$(kubectl get deployments,statefulsets -n "$NAMESPACE" -o name 2>/dev/null \
-    | grep -E 'sandbox-host$' || true)
-  _jfs_pvcs=$(kubectl get pvc -n "$NAMESPACE" -o name 2>/dev/null | grep -Ei 'juicefs|smithbox' || true)
-  _jfs_mount_pods=$(kubectl get pods -n "$NAMESPACE" -o name 2>/dev/null \
-    | grep -i 'juicefs' | grep -Eiv '/juicefs-csi-(node|controller)' || true)
-  if [[ -n "${_jfs_pvcs}${_jfs_mount_pods}" ]]; then
-    echo "ERROR: namespace $NAMESPACE still mounts sandbox volumes through the chart 0.16 JuiceFS CSI driver." >&2
-    echo "       Chart 0.17 removes that driver, and upgrading now leaves the old sandbox-host pods" >&2
-    echo "       stuck in Terminating. Drain the volumes while the driver still runs, then re-run:" >&2
-    while IFS= read -r _obj; do
-      [[ -z "$_obj" ]] && continue
-      echo "         kubectl delete -n $NAMESPACE $_obj" >&2
-    done < <(printf '%s\n%s\n' "$_jfs_workloads" "$_jfs_pvcs")
-    echo "         kubectl get pods -n $NAMESPACE | grep juicefs   # wait until only juicefs-csi-* pods remain" >&2
-    echo "       Running sandboxes stop. Their data stays in object storage and Redis, and chart 0.17" >&2
-    echo "       mounts the same JuiceFS volume." >&2
-    exit 1
-  fi
-fi
 
 # ── Apply ESO ClusterSecretStore + ExternalSecret (or direct secret for workers) ──
 # SKIP_ESO=true bypasses SSM/ESO and creates langsmith-config directly from env vars.
@@ -632,14 +564,8 @@ if [[ -n "$_irsa_arn_pre" ]]; then
     eks.amazonaws.com/role-arn="$_irsa_arn_pre" --overwrite
 fi
 
-# Chart 0.16 removed the bundled agent-bootstrap Job. Helm no longer owns it, so an
-# upgrade from 0.15 strands the old Completed job in the namespace. Deleting it here
-# clears that orphan on the first 0.16 deploy and is a no-op on a fresh install.
-kubectl delete job "${RELEASE_NAME}-agent-bootstrap" -n "$NAMESPACE" \
-  --ignore-not-found=true 2>/dev/null || true
-
-# --devel is required for pre-release chart versions (e.g. 0.15.0-rc.14). Helm
-# silently skips any version tagged -rc./-alpha./-beta. without it.
+# --devel is required for pre-release chart versions (e.g. 0.18.0-rc.1).
+# Helm silently skips any version tagged -rc./-alpha./-beta. without it.
 _devel_flag=""
 if [[ -n "$CHART_VERSION" ]] && echo "$CHART_VERSION" | grep -qE '\-(rc|alpha|beta)\.'; then
   _devel_flag="--devel"
@@ -807,8 +733,7 @@ fi
 if [[ "$_enable_fleet" == "true" && "$_enable_deployments" != "true" ]]; then
   _core_deployments+=("${RELEASE_NAME}-host-backend")
 fi
-# Standalone agent features (chart v0.15+). Deployment names derive from
-# <release>-<namePrefix>-<component>; namePrefix is standalone-{fleet,polly,insights}.
+# Standalone agent features: Deployment names derive from <release>-<namePrefix>-<component>; namePrefix is standalone-{fleet,polly,insights}.
 [[ "$_enable_fleet" == "true" ]]               && _core_deployments+=("${RELEASE_NAME}-standalone-fleet-api-server")
 [[ "$_enable_polly" == "true" ]]               && _core_deployments+=("${RELEASE_NAME}-standalone-polly-api-server")
 [[ "$_enable_insights" == "true" || "$_enable_engine" == "true" ]] && _core_deployments+=("${RELEASE_NAME}-standalone-insights-api-server")

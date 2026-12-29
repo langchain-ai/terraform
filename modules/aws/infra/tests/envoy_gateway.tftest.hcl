@@ -28,7 +28,17 @@ run "envoy_gateway_is_pinned_and_applies_its_crds" {
   }
 
   variables {
-    enable_envoy_gateway = true
+    enable_envoy_gateway     = true
+    namespace                = "other-team"
+    gateway_target_group_arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/fixture/0123456789abcdef"
+  }
+
+  assert {
+    condition = (
+      terraform_data.envoy_gateway_resource[0].input.namespace == var.namespace &&
+      terraform_data.envoy_target_group_binding[0].triggers_replace == [var.namespace, var.gateway_target_group_arn]
+    )
+    error_message = "the Gateway must use the app namespace and rebind when the namespace or ALB target group changes"
   }
 
   assert {
@@ -84,5 +94,10 @@ run "envoy_gateway_and_its_crd_steps_are_absent_when_disabled" {
   assert {
     condition     = length(terraform_data.gateway_api_crds) == 0 && length(terraform_data.envoy_gateway_crds) == 0
     error_message = "enable_envoy_gateway = false should not apply the Gateway API or Envoy Gateway CRDs"
+  }
+
+  assert {
+    condition     = length(terraform_data.envoy_gateway_resource) == 0 && length(terraform_data.envoy_target_group_binding) == 0
+    error_message = "enable_envoy_gateway = false should not create a Gateway or bind the ALB target group"
   }
 }

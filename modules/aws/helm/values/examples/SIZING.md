@@ -51,7 +51,7 @@ kubectl patch pvc data-langsmith-clickhouse-0 -n langsmith \
 
 Do not change `clickhouse.statefulSet.persistence.size` on an existing install. Kubernetes does not let a StatefulSet change its volume claim template, so `helm upgrade` fails. A new install can set it in `helm/values/langsmith-values-local.yaml` before its first `make init-values` and `make deploy`.
 
-With SmithDB off, ClickHouse also serves the reads. Raise `clickhouse.statefulSet.resources` within what one LangSmith node can hold, or move to [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+With SmithDB off, ClickHouse also serves the reads. Raise `clickhouse.statefulSet.resources` within what one LangSmith node can hold, or move to external ClickHouse.
 
 ## Product workloads
 

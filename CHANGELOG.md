@@ -32,5 +32,4 @@ series in parallel:
 | --- | --- | --- |
 | 0.18 (current) | `main` | `v0.18.*` |
 | 0.17 (maintenance) | `release/0.17` | `v0.17.*` |
-| 0.16 (maintenance) | `release/0.16` | `v0.16.*` |
-| 0.15 (retired, last tag `v0.15.33`) | `release/0.15` | `v0.15.*` |
+| 0.16 (retired, last tag `v0.16.141`) | `release/0.16` | `v0.16.*` |

@@ -35,6 +35,22 @@ output "keda_namespace" {
   value       = var.install_keda ? "keda" : null
 }
 
+output "keda_postgres_ingress" {
+  description = "Target namespace, components left unselected and every ingress rule of the NetworkPolicy that admits KEDA to the PostgreSQL pods, or null when KEDA is not installed"
+  value = one([
+    for p in kubernetes_network_policy.langsmith_allow_keda_postgres : {
+      target   = p.metadata[0].namespace
+      excludes = flatten([for e in p.spec[0].pod_selector[0].match_expressions : [for v in e.values : "${e.key} ${e.operator} ${v}"]])
+      rules = [
+        for r in p.spec[0].ingress : {
+          from  = [for f in r.from : try(f.namespace_selector[0].match_labels["kubernetes.io/metadata.name"], "any")]
+          ports = [for port in r.ports : "${port.protocol}/${port.port}"]
+        }
+      ]
+    }
+  ])
+}
+
 output "cert_manager_installed" {
   description = "Whether cert-manager is installed for TLS"
   value       = var.install_cert_manager

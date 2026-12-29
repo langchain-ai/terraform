@@ -26,7 +26,7 @@ A [Makefile](Makefile) wraps all commands — run `make help` to see available t
 
 > **As of LangSmith v0.18, blob storage is required.** The module creates the S3 bucket and points LangSmith at it.
 >
-> **In-cluster ClickHouse is recommended for production during the transition to SmithDB.** It runs as a single StatefulSet. Customers who prefer a managed ClickHouse lifecycle can use [LangChain Managed ClickHouse](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse).
+> **In-cluster ClickHouse is recommended for production during the transition to SmithDB.** It runs as a single StatefulSet. Alternatively, set `clickhouse_source = "external"` to use your own endpoint.
 
 ---
 
@@ -458,6 +458,87 @@ in-cluster queue are not run, so stop using the feature until the move is done.
 
 ---
 
+## Mirror the add-on images and charts
+
+For a cluster that cannot reach the public registries, KEDA, cert-manager, External Secrets Operator and Envoy Gateway can pull their images and their charts from a registry you control. Everything is off by default: with the inputs empty, nothing changes. The names and behavior match the [Azure module](../azure/README.md).
+
+Each add-on has the same six inputs, named after it (`keda_`, `cert_manager_`, `external_secrets_`, `envoy_gateway_`):
+
+| Input | What it does |
+|---|---|
+| `<add-on>_image_registry` | The registry that mirrors the add-on's images, as a host with an optional port and path and no scheme: `nexus.example.com` or `nexus.example.com:8443/mirror`. Empty pulls from the project's own registry. |
+| `<add-on>_image_registry_keeps_source_host` | `true` (default): the mirror keeps the source registry as the first path segment, so KEDA's operator is `<registry>/ghcr.io/kedacore/keda`. `false`: the mirror serves the source registry's paths directly, as a proxy repository in Nexus or Artifactory does, and it is `<registry>/kedacore/keda`. |
+| `<add-on>_image_pull_secret_name` | A `kubernetes.io/dockerconfigjson` Secret that the add-on's pods pull with, in the add-on's namespace (`keda`, `cert-manager`, `external-secrets`, `envoy-gateway-system`). Needs the registry input. On a fresh install the Secret cannot exist before the cluster does: see [A fresh install with a pull Secret](#a-fresh-install-with-a-pull-secret). A mirror that the node role can pull from, such as an ECR registry in the same account, needs no Secret. |
+| `<add-on>_chart_repository` | Where the chart is fetched from, by the machine that runs Terraform: `https://<host>/<path>` for a hosted Helm repository, or `oci://<host>/<path>`, which serves the chart as `<path>/<chart name>`. The default is the project's own. |
+| `<add-on>_chart_repository_username` and `_password` | A login for a mirror that needs one. Set both or neither. Put the password in `secrets.auto.tfvars`: it is sensitive. `sensitive = true` keeps it out of normal CLI output, not out of the Terraform state or a saved plan file, so protect those as you would the state of any other credential. |
+
+Two more inputs, `gateway_api_crds_url` and `envoy_gateway_crds_url`, move the two CRD files that Envoy Gateway needs off github.com. The module checks each file against a pinned sha256 before it applies it, so the mirrored file has to be byte-identical to the release asset.
+
+```hcl
+keda_image_registry                   = "nexus.example.com"
+cert_manager_image_registry           = "nexus.example.com"
+external_secrets_image_registry       = "nexus.example.com"
+envoy_gateway_image_registry          = "nexus.example.com"
+keda_chart_repository                 = "oci://nexus.example.com/charts"
+cert_manager_chart_repository         = "oci://nexus.example.com/charts"
+external_secrets_chart_repository     = "oci://nexus.example.com/charts"
+envoy_gateway_chart_repository        = "oci://nexus.example.com/charts"
+```
+
+After you set a mirror, `terraform plan` shows the new `addon_images` value under `Changes to Outputs`: the images the nodes will pull, per add-on that is installed (an add-on that is not installed has an empty list). Check it against your mirror before you apply. `terraform output addon_images` reads the state of the last apply, so it shows the planned list only after that apply.
+
+### What to mirror
+
+The versions are the ones this module pins. `terraform output addon_images` prints the images for the version you run.
+
+| Add-on | Chart (default repository) | Images |
+|---|---|---|
+| KEDA | `keda` 2.19.0 (`https://kedacore.github.io/charts`) | `ghcr.io/kedacore/keda`, `keda-metrics-apiserver` and `keda-admission-webhooks`, tag `2.19.0` |
+| cert-manager | `cert-manager` v1.20.0 (`https://charts.jetstack.io`) | `quay.io/jetstack/cert-manager-controller`, `-webhook`, `-cainjector`, `-startupapicheck` and `-acmesolver`, tag `v1.20.0` |
+| External Secrets Operator | `external-secrets` 2.1.0 (`https://charts.external-secrets.io`) | `ghcr.io/external-secrets/external-secrets`, tag `v2.1.0` |
+| Envoy Gateway | `gateway-helm` v1.9.4 (`oci://docker.io/envoyproxy`, an OCI artifact: there is no `index.yaml`) | `docker.io/envoyproxy/gateway:v1.9.4` and `docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994` |
+
+cert-manager is installed only with `tls_certificate_source = "letsencrypt"` or a cert-manager IRSA role, and Envoy Gateway only with `enable_envoy_gateway`. For Envoy Gateway the proxy image is the controller's default for the pinned version, which the module knows, so a mirrored proxy needs no extra input. The module keeps the digest the controller pins that image by, so copy the image to the mirror with its digest intact (`skopeo copy --all`, or a proxy repository) and the pods pull the same manifest as without a mirror. The module sets the proxy image and its pull Secret on the `EnvoyProxy` that it applies, because that `EnvoyProxy` replaces the chart's proxy defaults: a chart value would never reach the proxy pods. **Set the Envoy Gateway mirror and its pull Secret at install time.** The `EnvoyProxy` is applied together with the Gateway, so adding or changing them on a running install replaces that resource, and the plan shows it. Its destroy step deletes the Gateway first, which is a short outage. The two Envoy Gateway CRD files come from the `kubernetes-sigs/gateway-api` v1.6.1 release (`standard-install.yaml`) and the `envoyproxy/gateway` v1.9.4 release (`envoy-gateway-crds.yaml`).
+
+### A fresh install with a pull Secret
+
+A mirror that needs a pull Secret has a chicken-and-egg problem on a fresh install: the first apply creates EKS and installs the add-ons in one run (KEDA and External Secrets Operator are always installed), and the Secrets live in namespaces on a cluster that does not exist yet. Split the apply:
+
+Before step 1, if you copied `terraform.tfvars.example` rather than running QuickStart, set the SmithDB switches explicitly in `infra/terraform.tfvars`. The targeted apply does not produce the `smithdb_query_enabled` output, and the upgrade guard reads state without it as a 0.17 install and stops the second apply. QuickStart already writes these:
+
+```hcl
+enable_smithdb            = true
+smithdb_ingestion_enabled = true
+smithdb_query_enabled     = true
+```
+
+Or set `enable_smithdb = false` to opt out of SmithDB.
+
+1. Create the cluster first: `make init`, then `make apply ARGS="-target=module.eks"`. Terraform warns about a targeted apply; that is expected here.
+2. Point `kubectl` at the new cluster (`source infra/scripts/set-kubeconfig.sh`), then create the namespaces and the Secret for each add-on you enabled. The Secret goes in the namespace of every add-on that has `<add-on>_image_pull_secret_name` set:
+
+   ```bash
+   for ns in keda external-secrets cert-manager envoy-gateway-system; do   # drop the add-ons you did not enable
+     kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f -
+     kubectl create secret docker-registry regcred -n "$ns" \
+       --docker-server=nexus.example.com --docker-username=puller --docker-password="$MIRROR_PASSWORD"
+   done
+   ```
+
+3. Review the whole plan, then apply it: `make plan`, `make apply`. The releases accept the namespaces you created.
+
+A mirror the nodes can pull from without a Secret needs none of this.
+
+With `tls_certificate_source = "letsencrypt"` and a cert-manager pull Secret, cert-manager also starts its HTTP-01 solver pod in the namespace of each Certificate, and takes the pull Secret for it from the issuer, which this module sets. Create a Secret of the same name in every namespace that requests a certificate this way (for LangSmith, the `langsmith` namespace, once `make apply` has created it and before `make deploy`). DNS-01 starts no solver pod.
+
+### What this does not cover
+
+- **The LangSmith images and chart.** `deploy.sh` still fetches the LangSmith chart from `https://langchain-ai.github.io/helm`, and the LangSmith images come from Docker Hub.
+- **The add-ons that the EKS module installs through Blueprints:** the AWS Load Balancer Controller, metrics-server and cluster-autoscaler, which pull public charts and images, and the Istio charts when Istio is on.
+- **The EKS-managed add-ons** (vpc-cni, kube-proxy, coredns, the EBS CSI driver), which EKS installs from Amazon's regional registries.
+
+An install that blocks public egress needs those mirrored too, so this is not yet the whole list.
+
 ## Pod networking
 
 By default each pod gets an IP address from its node's subnet, so the private
@@ -790,6 +871,13 @@ helm upgrade --install langsmith langchain/langsmith \
 
 `deploy.sh` also does work that the values do not hold: it applies the ESO `ExternalSecret` (`make apply-eso`), checks the SSO and storage cutovers, checks that the external ClickHouse Secret exists, and refreshes the hostname from the ALB. A pipeline that skips `deploy.sh` must do those steps, or run `make apply-eso` first. With Helm 4, add `--server-side=false` (see [`make deploy`](#make-deploy), Step 8).
 
+### Upgrade an existing ClickHouse configuration
+
+If you set `clickhouse_source = "external"` with Insights off, earlier versions ignored that setting. The upgrade now honors it. If the Helm release owns `langsmith-clickhouse`, `make init-values` stops before writing values because Helm would delete that Secret. This also applies if you previously configured an external endpoint through Helm values and let the chart create its Secret.
+
+- **Keep in-cluster ClickHouse:** set `clickhouse_source = "in-cluster"` in `infra/terraform.tfvars`.
+- **Use external ClickHouse:** follow [Connect to an external ClickHouse database](https://docs.langchain.com/langsmith/self-host-external-clickhouse) to create a Secret in the LangSmith namespace under a different name, with the `clickhouse_host`, `clickhouse_port`, `clickhouse_native_port`, `clickhouse_user`, `clickhouse_password`, `clickhouse_db`, and `clickhouse_tls` keys. Set `clickhouse.external.existingSecretName` in [`helm/values/langsmith-values-local.yaml`](helm/values/langsmith-values-local.yaml.example) to that name. Verify the external endpoint has the data you need before running `make init-values` and `make deploy`. The upgrade does not copy data.
+
 ### Move from the 0.17 values layout
 
 The 0.17 layout kept one file per feature in `helm/values`. From 0.18, `make init-values` and `make deploy` stop while one of those files is still there, because a deploy no longer applies them. The message lists each file and marks it:
@@ -967,6 +1055,182 @@ in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
   `mcr.microsoft.com/presidio-analyzer` (tag in the chart's `images.presidioAnalyzerImage.tag`). On a cluster without
   egress to Microsoft's registry, mirror that image and set `images.presidioAnalyzerImage.repository` to the mirror in
   `helm/values/langsmith-values-local.yaml`, which `init-values.sh` merges last.
+
+---
+
+## Observability
+
+The module makes LangSmith observable by the monitoring you already run. It installs no Prometheus, Grafana, collector,
+or dashboard. LangChain deprecated its [observability stack chart](https://docs.langchain.com/langsmith/observability-stack),
+and this module does not use it.
+
+### Instance page
+
+LangSmith has a [built-in health page](https://docs.langchain.com/langsmith/self-host-instance-health) at Settings >
+Infrastructure > Instance. It shows SmithDB, ingestion, queries, ClickHouse reads, Redis, and Postgres for the last 7
+days, with no monitoring stack. Only an instance admin can open it, and the module makes no one an instance admin. To
+name them, list them in `helm/values/langsmith-values-local.yaml`, then run `make init-values` and `make deploy`:
+
+```yaml
+config:
+  superAdmins:
+    - platform-oncall@example.com
+```
+
+An instance admin gets installation-wide power, not only the health page. Each action also needs a matching permission
+in the user's organization role, such as Organization Admin. Depending on the features that are on, an instance admin
+can:
+
+- download the instance health support bundle;
+- restart backfills, create organizations when organization creation is off, and export installation usage;
+- register, rotate, cordon, and retire sandbox clusters;
+- set the installation-wide GitHub App and Slack App credentials;
+- create, change, and delete the organization's OIDC SSO settings.
+
+LangSmith matches the list by email address. List only the people who own the installation, and use an identity
+provider where users cannot choose their own email. Review the list when people leave: if an address is given to
+someone else later, that person gets the access.
+
+### Scrape annotations
+
+`observability_collector` selects one overlay from the LangSmith chart's
+[observability examples](https://github.com/langchain-ai/helm/tree/langsmith-0.18.25/charts/langsmith/examples/langsmith-observability).
+The overlay annotates the SmithDB, ingest-queue, and platform-backend pods, which serve the ingestion and SmithDB
+metrics that the LangChain dashboards and alerts use.
+
+| `observability_collector` | Overlay in `helm/values/examples/` | Annotations |
+|---|---|---|
+| `none` (default) | none | none |
+| `prometheus` | `langsmith-values-observability-prometheus.yaml` | `prometheus.io/scrape`, `prometheus.io/path`, and `prometheus.io/port` |
+| `datadog` | `langsmith-values-observability-datadog.yaml` | Datadog Autodiscovery OpenMetrics checks, with the settings that the LangChain Datadog dashboard expects |
+
+```hcl
+# infra/terraform.tfvars
+observability_collector = "prometheus"
+```
+
+Then run `make init-values` and `make deploy`. The new annotations roll the annotated pods one time.
+
+- **Your collector.** A Prometheus that discovers pods by their `prometheus.io/*` annotations scrapes them, as the
+  `prometheus-community/prometheus` chart does by default. The Prometheus Operator does not read these annotations, so
+  add a PodMonitor or a scrape job of your own. The Datadog Agent needs Kubernetes Autodiscovery and the OpenMetrics
+  integration.
+- **Cost.** A collector that reads annotations in every namespace starts to ingest these metrics after the deploy.
+  Datadog bills them as custom metrics.
+- **Access.** The metrics endpoints have no authentication. The module adds no Service, Ingress, or route for them, so
+  they stay inside the cluster. Do not expose them.
+
+After the deploy:
+
+1. Import the dashboards from the same tag into Grafana 13 or later, with a Prometheus data source, or into Datadog. See
+   [Monitor self-hosted LangSmith with Datadog or Grafana](https://docs.langchain.com/langsmith/self-host-observability-dashboards).
+2. Create the alerts in your monitoring platform. LangSmith does not create them. See
+   [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts).
+3. Optionally, send traces of the LangSmith services to your OTLP collector, scrape the automation rule metrics, or
+   collect sandbox host metrics. `helm/values/langsmith-values-local.yaml.example` has a snippet for each. See
+   [Export LangSmith telemetry](https://docs.langchain.com/langsmith/export-backend).
+
+The two overlays are exact copies of the upstream files at the tag `langsmith-0.18.25`, below a five-line header. At
+each chart line cutover, copy them again from a tag of the new line. `test-values.sh` checks that each annotation still
+reaches its pod, on a container and a port that the pod declares.
+
+### CloudWatch alarms
+
+`create_monitoring = true` adds CloudWatch alarms on the data stores that Terraform creates. Their metrics are in
+CloudWatch, not in the cluster, so a collector that scrapes pods does not see them. The thresholds are those of alerts
+1, 4, and 7 in [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts).
+
+| Alarms | Metric | Fires when |
+|---|---|---|
+| `<base_name>-redis-memory-warning` and `-critical` | `DatabaseMemoryUsagePercentage` | Above 80% and above 90% of maxmemory, the maximum over 10 minutes |
+| `<base_name>-redis-evictions` | `Evictions` | Redis evicts a key, in any 5 minutes |
+| `<base_name>-postgres-cpu-warning` and `-critical`, the same for `metastore` | `CPUUtilization` | The 15-minute average is above 60% and above 80% |
+| `<base_name>-postgres-free-storage`, the same for `metastore` | `FreeStorageSpace` | Below 15% of the storage allocated at create time, the minimum over 30 minutes |
+
+```hcl
+# infra/terraform.tfvars
+create_monitoring          = true
+monitoring_alarm_topic_arn = "arn:aws:sns:us-west-2:123456789012:langsmith-alarms"
+```
+
+Then run `make apply`. `terraform -chdir=infra output monitoring_alarm_names` lists the alarms.
+
+- **Notifications.** The alarms notify the SNS topic in `monitoring_alarm_topic_arn` when they fire and when they
+  clear. Terraform does not create the topic, so use the one that your paging tool already reads. The topic must be in
+  the same region as the install, and it can be in another account. Without a topic, the alarms show their state in the
+  CloudWatch console only. [PERMISSIONS.md](PERMISSIONS.md) lists what the topic must allow.
+- **Metastore.** The `metastore` alarms exist only with `enable_smithdb = true`.
+- **Storage autoscaling.** The free storage thresholds come from `postgres_storage_gb` and
+  `smithdb_metastore_allocated_storage`. RDS storage autoscaling can grow the LangSmith instance up to
+  `postgres_max_storage_gb`, but the threshold stays at 15% of the first size, so on a grown volume the alarm fires later.
+- **Not covered.** Connections as a share of `max_connections` (alert 7) need your database monitoring, because RDS
+  does not publish `max_connections` as a metric. The alerts on LangSmith and SmithDB metrics need the scrape
+  annotations above and your own monitoring platform.
+
+### Verify the alarms
+
+The plan tests check the alarm settings. They cannot check that AWS publishes the metrics with the alarms'
+dimensions, or that the topic accepts the notifications. After `make apply`, check both. The commands need
+`cloudwatch:DescribeAlarms`, `cloudwatch:ListMetrics`, `cloudwatch:SetAlarmState`, and
+`cloudwatch:DescribeAlarmHistory`, and `sns:ListSubscriptionsByTopic`, `sns:GetTopicAttributes`, and
+`kms:GetKeyPolicy` on the topic and its key, in the topic's account if it is another one.
+
+1. Check that the alarms exist: nine with SmithDB, six without.
+
+   ```bash
+   alarms=$(terraform -chdir=infra output -json monitoring_alarm_names | jq -r '.[]')
+   aws cloudwatch describe-alarms --region <region> --alarm-names $alarms \
+     --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+   ```
+
+2. Check that each alarm receives data. 30 minutes after the apply, the longest window, no alarm may still read
+   `INSUFFICIENT_DATA`: such an alarm gets no data and never notifies. Compare its dimension, in the
+   `describe-alarms` output, with the metrics that AWS publishes:
+
+   ```bash
+   aws cloudwatch list-metrics --region <region> --namespace AWS/ElastiCache --metric-name Evictions
+   aws cloudwatch list-metrics --region <region> --namespace AWS/RDS --metric-name FreeStorageSpace
+   ```
+
+   The alarms keep the CloudWatch default for missing data, so a gap during maintenance moves an alarm to
+   `INSUFFICIENT_DATA` without a notification, not to `ALARM`.
+
+3. Check that notifications arrive. Every subscription of the topic must be confirmed: a `SubscriptionArn` of
+   `PendingConfirmation` is not. Then set one alarm to `ALARM`. This sends a real alarm notification, so unlike
+   `aws sns publish` it also tests that CloudWatch may publish to the topic:
+
+   ```bash
+   aws sns list-subscriptions-by-topic --region <region> --topic-arn <topic-arn> \
+     --query 'Subscriptions[].[Protocol,Endpoint,SubscriptionArn]' --output table
+   aws cloudwatch set-alarm-state --region <region> --alarm-name <base_name>-redis-evictions \
+     --state-value ALARM --state-reason "Notification test"
+   aws cloudwatch describe-alarm-history --region <region> --alarm-name <base_name>-redis-evictions \
+     --history-item-type Action --query 'AlarmHistoryItems[].HistorySummary'
+   ```
+
+   The alarm returns to its real state within seconds; if that state is `OK`, the OK notification follows. Confirm
+   that the messages reach the intended destination. The history reads `Successfully executed action` or
+   `Failed to execute action`, with the reason.
+
+4. If the topic uses a customer managed key, check the key policy. `KmsMasterKeyId` is empty (`None`) for a topic
+   without encryption. For an alias, find the key with `aws kms describe-key --key-id <alias>`.
+
+   ```bash
+   aws sns get-topic-attributes --region <region> --topic-arn <topic-arn> \
+     --query 'Attributes.KmsMasterKeyId' --output text
+   aws kms get-key-policy --region <region> --key-id <key-id> --policy-name default --output text
+   ```
+
+   The policy needs a statement that allows the `cloudwatch.amazonaws.com` service principal `kms:Decrypt` and
+   `kms:GenerateDataKey*`. Without it, or with the AWS managed key `alias/aws/sns`, the history in step 3 reads
+   `CloudWatch Alarms does not have authorization to access the SNS topic encryption key`. AWS describes the fixes in
+   [Why didn't I receive an Amazon SNS notification for my CloudWatch alarm trigger?](https://repost.aws/knowledge-center/cloudwatch-receive-sns-for-alarm-trigger)
+
+### Control plane log retention
+
+The EKS control plane logs go to CloudWatch Logs. `eks_cluster_log_retention_days` sets how long CloudWatch keeps them,
+for the main cluster and for a separate sandbox cluster. The default, 90 days, is the upstream EKS module's, so an
+install that does not set it sees no change. Audit policies often ask for 365 days or more, and `0` keeps the logs forever.
 
 ---
 
@@ -1535,6 +1799,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `eks_pod_subnet_ids` | `[]` | when custom networking and !create_vpc | Existing pod subnet IDs, one per cluster AZ |
 | `create_gp3_storage_class` | `true` | no | Create and set gp3 as default StorageClass |
 | `eks_cluster_enabled_log_types` | `["api", "audit", ...]` | no | EKS control plane log types (CloudWatch) |
+| `eks_cluster_log_retention_days` | `90` | no | Days CloudWatch keeps the EKS control plane logs of the main and sandbox clusters; `0` keeps them forever. See [Control plane log retention](#control-plane-log-retention) |
 | `eks_addons` | `{}` | no | EKS managed add-on configurations |
 | `create_langsmith_irsa_role` | `true` | no | Create IRSA role for LangSmith pods (S3 access) |
 | `enable_sandboxes` | `false` | no | Provision sandbox-host nodes, dedicated JuiceFS Redis, and sandbox storage access |
@@ -1573,6 +1838,12 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `langsmith_domain` | `""` | no | Custom hostname; activates managed DNS/ACM when no certificate ARN is supplied |
 | `langsmith_custom_ca_secret_name` | `""` | no | A Secret in the LangSmith namespace holding a CA bundle, for endpoints a private CA signed (the chart's `config.customCa`). See [Custom CA bundle](#custom-ca-bundle-private-ca) |
 | `langsmith_custom_ca_secret_key` | `ca.crt` | no | The key in that Secret that holds the PEM bundle |
+| `keda_image_registry`, `cert_manager_image_registry`, `external_secrets_image_registry`, `envoy_gateway_image_registry` | `""` | no | Registry that mirrors each add-on's images (host, optional port and path, no scheme). Empty pulls from the project's own registry. See [Mirror the add-on images and charts](#mirror-the-add-on-images-and-charts) |
+| `<add-on>_image_registry_keeps_source_host` | `true` | no | Whether the mirror keeps the source registry as the first path segment. `false` for a proxy repository that serves the source paths directly. Same four add-ons |
+| `<add-on>_image_pull_secret_name` | `""` | no | A `dockerconfigjson` Secret in the add-on's namespace that its pods pull with. Needs the registry input. Same four add-ons |
+| `<add-on>_chart_repository` | The project's own | no | Where the add-on's chart is fetched from: `https://<host>/<path>` or `oci://<host>/<path>`, no trailing slash. Same four add-ons |
+| `<add-on>_chart_repository_username`, `<add-on>_chart_repository_password` | `""` | no | A login for a chart mirror that needs one; set both or neither. The password is sensitive. Same four add-ons |
+| `gateway_api_crds_url`, `envoy_gateway_crds_url` | `""` | no | Where the two Envoy Gateway CRD files are downloaded from instead of github.com. The sha256 check still applies |
 | `dns_create_zone` | `true` | no | Create a dedicated public Route 53 zone exactly matching `langsmith_domain` |
 | `dns_existing_zone_id` | `""` | when reusing DNS | Existing public parent or same-name Route 53 zone ID |
 | `dns_include_wildcard_san` | `false` | no | Add `*.langsmith_domain` to the managed ACM certificate |
@@ -1591,6 +1862,8 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `create_cloudtrail` | `false` | no | Create CloudTrail trail for AWS API audit |
 | `cloudtrail_multi_region` | `true` | no | Record API calls across all regions |
 | `cloudtrail_log_retention_days` | `365` | no | Days to retain CloudTrail logs |
+| `create_monitoring` | `false` | no | CloudWatch alarms on Redis memory and evictions and on the CPU and free storage of each RDS instance. See [CloudWatch alarms](#cloudwatch-alarms) |
+| `monitoring_alarm_topic_arn` | `""` | no | Existing SNS topic for the alarm and OK notifications; empty creates the alarms without actions |
 | `create_waf` | `false` | no | Attach WAFv2 Web ACL to ALB |
 | `create_firewall` | `false` | no | Deploy AWS Network Firewall for FQDN-based egress filtering. Requires `create_vpc = true`. Cost: ~$0.395/hr/endpoint + $0.065/GB. |
 | `firewall_allowed_fqdns` | `["beacon.langchain.com"]` | no | Domains allowed for outbound internet traffic when `create_firewall = true`. Matched against TLS SNI (HTTPS) and HTTP Host header. All other destinations are dropped. |
@@ -1600,6 +1873,7 @@ export KUBECONFIG=~/.kube/langsmith-<cluster_name>
 | `enable_insights` | `false` | no | Enable AI-powered trace analysis |
 | `enable_polly` | `false` | no | Enable LangSmith Chat (formerly Polly); does not require `enable_deployments` |
 | `enable_usage_telemetry` | `false` | no | Enable extended usage telemetry reporting |
+| `observability_collector` | `none` | no | `none`, `prometheus`, or `datadog`: scrape annotations for your own collector on the SmithDB, ingest-queue, and platform-backend pods. See [Observability](#observability) |
 | `enable_engine` | `false` | no | Enable Engine (chart 0.17+). Requires `enable_sandboxes`. Creates the Engine IRSA role with Amazon Bedrock Mantle access. See [ENGINE.md](ENGINE.md) |
 | `engine_bedrock_policy_arn` | `""` | no | IAM policy for the Engine role. Empty uses the AWS managed policy `AmazonBedrockMantleInferenceAccess` in the current partition |
 | `engine_sandbox_tenant_id` | `""` | when the shared organization has more than one workspace | Workspace ID that owns Engine's sandboxes |
