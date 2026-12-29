@@ -460,6 +460,7 @@ make deploy
 | `enable_agent_builder` | `false` | no | Deprecated (chart v0.15+) — `config.agentBuilder.*` is superseded by `enable_fleet` (`fleet.*`) |
 | `enable_insights` | `false` | no | Enables Insights without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_insights` is preferred |
 | `enable_polly` | `false` | no | Enables Polly without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_polly` is preferred |
+| `enable_usage_telemetry` | `true` | no | Reports usage to LangChain. `false` turns it off, including the usage reports used for billing. It does not affect license verification, which still needs `beacon.langchain.com` with an `lcl_` key |
 | `owner` | `platform-team` | no | Owner label applied to all resources |
 | `cost_center` | `""` | no | Cost center label for billing attribution |
 | `product` | `""` | no | Product label (e.g. `"langsmith"`); omitted when blank |

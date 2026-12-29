@@ -147,6 +147,9 @@ _smithdb_ingestion_enabled=false
 _tfvar_is_true "smithdb_ingestion_enabled" && _smithdb_ingestion_enabled=true
 _smithdb_query_enabled=false
 _tfvar_is_true "smithdb_query_enabled" && _smithdb_query_enabled=true
+# LangSmith reports usage unless it is told not to, so an unset flag means true, as in variables.tf.
+_enable_usage_telemetry=$(_parse_tfvar "enable_usage_telemetry")
+_enable_usage_telemetry="${_enable_usage_telemetry:-true}"
 
 if [[ "$_enable_smithdb" != "true" ]] && \
    [[ "$_smithdb_ingestion_enabled" == "true" || "$_smithdb_query_enabled" == "true" ]]; then
@@ -186,6 +189,7 @@ echo "  redis_source           = $_redis_source"
 echo "  clickhouse_source      = $_clickhouse_source"
 echo "  sizing_profile         = $_sizing_profile"
 echo "  enable_smithdb         = $_enable_smithdb"
+echo "  enable_usage_telemetry = $_enable_usage_telemetry"
 echo ""
 
 # ── Terraform outputs ─────────────────────────────────────────────────────────
@@ -824,6 +828,10 @@ config:
     s3UsePathStyle: false
 ${_sandbox_config_block}
 
+commonEnv:
+  - name: PHONE_HOME_USAGE_REPORTING_ENABLED
+    value: "${_enable_usage_telemetry}"
+
 gateway:
   name: "${_gateway_name}"
   namespace: "envoy-gateway-system"
@@ -919,7 +927,8 @@ _values_plan_tfvars project_id name_prefix environment region tls_certificate_so
   langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
   enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
   enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \
-  smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url
+  smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url \
+  enable_usage_telemetry
 _values_plan_resolved langsmith_domain "$_domain"
 _values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh
 
@@ -928,6 +937,17 @@ echo "Written: $VALUES_DIR/$_VALUES_BASE (the base values, from examples/)"
 echo "Written: $OUT_FILE"
 if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
   echo "  with your changes from $_VALUES_LOCAL"
+fi
+if [[ "$_enable_usage_telemetry" == "false" ]]; then
+  echo ""
+  # Helm replaces a list instead of merging it, so a commonEnv in the local file drops the setting.
+  if grep -A1 'name: PHONE_HOME_USAGE_REPORTING_ENABLED$' "$OUT_FILE" | grep 'value: "false"$' >/dev/null; then
+    echo "NOTE: enable_usage_telemetry = false turns off usage reporting to LangChain, including the usage reports used for billing."
+    echo "      To keep reporting, set enable_usage_telemetry = true and run make init-values again."
+  else
+    echo "WARNING: enable_usage_telemetry = false has no effect, because commonEnv in $_VALUES_LOCAL replaces the generated list." >&2
+    echo "         Set PHONE_HOME_USAGE_REPORTING_ENABLED to the value \"false\" in that commonEnv." >&2
+  fi
 fi
 if [[ -f "$_frag_dir/sandbox-runtime.yaml" ]]; then
   SANDBOX_VALUES_FILE="$VALUES_DIR/langsmith-sandbox-values-overrides.yaml"
