@@ -14,9 +14,10 @@
 # Usage: TF_VAR_langsmith_license_key=... ./helm/scripts/check-beacon.sh
 #   NAMESPACE, RELEASE_NAME   as in deploy.sh
 #   BEACON_CHECK_IMAGE        an image with curl, for a cluster that cannot pull from Docker Hub
+#   BEACON_CHECK_TIMEOUT      seconds to wait for the pod, 100 by default
 #   SKIP_BEACON_CHECK=true    skips the check, for example when LangSmith uses a proxy
 #
-# Exit 1 when Beacon is unreachable and platform-backend is not already running, otherwise 0.
+# Exit 1 when Beacon is unreachable and LangSmith has no cached license for this key, otherwise 0.
 if [[ "${BASH_SOURCE[0]}" != "${0}" ]]; then
   bash "${BASH_SOURCE[0]}" ${@+"$@"}
   return $?
@@ -44,20 +45,37 @@ trap 'kubectl delete pod "$_pod" -n "$NAMESPACE" --ignore-not-found --wait=false
 
 _not_run() {
   echo "  WARNING: could not check the connection to beacon.langchain.com: $1" >&2
-  echo "           The deploy continues. A first install cannot start if Beacon is unreachable." >&2
+  echo "           The deploy continues." >&2
+  echo "           A first install cannot start if Beacon is unreachable." >&2
   echo "           If the cluster cannot pull $BEACON_CHECK_IMAGE, set BEACON_CHECK_IMAGE to an image with curl." >&2
   exit 0
 }
 
 echo "Checking the connection from the cluster to beacon.langchain.com..."
-# It runs in the LangSmith namespace so that the same network policies apply to it.
+_ready=$(kubectl get deployment "${RELEASE_NAME}-platform-backend" -n "$NAMESPACE" \
+  -o jsonpath='{.status.readyReplicas}' 2>/dev/null) || _ready=""
+# LangSmith caches a license for each key, so the cache covers an outage only when this key is the one already deployed.
+_same_key=false
+if [[ "${_ready:-0}" -gt 0 ]]; then
+  _deployed_key=$(kubectl get secret langsmith-config -n "$NAMESPACE" \
+    -o jsonpath='{.data.langsmith_license_key}' 2>/dev/null | base64 --decode 2>/dev/null) || _deployed_key=""
+  [[ "$_deployed_key" != "$TF_VAR_langsmith_license_key" ]] || _same_key=true
+fi
+# Network policies select pods by label, so the pod carries the labels of platform-backend.
+# A running install keeps its own label, because the platform-backend Services would send traffic to the pod.
+_labels="app.kubernetes.io/name: langsmith-beacon-check"
+if [[ "${_ready:-0}" -eq 0 ]]; then
+  _labels="app.kubernetes.io/name: langsmith
+    app.kubernetes.io/instance: $RELEASE_NAME
+    app.kubernetes.io/component: ${RELEASE_NAME}-platform-backend"
+fi
 if ! _create_error=$(kubectl create -n "$NAMESPACE" -f - 2>&1 >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
 metadata:
   name: $_pod
   labels:
-    app.kubernetes.io/name: langsmith-beacon-check
+    $_labels
 spec:
   restartPolicy: Never
   activeDeadlineSeconds: 120
@@ -87,11 +105,12 @@ YAML
   _not_run "$_create_error"
 fi
 
-# Up to 100 seconds, which leaves time to pull the image and for all three curl attempts.
+# The default leaves time to pull the image and for all three curl attempts.
+_deadline=$((SECONDS + ${BEACON_CHECK_TIMEOUT:-100}))
 _exit_code=""
 _waiting=""
-for _ in {1..50}; do
-  _state=$(kubectl get pod "$_pod" -n "$NAMESPACE" \
+while (( SECONDS < _deadline )); do
+  _state=$(kubectl get pod "$_pod" -n "$NAMESPACE" --request-timeout=10s \
     -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}|{.status.containerStatuses[0].state.waiting.reason}' 2>/dev/null) || _state="|"
   _exit_code="${_state%%|*}"
   _waiting="${_state#*|}"
@@ -111,23 +130,32 @@ if [[ "$_exit_code" == "0" ]]; then
 fi
 
 _curl_error=$(kubectl logs "$_pod" -n "$NAMESPACE" 2>/dev/null | grep '^curl:' | tail -n 1) || _curl_error=""
-# curl uses 1 to 99. Anything higher is a container that failed or was killed.
+# curl exits with 1 to 99, so anything higher is a container that failed or was killed.
 if (( _exit_code > 99 )); then
   _not_run "the check pod failed with exit code $_exit_code"
 fi
 
-# A ready platform-backend has a cached license, which covers a Beacon outage until it expires.
-_ready=$(kubectl get deployment "${RELEASE_NAME}-platform-backend" -n "$NAMESPACE" \
-  -o jsonpath='{.status.readyReplicas}' 2>/dev/null) || _ready=""
-if [[ "${_ready:-0}" -gt 0 ]]; then
+if [[ "$_same_key" == true ]]; then
   echo "  WARNING: the cluster cannot reach beacon.langchain.com (${_curl_error:-curl exit code $_exit_code})." >&2
   echo "           LangSmith keeps running on its cached license, but only until that license expires." >&2
-  echo "           Allow HTTPS egress to beacon.langchain.com:443. The deploy continues." >&2
+  echo "           Allow HTTPS egress to beacon.langchain.com:443." >&2
+  echo "           The deploy continues." >&2
   exit 0
 fi
 echo "ERROR: the cluster cannot reach beacon.langchain.com (${_curl_error:-curl exit code $_exit_code})." >&2
-echo "       With an lcl_ license key, LangSmith cannot start without it, so this deploy stops here." >&2
-echo "       Allow HTTPS egress to beacon.langchain.com:443, then run make deploy again." >&2
+if [[ "${_ready:-0}" -gt 0 ]]; then
+  echo "       LangSmith is running, but not confirmed to use this license key, and a cached license only covers the key it was fetched with." >&2
+  echo "       New pods could not start, so this deploy stops here." >&2
+else
+  echo "       With an lcl_ license key, LangSmith cannot start without it, so this deploy stops here." >&2
+fi
+if [[ "$_exit_code" == "60" ]]; then
+  echo "       The connection works, but the certificate is not trusted, which usually means that the network inspects TLS." >&2
+  echo "       Exempt beacon.langchain.com from inspection, then run make deploy again." >&2
+  echo "       If LangSmith is set up to trust that certificate authority, run: SKIP_BEACON_CHECK=true make deploy" >&2
+else
+  echo "       Allow HTTPS egress to beacon.langchain.com:443, then run make deploy again." >&2
+  echo "       If LangSmith reaches Beacon another way, such as a proxy, run: SKIP_BEACON_CHECK=true make deploy" >&2
+fi
 echo "       Refer to \"Required outbound access\" in modules/gcp/README.md." >&2
-echo "       If LangSmith reaches Beacon another way, such as a proxy, run: SKIP_BEACON_CHECK=true make deploy" >&2
 exit 1

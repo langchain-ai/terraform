@@ -4,7 +4,7 @@
 # NOTICE: Actively being tested and subject to change. Not officially supported by LangChain.
 # See LICENSE at the root of this repository for full license text.
 
-# Runs check-beacon.sh against a stub kubectl. No cluster and no network.
+# Runs check-beacon.sh against a stub kubectl, so it needs no cluster and no network.
 # Usage: bash modules/gcp/helm/scripts/test-check-beacon.sh
 set -euo pipefail
 
@@ -13,7 +13,7 @@ TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
 mkdir -p "$TEST_TMP/bin"
 
-# POD_STATE answers the pod query as <exit code>|<waiting reason>, and READY the deployment query.
+# POD_STATE answers the pod query as <exit code>|<waiting reason>, READY the deployment query, and DEPLOYED_KEY the Secret query.
 cat > "$TEST_TMP/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$KUBECTL_LOG"
@@ -23,6 +23,7 @@ case "$1 $2" in
     if [[ -n "${CREATE_ERROR:-}" ]]; then echo "$CREATE_ERROR" >&2; exit 1; fi ;;
   "get pod") printf '%s' "$POD_STATE" ;;
   "get deployment") [[ -n "${READY:-}" ]] || exit 1; printf '%s' "$READY" ;;
+  "get secret") [[ -n "${DEPLOYED_KEY:-}" ]] || exit 1; printf '%s' "$DEPLOYED_KEY" | base64 ;;
   "logs "*) echo "curl: (28) Connection timed out after 10002 milliseconds" ;;
   "delete pod") ;;
   *) echo "unexpected kubectl $*" >&2; exit 1 ;;
@@ -41,7 +42,7 @@ run_case() {
   : > "$TEST_TMP/log"
   out=$(env -u SKIP_BEACON_CHECK -u BEACON_CHECK_IMAGE -u NAMESPACE -u RELEASE_NAME \
     PATH="$TEST_TMP/bin:$PATH" KUBECTL_LOG="$TEST_TMP/log" POD_FILE="$TEST_TMP/pod" \
-    TF_VAR_langsmith_license_key="lcl_$LICENSE_MARK" POD_STATE="0|" "$@" \
+    TF_VAR_langsmith_license_key="lcl_$LICENSE_MARK" POD_STATE="0|" BEACON_CHECK_TIMEOUT=1 "$@" \
     bash "$SCRIPT_DIR/check-beacon.sh" 2>&1) || rc=$?
   [[ "$rc" == "$want_exit" ]] || problems+=("exit $rc, want $want_exit")
   [[ "$out" == *"$want_text"* ]] || problems+=("the output does not say: $want_text")
@@ -65,9 +66,34 @@ run_case() {
 }
 
 run_case "reachable: the deploy continues" 0 "beacon.langchain.com is reachable" yes
-run_case "unreachable on a first install: the deploy stops" 1 "ERROR: the cluster cannot reach beacon.langchain.com (curl: (28)" yes POD_STATE="28|"
+for want in '"https://beacon.langchain.com"]' '"--connect-timeout", "10"' '"--max-time", "15"' 'runAsNonRoot: true'; do
+  if ! grep -qF -- "$want" "$TEST_TMP/pod"; then
+    failed=1
+    echo "FAIL: the check pod does not have: $want"
+  fi
+done
+run_case "unreachable on a first install: the deploy stops" 1 "ERROR: the cluster cannot reach beacon.langchain.com (curl: (28)" yes POD_STATE="28|" RELEASE_NAME=ls
+if ! grep -q '^    app.kubernetes.io/name: langsmith$' "$TEST_TMP/pod" || ! grep -q '^    app.kubernetes.io/instance: ls$' "$TEST_TMP/pod" \
+  || ! grep -q '^    app.kubernetes.io/component: ls-platform-backend$' "$TEST_TMP/pod"; then
+  failed=1
+  echo "FAIL: on a first install, the pod does not carry the platform-backend labels that network policies select"
+fi
 run_case "unreachable with no ready platform-backend: the deploy stops" 1 "this deploy stops here" yes POD_STATE="6|" READY=0
-run_case "unreachable on a running install: a warning" 0 "keeps running on its cached license" yes POD_STATE="28|" READY=2
+run_case "unreachable on a running install: a warning" 0 "keeps running on its cached license" yes POD_STATE="28|" READY=2 \
+  RELEASE_NAME=ls DEPLOYED_KEY="lcl_$LICENSE_MARK"
+if ! grep -q '^kubectl get deployment ls-platform-backend ' "$TEST_TMP/log"; then
+  failed=1
+  echo "FAIL: the check does not look at the platform-backend of the release"
+fi
+if grep -q 'app.kubernetes.io/component' "$TEST_TMP/pod"; then
+  failed=1
+  echo "FAIL: on a running install, the platform-backend Services would select the check pod"
+fi
+run_case "unreachable with a changed license key: the deploy stops" 1 "not confirmed to use this license key" yes \
+  POD_STATE="28|" READY=2 DEPLOYED_KEY="lcl_$LICENSE_MARK-old"
+run_case "unreachable and the deployed key cannot be read: the deploy stops" 1 "not confirmed to use this license key" yes \
+  POD_STATE="28|" READY=2
+run_case "an untrusted certificate: the deploy stops and names TLS inspection" 1 "the network inspects TLS" yes POD_STATE="60|"
 run_case "the image cannot be pulled: a warning, not a Beacon failure" 0 "did not run (ImagePullBackOff)" yes POD_STATE="|ImagePullBackOff"
 run_case "the pod never starts: a warning, not a Beacon failure" 0 "did not run (timed out)" yes POD_STATE="|"
 run_case "the container is killed: a warning, not a Beacon failure" 0 "failed with exit code 137" yes POD_STATE="137|"
@@ -92,6 +118,38 @@ if [[ "$order" == ok ]]; then
 else
   failed=1
   echo "FAIL: deploy.sh runs the check before it changes the cluster: $order"
+fi
+
+# Runs the lines of deploy.sh from the check to the Secret, with a check that passes and one that fails.
+mkdir "$TEST_TMP/scripts"
+awk '
+  index($0, "\"$SCRIPT_DIR/check-beacon.sh\"") { on = 1 }
+  on { print }
+  on && /kubectl apply -f -/ { exit }
+' "$SCRIPT_DIR/deploy.sh" > "$TEST_TMP/deploy-part.sh"
+# shellcheck disable=SC2016 # the stubs expand these
+printf '#!/usr/bin/env bash\necho "$NAMESPACE $RELEASE_NAME" > "$CHECK_LOG"\nexit "$CHECK_EXIT"\n' > "$TEST_TMP/scripts/check-beacon.sh"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\necho "kubectl $*" >> "$KUBECTL_LOG"\ncat >/dev/null\n' > "$TEST_TMP/scripts/kubectl"
+chmod +x "$TEST_TMP/scripts/check-beacon.sh" "$TEST_TMP/scripts/kubectl"
+# deploy_part <exit status of the check>
+deploy_part() {
+  : > "$TEST_TMP/log"
+  PATH="$TEST_TMP/scripts:$PATH" SCRIPT_DIR="$TEST_TMP/scripts" NAMESPACE=ns RELEASE_NAME=ls _langsmith_config_env="a=b" \
+    KUBECTL_LOG="$TEST_TMP/log" CHECK_LOG="$TEST_TMP/check" CHECK_EXIT="$1" \
+    bash -euo pipefail "$TEST_TMP/deploy-part.sh" >/dev/null 2>&1
+}
+if deploy_part 1 || [[ -s "$TEST_TMP/log" ]]; then
+  failed=1
+  echo "FAIL: deploy.sh goes on after a failed check"
+elif ! deploy_part 0 || ! grep -q 'create secret generic langsmith-config' "$TEST_TMP/log"; then
+  failed=1
+  echo "FAIL: deploy.sh stops after a check that passed"
+elif [[ "$(cat "$TEST_TMP/check")" != "ns ls" ]]; then
+  failed=1
+  echo "FAIL: deploy.sh does not pass NAMESPACE and RELEASE_NAME to the check"
+else
+  echo "PASS: a failed check stops deploy.sh before the Secret, and a passed one does not"
 fi
 
 exit "$failed"
