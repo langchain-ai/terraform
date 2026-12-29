@@ -26,7 +26,7 @@ cp "$SCRIPT_DIR/preflight.sh" "$TMP/infra/scripts/"
 
 # ── Fake commands ─────────────────────────────────────────────────────────────
 # Each case overrides these through the environment:
-#   AUTH=<fail|once>  PROJECT=<denied|offline|disabled>  ACTIVE=<project>  BILLING=<True|False|"">  SDK=<version>
+#   AUTH=fail  PROJECT=<denied|offline|disabled>  ACTIVE=<project>  BILLING=<True|False|"">  SDK=<version>
 #   APIS_OFF="<api> ..." or "fail"  DENY="<permission> ..."  IAM=<a reply in the fake curl>  WANT_REGION=<region>
 #   QUOTAS="<metric> <limit> <usage>" lines
 #   ZONE=<dns zone>  BUCKET=<create-fails|delete-fails>
@@ -37,7 +37,6 @@ case "$*" in
   version*) echo "Google Cloud SDK ${SDK:-500.0.0}" ;;
   "auth print-access-token"*)
     [[ "${AUTH:-}" != fail ]] || exit 1
-    if [[ "${AUTH:-}" == once ]]; then [[ ! -e "$FAKE/auth" ]] || exit 1; touch "$FAKE/auth"; fi
     echo secret-token-value ;;
   "config get-value project"*) echo "${ACTIVE:-test-project}" ;;
   "projects describe test-project"*)
@@ -47,13 +46,11 @@ case "$*" in
       disabled) echo "WARNING: Python 3.9 is no longer supported." >&2; echo "ERROR: (gcloud.projects.describe) PERMISSION_DENIED: Cloud Resource Manager API has not been used in project quota-project before or it is disabled." >&2; exit 1 ;;
     esac ;;
   "billing projects describe test-project"*) echo "${BILLING-True}" ;;
-  "services list --enabled --project test-project"*)
+  "services list --enabled --project test-project --format=value(config.name)")
     [[ "${APIS_OFF:-}" != fail ]] || exit 1
-    args="$*"
-    api="${args#*--filter=name:}"
-    echo "${api%% *}" >> "$FAKE/apis"
-    for api in ${APIS_OFF:-}; do case "$*" in *"name:$api "*) exit 0 ;; esac; done
-    echo enabled ;;
+    for api in $MAIN_APIS notredis.googleapis.com; do
+      case " ${APIS_OFF:-} " in *" $api "*) ;; *) echo "$api" ;; esac
+    done ;;
   "container clusters list"*) ;;
   "compute networks describe"*) echo "ERROR: The resource 'projects/test-project/global/networks/$4' was not found" >&2; exit 1 ;;
   "iam service-accounts describe"*) echo "ERROR: (gcloud.iam.service-accounts.describe) NOT_FOUND: Unknown service account" >&2; exit 1 ;;
@@ -76,7 +73,8 @@ FAKE
 cat > "$TMP/bin/terraform" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
-  *"state pull"* | version*) ;;
+  *"state pull"*) ;;
+  version) printf 'Terraform v1.9.8\non linux_amd64\n' ;;
   *) echo "terraform $*" >> "$FAKE/unexpected" ;;
 esac
 FAKE
@@ -119,6 +117,9 @@ N2_CPUS 5000.0 0.0
 C3_CPUS 5000.0 0.0
 LOCAL_SSD_TOTAL_GB 500000.0 0.0'
 
+# The APIs that Terraform enables. The fake gcloud lists them as enabled, except the ones in APIS_OFF.
+MAIN_APIS=$(sed -n '/"google_project_service" "apis"/,/^  \])/s/^ *"\([a-z]*\.googleapis\.com\)".*/\1/p' "$SCRIPT_DIR/../main.tf" | sort | tr '\n' ' ')
+
 # ── Test helpers ──────────────────────────────────────────────────────────────
 pass() { PASS=$((PASS + 1)); echo "  PASS  $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL  $1: $2"; tail -15 "$TMP/out" | sed 's/^/        /'; }
@@ -128,13 +129,13 @@ fail() { FAIL=$((FAIL + 1)); echo "  FAIL  $1: $2"; tail -15 "$TMP/out" | sed 's
 run() {
   local name="$1" want="$2" message="$3" tfvars="$4" got=0
   shift 4
-  rm -f "$TMP/unexpected" "$TMP/gsutil" "$TMP/asked" "$TMP/apis" "$TMP/auth" "$TMP/infra/terraform.tfvars"
+  rm -f "$TMP/unexpected" "$TMP/gsutil" "$TMP/asked" "$TMP/infra/terraform.tfvars"
   case "$tfvars" in
     none) ;;
     *project_id*) printf '%b\n' "$tfvars" > "$TMP/infra/terraform.tfvars" ;;
     *) printf 'project_id = "test-project"\n%b\n' "$tfvars" > "$TMP/infra/terraform.tfvars" ;;
   esac
-  PATH="$TMP/bin:$PATH" FAKE="$TMP" HOME="$TMP" QUOTAS="${QUOTAS-$PLENTY}" \
+  PATH="$TMP/bin:$PATH" FAKE="$TMP" HOME="$TMP" QUOTAS="${QUOTAS-$PLENTY}" MAIN_APIS="$MAIN_APIS" \
     bash "$TMP/infra/scripts/preflight.sh" ${@+"$@"} > "$TMP/out" 2>&1 <<< "${ANSWER:-}" || got=$?
   if [[ "$got" != "$want" ]]; then
     fail "$name" "exit $got, want $want"
@@ -194,6 +195,7 @@ says "the missing tools are named" "Missing required tools: helm curl python3"
 SDK=449.0.0 run "an old gcloud warns" 0 "gcloud SDK version may be outdated" ""
 run "a current gcloud passes" 0 "Preflight complete!" ""
 not_says "a current gcloud does not warn" "may be outdated"
+says "the full Terraform version is shown" "Terraform version: 1.9.8"
 
 # ── terraform.tfvars ──────────────────────────────────────────────────────────
 echo "terraform.tfvars"
@@ -220,9 +222,9 @@ BILLING="" run "unreadable billing warns" 0 "Could not verify billing status" ""
 run "enabled APIs pass" 0 "All required APIs already enabled" ""
 APIS_OFF="redis.googleapis.com sqladmin.googleapis.com" run "disabled APIs are counted, and pass" 0 "2 API(s) not yet enabled" ""
 says "a disabled API is named" "API not yet enabled: redis.googleapis.com"
-got=$(sort "$TMP/apis")
-want=$(sed -n '/"google_project_service" "apis"/,/^  \])/s/^ *"\([a-z]*\.googleapis\.com\)".*/\1/p' "$SCRIPT_DIR/../main.tf" | sort)
-if [[ -n "$want" && "$got" == "$want" ]]; then pass "the APIs match main.tf"; else fail "the APIs match main.tf" "$(diff <(echo "$want") <(echo "$got") | tr '\n' ' ')"; fi
+APIS_OFF="$MAIN_APIS" run "a project with no APIs enabled passes" 0 "Preflight complete!" ""
+got=$(sed -n 's/.*API not \(yet \)\{0,1\}enabled: \([a-z]*\.googleapis\.com\) .*/\2/p' "$TMP/out" | sort | tr '\n' ' ')
+if [[ -n "$MAIN_APIS" && "$got" == "$MAIN_APIS" ]]; then pass "the APIs match main.tf"; else fail "the APIs match main.tf" "preflight checks '$got', main.tf has '$MAIN_APIS'"; fi
 APIS_OFF=cloudresourcemanager.googleapis.com run "Resource Manager must be enabled by hand" 0 "Terraform cannot enable this one" ""
 says "the command to enable it is shown" "gcloud services enable cloudresourcemanager.googleapis.com --project test-project"
 not_says "Terraform is not said to enable Resource Manager" "Terraform will enable"
@@ -264,7 +266,6 @@ IAM=cutoff run "a reply that was cut off fails" 1 "Could not check IAM permissio
 IAM=other run "JSON that is not an answer fails" 1 "Could not check IAM permissions: no valid reply" ""
 IAM=text run "an error without details is shown" 1 "Could not check IAM permissions: blocked" ""
 IAM=echoed run "the token is hidden when a proxy echoes the request" 1 "Authorization: Bearer <token>" ""
-AUTH=once run "a login that stops working fails" 1 "gcloud returned no access token" ""
 IAM=none run "holding no permissions lists them all" 1 "Missing IAM permissions (12 total)" "$IN_CLUSTER"
 
 # ── Quotas ────────────────────────────────────────────────────────────────────
