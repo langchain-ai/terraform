@@ -512,6 +512,10 @@ if ! _langsmith_config_env=$(
   echo "       Run: source infra/scripts/setup-env.sh" >&2
   exit 1
 fi
+
+# Before the first change to the cluster: without Beacon, a first install with an lcl_ key cannot start.
+RELEASE_NAME="$RELEASE_NAME" NAMESPACE="$NAMESPACE" "$SCRIPT_DIR/check-beacon.sh" || exit 1
+
 printf '%s\n' "$_langsmith_config_env" | kubectl create secret generic langsmith-config \
   --namespace "$NAMESPACE" \
   --from-env-file=/dev/stdin \

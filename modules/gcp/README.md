@@ -84,14 +84,23 @@ Beacon is not the only destination such a policy has to allow. The cluster also 
 
 With an `lcl_` license key this is a startup dependency, not only a reporting one. `platform-backend` exchanges the key with Beacon before it starts and caches the result in Redis. A first install has no cache, so when Beacon is unreachable `platform-backend` refuses to start, logging `failed to fetch license and no cached license available`, and the services behind it crash-loop. A later outage falls back to the cached license, but only until that license expires: it carries its own expiry date, after which `platform-backend` needs Beacon again.
 
-To check the path from inside the cluster before the Helm deploy:
+`make deploy` checks this before it changes the cluster. With an `lcl_` key, it starts a small pod in the LangSmith namespace that connects to Beacon, then deletes it:
+
+| Result | What `make deploy` does |
+|---|---|
+| Beacon answers | Continues |
+| Beacon is unreachable, and `platform-backend` is not running yet | Stops with an error |
+| Beacon is unreachable, and `platform-backend` is already running | Warns and continues, because the cached license still works |
+| The check pod cannot run, for example because its image cannot be pulled | Warns and continues |
+
+The check does not send the license key, so it cannot tell whether the key is valid. The pod uses `curlimages/curl` from Docker Hub. If the cluster cannot pull it, set `BEACON_CHECK_IMAGE` to another image with curl. If LangSmith reaches Beacon through a proxy that the pod does not use, run `SKIP_BEACON_CHECK=true make deploy`. To run only the check, once the cluster exists:
 
 ```bash
-kubectl run beacon-check --rm -i --restart=Never --image=curlimages/curl -- \
-  curl -sS -o /dev/null -w '%{http_code}\n' https://beacon.langchain.com
+source infra/scripts/setup-env.sh
+./helm/scripts/check-beacon.sh
 ```
 
-Any HTTP status, such as `200` or `404`, means the cluster reached Beacon. `000` is not a status: curl made no connection at all, which means a timeout, a refused connection or a TLS failure, so something on the path is dropping or intercepting the traffic. Allow Beacon by name, with an FQDN or application rule. The IP table on LangSmith Cloud's documentation page lists LangSmith Cloud's own outbound addresses, not Beacon's, so it is no substitute.
+Allow Beacon by name, with an FQDN or application rule. The IP table on LangSmith Cloud's documentation page lists LangSmith Cloud's own outbound addresses, not Beacon's, so it is no substitute.
 
 ### Authenticate
 
@@ -142,6 +151,7 @@ gcp/
     │   ├── _values.sh            ← Merge, seal, and check the values files (same on every cloud)
     │   ├── test-values.sh        ← Render each feature against the chart (make test-values)
     │   ├── preflight-check.sh    ← Pre-deploy validation (tools, cluster, values)
+    │   ├── check-beacon.sh       ← Checks that the cluster can reach beacon.langchain.com
     │   └── uninstall.sh          ← Helm uninstall + operator resource cleanup
     └── values/
         ├── langsmith-values.yaml               ← Base values (written by make init-values)
