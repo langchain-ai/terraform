@@ -931,7 +931,10 @@ echo "Access LangSmith:"
 echo "  Port-forward:  kubectl port-forward svc/${RELEASE_NAME}-frontend -n ${NAMESPACE} 8080:80"
 echo "  Then open:     http://localhost:8080"
 if [[ -n "$_hostname" ]]; then
-  echo "  URL:           https://${_hostname}"
+  # langsmith-values-local.yaml can set the hostname with its protocol.
+  [[ "$_hostname" == *://* ]] || _hostname="https://${_hostname}"
+  echo "  URL:           ${_hostname}"
+  _hostname="${_hostname#*://}"
 fi
 if [[ -n "$_gateway_ip" && "$_gateway_ip" != "$_hostname" ]]; then
   echo "  Gateway IP:    ${_gateway_ip}"

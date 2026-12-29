@@ -140,6 +140,8 @@ gcp/
     │   ├── get-kubeconfig.sh     ← gcloud get-credentials wrapper
     │   ├── init-values.sh        ← Writes the two values files from Terraform outputs
     │   ├── _values.sh            ← Merge, seal, and check the values files (same on every cloud)
+    │   ├── test-e2e.sh           ← Smoke test of the running install (make test-e2e)
+    │   ├── test-test-e2e.sh      ← Offline test of test-e2e.sh, with fake CLIs
     │   ├── test-values.sh        ← Render each feature against the chart (make test-values)
     │   ├── preflight-check.sh    ← Pre-deploy validation (tools, cluster, values)
     │   └── uninstall.sh          ← Helm uninstall + operator resource cleanup
@@ -322,6 +324,8 @@ Before it touches the cluster, `make deploy` stops when:
 After it points kubectl at the cluster, and before the Helm upgrade, `make deploy` also stops when the values turn on an external ClickHouse and the namespace has no Secret of the name they read (`langsmith-clickhouse`). `make init-values` asks for the ClickHouse details on its first run only. A later run finds the Secret name in the earlier overrides file, or in `langsmith-values-local.yaml`, and does not contact the cluster.
 
 Each message names the fix. In most cases it is `make init-values`. For an install without `langsmith_domain`, `make deploy` writes a changed Gateway IP into the hostname of the overrides file through the same merge, so the file stays sealed.
+
+`tls_certificate_source = "none"` is for the first setup, or for an install with a proxy in front that serves HTTPS. LangSmith still advertises `https://` to SDK clients, OAuth callbacks, and Fleet, so turn TLS on before you use the install. For a test install that has a `langsmith_domain` and stays on HTTP, set `config.hostname: "http://<your domain>"` in `langsmith-values-local.yaml`. Without a domain this does not work, because `make deploy` replaces the hostname with the Gateway IP.
 
 ### Use the rendered files in your own CI/CD
 

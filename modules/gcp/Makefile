@@ -19,7 +19,7 @@ help: ## Show available targets
 	@echo ""
 	@echo "  \033[1mUsage:\033[0m make <target> [ARGS=\"<extra terraform flags>\"]"
 	@echo ""
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 	@echo "  \033[1mARGS is appended to the terraform command:\033[0m"
@@ -96,6 +96,10 @@ test-values: ## Run init-values for each feature and check the two values files 
 
 deploy: ## Deploy LangSmith via Helm
 	$(HELM_DIR)/scripts/deploy.sh
+
+.PHONY: test-e2e
+test-e2e: ## Smoke-test the running install: workloads, Gateway, DNS, certificate, API, ClickHouse, and web page (read-only)
+	$(HELM_DIR)/scripts/test-e2e.sh
 
 uninstall: ## Uninstall LangSmith Helm release
 	$(HELM_DIR)/scripts/uninstall.sh
