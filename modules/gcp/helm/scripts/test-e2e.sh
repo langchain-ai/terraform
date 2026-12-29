@@ -96,7 +96,8 @@ _kubectl() { kubectl --request-timeout=15s "$@"; }
 # Prints the objects of this release. Agents that users deploy share the namespace but not the
 # label, so one broken agent does not fail the test.
 _list() { _kubectl get "$1" -n "$NAMESPACE" -l "app.kubernetes.io/instance=$RELEASE_NAME" -o jsonpath="$2" 2>"$_ERRORS"; }
-if ! _err=$(_kubectl get namespace "$NAMESPACE" -o name 2>&1 >/dev/null); then
+# --raw skips API discovery, which repeats the timeout five times when the cluster does not answer.
+if ! _err=$(_kubectl get --raw "/api/v1/namespaces/$NAMESPACE" 2>&1 >/dev/null); then
   fail "Could not read namespace $NAMESPACE in cluster $CLUSTER_NAME, so nothing was tested"
   printf '%s\n' "$_err"
   info "If gke_master_authorized_cidrs is set, check that it holds your current public IP."

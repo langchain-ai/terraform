@@ -78,14 +78,19 @@ while rest:
 if os.environ.get("KUBECONFIG", "users-own-kubeconfig").endswith("users-own-kubeconfig") or words[0] != "get" or not 2 <= len(words) <= 3:
     refuse()
 if not os.path.exists(live + "/namespace"):
+    # Only --raw gives up after one timeout.
+    if words != ["get", "--raw", "/api/v1/namespaces/langsmith"]:
+        refuse()
     stop("Unable to connect to the server: i/o timeout")
+if words[1] == "--raw":
+    sys.exit(0)
 
 kinds, name = words[1].split(","), (words + [None])[2]
 state = json.load(open(live + "/objects.json"))
 print("Warning: a harmless notice, as kubectl prints for old API versions", file=sys.stderr)
 found = []
 for kind in kinds:
-    kind = {"deployment": "deployments", "gateway": "gateways", "configmap": "configmaps", "namespace": "namespaces"}.get(kind, kind)
+    kind = {"deployment": "deployments", "gateway": "gateways", "configmap": "configmaps"}.get(kind, kind)
     if kind in state["forbidden"]:
         stop('Error from server (Forbidden): %s is forbidden: User "me" cannot list resource' % kind)
     if kind not in state["objects"]:
@@ -93,7 +98,7 @@ for kind in kinds:
     found += state["objects"][kind]
 wanted = dict(pair.split("=") for pair in options.get("-l", "").split(",") if pair)
 found = [o for o in found
-         if (words[1] == "namespace" or o["metadata"]["namespace"] == options.get("-n"))
+         if o["metadata"]["namespace"] == options.get("-n")
          and wanted.items() <= o["metadata"].get("labels", {}).items()
          and name in (None, o["metadata"]["name"])]
 if name and not found:
@@ -194,7 +199,6 @@ def listener(name):
 agent = {"app.kubernetes.io/instance": "users-agent"}
 core = ["frontend", "platform-backend", "queue", "ingest-queue"]
 objects = {
-    "namespaces": [{"metadata": {"name": "langsmith"}}],
     "deployments": [workload("langsmith-" + n) for n in core] + [workload("langsmith-backend", 3), workload("users-agent", ready=0, labels=agent)],
     "statefulsets": [workload("langsmith-clickhouse")],
     "hpa": [hpa("langsmith-backend"), hpa("users-agent", "False", agent)],
