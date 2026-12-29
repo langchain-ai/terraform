@@ -230,7 +230,7 @@ _existing() {
     echo "$fallback"
     return
   fi
-  val=$(_parse_tfvar "$key" 2>/dev/null) || val="$fallback"
+  val=$(_parse_tfvar_quoted "$key" 2>/dev/null || _parse_tfvar "$key" 2>/dev/null) || val="$fallback"
   echo "$val"
 }
 
@@ -456,6 +456,8 @@ OWNER="$_REPLY"
 
 _ask "$(_choice_arg "cost_center")" "$(_numbered_prompt "2.5" "Cost center" " — billing label, leave blank to skip")" "$(_existing "cost_center" "")"
 COST_CENTER="$_REPLY"
+# QuickStart does not ask for the product tag, so update mode keeps the value in the file.
+PRODUCT="$(_existing "product" "")"
 
 _ask_required "$(_choice_arg "langsmith_admin_email")" "$(_numbered_prompt "2.6" "Initial org admin email")" "$(_existing "langsmith_admin_email" "")"
 ADMIN_EMAIL="$_REPLY"
@@ -1149,6 +1151,57 @@ if _ask_yn "$(_choice_arg "enable_sandboxes")" "$(_numbered_prompt "13.5" "Enabl
   ENABLE_SANDBOXES="true"
 fi
 
+# QuickStart does not ask about Engine, so update mode keeps the value in the file.
+# Engine runs every task in a sandbox, so turning Sandboxes off turns Engine off too, after a confirmation.
+ENABLE_ENGINE="$_ex_engine"
+if [[ "$ENABLE_ENGINE" == "true" && "$ENABLE_SANDBOXES" != "true" ]]; then
+  echo ""
+  _yellow "WARNING"; printf ": %s sets enable_engine = true, and Engine needs Sandboxes.\n" "$OUTPUT_DISPLAY"
+  _confirm_or_abort "Turn Engine off as well?" "n"
+  ENABLE_ENGINE="false"
+fi
+
+# QuickStart does not ask for these settings either, so update mode keeps the ones the file sets.
+KEPT_SETTINGS_HCL=""
+_ex_bedrock_access=$(_existing "enable_bedrock_access" "")
+[[ -n "$_ex_bedrock_access" ]] && KEPT_SETTINGS_HCL+="enable_bedrock_access = ${_ex_bedrock_access}"$'\n'
+for _key in engine_bedrock_policy_arn engine_sandbox_tenant_id engine_intelligence_base_url; do
+  _val=$(_existing "$_key" "")
+  [[ -n "$_val" ]] && KEPT_SETTINGS_HCL+="${_key} = \"${_val}\""$'\n'
+done
+
+_ex_llm_gateway=$(_existing "enable_llm_gateway" "false")
+_ex_gateway_pii=$(_existing "enable_gateway_pii_redaction" "false")
+ENABLE_LLM_GATEWAY="false"; ENABLE_GATEWAY_PII="false"
+
+echo ""
+_ask_yn "$(_choice_arg "enable_llm_gateway")" "$(_numbered_prompt "13.6" "Enable the LLM Gateway?" " — beta; one LangSmith API key for models across providers, every call traced")" \
+  "$([[ "$_ex_llm_gateway" == "true" ]] && echo "y" || echo "n")" \
+  && ENABLE_LLM_GATEWAY="true" || ENABLE_LLM_GATEWAY="false"
+
+# PII redaction only applies to the gateway, so it is asked under 13.6 and only when the gateway is on.
+if [[ "$ENABLE_LLM_GATEWAY" == "true" ]]; then
+  printf "    ${DIM}PII redaction runs the Presidio analyzer, whose image needs more disk than the 20 GiB default.${RESET}\n"
+  printf "    ${DIM}With it on, the LangSmith nodes get a 100 GiB disk.${RESET}\n"
+  _ask_yn "$(_choice_arg "enable_gateway_pii_redaction")" "  Redact PII in gateway traffic?" \
+    "$([[ "$_ex_gateway_pii" == "true" ]] && echo "y" || echo "n")" \
+    && ENABLE_GATEWAY_PII="true" || ENABLE_GATEWAY_PII="false"
+fi
+
+# The node group QuickStart writes sets no disk, so enabling or disabling PII redaction resizes it.
+# A running cluster gets that as a node roll, including one that already had redaction on before this release.
+if [[ "$UPDATE_MODE" == "true" && "$ENABLE_GATEWAY_PII" == "true" ]]; then
+  echo ""
+  _yellow "WARNING"; printf ": PII redaction gives the LangSmith nodes a 100 GiB disk.\n"
+  printf "  If they still have the 20 GiB default, the next make apply replaces them according to their update_config (max_unavailable = 1 by default), and their pods restart.\n"
+  printf "  Run make plan first: a change to the default node group's launch template means a roll.\n"
+elif [[ "$UPDATE_MODE" == "true" && "$_ex_gateway_pii" == "true" && "$ENABLE_GATEWAY_PII" != "true" ]]; then
+  echo ""
+  _yellow "WARNING"; printf ": Turning PII redaction off removes the 100 GiB disk mapping from the LangSmith nodes.\n"
+  printf "  The next make apply replaces those nodes according to their update_config (max_unavailable = 1 by default), and their pods restart.\n"
+  printf "  Run make plan first: a change to the default node group's launch template means a roll.\n"
+fi
+
 _summary_section() {
   printf "\n  ${BOLD}%s${RESET}\n" "$1"
 }
@@ -1173,6 +1226,7 @@ _show_summary() {
   _summary_row "Initial org admin email:" "$ADMIN_EMAIL"
   _summary_row "Owner:" "$OWNER"
   [[ -n "$COST_CENTER" ]] && _summary_row "Cost center:" "$COST_CENTER"
+  [[ -n "$PRODUCT" ]] && _summary_row "Product:" "$PRODUCT"
 
   _summary_section "3. Networking"
   _summary_row "VPC:" "$([[ "$CREATE_VPC" == "true" ]] && echo "Terraform-managed" || echo "existing ($VPC_ID)")"
@@ -1253,6 +1307,11 @@ _show_summary() {
   _summary_bool_row "LangSmith Chat (formerly Polly):" "$ENABLE_POLLY"
   _summary_bool_row "Insights:" "$ENABLE_INSIGHTS"
   _summary_bool_row "Sandboxes:" "$ENABLE_SANDBOXES"
+  _summary_bool_row "Engine:" "$ENABLE_ENGINE"
+  _summary_bool_row "LLM Gateway:" "$ENABLE_LLM_GATEWAY"
+  if [[ "$ENABLE_LLM_GATEWAY" == "true" ]]; then
+    _summary_bool_row "  PII redaction:" "$ENABLE_GATEWAY_PII"
+  fi
 }
 
 _section "Review your configuration"
@@ -1301,6 +1360,7 @@ langsmith_admin_email = "${ADMIN_EMAIL}"
 TFVARS
 
 [[ -n "$COST_CENTER" ]] && echo "cost_center = \"${COST_CENTER}\"" >> "$OUTPUT"
+[[ -n "$PRODUCT" ]] && echo "product = \"${PRODUCT}\"" >> "$OUTPUT"
 
 cat >> "$OUTPUT" << TFVARS
 
@@ -1459,6 +1519,12 @@ enable_fleet         = ${ENABLE_FLEET}
 enable_insights      = ${ENABLE_INSIGHTS}
 enable_polly         = ${ENABLE_POLLY}
 ${ADDON_STORAGE_HCL}enable_sandboxes = ${ENABLE_SANDBOXES}
+enable_engine    = ${ENABLE_ENGINE}
+${KEPT_SETTINGS_HCL}
+# LLM Gateway (beta).
+# PII redaction requires the gateway.
+enable_llm_gateway           = ${ENABLE_LLM_GATEWAY}
+enable_gateway_pii_redaction = ${ENABLE_GATEWAY_PII}
 TFVARS
 
 if command -v terraform >/dev/null 2>&1; then

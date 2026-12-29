@@ -10,6 +10,7 @@
 #
 # Provides:
 #   _parse_tfvar <key>        — Read a value from terraform.tfvars
+#   _parse_tfvar_quoted <key> [file] — Read a quoted string value, preserving spaces
 #   _read_applied_flag <key> <default> — Resolve an applied boolean flag from Terraform outputs
 #   _stop_if_nginx_applied    — Return 1, with the reason, while the last apply ran NGINX ingress
 #   _use_cluster_kubeconfig <cluster> <region> — Export KUBECONFIG for one cluster
@@ -47,6 +48,18 @@ _parse_tfvar() {
     # (migration issue #1).
     val=$(echo "$raw" | sed 's/.*=[[:space:]]*//; s/#.*//' | tr -d '[:space:]"[]')
   fi
+  [[ -n "$val" ]] || return 1
+  echo "$val"
+}
+
+# Read a quoted scalar out of a tfvars file, preserving whitespace inside the quotes.
+_parse_tfvar_quoted() {
+  local key="$1"
+  local file="${2:-terraform.tfvars}"
+  [[ "$file" == /* ]] || file="${INFRA_DIR}/${file}"
+  local val
+  val=$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+    "$file" 2>/dev/null | head -1)
   [[ -n "$val" ]] || return 1
   echo "$val"
 }

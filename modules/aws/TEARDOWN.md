@@ -587,6 +587,9 @@ delete_iam_role "$PREFIX-eks-irsa-role"
 # Engine role (enable_engine = true)
 delete_iam_role "$PREFIX-engine-irsa"
 
+# LLM Gateway role (enable_llm_gateway = true and enable_bedrock_access = true)
+delete_iam_role "$PREFIX-llm-gateway-irsa"
+
 # EKS cluster role (name has a timestamp suffix)
 delete_iam_role "$(aws iam list-roles --query "Roles[?starts_with(RoleName, \`$PREFIX-eks-cluster\`)].RoleName" --output text)"
 

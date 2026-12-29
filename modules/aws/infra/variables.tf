@@ -744,7 +744,7 @@ variable "create_langsmith_irsa_role" {
 
 variable "enable_bedrock_access" {
   type        = bool
-  description = "Attach a Bedrock InvokeModel policy to the shared LangSmith IRSA role (module.eks.langsmith_irsa_role_name), so backend/platformBackend/queue/etc. pods can call Bedrock models directly via workload identity instead of static AWS keys. Requires create_langsmith_irsa_role = true. With enable_engine = true, the Engine IRSA role also gets this policy, because Insights runs under that role. Engine itself uses Bedrock Mantle (engine_bedrock_policy_arn), not this policy."
+  description = "Attach a Bedrock InvokeModel policy to the shared LangSmith IRSA role (module.eks.langsmith_irsa_role_name), so backend/platformBackend/queue/etc. pods can call Bedrock models directly via workload identity instead of static AWS keys. Requires create_langsmith_irsa_role = true. With enable_engine = true, the Engine IRSA role also gets this policy, because Insights runs under that role. Engine itself uses Bedrock Mantle (engine_bedrock_policy_arn), not this policy. With enable_llm_gateway = true, Terraform creates a dedicated LLM Gateway IRSA role (<base_name>-llm-gateway-irsa) scoped to the gateway service account with Bedrock InvokeModel, Bedrock Runtime Responses API, short-term Bedrock API key, and Bedrock Mantle inference and token-counting permissions, so the gateway can call Bedrock for workspaces that store no Bedrock credentials, billed to this AWS account. Neither the shared LangSmith role nor the Engine role gets the gateway permissions."
   default     = false
 }
 
@@ -1043,13 +1043,13 @@ variable "fleet_storage" {
 
 variable "enable_llm_gateway" {
   type        = bool
-  description = "Enable the LLM Gateway (chart agentGateway, beta, chart 0.17): one LangSmith API key calls models across the configured providers, every call is traced, and spend and rate policies apply centrally. Clients use https://<langsmith host>/gateway/v1 (OpenAI formats) or /gateway (Anthropic Messages). An organization admin still enables providers and grants access in the UI. With Envoy Gateway, Terraform adds /gateway to the langsmith-fleet-streams HTTPRoute so model calls are not cut at Envoy's 15 s default. Read by init-values.sh and deploy.sh."
+  description = "Enable the LLM Gateway (chart agentGateway, beta, chart 0.17.1 or later): one LangSmith API key calls models across the configured providers, every call is traced, and spend and rate policies apply centrally. Clients use https://<langsmith host>/gateway/v1 (OpenAI formats) or /gateway (Anthropic Messages). An organization admin still enables providers and grants access in the UI. With Envoy Gateway, Terraform adds /gateway to the langsmith-fleet-streams HTTPRoute so model calls are not cut at Envoy's 15 s default. Read by init-values.sh and deploy.sh."
   default     = false
 }
 
 variable "enable_gateway_pii_redaction" {
   type        = bool
-  description = "Run the Presidio analyzer beside the LLM Gateway so it can redact PII (named entities) from gateway traffic, and turn the redaction feature on for new organizations. Requires enable_llm_gateway = true. Read by init-values.sh and deploy.sh."
+  description = "Run the Presidio analyzer beside the LLM Gateway so it can redact PII (named entities) from gateway traffic, and turn the redaction feature on for new organizations. Requires enable_llm_gateway = true. Node groups in eks_managed_node_groups that set no block_device_mappings get an encrypted 100 GiB gp3 root disk, because the Presidio image does not fit on the 20 GiB default. On a running cluster, the apply that adds or removes this disk replaces those nodes according to their update_config (max_unavailable = 1 by default) and restarts their pods, also when redaction was already on before this release. A node group that sets block_device_mappings keeps its disk and is not replaced. Read by init-values.sh and deploy.sh."
   default     = false
 
   validation {

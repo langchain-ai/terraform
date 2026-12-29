@@ -215,6 +215,14 @@ output "engine_irsa_role_arn" {
 }
 
 #------------------------------------------------------------------------------
+# LLM Gateway (populated only when enable_llm_gateway and enable_bedrock_access are both true)
+#------------------------------------------------------------------------------
+output "llm_gateway_irsa_role_arn" {
+  description = "IAM role ARN for the LLM Gateway service account, IRSA (null unless enable_llm_gateway and enable_bedrock_access are both true). init-values.sh writes it as the eks.amazonaws.com/role-arn annotation on agentGateway."
+  value       = var.enable_llm_gateway && var.enable_bedrock_access ? aws_iam_role.llm_gateway[0].arn : null
+}
+
+#------------------------------------------------------------------------------
 # SmithDB (populated only when enable_smithdb = true)
 #------------------------------------------------------------------------------
 output "enable_smithdb" {
