@@ -299,6 +299,8 @@ Before you set `dedicated_deployments` back to `false`, delete the dedicated dep
 
 </summary>
 
+AKS creates the kubelet identity. The module requires exactly one AKS cluster in the resource group. It grants `AcrPull` to that cluster’s kubelet identity and `AcrPush` to the build identity.
+
 With `byo_iam`, `deployment_builds = true` lets LangSmith build GitHub deployments and `langgraph deploy` images in the cluster. The module creates `langsmith-deployment-builds-identity` and `langsmith-host-backend-identity`, the registry and source storage roles, and their assignments, all on the data plane resource group. Apply it after the data plane is active and before LangSmith turns builds on, with `reduced_access = false` until builds are rolled out. Before you set it back to `false`, have LangSmith turn builds off.
 
 </details>
