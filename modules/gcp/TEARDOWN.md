@@ -370,7 +370,7 @@ Use this when Terraform state is lost (deleted, corrupted, or never configured a
 
 **How this happens:** State loss typically occurs when using a local backend (`terraform.tfstate` file) and the file is deleted during a directory restructure, or a GCS bucket was never configured for the state.
 
-If `make uninstall` stops because `infra/backend.hcl` is not in use, and the bucket in that file no longer exists, move the file out of `infra/` and run `make init`.
+If `make uninstall` stops because `infra/backend.hcl` is not in use, and the bucket in that file no longer exists, move the file out of `infra/` and run `make init ARGS="-reconfigure"`.
 
 > ### ⚠️ Shared projects — scope every delete
 >
