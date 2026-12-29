@@ -116,6 +116,10 @@ run "enable_gcp_iam_module_adds_only_iam" {
     condition     = length(module.secrets) == 0
     error_message = "enable_gcp_iam_module = true also planned the secrets module"
   }
+  assert {
+    condition     = contains(module.iam[0].workload_identity_service_accounts, "langsmith-agent-gateway")
+    error_message = "the LLM Gateway's service account has no Workload Identity binding"
+  }
 }
 
 run "enable_secret_manager_module_adds_only_secrets" {

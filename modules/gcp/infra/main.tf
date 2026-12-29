@@ -952,7 +952,7 @@ module "iam" {
     "langsmith-frontend",
     "langsmith-playground",
     "langsmith-operator",
-    # LLM Gateway, for the same bucket access as the rest of LangSmith.
+    # LLM Gateway: created by the chart, harmless if the gateway is off.
     "langsmith-agent-gateway",
     # Standalone agent SAs (v0.15+) — created by the chart, harmless if features are off.
     "langsmith-standalone-fleet-api-server",
