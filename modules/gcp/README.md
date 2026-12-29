@@ -393,7 +393,7 @@ Earlier releases never passed this flag to LangSmith, so `false` had no effect. 
 | Run and node counts that agent servers send with an `lcl_` license key | Continues |
 | Logs, metrics and traces for troubleshooting (`config.telemetry` in the chart) | Continues |
 
-The change restarts `platform-backend`, `queue` and `ingest-queue`, the only services that read the setting. They store no data, and jobs that a restart interrupts go back to the queue. It does not restart the in-cluster databases or `sandbox-host`.
+The change restarts `platform-backend`, `queue` and `ingest-queue`, the only services that read the setting. Waiting jobs stay in Redis, and a job that is interrupted by a normal shutdown goes back to the queue and starts again. A job can be lost if its pod is killed before the shutdown finishes and the job has no retries left, so deploy at a quiet time. It does not restart the in-cluster databases or `sandbox-host`.
 
 An `extraEnv` for one of those services in `langsmith-values-local.yaml` replaces the generated setting, because Helm does not merge lists. `make init-values` then prints a warning that names the service. Add `PHONE_HOME_USAGE_REPORTING_ENABLED` with the value `"false"` to that list.
 
