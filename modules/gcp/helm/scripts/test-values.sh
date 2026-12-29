@@ -16,8 +16,9 @@
 #   - no secret reaches either file, and the chart reads each from langsmith-config;
 #   - a second run writes the same bytes, and the checks of deploy.sh pass.
 # Further checks cover langsmith-values-local.yaml, a hand edit, a terraform.tfvars
-# change, a langsmith_domain change, the Gateway IP refresh of deploy.sh, the 0.17
-# layout, and the sizing examples.
+# change, a langsmith_domain change, the Gateway IP refresh of deploy.sh, the
+# /gateway route, the 0.17 layout, and the sizing examples. The route checks also
+# run deploy.sh, with stub helm, kubectl and gcloud commands.
 #
 # Requires helm, and network access to fetch the chart unless LANGSMITH_CHART
 # names a local chart directory or archive.
@@ -201,7 +202,8 @@ case_tfvars() {
     in-cluster-db) printf '%s\n' 'postgres_source = "in-cluster"' 'redis_source = "in-cluster"' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
       'enable_insights = true' 'enable_polly = true' 'enable_sandboxes = true' 'enable_smithdb = true' \
-      'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' 'enable_sso_oidc = true' ;;
+      'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' 'enable_sso_oidc = true' \
+      'enable_llm_gateway = true' 'enable_gateway_pii_redaction = true' ;;
   esac
 }
 
@@ -244,9 +246,9 @@ run_init() {
     bash "$SCRIPT_DIR/init-values.sh" < /dev/null > "$1/init.log" 2>&1
 }
 
-# render <dir> <out>: the chart with the two files, as deploy.sh applies them.
+# render <dir> <out> [<release>]: the chart with the two files, as deploy.sh applies them.
 render() {
-  helm template langsmith "$chart" --namespace langsmith \
+  helm template "${3:-langsmith}" "$chart" --namespace langsmith \
     -f "$1/values/$_VALUES_BASE" -f "$1/values/$_VALUES_OVERRIDES" \
     --set-string "images.sandboxHostImage.tag=$app_version" > "$2" 2> "$2.err"
 }
@@ -366,13 +368,13 @@ check_case() {
     done
   fi
 
-  if [[ "$name" == llm-gateway || "$name" == gateway-pii ]]; then
+  if [[ "$tfvars" == *"enable_llm_gateway = true"* ]]; then
     has "$out" Deployment langsmith-agent-gateway || echo "the LLM Gateway is on, but its Deployment is not rendered"
     expect_identity "$out" langsmith-agent-gateway "$WI_SA" || true
   else
     ! has "$out" Deployment langsmith-agent-gateway || echo "the LLM Gateway is off, but its Deployment is rendered"
   fi
-  if [[ "$name" == gateway-pii ]]; then
+  if [[ "$tfvars" == *"enable_gateway_pii_redaction = true"* ]]; then
     has "$out" Deployment langsmith-presidio-analyzer || echo "PII redaction is on, but Presidio is not rendered"
   else
     ! has "$out" Deployment langsmith-presidio-analyzer || echo "PII redaction is off, but Presidio is rendered"
@@ -586,40 +588,194 @@ route_field() {
   ' "$2"
 }
 
-# The /gateway route that deploy.sh applies: it must use the hostname, Gateway and
-# Service of the chart's own route, or Envoy never picks it.
-for host in domain ip; do
+# Prints the langsmith-values-local.yaml of a route case.
+route_local() {
+  case "$1" in
+    local-file) printf 'agentGateway:\n  enabled: true\n' ;;
+    settings) printf '%s\n' 'config:' '  hostname: https://langsmith.example.com' '  basePath: smith' \
+      'gateway:' '  sectionName: https' 'frontend:' '  service:' '    httpPort: 8080' ;;
+  esac
+}
+
+# The /gateway route that deploy.sh applies: it must use the hostname, listener,
+# Gateway and Service of the chart's own route, or Envoy never picks it or sends
+# /gateway elsewhere. Helm answers from the rendered chart, as from a live release.
+for route_case in domain ip local-file settings release-name; do
   problems=()
-  dir="$TEST_TMP/route-$host"
-  make_case llm-gateway "$dir"
-  [[ "$host" != ip ]] || : > "$dir/infra/outputs/langsmith_domain"
+  dir="$TEST_TMP/route-$route_case"
+  release=langsmith
+  chart_route=langsmith
+  want_path=/gateway
+  tfvars_case=llm-gateway
+  case "$route_case" in
+    local-file) tfvars_case=default ;;
+    settings) want_path=/smith/gateway ;;
+    release-name) release=prod chart_route=prod-langsmith ;;
+  esac
+  make_case "$tfvars_case" "$dir"
+  [[ "$route_case" != ip ]] || : > "$dir/infra/outputs/langsmith_domain"
+  route_local "$route_case" > "$dir/values/$_VALUES_LOCAL"
   run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
-  render "$dir" "$dir/render.yaml" || problems+=("the chart rejected the files: $(head -1 "$dir/render.yaml.err")")
+  render "$dir" "$dir/render.yaml" "$release" || problems+=("the chart rejected the files: $(head -1 "$dir/render.yaml.err")")
   sync_route() (
+    helm() {
+      if [[ "$1 $2" == "get manifest" ]]; then cat "$dir/render.yaml"; else command helm "$@"; fi
+    }
     kubectl() {
-      echo "kubectl $*" >> "$dir/kubectl.log"
       case "$1" in
         apply) cat > "$dir/route.yaml" ;;
-        get) [[ -f "$dir/route.yaml" ]] ;;
-        delete) rm "$dir/route.yaml" ;;
+        delete)
+          [[ -z "${KUBECTL_ERROR:-}" ]] || { echo "$KUBECTL_ERROR" >&2; return 1; }
+          rm -f "$dir/route.yaml"
+          ;;
       esac
     }
-    _gateway_route_sync langsmith langsmith "$1" "$dir/values/$_VALUES_BASE" "$dir/values/$_VALUES_OVERRIDES"
+    _gateway_route_sync "$release" langsmith
   )
-  sync_route true || problems+=("the route was not applied")
-  manifest "$dir/render.yaml" HTTPRoute langsmith > "$dir/chart-route.yaml"
+  sync_route || problems+=("the sync failed")
+  if [[ ! -f "$dir/route.yaml" ]]; then
+    problems+=("the route was not applied")
+    : > "$dir/route.yaml"
+  fi
+  manifest "$dir/render.yaml" HTTPRoute "$chart_route" > "$dir/chart-route.yaml"
   for field in "parentRefs:" "hostnames:" "backendRefs:"; do
-    want=$(route_field "$field" "$dir/chart-route.yaml")
-    got=$(route_field "$field" "$dir/route.yaml")
+    want=$(route_field "$field" "$dir/chart-route.yaml" | sed 's/^-//' | sort)
+    got=$(route_field "$field" "$dir/route.yaml" | sed 's/^-//' | sort)
     [[ -n "$want" && "$got" == "$want" ]] || problems+=("$field is ${got:-missing}, and the chart's route has ${want:-none}")
   done
-  grep -q 'value: "/gateway"' "$dir/route.yaml" || problems+=("the route does not match /gateway")
+  has "$dir/route.yaml" HTTPRoute "$release-llm-gateway" || problems+=("the route is not named $release-llm-gateway")
+  grep -qE "value: \"?$want_path\"?\$" "$dir/route.yaml" || problems+=("the route does not match $want_path")
   grep -q 'request: 0s' "$dir/route.yaml" || problems+=("the route leaves Envoy's 15 s timeout on")
-  sync_route false || problems+=("removing the route failed")
-  [[ ! -f "$dir/route.yaml" ]] || problems+=("the route stays after enable_llm_gateway is turned off")
-  sync_route false || problems+=("a deploy without the gateway and without the route fails")
-  [[ "$(grep -c 'kubectl delete' "$dir/kubectl.log")" == 1 ]] || problems+=("a route that does not exist is deleted")
-  report "the /gateway route follows the chart's route and enable_llm_gateway ($host)" ${problems[@]+"${problems[@]}"}
+  grep -q "app.kubernetes.io/instance: $release" "$dir/route.yaml" || problems+=("the route has no release label")
+  expect_identity "$dir/render.yaml" "$chart_route-agent-gateway" "$WI_SA" > "$dir/identity" || problems+=("$(cat "$dir/identity")")
+  report "the /gateway route follows the chart's route ($route_case)" ${problems[@]+"${problems[@]}"}
+done
+
+# Without the gateway the route goes away. kubectl failing to remove it is a
+# warning, except on a cluster without the Gateway API, which has no route.
+problems=()
+dir="$TEST_TMP/route-off"
+release=langsmith
+make_case default "$dir"
+run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+render "$dir" "$dir/render.yaml" || problems+=("the chart rejected the files: $(head -1 "$dir/render.yaml.err")")
+echo "a route of an earlier deploy" > "$dir/route.yaml"
+KUBECTL_ERROR="error: You must be logged in to the server" sync_route 2> "$dir/warn" || problems+=("a failed removal stops the deploy")
+grep -q "WARNING: could not check for or remove" "$dir/warn" || problems+=("a failed removal is silent")
+KUBECTL_ERROR="error: the server doesn't have a resource type \"httproute\"" sync_route 2> "$dir/warn" ||
+  problems+=("a cluster without the Gateway API stops the deploy")
+[[ ! -s "$dir/warn" ]] || problems+=("a cluster without the Gateway API gets a warning")
+sync_route || problems+=("removing the route failed")
+[[ ! -f "$dir/route.yaml" ]] || problems+=("the route stays after the gateway is turned off")
+report "the /gateway route is removed when the LLM Gateway is off" ${problems[@]+"${problems[@]}"}
+
+# deploy.sh itself, in a copy of the module: get-kubeconfig.sh and
+# preflight-check.sh do nothing there, and helm, kubectl and gcloud are stubs, so
+# no cluster is reached. The helm stub renders the chart on an upgrade and gives
+# that back as the release. DEPLOY_FAIL=apply|manifest makes one step fail.
+DEPLOY_MODULE="$TEST_TMP/deploy-module"
+DEPLOY_BIN="$TEST_TMP/deploy-bin"
+mkdir -p "$DEPLOY_MODULE" "$DEPLOY_BIN"
+cp -R "$MODULE_DIR/helm" "$DEPLOY_MODULE/helm"
+for stub in "$DEPLOY_MODULE/helm/scripts/get-kubeconfig.sh" "$DEPLOY_MODULE/helm/scripts/preflight-check.sh" "$DEPLOY_BIN/gcloud"; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$stub"
+done
+cp "$STUB_BIN/terraform" "$DEPLOY_BIN/terraform"
+cat > "$DEPLOY_BIN/helm" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  template) exec "$REAL_HELM" "$@" ;;
+  show) exec "$REAL_HELM" show chart "$REAL_CHART" ;;
+  list) echo '[]' ;;
+  repo) ;;
+  upgrade)
+    echo "helm upgrade" >> "$DEPLOY_DIR/calls"
+    args=()
+    while (( $# )); do
+      case "$1" in
+        -f|--set-string|--namespace) args+=("$1" "$2"); shift ;;
+      esac
+      shift
+    done
+    "$REAL_HELM" template langsmith "$REAL_CHART" "${args[@]}" > "$DEPLOY_DIR/release.yaml"
+    ;;
+  get)
+    echo "helm $*" >> "$DEPLOY_DIR/calls"
+    [[ "${DEPLOY_FAIL:-}" != manifest ]] || { echo "Error: release: not found" >&2; exit 1; }
+    cat "$DEPLOY_DIR/release.yaml"
+    ;;
+  *) echo "deploy test: unexpected helm $*" >&2; exit 1 ;;
+esac
+STUB
+cat > "$DEPLOY_BIN/kubectl" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  get) exit 1 ;;
+  apply)
+    manifest=$(cat)
+    [[ "$manifest" == *"kind: HTTPRoute"* ]] || exit 0
+    echo "apply route" >> "$DEPLOY_DIR/calls"
+    [[ "${DEPLOY_FAIL:-}" != apply ]] || { echo "error: apply refused" >&2; exit 1; }
+    printf '%s\n' "$manifest" > "$DEPLOY_DIR/route.yaml"
+    ;;
+  delete|rollout) echo "kubectl $*" >> "$DEPLOY_DIR/calls" ;;
+esac
+STUB
+chmod +x "$DEPLOY_BIN"/* "$DEPLOY_MODULE"/helm/scripts/*.sh
+
+run_deploy() {
+  env -u CHART_VERSION PATH="$DEPLOY_BIN:$PATH" REAL_HELM="$REAL_HELM" REAL_CHART="$chart" DEPLOY_DIR="$1" \
+    DEPLOY_FAIL="${2:-}" LANGSMITH_INFRA_DIR="$1/infra" LANGSMITH_VALUES_DIR="$1/values" NAMESPACE=vt-langsmith \
+    bash "$DEPLOY_MODULE/helm/scripts/deploy.sh" < /dev/null > "$1/deploy.log" 2>&1
+}
+REAL_HELM=$(command -v helm)
+
+# The line number of the first call that matches, or 0.
+call_line() {
+  awk -v want="$1" 'index($0, want) == 1 { n = NR; exit } END { print n + 0 }' "$dir/calls"
+}
+
+for deploy_case in on off apply-fails manifest-fails; do
+  problems=()
+  dir="$TEST_TMP/deploy-$deploy_case"
+  want_status=0
+  fail=""
+  case "$deploy_case" in
+    off) make_case default "$dir" ;;
+    *) make_case llm-gateway "$dir" ;;
+  esac
+  case "$deploy_case" in
+    apply-fails) want_status=1 fail=apply ;;
+    manifest-fails) want_status=1 fail=manifest ;;
+  esac
+  : > "$dir/calls"
+  run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+  status=0
+  run_deploy "$dir" "$fail" || status=$?
+  [[ "$status" == "$want_status" ]] || problems+=("deploy.sh exits $status, want $want_status: $(tail -n 2 "$dir/deploy.log")")
+  grep -q '^Access LangSmith:' "$dir/deploy.log" || problems+=("deploy.sh stops before the end: $(tail -n 2 "$dir/deploy.log")")
+  wait_line=$(call_line "kubectl rollout status deployment/langsmith-frontend")
+  gateway_wait=$(call_line "kubectl rollout status deployment/langsmith-agent-gateway")
+  delete_line=$(call_line "kubectl delete httproute langsmith-llm-gateway -n vt-langsmith")
+  case "$deploy_case" in
+    on)
+      route_line=$(call_line "apply route")
+      (( $(call_line "helm upgrade") < route_line && route_line < wait_line )) ||
+        problems+=("the route is not applied between the Helm upgrade and the waits: $(tr '\n' ';' < "$dir/calls")")
+      grep -q 'namespace: "vt-langsmith"' "$dir/route.yaml" || problems+=("the route is not in the release namespace")
+      (( gateway_wait > 0 )) || problems+=("deploy.sh does not wait for the gateway")
+      ;;
+    off)
+      (( delete_line > 0 )) || problems+=("the route is not removed from the release namespace")
+      (( gateway_wait == 0 )) || problems+=("deploy.sh waits for a gateway that is off")
+      ;;
+    *)
+      [[ "$(tail -n 2 "$dir/deploy.log")" == *"could not update the /gateway route"* ]] ||
+        problems+=("the route error is not the last message")
+      (( delete_line == 0 )) || problems+=("a failure removes the route")
+      ;;
+  esac
+  report "deploy.sh keeps the /gateway route in step with the release ($deploy_case)" ${problems[@]+"${problems[@]}"}
 done
 
 problems=()

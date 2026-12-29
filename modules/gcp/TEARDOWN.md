@@ -504,6 +504,8 @@ done < <(kubectl get pvc -n langsmith -o name 2>/dev/null | grep -Ei 'juicefs|sm
 
 # 4. LangSmith release
 helm uninstall langsmith -n langsmith --timeout=10m
+# make deploy applies this LLM Gateway route outside the release.
+kubectl delete httproute langsmith-llm-gateway -n langsmith --ignore-not-found
 
 # 5. Operator-managed leftovers (no Helm owner reference). Label-scoped so other
 #    teams' workloads in a shared namespace are untouched.

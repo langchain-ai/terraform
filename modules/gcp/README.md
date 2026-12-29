@@ -339,7 +339,7 @@ helm upgrade --install langsmith langchain/langsmith \
   --set-string images.sandboxHostImage.tag=<chart-appVersion>   # only with enable_sandboxes = true
 ```
 
-`deploy.sh` also refreshes an IP-based hostname from the Gateway, checks the sandbox values, the chart line, and that the external ClickHouse Secret exists, and annotates `langsmith-ksa` for Workload Identity after the upgrade. A pipeline that skips `deploy.sh` must do those steps.
+`deploy.sh` also refreshes an IP-based hostname from the Gateway, checks the sandbox values, the chart line, and that the external ClickHouse Secret exists, annotates `langsmith-ksa` for Workload Identity after the upgrade, and applies the [LLM Gateway route](#llm-gateway) when the gateway is on. A pipeline that skips `deploy.sh` must do those steps.
 
 ### Move from the 0.17 values layout
 
@@ -490,7 +490,7 @@ enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_
 On an existing install, run `make apply` once so that the gateway's service account can use the LangSmith Google service account. Then run `make init-values` and `make deploy`. After the deploy, an organization admin adds provider secrets and grants access, as in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
 - **Identity.** The gateway's service account, `langsmith-agent-gateway`, uses the LangSmith Google service account through Workload Identity.
-- **Timeouts.** Envoy ends a request after 15 s by default. `make deploy` applies the HTTPRoute `langsmith-llm-gateway`, which turns that limit off for `/gateway` only. The chart's frontend allows 900 s. If you deploy the values files with your own CI/CD, apply this route there too, with the hostname of the `langsmith` HTTPRoute.
+- **Timeouts.** Envoy ends a request after 15 s by default. `make deploy` applies the HTTPRoute `langsmith-llm-gateway`, which turns that limit off for `/gateway` only. The gateway itself ends a request after 10 minutes. If you deploy the values files with your own CI/CD, apply this route there too. Copy the `langsmith` HTTPRoute from the `helm template` output, give it another name, add `/gateway` to the end of its path (`/gateway` alone without a `config.basePath`), and set `timeouts.request: 0s` on its rule.
 - **PII redaction.** `enable_gateway_pii_redaction = true` adds the Presidio analyzer and turns redaction on for new organizations. Its image comes from `mcr.microsoft.com`. On a cluster without access to that registry, mirror the image and set `images.presidioAnalyzerImage.repository` in `langsmith-values-local.yaml`.
 
 ---

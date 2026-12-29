@@ -717,6 +717,18 @@ if ! helm upgrade --install "$RELEASE_NAME" langchain/langsmith \
   exit 1
 fi
 
+# The gateway serves as soon as its pods start, so its route goes in before the
+# waits below. A failure is repeated at the end, after the rest of the deploy.
+_gateway_route_failed=false
+_gateway_route_error() {
+  echo "ERROR: could not update the /gateway route of the LLM Gateway. LangSmith is deployed, but" >&2
+  echo "       gateway calls can fail, or be cut off after 15 s. Run make deploy again." >&2
+}
+if ! _gateway_route_sync "$RELEASE_NAME" "$NAMESPACE"; then
+  _gateway_route_failed=true
+  _gateway_route_error
+fi
+
 echo ""
 echo "LangSmith deployed. Waiting for core pods..."
 echo ""
@@ -739,7 +751,7 @@ fi
 [[ "$_enable_fleet" == "true" ]]              && _core_deployments+=("langsmith-standalone-fleet-api-server")
 [[ "$_enable_standalone_polly" == "true" ]]   && _core_deployments+=("langsmith-standalone-polly-api-server")
 [[ "$_enable_standalone_insights" == "true" ]] && _core_deployments+=("langsmith-standalone-insights-api-server")
-_tfvar_is_true "enable_llm_gateway"           && _core_deployments+=("${RELEASE_NAME}-agent-gateway")
+[[ -n "$_gateway_deployment" ]]               && _core_deployments+=("$_gateway_deployment")
 
 # SmithDB pods wait on the cluster autoscaler adding a node to the tainted
 # SmithDB pools, which is slower than a normal rollout on a warm cluster.
@@ -925,14 +937,6 @@ if [[ -n "$_wi_annotation" ]]; then
     iam.gke.io/gcp-service-account="$_wi_annotation" --overwrite
 fi
 
-# ── LLM Gateway route ─────────────────────────────────────────────────────────
-if _tfvar_is_true "enable_llm_gateway"; then _enable_llm_gateway=true; else _enable_llm_gateway=false; fi
-if ! _gateway_route_sync "$RELEASE_NAME" "$NAMESPACE" "$_enable_llm_gateway" "$BASE_FILE" "$ENV_FILE"; then
-  echo "ERROR: could not update the /gateway route of the LLM Gateway. LangSmith is deployed;" >&2
-  echo "       without the route, model calls longer than 15 s are cut off. Run make deploy again." >&2
-  exit 1
-fi
-
 # ── Post-deploy access info ───────────────────────────────────────────────────
 _hostname=$(_values_get "$BASE_FILE" "$ENV_FILE" -- config hostname) || _hostname=""
 _gateway_ip=$(kubectl get gateway -n envoy-gateway-system \
@@ -971,4 +975,9 @@ if [[ "$_smithdb_enabled" == "true" ]]; then
   else
     echo "  Next stage: set smithdb_ingestion_enabled = true in infra/terraform.tfvars, then make deploy-all"
   fi
+fi
+
+if [[ "$_gateway_route_failed" == "true" ]]; then
+  _gateway_route_error
+  exit 1
 fi

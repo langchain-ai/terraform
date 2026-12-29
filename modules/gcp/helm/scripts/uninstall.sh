@@ -29,6 +29,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELM_DIR="$SCRIPT_DIR/.."
 INFRA_DIR="$HELM_DIR/../infra"
+# shellcheck source=_gateway-route.sh
+source "$SCRIPT_DIR/_gateway-route.sh"
 
 RELEASE_NAME="${RELEASE_NAME:-langsmith}"
 NAMESPACE="${NAMESPACE:-langsmith}"
@@ -240,7 +242,7 @@ fi
 echo ""
 
 # deploy.sh applies this route, so the Helm release does not own it.
-kubectl delete httproute "${RELEASE_NAME}-llm-gateway" -n "$NAMESPACE" --ignore-not-found 2>/dev/null || true
+_gateway_route_delete "$RELEASE_NAME" "$NAMESPACE"
 
 # ── Clean up operator-managed resources ──────────────────────────────────────
 # platform-backend creates agent-builder and LangGraph resources at runtime with
