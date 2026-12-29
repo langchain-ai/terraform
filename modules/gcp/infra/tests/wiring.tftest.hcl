@@ -712,6 +712,39 @@ run "sandboxes_keep_only_the_critical_pods_quota" {
   }
 }
 
+# ── KEDA ─────────────────────────────────────────────────────────────────────
+
+# KEDA reads the PostgreSQL of each LangSmith deployment, which the default
+# NetworkPolicy of the namespace blocks.
+run "keda_reaches_the_deployment_databases" {
+  command = plan
+
+  variables {
+    enable_langsmith_deployment = true
+  }
+
+  assert {
+    condition = jsonencode(module.k8s_bootstrap.keda_postgres_ingress) == jsonencode({
+      target = "langsmith"
+      rules  = [{ from = ["keda"], ports = ["TCP/5432"] }]
+    })
+    error_message = "With KEDA installed, a policy in namespace langsmith should admit namespace keda on TCP 5432 only, got ${jsonencode(module.k8s_bootstrap.keda_postgres_ingress)}"
+  }
+}
+
+run "no_keda_policy_without_keda" {
+  command = plan
+
+  variables {
+    enable_langsmith_deployment = false
+  }
+
+  assert {
+    condition     = module.k8s_bootstrap.keda_postgres_ingress == null
+    error_message = "enable_langsmith_deployment = false still planned a NetworkPolicy for KEDA"
+  }
+}
+
 # ── SmithDB metastore TLS ────────────────────────────────────────────────────
 # The created-metastore default (Auth Proxy) is in smithdb_plans_its_own_node_pool.
 
