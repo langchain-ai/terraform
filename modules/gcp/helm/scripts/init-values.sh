@@ -150,6 +150,11 @@ _tfvar_is_true "smithdb_query_enabled" && _smithdb_query_enabled=true
 # LangSmith reports usage unless it is told not to, so an unset flag means true, as in variables.tf.
 _enable_usage_telemetry=$(_parse_tfvar "enable_usage_telemetry")
 _enable_usage_telemetry="${_enable_usage_telemetry:-true}"
+if [[ "$_enable_usage_telemetry" != "true" && "$_enable_usage_telemetry" != "false" ]]; then
+  echo "ERROR: enable_usage_telemetry must be true or false, got: $_enable_usage_telemetry" >&2
+  echo "       If the line in terraform.tfvars ends in a comment, start the comment with #." >&2
+  exit 1
+fi
 
 if [[ "$_enable_smithdb" != "true" ]] && \
    [[ "$_smithdb_ingestion_enabled" == "true" || "$_smithdb_query_enabled" == "true" ]]; then
@@ -828,10 +833,6 @@ config:
     s3UsePathStyle: false
 ${_sandbox_config_block}
 
-commonEnv:
-  - name: PHONE_HOME_USAGE_REPORTING_ENABLED
-    value: "${_enable_usage_telemetry}"
-
 gateway:
   name: "${_gateway_name}"
   namespace: "envoy-gateway-system"
@@ -905,6 +906,37 @@ if [[ "$_enable_insights" == "true" ]]; then
     _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the pointer to the langsmith-clickhouse Secret (clickhouse_source = ${_clickhouse_source})"
   fi
 fi
+# Only these three services read the setting, and none of them stores data.
+# commonEnv would also restart the in-cluster databases and sandbox-host, which has to suspend its running sandboxes.
+_usage_services="platformBackend queue ingestQueue"
+# _usage_settings <file>: prints "<top-level key> <value>" for each PHONE_HOME_USAGE_REPORTING_ENABLED in values that Helm wrote.
+_usage_settings() {
+  awk '
+    /^[^ #-]/ { top = $1; sub(/:$/, "", top) }
+    found { v = $1 == "value:" ? $2 : "unset"; gsub(/"/, "", v); print top, v; found = 0 }
+    $0 ~ /- name: PHONE_HOME_USAGE_REPORTING_ENABLED$/ { found = 1 }
+    END { if (found) print top, "unset" }
+  ' "$1"
+}
+if [[ "$_enable_usage_telemetry" == "false" ]]; then
+  _local_usage=""
+  if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
+    _values_merge "$_frag_dir/local-values.yaml" -f "$VALUES_DIR/$_VALUES_LOCAL" || exit 1
+    _local_usage=$(_usage_settings "$_frag_dir/local-values.yaml")
+  fi
+  # The chart refuses a variable that is in both commonEnv and extraEnv, so a commonEnv in the local file that sets it wins.
+  if ! grep -q '^commonEnv ' <<< "$_local_usage"; then
+    for _service in $_usage_services; do
+      cat <<EOF
+$_service:
+  deployment:
+    extraEnv:
+      - name: PHONE_HOME_USAGE_REPORTING_ENABLED
+        value: "false"
+EOF
+    done > "$_frag_dir/usage-telemetry.yaml"
+  fi
+fi
 for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet" \
   standalone-polly:"$_enable_standalone_polly" standalone-insights:"$_enable_standalone_insights"; do
   if [[ "${_addon#*:}" == "true" ]]; then
@@ -915,6 +947,9 @@ if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file generated "$_frag_dir/smithdb-sizing.yaml" "SmithDB sizing from terraform output smithdb_helm_values"
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
   _values_plan_file generated "$_frag_dir/smithdb-overrides.yaml" "SmithDB bucket, Workload Identity, metastore and gates from Terraform outputs"
+fi
+if [[ -f "$_frag_dir/usage-telemetry.yaml" ]]; then
+  _values_plan_file generated "$_frag_dir/usage-telemetry.yaml" "usage reporting turned off (enable_usage_telemetry = false)"
 fi
 _values_plan_local "$VALUES_DIR"
 if [[ "$_enable_fleet" == "true" ]]; then
@@ -939,14 +974,23 @@ if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
   echo "  with your changes from $_VALUES_LOCAL"
 fi
 if [[ "$_enable_usage_telemetry" == "false" ]]; then
+  # Helm replaces a list instead of merging it, so an extraEnv in the local file drops the generated setting.
+  _still_reporting=""
+  _usage=$(_usage_settings "$OUT_FILE")
+  for _service in $_usage_services; do
+    if ! grep -qE "^(commonEnv|$_service) false$" <<< "$_usage"; then
+      _still_reporting+="${_still_reporting:+, }$_service"
+    fi
+  done
   echo ""
-  # Helm replaces a list instead of merging it, so a commonEnv in the local file drops the setting.
-  if grep -A1 'name: PHONE_HOME_USAGE_REPORTING_ENABLED$' "$OUT_FILE" | grep 'value: "false"$' >/dev/null; then
-    echo "NOTE: enable_usage_telemetry = false turns off usage reporting to LangChain, including the usage reports used for billing."
-    echo "      To keep reporting, set enable_usage_telemetry = true and run make init-values again."
+  if [[ -z "$_still_reporting" ]]; then
+    echo "NOTE: enable_usage_telemetry = false turns off the daily usage summary, sandbox usage, and agent usage billed through a self-hosted API key."
+    echo "      Trace counts, and the run and node counts that agent servers send with an lcl_ license key, are still reported."
+    echo "      To report everything, set enable_usage_telemetry = true and run make init-values again."
   else
-    echo "WARNING: enable_usage_telemetry = false has no effect, because commonEnv in $_VALUES_LOCAL replaces the generated list." >&2
-    echo "         Set PHONE_HOME_USAGE_REPORTING_ENABLED to the value \"false\" in that commonEnv." >&2
+    echo "WARNING: enable_usage_telemetry = false has no effect on: $_still_reporting" >&2
+    echo "         $_VALUES_LOCAL sets an environment list that replaces or overrides the generated setting." >&2
+    echo "         Add PHONE_HOME_USAGE_REPORTING_ENABLED with the value \"false\" to that list." >&2
   fi
 fi
 if [[ -f "$_frag_dir/sandbox-runtime.yaml" ]]; then

@@ -1091,7 +1091,7 @@ variable "enable_standalone_insights" {
 # tflint-ignore: terraform_unused_declarations
 variable "enable_usage_telemetry" {
   type        = bool
-  description = "Report usage to LangChain (PHONE_HOME_USAGE_REPORTING_ENABLED). false also stops the usage reports used for billing. License verification is separate and still needs beacon.langchain.com."
+  description = "Report usage to LangChain (PHONE_HOME_USAGE_REPORTING_ENABLED). false turns off the daily usage summary, sandbox usage, and agent usage billed through a self-hosted API key, but not trace counts. License verification is separate and still needs beacon.langchain.com."
   default     = true
 }
 
