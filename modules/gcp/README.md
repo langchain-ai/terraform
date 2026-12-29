@@ -295,6 +295,7 @@ make deploy
 - **Include the public roots.** The bundle can replace the default trust store of a pod, and every GCP install calls Google Cloud Storage. An online license also calls Beacon, and the playground calls the model providers.
 - **Which pods get it:** backend, platform-backend, host-backend, queue, ingest-queue, listener and playground; the Fleet, Insights and Polly workloads; the sandbox host and JuiceFS format Job of the in-cluster runtime; and the backend migration and bootstrap Jobs. SmithDB and its metastore migration Job get it from chart 0.18.31.
 - **Which pods do not:** the frontend, the operator, ace-backend, the in-cluster databases, the agent deployments that the operator creates, and an external sandbox runtime (`sandbox_runtime_source = "external"`), which runs from its own chart.
+- **Certificates that you made yourself:** Python in the backend rejects a CA certificate without a Subject Key Identifier, and a server certificate without an Authority Key Identifier ("Missing Authority Key Identifier"), even when curl accepts them. OpenSSL 3.2 and later add both by default. The LibreSSL that ships with macOS does not.
 - **To change the bundle later,** create a Secret with a new name, set that name, and run `make init-values` and `make deploy` again. That restarts the pods that use it. A running pod keeps the bundle it started with, so editing the Secret in place has no effect until the pod restarts.
 
 ### Verify and configure DNS
