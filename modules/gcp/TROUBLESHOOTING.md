@@ -422,6 +422,20 @@ The header of `helm/values/langsmith-values-overrides.yaml` lists the sources of
 
 ---
 
+### Issue #17 — make init fails on the state bucket
+
+**Symptom:** `make init` with an `infra/backend.hcl` fails with `storage: bucket doesn't exist` or with a `403` error.
+
+**Cause:** The bucket in `infra/backend.hcl` does not exist, or your Application Default Credentials cannot use it. Terraform cannot create the bucket for its own state.
+
+**Fix:** Create the bucket and grant the access as described in [Terraform state backend](README.md#terraform-state-backend-recommended-for-production). Run `gcloud auth application-default login` if the credentials expired. New access can take a few minutes to work.
+
+If the bucket never worked for this install and you want to stay on local state, delete `infra/backend.hcl` and run `make init`.
+
+If the bucket worked before, get the access back instead. The state of your install is still in the bucket. Do not run `terraform init -reconfigure` without `backend.hcl`, because Terraform then starts with an empty local state, and the next apply tries to create the install again.
+
+---
+
 ## Diagnostic Commands
 
 ### Cluster access

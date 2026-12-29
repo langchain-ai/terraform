@@ -65,19 +65,23 @@ setup-env: ## Set up secrets in Secret Manager (prints the source command to run
 secrets: ## Interactive Secret Manager tool (list/get/set/validate/delete)
 	$(INFRA_DIR)/scripts/manage-secrets.sh
 
-init: ## terraform init (infra)
-	terraform -chdir=$(INFRA_DIR) init $(ARGS)
+init: ## terraform init (infra); keeps state in GCS when infra/backend.hcl exists
+	$(INFRA_DIR)/scripts/tf-init.sh $(ARGS)
 
 plan: ## terraform plan (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) plan $(ARGS)
 
 apply: ## terraform apply (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) apply $(ARGS)
 
 destroy: ## terraform destroy (infra)
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) destroy $(ARGS)
 
 tf: ## Any terraform command in infra/ (make tf ARGS="state list")
+	bash $(INFRA_DIR)/scripts/backend-check.sh
 	terraform -chdir=$(INFRA_DIR) $(ARGS)
 
 preflight: ## Run GCP infra preflight checks (ARGS="--domain <d>" / "--create-test-resources")

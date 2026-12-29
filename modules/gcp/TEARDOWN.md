@@ -279,6 +279,14 @@ Then do these steps before you run `make destroy` again:
 
 3. Run `make destroy` again.
 
+If the state is in a GCS bucket, `make destroy` does not delete that bucket, because this Terraform does not manage it. The bucket keeps earlier versions of the state, and those hold the database password. After A8, if no other install uses this prefix and you do not need the history, delete everything under the prefix:
+
+```bash
+gcloud storage rm --recursive --all-versions gs://<state-bucket>/<prefix>/
+```
+
+---
+
 ## A7 — Clean Up Secret Manager Secrets (if enabled)
 
 If `enable_secret_manager_module = true` was set, the Secret Manager secrets are destroyed by Terraform. If you stored additional secrets manually (via `setup-env.sh`), clean them up:
@@ -360,7 +368,7 @@ gcloud compute disks list --project "$PROJECT_ID" --filter="name~$PREFIX OR name
 
 Use this when Terraform state is lost (deleted, corrupted, or never configured a remote backend). Everything must be deleted manually via gcloud CLI in reverse dependency order.
 
-**How this happens:** State loss typically occurs when using a local backend (`terraform.tfstate` file) and the file is deleted during a directory restructure, or a remote GCS backend was never configured.
+**How this happens:** State loss typically occurs when using a local backend (`terraform.tfstate` file) and the file is deleted during a directory restructure, or a GCS bucket was never configured for the state.
 
 > ### ⚠️ Shared projects — scope every delete
 >
@@ -980,7 +988,7 @@ Several resources can be deleted in parallel since they have no dependencies on 
 
 ## Lessons Learned
 
-- **Always configure a remote backend** (GCS bucket) before `terraform apply` — local state is fragile and easily lost. See `backend.tf.example` in `infra/`.
+- **Always configure a remote backend** (GCS bucket) before `terraform apply` — local state is fragile and easily lost. Refer to [Terraform state backend](README.md#terraform-state-backend-recommended-for-production).
 - **Scope every filter in a shared project.** `--filter="name~langsmith"` matches every tenant's secrets, not just yours. Scope to `langsmith-$PREFIX-`, capture the list, confirm, then delete that captured list — do not re-run the filter into `gcloud secrets delete --quiet`.
 - **`unique_suffix` is not applied uniformly.** Cluster, VPC, subnet, router, and NAT never carry a suffix. Cloud SQL, Redis, and buckets get `-<suffix>` only when `unique_suffix=true` (the default). The GCS buckets are additionally prefixed with the project ID. The Workload Identity SA uses `name_prefix` **without** `environment`; the sandbox-host node SA and SmithDB SA use `$PREFIX`. See the naming table in B0.
 - **`./helm/scripts/uninstall.sh` cannot run without state.** It resolves the cluster from `terraform.tfvars` plus `terraform output`, so it fails in the very scenario Option B describes. B1 carries the manual equivalent.

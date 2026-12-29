@@ -25,6 +25,8 @@ fi
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Before setup-env.sh, which reads and writes Secret Manager.
+bash "$SCRIPT_DIR/backend-check.sh"
 # Source setup-env.sh silently. Its output goes to /dev/null, so the trap reports
 # a failure. Under set -e, a failed command can exit inside setup-env.sh while
 # stderr still goes to /dev/null, so the trap writes to a copy of stderr (fd 3).

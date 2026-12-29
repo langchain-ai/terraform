@@ -5,6 +5,9 @@
 *.tfstate.backup
 *.tfstate.*.backup
 
+# GCS state backend settings (copy infra/backend.hcl.example)
+infra/backend.hcl
+
 # Terraform variable files (keep examples, ignore actuals)
 *.tfvars
 *.auto.tfvars.json

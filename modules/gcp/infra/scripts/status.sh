@@ -187,7 +187,11 @@ fi
 # ── 5. Terraform Infrastructure ───────────────────────────────────────────────
 header "5. Terraform Infrastructure (Pass 1)"
 
-if [[ -d "$INFRA_DIR/.terraform" ]]; then
+if ! bash "$INFRA_DIR/scripts/backend-check.sh" 2>/dev/null; then
+  fail "terraform init — this checkout does not use the state location in infra/backend.hcl"
+  action "make plan  (stops, and prints the make init command to run)"
+  set_next "make plan"
+elif [[ -d "$INFRA_DIR/.terraform" ]]; then
   pass "terraform init — done"
 else
   fail "terraform init — not run"
@@ -223,7 +227,7 @@ if [[ -n "$_tf_output" ]] && echo "$_tf_output" | grep -q '"cluster_name"'; then
   info "Services: postgres=${_pg_source:-?}  redis=${_redis_source:-?}  tls=${_tls:-?}"
 else
   fail "terraform output — empty (no state file or infra not yet applied)"
-  info "If infra was applied from another machine, configure a GCS remote backend."
+  info "If infra was applied from another machine, copy its infra/backend.hcl here and run make init."
   action "make init  (if using a remote backend)"
   action "make apply  (if starting fresh)"
   set_next "Resolve terraform state — see section 5"
