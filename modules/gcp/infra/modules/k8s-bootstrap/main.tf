@@ -369,6 +369,10 @@ resource "kubernetes_network_policy" "sandbox_host_ingress" {
 # run in this namespace. Without this rule, langsmith-default drops the poll, and
 # KEDA never creates the HPA of the queue workers, not even for CPU. The rule
 # selects by port, so it also covers a LangSmith PostgreSQL in this namespace.
+# It leaves out the same component as langsmith-default: any policy that selects
+# a pod isolates it, so selecting platform-backend here would cut off sandbox-host
+# and everything else that calls it. NotIn also matches pods without the label,
+# such as those databases.
 resource "kubernetes_network_policy" "langsmith_allow_keda_postgres" {
   count = var.install_keda ? 1 : 0
 
@@ -378,7 +382,16 @@ resource "kubernetes_network_policy" "langsmith_allow_keda_postgres" {
   }
 
   spec {
-    pod_selector {}
+    pod_selector {
+      dynamic "match_expressions" {
+        for_each = var.default_deny_excluded_component != "" ? [1] : []
+        content {
+          key      = "app.kubernetes.io/component"
+          operator = "NotIn"
+          values   = [var.default_deny_excluded_component]
+        }
+      }
+    }
 
     ingress {
       from {

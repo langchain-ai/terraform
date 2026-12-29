@@ -36,10 +36,11 @@ output "keda_namespace" {
 }
 
 output "keda_postgres_ingress" {
-  description = "Target namespace and every ingress rule of the NetworkPolicy that admits KEDA to the PostgreSQL pods, or null when KEDA is not installed"
+  description = "Target namespace, components left unselected and every ingress rule of the NetworkPolicy that admits KEDA to the PostgreSQL pods, or null when KEDA is not installed"
   value = one([
     for p in kubernetes_network_policy.langsmith_allow_keda_postgres : {
-      target = p.metadata[0].namespace
+      target   = p.metadata[0].namespace
+      excludes = flatten([for e in p.spec[0].pod_selector[0].match_expressions : [for v in e.values : "${e.key} ${e.operator} ${v}"]])
       rules = [
         for r in p.spec[0].ingress : {
           from  = [for f in r.from : try(f.namespace_selector[0].match_labels["kubernetes.io/metadata.name"], "any")]
