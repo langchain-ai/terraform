@@ -113,6 +113,17 @@ variable "eks_cluster_version" {
   }
 }
 
+variable "eks_cluster_support_type" {
+  type        = string
+  description = "EKS upgrade policy: STANDARD or EXTENDED. Null leaves the policy unset."
+  default     = null
+
+  validation {
+    condition     = var.eks_cluster_support_type == null ? true : contains(["STANDARD", "EXTENDED"], var.eks_cluster_support_type)
+    error_message = "EKS cluster support type must be STANDARD, EXTENDED, or null."
+  }
+}
+
 variable "eks_network_mode" {
   type        = string
   description = <<-EOT

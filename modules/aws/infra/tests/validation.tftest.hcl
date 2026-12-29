@@ -47,6 +47,7 @@ run "enums_reject_an_unlisted_value" {
     smithdb_metastore_source = "import"
     smithdb_cache_storage    = "nvme"
     eks_network_mode         = "overlay"
+    eks_cluster_support_type = "PREMIUM"
     observability_collector  = "grafana"
 
     eks_cluster_log_retention_days = 42
@@ -62,6 +63,7 @@ run "enums_reject_an_unlisted_value" {
     var.smithdb_metastore_source,
     var.smithdb_cache_storage,
     var.eks_network_mode,
+    var.eks_cluster_support_type,
     var.observability_collector,
     var.eks_cluster_log_retention_days,
   ]

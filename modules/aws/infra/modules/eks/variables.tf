@@ -9,6 +9,12 @@ variable "cluster_version" {
   default     = "1.34"
 }
 
+variable "cluster_support_type" {
+  type        = string
+  description = "EKS upgrade policy. Null leaves the policy unset."
+  default     = null
+}
+
 variable "vpc_id" {
   type        = string
   description = "The ID of the VPC"
