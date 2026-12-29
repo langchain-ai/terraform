@@ -403,7 +403,8 @@ if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
   echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
   exit 1
 fi
-# Presidio only serves the gateway. Terraform's validation refuses the same pair.
+# Presidio only serves the gateway.
+# Terraform's validation refuses the same pair.
 if [[ "$_enable_gateway_pii_redaction" == "true" && "$_enable_llm_gateway" != "true" ]]; then
   echo "ERROR: enable_gateway_pii_redaction requires enable_llm_gateway = true in terraform.tfvars." >&2
   exit 1

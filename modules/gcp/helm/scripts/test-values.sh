@@ -10,15 +10,12 @@
 # fixture terraform.tfvars and fixture Terraform outputs.
 #
 # Each case checks the settings its flags control, and also that:
-#   - init-values.sh writes langsmith-values.yaml and langsmith-values-overrides.yaml,
-#     and the chart accepts the two as deploy.sh applies them;
+#   - init-values.sh writes langsmith-values.yaml and langsmith-values-overrides.yaml, and the chart accepts the two as deploy.sh applies them;
 #   - the two files give Helm the same values as their sources layered one by one;
 #   - no secret reaches either file, and the chart reads each from langsmith-config;
 #   - a second run writes the same bytes, and the checks of deploy.sh pass.
-# Further checks cover langsmith-values-local.yaml, a hand edit, a terraform.tfvars
-# change, a langsmith_domain change, the Gateway IP refresh of deploy.sh, the
-# /gateway route, the 0.17 layout, and the sizing examples. The route checks also
-# run deploy.sh, with stub helm, kubectl and gcloud commands.
+# Further checks cover langsmith-values-local.yaml, a hand edit, a terraform.tfvars change, a langsmith_domain change, the Gateway IP refresh of deploy.sh, the /gateway route, the 0.17 layout, and the sizing examples.
+# The route checks also run deploy.sh and uninstall.sh, with stub helm, kubectl and gcloud commands.
 #
 # Requires helm, and network access to fetch the chart unless LANGSMITH_CHART
 # names a local chart directory or archive.
@@ -546,9 +543,11 @@ report "a hand edit stops init-values.sh and deploy.sh, and is printed, not lost
 problems=()
 rm -f "$dir/values/$_VALUES_OVERRIDES"
 run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
-printf 'enable_polly = true\nenable_deployments = true\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
+printf 'enable_polly = true\nenable_deployments = true\nenable_llm_gateway = true\nenable_gateway_pii_redaction = true\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
 deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass after a terraform.tfvars change")
-grep -q 'terraform.tfvars has enable_polly = "true"' "$dir/check.err" || problems+=("the checks do not name enable_polly")
+for flag in enable_polly enable_llm_gateway enable_gateway_pii_redaction; do
+  grep -q "terraform.tfvars has $flag = \"true\"" "$dir/check.err" || problems+=("the checks do not name $flag")
+done
 report "a terraform.tfvars change after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
 
 problems=()
@@ -597,9 +596,8 @@ route_local() {
   esac
 }
 
-# The /gateway route that deploy.sh applies: it must use the hostname, listener,
-# Gateway and Service of the chart's own route, or Envoy never picks it or sends
-# /gateway elsewhere. Helm answers from the rendered chart, as from a live release.
+# The /gateway route that deploy.sh applies must use the hostname, listener, Gateway and Service of the chart's own route, or Envoy never picks it or sends /gateway elsewhere.
+# Helm answers from the rendered chart, as from a live release.
 for route_case in domain ip local-file settings release-name; do
   problems=()
   dir="$TEST_TMP/route-$route_case"
@@ -651,8 +649,8 @@ for route_case in domain ip local-file settings release-name; do
   report "the /gateway route follows the chart's route ($route_case)" ${problems[@]+"${problems[@]}"}
 done
 
-# Without the gateway the route goes away. kubectl failing to remove it is a
-# warning, except on a cluster without the Gateway API, which has no route.
+# Without the gateway the route goes away.
+# kubectl failing to remove it is a warning, except on a cluster without the Gateway API, which has no route.
 problems=()
 dir="$TEST_TMP/route-off"
 release=langsmith
@@ -669,10 +667,10 @@ sync_route || problems+=("removing the route failed")
 [[ ! -f "$dir/route.yaml" ]] || problems+=("the route stays after the gateway is turned off")
 report "the /gateway route is removed when the LLM Gateway is off" ${problems[@]+"${problems[@]}"}
 
-# deploy.sh itself, in a copy of the module: get-kubeconfig.sh and
-# preflight-check.sh do nothing there, and helm, kubectl and gcloud are stubs, so
-# no cluster is reached. The helm stub renders the chart on an upgrade and gives
-# that back as the release. DEPLOY_FAIL=apply|manifest makes one step fail.
+# deploy.sh and uninstall.sh themselves, in a copy of the module.
+# get-kubeconfig.sh and preflight-check.sh do nothing there, and helm, kubectl and gcloud are stubs, so no cluster is reached.
+# The helm stub renders the chart on an upgrade and gives that back as the release.
+# DEPLOY_FAIL=apply|manifest|presidio makes one step fail.
 DEPLOY_MODULE="$TEST_TMP/deploy-module"
 DEPLOY_BIN="$TEST_TMP/deploy-bin"
 mkdir -p "$DEPLOY_MODULE" "$DEPLOY_BIN"
@@ -718,7 +716,11 @@ case "$1" in
     [[ "${DEPLOY_FAIL:-}" != apply ]] || { echo "error: apply refused" >&2; exit 1; }
     printf '%s\n' "$manifest" > "$DEPLOY_DIR/route.yaml"
     ;;
-  delete|rollout) echo "kubectl $*" >> "$DEPLOY_DIR/calls" ;;
+  config) echo vt-context ;;
+  delete|rollout)
+    echo "kubectl $*" >> "$DEPLOY_DIR/calls"
+    [[ "${DEPLOY_FAIL:-}" != presidio || "$*" != *presidio-analyzer* ]] || exit 1
+    ;;
 esac
 STUB
 chmod +x "$DEPLOY_BIN"/* "$DEPLOY_MODULE"/helm/scripts/*.sh
@@ -735,16 +737,18 @@ call_line() {
   awk -v want="$1" 'index($0, want) == 1 { n = NR; exit } END { print n + 0 }' "$dir/calls"
 }
 
-for deploy_case in on off apply-fails manifest-fails; do
+for deploy_case in on off pii presidio-slow apply-fails manifest-fails; do
   problems=()
   dir="$TEST_TMP/deploy-$deploy_case"
   want_status=0
   fail=""
   case "$deploy_case" in
     off) make_case default "$dir" ;;
+    pii|presidio-slow) make_case gateway-pii "$dir" ;;
     *) make_case llm-gateway "$dir" ;;
   esac
   case "$deploy_case" in
+    presidio-slow) fail=presidio ;;
     apply-fails) want_status=1 fail=apply ;;
     manifest-fails) want_status=1 fail=manifest ;;
   esac
@@ -756,9 +760,19 @@ for deploy_case in on off apply-fails manifest-fails; do
   grep -q '^Access LangSmith:' "$dir/deploy.log" || problems+=("deploy.sh stops before the end: $(tail -n 2 "$dir/deploy.log")")
   wait_line=$(call_line "kubectl rollout status deployment/langsmith-frontend")
   gateway_wait=$(call_line "kubectl rollout status deployment/langsmith-agent-gateway")
+  presidio_wait=$(call_line "kubectl rollout status deployment/langsmith-presidio-analyzer")
   delete_line=$(call_line "kubectl delete httproute langsmith-llm-gateway -n vt-langsmith")
   case "$deploy_case" in
+    pii)
+      (( presidio_wait > 0 )) || problems+=("deploy.sh does not wait for Presidio")
+      grep -q '^All core deployments ready' "$dir/deploy.log" || problems+=("deploy.sh does not report ready")
+      ;;
+    presidio-slow)
+      grep -q 'PII redaction may not be active yet' "$dir/deploy.log" || problems+=("deploy.sh does not say that redaction may be inactive")
+      ! grep -q '^All core deployments ready' "$dir/deploy.log" || problems+=("deploy.sh reports ready while Presidio is not")
+      ;;
     on)
+      (( presidio_wait == 0 )) || problems+=("deploy.sh waits for Presidio while redaction is off")
       route_line=$(call_line "apply route")
       (( $(call_line "helm upgrade") < route_line && route_line < wait_line )) ||
         problems+=("the route is not applied between the Helm upgrade and the waits: $(tr '\n' ';' < "$dir/calls")")
@@ -770,13 +784,23 @@ for deploy_case in on off apply-fails manifest-fails; do
       (( gateway_wait == 0 )) || problems+=("deploy.sh waits for a gateway that is off")
       ;;
     *)
-      [[ "$(tail -n 2 "$dir/deploy.log")" == *"could not update the /gateway route"* ]] ||
+      [[ "$(tail -n 3 "$dir/deploy.log")" == *"could not update the /gateway route"* ]] ||
         problems+=("the route error is not the last message")
       (( delete_line == 0 )) || problems+=("a failure removes the route")
       ;;
   esac
   report "deploy.sh keeps the /gateway route in step with the release ($deploy_case)" ${problems[@]+"${problems[@]}"}
 done
+
+problems=()
+dir="$TEST_TMP/uninstall"
+mkdir -p "$dir"
+: > "$dir/calls"
+env -u RELEASE_NAME PATH="$DEPLOY_BIN:$PATH" DEPLOY_DIR="$dir" NAMESPACE=vt-langsmith \
+  bash "$DEPLOY_MODULE/helm/scripts/uninstall.sh" <<< y > "$dir/uninstall.log" 2>&1 ||
+  problems+=("uninstall.sh failed: $(tail -n 2 "$dir/uninstall.log")")
+(( $(call_line "kubectl delete httproute langsmith-llm-gateway -n vt-langsmith") > 0 )) || problems+=("uninstall.sh leaves the route")
+report "uninstall.sh removes the /gateway route" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/pii-alone"

@@ -717,12 +717,13 @@ if ! helm upgrade --install "$RELEASE_NAME" langchain/langsmith \
   exit 1
 fi
 
-# The gateway serves as soon as its pods start, so its route goes in before the
-# waits below. A failure is repeated at the end, after the rest of the deploy.
+# The gateway serves as soon as its pods start, so its route goes in before the waits below.
+# A failure is repeated at the end, after the rest of the deploy.
 _gateway_route_failed=false
 _gateway_route_error() {
-  echo "ERROR: could not update the /gateway route of the LLM Gateway. LangSmith is deployed, but" >&2
-  echo "       gateway calls can fail, or be cut off after 15 s. Run make deploy again." >&2
+  echo "ERROR: could not update the /gateway route of the LLM Gateway." >&2
+  echo "       LangSmith is deployed, but gateway calls can fail, or be cut off after 15 s." >&2
+  echo "       Run make deploy again." >&2
 }
 if ! _gateway_route_sync "$RELEASE_NAME" "$NAMESPACE"; then
   _gateway_route_failed=true
@@ -783,6 +784,15 @@ if [[ ${#_smithdb_deployments[@]} -gt 0 ]]; then
       _all_ready=false
     fi
   done
+fi
+
+# Presidio's image is about 6 GB, so a new node can take several minutes to pull it.
+if [[ -n "$_presidio_deployment" ]] &&
+  ! kubectl rollout status "deployment/$_presidio_deployment" -n "$NAMESPACE" --timeout=10m 2>/dev/null; then
+  echo "  ⏳ $_presidio_deployment not ready within 10m (its image may still be downloading)"
+  echo "     PII redaction may not be active yet, so names, locations and group affiliations can reach the model provider unredacted."
+  echo "     Before you rely on redaction, check: kubectl rollout status deployment/$_presidio_deployment -n $NAMESPACE"
+  _all_ready=false
 fi
 
 if [[ "$_enable_sandboxes" == "true" && "$_external_sandbox_runtime" != "true" ]]; then
