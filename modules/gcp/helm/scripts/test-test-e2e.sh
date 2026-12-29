@@ -255,7 +255,7 @@ PY
 no_tls_no_domain() {
   tfvar langsmith_domain '""'; tfvar tls_certificate_source '"none"'; rm "$LIVE/dns" "$LIVE/resolves"
   echo http://203.0.113.10 > "$LIVE/serves"
-  change 'get("configmaps", "langsmith-config")["data"]["LANGSMITH_PUBLIC_API_ENDPOINT"] = "http://203.0.113.10/api"
+  change 'get("configmaps", "langsmith-config")["data"]["LANGSMITH_PUBLIC_API_ENDPOINT"] = "https://203.0.113.10/api"
 get("gateways", "acme-dev-gateway")["status"]["listeners"] = [listener("http")]'
 }
 
@@ -294,9 +294,12 @@ expect "without KUBECONFIG set, ~/.kube/config is left alone" 0 0 0
 export KUBECONFIG="$_kubeconfig"
 
 healthy; no_tls_no_domain
-expect "no domain and no TLS is tested on the Gateway IP" 0 0 0 "URL: http://203.0.113.10" "The http listener is ready"
-change 'get("configmaps", "langsmith-config")["data"]["LANGSMITH_PUBLIC_API_ENDPOINT"] = "https://203.0.113.10/api"'
-expect "an advertised https address on an http install fails" 1 1 0 "LangSmith advertises https://203.0.113.10/api, but it is served on http://203.0.113.10"
+expect "no domain and no TLS is tested on the Gateway IP, with a warning to turn TLS on" 0 0 1 "URL: http://203.0.113.10" "The http listener is ready" \
+  "LangSmith is served without TLS, so this install is not finished" "advertises https://203.0.113.10/api, which works once TLS is on"
+change 'get("configmaps", "langsmith-config")["data"]["LANGSMITH_PUBLIC_API_ENDPOINT"] = "http://203.0.113.10/api"'
+expect "an http address that is advertised as http is still a warning" 0 0 1 "LangSmith advertises the address it is served on" "served without TLS"
+change 'get("configmaps", "langsmith-config")["data"]["LANGSMITH_PUBLIC_API_ENDPOINT"] = "https://203.0.113.99/api"'
+expect "another advertised host on an http install fails" 1 1 1 "LangSmith advertises https://203.0.113.99/api, but it is served on http://203.0.113.10"
 
 healthy; tfvar install_ingress false; change 'objects["gateways"] = []; objects["httproutes"] = []'
 expect "your own ingress needs LANGSMITH_URL" 1 1 0 "Set LANGSMITH_URL"
@@ -316,7 +319,7 @@ for _pair in langsmith_domain=langsmith.example.com tls_certificate_source=letse
 done
 expect "settings outside terraform.tfvars are read from the Terraform outputs" 0 0 0 "URL: https://langsmith.example.com"
 healthy; no_tls_no_domain; tfvar langsmith_domain '"not-applied.example.com"'; : > "$LIVE/outputs/langsmith_domain"
-expect "an empty domain output wins over terraform.tfvars" 0 0 0 "URL: http://203.0.113.10"
+expect "an empty domain output wins over terraform.tfvars" 0 0 1 "URL: http://203.0.113.10"
 
 healthy; rm "$LIVE/outputs/cluster_name"
 expect "no Terraform outputs stops the test" 1 - - "cluster_name from the Terraform outputs"

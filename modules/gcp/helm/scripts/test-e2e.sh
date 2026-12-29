@@ -14,7 +14,7 @@
 #   3. No autoscaler of the release is blind, and each of its KEDA ScaledObjects is Ready
 #   4. The Gateway has an address, and its listeners and routes are accepted
 #   5. DNS points at the Gateway
-#   6. The certificate is trusted, and plain http does not serve LangSmith as well (when TLS is on)
+#   6. The certificate is trusted, and plain http does not serve LangSmith as well. No TLS is a warning.
 #   7. The API (with Postgres and Redis), ClickHouse, and the web page answer
 #   8. LangSmith advertises the address it is served on
 #
@@ -329,6 +329,8 @@ else
     if [[ "$_code" == "200" ]]; then
       note "http://$_host also serves LangSmith, without encryption and without a redirect to https"
     fi
+  else
+    note "LangSmith is served without TLS, so this install is not finished. Set tls_certificate_source, or set LANGSMITH_URL to the https address of the proxy in front."
   fi
 
   _code=$(curl -sk -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 "$BASE_URL/api/v1/health" 2>/dev/null) || _code="no answer"
@@ -368,6 +370,9 @@ else
     skip "The chart does not set LANGSMITH_PUBLIC_API_ENDPOINT, so the advertised address was not checked"
   elif [[ "$(_lower_host "$_advertised")" == "$BASE_URL/"* ]]; then
     ok "LangSmith advertises the address it is served on"
+  elif [[ "$(_lower_host "$_advertised")" == "https://${BASE_URL#http://}/"* ]]; then
+    # The missing TLS is already a warning above.
+    info "LangSmith advertises $_advertised, which works once TLS is on"
   else
     bad "LangSmith advertises $_advertised, but it is served on $BASE_URL"
   fi

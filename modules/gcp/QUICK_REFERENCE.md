@@ -73,6 +73,7 @@ make test-e2e
 LANGSMITH_URL=https://langsmith.example.com make test-e2e
 CURL_CA_BUNDLE=/path/to/ca.pem make test-e2e
 # With tls_certificate_source = "letsencrypt", expect a warning that http:// also serves LangSmith.
+# With tls_certificate_source = "none", expect a warning that the install is not finished.
 # With gateway_load_balancer_type = "internal", run it from inside the VPC.
 
 # Re-deploy after changing Helm values or upgrading chart version
