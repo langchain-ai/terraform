@@ -445,6 +445,8 @@ make deploy
 | `enable_langsmith_deployment` | `true` | no | Enable LangSmith Deployments — installs KEDA |
 | `enable_deployments` | `false` | no | Enable LangGraph Platform (host-backend, listener, operator) |
 | `enable_fleet` | `false` | no | Enable Fleet standalone (chart v0.15+) — replaces `enable_agent_builder`; does not require `enable_deployments` |
+| `enable_llm_gateway` | `false` | no | Enable the [LLM Gateway](#llm-gateway) (chart `agentGateway`, beta) at `/gateway` on the LangSmith hostname |
+| `enable_gateway_pii_redaction` | `false` | no | Add Presidio PII redaction for gateway traffic. Requires `enable_llm_gateway` |
 | `enable_standalone_polly` | `false` | no | Enable Polly standalone (chart v0.15+) — replaces `enable_polly`; does not require `enable_deployments` |
 | `enable_standalone_insights` | `false` | no | Enable Insights standalone (chart v0.15+) — replaces `enable_insights`; does not require `enable_deployments` |
 | `enable_agent_builder` | `false` | no | Deprecated (chart v0.15+) — `config.agentBuilder.*` is superseded by `enable_fleet` (`fleet.*`) |
@@ -467,6 +469,29 @@ make deploy
 | `dns_existing_zone_name` | `""` | Existing zone to use when `dns_create_zone = false` |
 | `dns_create_certificate` | `true` | Create a Google-managed cert when DNS module is enabled |
 | `enable_smithdb` | `false` | Wires `modules/smithdb` + `modules/smithdb-nodes` — see [SmithDB](#smithdb-chart-017) and [SMITHDB.md](SMITHDB.md) |
+
+---
+
+## LLM Gateway
+
+`enable_llm_gateway = true` deploys the chart's `agentGateway`, the [LLM Gateway](https://docs.langchain.com/langsmith/llm-gateway-self-hosted) (beta). One LangSmith API key calls models across the providers an organization configures, every call is traced, and spend and rate policies apply centrally. It adds one Deployment and a `/gateway` path on the LangSmith hostname:
+
+| Client format | Base URL |
+|---|---|
+| OpenAI Chat Completions, Responses | `https://<langsmith host>/gateway/v1` |
+| Anthropic Messages | `https://<langsmith host>/gateway` |
+
+```hcl
+# infra/terraform.tfvars
+enable_llm_gateway           = true
+enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_llm_gateway
+```
+
+On an existing install, run `make apply` once so that the gateway can read and write the LangSmith bucket. Then run `make init-values` and `make deploy`. After the deploy, an organization admin adds provider secrets and grants access, as in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
+
+- **Identity.** The gateway's service account, `langsmith-agent-gateway`, uses the LangSmith Google service account through Workload Identity.
+- **Timeouts.** Envoy ends a request after 15 s by default. `make deploy` applies the HTTPRoute `langsmith-llm-gateway`, which turns that limit off for `/gateway` only. The chart's frontend allows 900 s. If you deploy the values files with your own CI/CD, apply this route there too, with the hostname of the `langsmith` HTTPRoute.
+- **PII redaction.** `enable_gateway_pii_redaction = true` adds the Presidio analyzer and turns redaction on for new organizations. Its image comes from `mcr.microsoft.com`. On a cluster without access to that registry, mirror the image and set `images.presidioAnalyzerImage.repository` in `langsmith-values-local.yaml`.
 
 ---
 

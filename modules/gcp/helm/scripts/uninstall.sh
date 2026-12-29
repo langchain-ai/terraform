@@ -239,6 +239,9 @@ else
 fi
 echo ""
 
+# deploy.sh applies this route, so the Helm release does not own it.
+kubectl delete httproute "${RELEASE_NAME}-llm-gateway" -n "$NAMESPACE" --ignore-not-found 2>/dev/null || true
+
 # ── Clean up operator-managed resources ──────────────────────────────────────
 # platform-backend creates agent-builder and LangGraph resources at runtime with
 # no Helm owner reference. Target only LangSmith resources by label so workloads

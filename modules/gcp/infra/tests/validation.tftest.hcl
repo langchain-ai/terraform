@@ -225,6 +225,26 @@ run "postgres_password_rejects_a_short_value" {
   expect_failures = [var.postgres_password]
 }
 
+# Presidio only serves the LLM Gateway, so redaction without it is refused.
+run "gateway_pii_redaction_requires_the_gateway" {
+  command = plan
+
+  variables {
+    enable_gateway_pii_redaction = true
+  }
+
+  expect_failures = [var.enable_gateway_pii_redaction]
+}
+
+run "gateway_pii_redaction_with_the_gateway_plans" {
+  command = plan
+
+  variables {
+    enable_llm_gateway           = true
+    enable_gateway_pii_redaction = true
+  }
+}
+
 # With SmithDB off, the metastore TLS variables have no effect, so an old
 # smithdb_metastore_use_ssl = true line must still plan.
 run "smithdb_disabled_ignores_the_metastore_tls_variables" {

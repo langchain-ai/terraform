@@ -393,6 +393,13 @@ enable_insights = false
 # Requires: enable_deployments = true and Polly entitlement in your license
 enable_polly = false
 
+# LLM Gateway — one LangSmith API key for models across providers (beta)
+# After make deploy, clients call https://<langsmith host>/gateway/v1
+enable_llm_gateway = false
+
+# Presidio PII redaction for gateway traffic. Requires enable_llm_gateway.
+enable_gateway_pii_redaction = false
+
 # Usage telemetry — extended usage reporting (PHONE_HOME_USAGE_REPORTING_ENABLED)
 # Enables additional product analytics sent back to LangChain
 enable_usage_telemetry = false

@@ -92,6 +92,10 @@ enable_fleet               = true   # standalone Agent Builder (replaces enable_
 enable_standalone_polly    = true   # standalone Polly        (replaces enable_polly)
 enable_standalone_insights = true   # standalone Insights     (replaces enable_insights)
 
+# LLM Gateway at /gateway (optional, beta). Run make apply first on an existing install
+enable_llm_gateway           = true
+enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_llm_gateway
+
 # Usage telemetry (optional)
 enable_usage_telemetry = true
 ```

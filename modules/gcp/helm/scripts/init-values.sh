@@ -353,6 +353,8 @@ _enable_standalone_polly=false
 _enable_standalone_insights=false
 _enable_sandboxes=false
 _enable_sso_oidc=false
+_enable_llm_gateway=false
+_enable_gateway_pii_redaction=false
 _tfvar_is_true "enable_deployments"         && _enable_deployments=true
 _tfvar_is_true "enable_agent_builder"       && _enable_agent_builder=true
 _tfvar_is_true "enable_insights"            && _enable_insights=true
@@ -362,6 +364,8 @@ _tfvar_is_true "enable_standalone_polly"    && _enable_standalone_polly=true
 _tfvar_is_true "enable_standalone_insights" && _enable_standalone_insights=true
 _tfvar_is_true "enable_sandboxes"           && _enable_sandboxes=true
 _tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
+_tfvar_is_true "enable_llm_gateway"         && _enable_llm_gateway=true
+_tfvar_is_true "enable_gateway_pii_redaction" && _enable_gateway_pii_redaction=true
 
 _sandbox_service_url_base_url=$(_parse_tfvar "sandbox_service_url_base_url") || _sandbox_service_url_base_url=""
 _sandbox_runtime_source=$(_parse_tfvar "sandbox_runtime_source") || _sandbox_runtime_source=""
@@ -399,6 +403,11 @@ if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
   echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
   exit 1
 fi
+# Presidio only serves the gateway. Terraform's validation refuses the same pair.
+if [[ "$_enable_gateway_pii_redaction" == "true" && "$_enable_llm_gateway" != "true" ]]; then
+  echo "ERROR: enable_gateway_pii_redaction requires enable_llm_gateway = true in terraform.tfvars." >&2
+  exit 1
+fi
 # Fleet is the standalone successor to Agent Builder. Chart 0.16 removed the
 # bundled agent-bootstrap Job, so the two paths can no longer be combined and
 # the legacy one has no agent runtime of its own.
@@ -415,7 +424,9 @@ for _addon in "Deployments:$_enable_deployments:enable_deployments" \
   "Polly:$_enable_polly:enable_polly" \
   "Fleet:$_enable_fleet:enable_fleet" \
   "Standalone Polly:$_enable_standalone_polly:enable_standalone_polly" \
-  "Standalone Insights:$_enable_standalone_insights:enable_standalone_insights"; do
+  "Standalone Insights:$_enable_standalone_insights:enable_standalone_insights" \
+  "LLM Gateway:$_enable_llm_gateway:enable_llm_gateway" \
+  "LLM Gateway PII redaction:$_enable_gateway_pii_redaction:enable_gateway_pii_redaction"; do
   IFS=: read -r _label _on _flag <<< "$_addon"
   if [[ "$_on" == "true" ]]; then
     echo "  ✔ $_label"
@@ -871,6 +882,20 @@ sandboxHost:
 YAML
 fi
 
+# ── LLM Gateway ───────────────────────────────────────────────────────────────
+# Presidio makes no Google Cloud calls, so its service account gets no identity.
+# deploy.sh applies the /gateway route.
+if [[ "$_enable_llm_gateway" == "true" ]]; then
+  printf 'agentGateway:\n  enabled: true\n' > "$_frag_dir/llm-gateway.yaml"
+  if [[ -n "$WI_ANNOTATION" ]]; then
+    printf '  serviceAccount:\n    annotations:\n      iam.gke.io/gcp-service-account: "%s"\n' \
+      "$WI_ANNOTATION" >> "$_frag_dir/llm-gateway.yaml"
+  fi
+  if [[ "$_enable_gateway_pii_redaction" == "true" ]]; then
+    printf 'presidioAnalyzer:\n  enabled: true\n' >> "$_frag_dir/llm-gateway.yaml"
+  fi
+fi
+
 # ── Merge everything into langsmith-values-overrides.yaml ─────────────────────
 # The sources merge in the order deploy.sh layered them on 0.17, after the base
 # values, so a later one wins. The sizing profile comes before the feature
@@ -903,6 +928,9 @@ for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet" \
     _values_plan_file example "$EXAMPLES_DIR/langsmith-values-${_addon%%:*}.yaml"
   fi
 done
+if [[ "$_enable_llm_gateway" == "true" ]]; then
+  _values_plan_file generated "$_frag_dir/llm-gateway.yaml" "the LLM Gateway, its Workload Identity and PII redaction"
+fi
 if [[ "$_enable_smithdb" == "true" ]]; then
   _values_plan_file generated "$_frag_dir/smithdb-sizing.yaml" "SmithDB sizing from terraform output smithdb_helm_values"
   _values_plan_file example "$EXAMPLES_DIR/langsmith-values-smithdb.yaml"
@@ -918,7 +946,7 @@ _values_plan_tfvars project_id name_prefix environment region tls_certificate_so
   langsmith_domain postgres_source redis_source clickhouse_source sizing_profile \
   langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
   enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
-  enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \
+  enable_sandboxes enable_sso_oidc enable_llm_gateway enable_gateway_pii_redaction enable_smithdb smithdb_ingestion_enabled \
   smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url
 _values_plan_resolved langsmith_domain "$_domain"
 _values_plan_script "$MODULE_DIR" helm/scripts/init-values.sh helm/scripts/_values.sh

@@ -49,6 +49,8 @@ _parse_tfvar() {
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_gateway-route.sh
+source "$SCRIPT_DIR/_gateway-route.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
@@ -737,6 +739,7 @@ fi
 [[ "$_enable_fleet" == "true" ]]              && _core_deployments+=("langsmith-standalone-fleet-api-server")
 [[ "$_enable_standalone_polly" == "true" ]]   && _core_deployments+=("langsmith-standalone-polly-api-server")
 [[ "$_enable_standalone_insights" == "true" ]] && _core_deployments+=("langsmith-standalone-insights-api-server")
+_tfvar_is_true "enable_llm_gateway"           && _core_deployments+=("${RELEASE_NAME}-agent-gateway")
 
 # SmithDB pods wait on the cluster autoscaler adding a node to the tainted
 # SmithDB pools, which is slower than a normal rollout on a warm cluster.
@@ -920,6 +923,14 @@ if [[ -n "$_wi_annotation" ]]; then
     --dry-run=client -o yaml | kubectl apply -f -
   kubectl annotate serviceaccount langsmith-ksa -n "$NAMESPACE" \
     iam.gke.io/gcp-service-account="$_wi_annotation" --overwrite
+fi
+
+# ── LLM Gateway route ─────────────────────────────────────────────────────────
+if _tfvar_is_true "enable_llm_gateway"; then _enable_llm_gateway=true; else _enable_llm_gateway=false; fi
+if ! _gateway_route_sync "$RELEASE_NAME" "$NAMESPACE" "$_enable_llm_gateway" "$BASE_FILE" "$ENV_FILE"; then
+  echo "ERROR: could not update the /gateway route of the LLM Gateway. LangSmith is deployed;" >&2
+  echo "       without the route, model calls longer than 15 s are cut off. Run make deploy again." >&2
+  exit 1
 fi
 
 # ── Post-deploy access info ───────────────────────────────────────────────────

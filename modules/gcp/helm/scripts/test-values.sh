@@ -70,6 +70,8 @@ INFRA_DIR="$TEST_TMP/no-case"
 source "$MODULE_DIR/infra/scripts/_common.sh"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_gateway-route.sh
+source "$SCRIPT_DIR/_gateway-route.sh"
 
 # ── Stub commands ─────────────────────────────────────────────────────────────
 STUB_BIN="$TEST_TMP/bin"
@@ -167,7 +169,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db llm-gateway gateway-pii ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -194,6 +196,8 @@ case_tfvars() {
     sizing-production) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' ;;
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
+    llm-gateway) echo 'enable_llm_gateway = true' ;;
+    gateway-pii) printf '%s\n' 'enable_llm_gateway = true' 'enable_gateway_pii_redaction = true' ;;
     in-cluster-db) printf '%s\n' 'postgres_source = "in-cluster"' 'redis_source = "in-cluster"' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
       'enable_insights = true' 'enable_polly = true' 'enable_sandboxes = true' 'enable_smithdb = true' \
@@ -360,6 +364,18 @@ check_case() {
     for spec in host-backend listener operator; do
       has "$out" Deployment "langsmith-$spec" || echo "langsmith-$spec: no Deployment rendered"
     done
+  fi
+
+  if [[ "$name" == llm-gateway || "$name" == gateway-pii ]]; then
+    has "$out" Deployment langsmith-agent-gateway || echo "the LLM Gateway is on, but its Deployment is not rendered"
+    expect_identity "$out" langsmith-agent-gateway "$WI_SA" || true
+  else
+    ! has "$out" Deployment langsmith-agent-gateway || echo "the LLM Gateway is off, but its Deployment is rendered"
+  fi
+  if [[ "$name" == gateway-pii ]]; then
+    has "$out" Deployment langsmith-presidio-analyzer || echo "PII redaction is on, but Presidio is not rendered"
+  else
+    ! has "$out" Deployment langsmith-presidio-analyzer || echo "PII redaction is off, but Presidio is rendered"
   fi
 
   case "$name" in
@@ -561,6 +577,58 @@ deploy_checks "$dir" 2> "$dir/check.err" || problems+=("deploy.sh's checks stop 
 run_init "$dir" || problems+=("init-values.sh failed after the refresh: $(tail -n 1 "$dir/init.log")")
 [[ "$(value "$dir" config hostname || true)" == 34.0.0.20 ]] || problems+=("a re-run of init-values.sh lost the refreshed Gateway IP")
 report "the Gateway IP refresh keeps the file sealed and current" ${problems[@]+"${problems[@]}"}
+
+# Prints the lines under a list field of a route, without quotes and indentation.
+route_field() {
+  awk -v field="$1" '
+    $1 == field { on = 1; indent = match($0, /[^ ]/); next }
+    on { col = match($0, /[^ ]/); if (col < indent || (col == indent && $1 != "-")) exit; gsub(/[" ]/, ""); print }
+  ' "$2"
+}
+
+# The /gateway route that deploy.sh applies: it must use the hostname, Gateway and
+# Service of the chart's own route, or Envoy never picks it.
+for host in domain ip; do
+  problems=()
+  dir="$TEST_TMP/route-$host"
+  make_case llm-gateway "$dir"
+  [[ "$host" != ip ]] || : > "$dir/infra/outputs/langsmith_domain"
+  run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+  render "$dir" "$dir/render.yaml" || problems+=("the chart rejected the files: $(head -1 "$dir/render.yaml.err")")
+  sync_route() (
+    kubectl() {
+      echo "kubectl $*" >> "$dir/kubectl.log"
+      case "$1" in
+        apply) cat > "$dir/route.yaml" ;;
+        get) [[ -f "$dir/route.yaml" ]] ;;
+        delete) rm "$dir/route.yaml" ;;
+      esac
+    }
+    _gateway_route_sync langsmith langsmith "$1" "$dir/values/$_VALUES_BASE" "$dir/values/$_VALUES_OVERRIDES"
+  )
+  sync_route true || problems+=("the route was not applied")
+  manifest "$dir/render.yaml" HTTPRoute langsmith > "$dir/chart-route.yaml"
+  for field in "parentRefs:" "hostnames:" "backendRefs:"; do
+    want=$(route_field "$field" "$dir/chart-route.yaml")
+    got=$(route_field "$field" "$dir/route.yaml")
+    [[ -n "$want" && "$got" == "$want" ]] || problems+=("$field is ${got:-missing}, and the chart's route has ${want:-none}")
+  done
+  grep -q 'value: "/gateway"' "$dir/route.yaml" || problems+=("the route does not match /gateway")
+  grep -q 'request: 0s' "$dir/route.yaml" || problems+=("the route leaves Envoy's 15 s timeout on")
+  sync_route false || problems+=("removing the route failed")
+  [[ ! -f "$dir/route.yaml" ]] || problems+=("the route stays after enable_llm_gateway is turned off")
+  sync_route false || problems+=("a deploy without the gateway and without the route fails")
+  [[ "$(grep -c 'kubectl delete' "$dir/kubectl.log")" == 1 ]] || problems+=("a route that does not exist is deleted")
+  report "the /gateway route follows the chart's route and enable_llm_gateway ($host)" ${problems[@]+"${problems[@]}"}
+done
+
+problems=()
+dir="$TEST_TMP/pii-alone"
+make_case default "$dir"
+printf 'enable_gateway_pii_redaction = true\n' >> "$dir/infra/terraform.tfvars"
+run_init "$dir" && problems+=("init-values.sh accepts PII redaction without the LLM Gateway")
+grep -q 'requires enable_llm_gateway = true' "$dir/init.log" || problems+=("the stop does not name enable_llm_gateway")
+report "PII redaction without the LLM Gateway stops init-values.sh" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/legacy"
