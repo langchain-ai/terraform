@@ -49,7 +49,7 @@ case "$*" in
       EMPTY) ;;
       *) printf '%s' "$STATE" ;;
     esac ;;
-  *) echo '{"terraform_version":"1.9.0"}' ;;
+  *) echo "Terraform v1.9.8" ;;
 esac
 FAKE
 # Grants every permission it is asked about.

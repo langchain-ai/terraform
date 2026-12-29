@@ -62,7 +62,7 @@ warning() { printf "${YELLOW}[WARN]${NC}    %s\n" "$1"; }
 error()   { printf "${RED}[ERROR]${NC}   %s\n" "$1" >&2; }
 
 # ── Required tools ────────────────────────────────────────────────────────────
-REQUIRED_TOOLS=(gcloud terraform kubectl helm)
+REQUIRED_TOOLS=(gcloud terraform kubectl helm curl python3)
 MISSING=()
 for tool in "${REQUIRED_TOOLS[@]}"; do
   if ! command -v "$tool" &>/dev/null; then
@@ -77,6 +77,8 @@ if [[ ${#MISSING[@]} -gt 0 ]]; then
   info "  terraform → https://developer.hashicorp.com/terraform/install"
   info "  kubectl   → https://kubernetes.io/docs/tasks/tools/"
   info "  helm      → https://helm.sh/docs/intro/install/"
+  info "  curl      → https://curl.se/download.html"
+  info "  python3   → https://www.python.org/downloads/"
   exit 1
 fi
 
@@ -86,8 +88,7 @@ if [[ -n "$SDK_VERSION" && "$SDK_VERSION" =~ ^[0-9]+$ && "$SDK_VERSION" -lt 450 
   warning "gcloud SDK version may be outdated (found ${SDK_VERSION}.x, recommend 450+). Run: gcloud components update"
 fi
 
-TF_VERSION=$(terraform version -json 2>/dev/null | grep -o '"terraform_version":"[^"]*"' | cut -d'"' -f4 \
-  || terraform version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' || echo "")
+TF_VERSION=$(terraform version 2>/dev/null | awk 'NR == 1 { sub(/^v/, "", $2); print $2 }' || true)
 
 printf "\n"
 info "=== LangSmith GCP Preflight (Pass 1 — pre-Terraform) ==="
@@ -133,8 +134,12 @@ REGION=$(_tfvar "region")
 REGION="${REGION:-us-west2}"
 POSTGRES_SOURCE=$(_tfvar "postgres_source")
 REDIS_SOURCE=$(_tfvar "redis_source")
+# Same order Terraform uses: terraform.tfvars, then TF_VAR_*, then the variables.tf default.
+POSTGRES_SOURCE="${POSTGRES_SOURCE:-${TF_VAR_postgres_source:-external}}"
+REDIS_SOURCE="${REDIS_SOURCE:-${TF_VAR_redis_source:-external}}"
 ENABLE_SECRET_MANAGER=$(_tfvar "enable_secret_manager_module")
 ENABLE_DNS=$(_tfvar "enable_dns_module")
+DNS_CREATE_ZONE=$(_tfvar "dns_create_zone")
 DNS_CREATE_CERT=$(_tfvar "dns_create_certificate")
 ENABLE_SANDBOXES=$(_tfvar "enable_sandboxes")
 ENABLE_SMITHDB=$(_tfvar "enable_smithdb")
@@ -152,11 +157,28 @@ info "Region  : $REGION"
 # ── Authentication ────────────────────────────────────────────────────────────
 printf "\n"
 info "Checking gcloud authentication..."
-if ! gcloud auth print-access-token &>/dev/null; then
+_ACCESS_TOKEN=$(gcloud auth print-access-token 2>/dev/null || true)
+if [[ -z "$_ACCESS_TOKEN" ]]; then
   error "Not authenticated. Run: gcloud auth application-default login"
   exit 1
 fi
 success "gcloud authenticated"
+
+# Project existence check
+if ! _err=$(CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API=false \
+  gcloud projects describe "$PROJECT_ID" --quiet 2>&1 >/dev/null); then
+  if grep -qE 'SERVICE_DISABLED|has not been used in project|API \[[^]]*\] not enabled' <<< "$_err"; then
+    error "The Cloud Resource Manager API is disabled, and Terraform cannot enable it."
+    error "  In the project that gcloud names below, run: gcloud services enable cloudresourcemanager.googleapis.com --project <project>"
+  elif grep -qiE 'permission|not[ _]found|not exist' <<< "$_err"; then
+    error "Project '$PROJECT_ID' not found or you don't have resourcemanager.projects.get permission."
+  else
+    error "Could not reach Google to read project '$PROJECT_ID'. Check the network and any proxy."
+  fi
+  error "  gcloud: $(grep -m1 ERROR <<< "$_err" || grep -m1 . <<< "$_err" || echo "no error message")"
+  exit 1
+fi
+success "Project '$PROJECT_ID' accessible"
 
 # Active project alignment
 ACTIVE_PROJECT="$(gcloud config get-value project 2>/dev/null || true)"
@@ -164,13 +186,6 @@ if [[ "$ACTIVE_PROJECT" != "$PROJECT_ID" ]]; then
   warning "gcloud active project ('$ACTIVE_PROJECT') differs from terraform project_id ('$PROJECT_ID')."
   warning "  Run: gcloud config set project $PROJECT_ID"
 fi
-
-# Project existence check
-if ! gcloud projects describe "$PROJECT_ID" &>/dev/null; then
-  error "Project '$PROJECT_ID' not found or you don't have resourcemanager.projects.get permission."
-  exit 1
-fi
-success "Project '$PROJECT_ID' accessible"
 
 # ── Billing check ─────────────────────────────────────────────────────────────
 info "Checking billing status..."
@@ -188,7 +203,7 @@ fi
 # ── Required APIs check ───────────────────────────────────────────────────────
 printf "\n"
 info "Checking required APIs in project '$PROJECT_ID'..."
-info "(Terraform will enable any not-yet-enabled APIs — WARNs here are fine)"
+info "(Terraform enables all of them except Resource Manager)"
 
 APIS=(
   "container.googleapis.com:GKE"
@@ -201,23 +216,36 @@ APIS=(
   "servicenetworking.googleapis.com:Service Networking (VPC peering)"
   "cloudresourcemanager.googleapis.com:Resource Manager"
   "certificatemanager.googleapis.com:Certificate Manager"
+  "logging.googleapis.com:Cloud Logging"
+  "monitoring.googleapis.com:Cloud Monitoring"
 )
 
 APIS_MISSING=0
-for entry in "${APIS[@]}"; do
-  api="${entry%%:*}"
-  label="${entry#*:}"
-  enabled=$(gcloud services list --enabled --project "$PROJECT_ID" \
-    --filter="name:$api" --format="value(name)" 2>/dev/null || true)
-  if [[ -z "$enabled" ]]; then
-    warning "API not yet enabled: $api ($label) — Terraform will enable it"
-    APIS_MISSING=$((APIS_MISSING + 1))
-  fi
-done
-
-if [[ "$APIS_MISSING" -eq 0 ]]; then
-  success "All required APIs already enabled"
+APIS_CHECKED=true
+RESOURCE_MANAGER_OFF=false
+if ENABLED_APIS=$(gcloud services list --enabled --project "$PROJECT_ID" --format="value(config.name)" 2>/dev/null); then
+  for entry in "${APIS[@]}"; do
+    api="${entry%%:*}"
+    label="${entry#*:}"
+    if grep -qxF -- "$api" <<< "$ENABLED_APIS"; then
+      continue
+    elif [[ "$api" == "cloudresourcemanager.googleapis.com" ]]; then
+      warning "API not enabled: $api ($label). Terraform cannot enable this one."
+      warning "  Run before the first apply: gcloud services enable $api --project $PROJECT_ID"
+      RESOURCE_MANAGER_OFF=true
+    else
+      warning "API not yet enabled: $api ($label) — Terraform will enable it"
+      APIS_MISSING=$((APIS_MISSING + 1))
+    fi
+  done
 else
+  warning "Could not list the enabled APIs (may lack serviceusage.services.list). Verify manually."
+  APIS_CHECKED=false
+fi
+
+if [[ "$APIS_MISSING" -eq 0 && "$APIS_CHECKED" == "true" && "$RESOURCE_MANAGER_OFF" == "false" ]]; then
+  success "All required APIs already enabled"
+elif [[ "$APIS_MISSING" -gt 0 ]]; then
   info "$APIS_MISSING API(s) not yet enabled — Terraform will enable them on first apply (~2 min)"
 fi
 
@@ -249,29 +277,25 @@ CORE_PERMISSIONS=(
 
 # Conditional permissions based on tfvars
 CONDITIONAL_PERMISSIONS=()
-if [[ "$POSTGRES_SOURCE" == "external" ]]; then
+# The SmithDB metastore is its own Cloud SQL instance, whatever postgres_source is.
+if [[ "$POSTGRES_SOURCE" == "external" ||
+  ( "$ENABLE_SMITHDB" == "true" && "$SMITHDB_METASTORE_SOURCE" == "create" ) ]]; then
   CONDITIONAL_PERMISSIONS+=("cloudsql.instances.create" "cloudsql.databases.create")
 fi
-if [[ "$REDIS_SOURCE" == "external" ]]; then
+# Sandboxes create their own Memorystore instance, whatever redis_source is.
+if [[ "$REDIS_SOURCE" == "external" || "$ENABLE_SANDBOXES" == "true" ]]; then
   CONDITIONAL_PERMISSIONS+=("redis.instances.create")
 fi
 if [[ "$ENABLE_SECRET_MANAGER" == "true" ]]; then
   CONDITIONAL_PERMISSIONS+=("secretmanager.secrets.create")
 fi
-if [[ "$ENABLE_DNS" == "true" ]]; then
-  CONDITIONAL_PERMISSIONS+=("dns.managedZones.create" "dns.resourceRecordSets.create")
+if [[ "$ENABLE_DNS" == "true" && "$DNS_CREATE_ZONE" != "false" ]]; then
+  CONDITIONAL_PERMISSIONS+=("dns.managedZones.create")
 fi
 # The DNS module creates a Google-managed SSL certificate unless
 # dns_create_certificate is set to false.
 if [[ "$ENABLE_DNS" == "true" && "$DNS_CREATE_CERT" != "false" ]]; then
   CONDITIONAL_PERMISSIONS+=("compute.sslCertificates.create")
-fi
-# The SmithDB metastore is its own Cloud SQL instance, so these are needed even
-# when postgres_source is not "external" and the block above did not add them.
-if [[ "$ENABLE_SMITHDB" == "true" && "$SMITHDB_METASTORE_SOURCE" == "create" ]]; then
-  for _p in "cloudsql.instances.create" "cloudsql.databases.create"; do
-    case " ${CONDITIONAL_PERMISSIONS[*]-} " in *" $_p "*) ;; *) CONDITIONAL_PERMISSIONS+=("$_p") ;; esac
-  done
 fi
 # The private service connection (VPC peering). Same condition as
 # enable_private_service_connection in main.tf.
@@ -279,82 +303,67 @@ if [[ "$POSTGRES_SOURCE" == "external" || "$REDIS_SOURCE" == "external" || "$ENA
   ( "$ENABLE_SMITHDB" == "true" && "$SMITHDB_METASTORE_SOURCE" == "create" ) ]]; then
   CONDITIONAL_PERMISSIONS+=("servicenetworking.services.addPeering" "compute.globalAddresses.create")
 fi
-# Granting roles/cloudsql.client to the SmithDB service account is a
-# project-level IAM policy write, which setIamPolicy covers. The apply fails at
-# that binding, well after the instance exists, without it. The proxy is the
-# default for a created metastore, and Terraform rejects it for an external one.
-if [[ "$ENABLE_SMITHDB" == "true" && "$SMITHDB_METASTORE_SOURCE" == "create" \
-  && "$(_tfvar "smithdb_metastore_use_auth_proxy")" != "false" ]]; then
-  case " ${CONDITIONAL_PERMISSIONS[*]-} " in
-    *" resourcemanager.projects.setIamPolicy "*) ;;
-    *) CONDITIONAL_PERMISSIONS+=("resourcemanager.projects.setIamPolicy") ;;
-  esac
-fi
 
 # The ${arr[@]+...} guard is required: bash 3.2, which is what macOS ships as
 # /bin/bash, treats expansion of an empty array as an unbound variable under
 # `set -u` and aborts. CONDITIONAL_PERMISSIONS is empty whenever every optional
 # module is off.
 DENIED=()
+IAM_CHECK_FAILED=false
 ALL_PERMISSIONS=("${CORE_PERMISSIONS[@]}" ${CONDITIONAL_PERMISSIONS[@]+"${CONDITIONAL_PERMISSIONS[@]}"})
 
-# Obtain a bearer token — requires active gcloud auth (already verified above).
-_ACCESS_TOKEN=$(gcloud auth print-access-token 2>/dev/null || true)
+# Uses the Cloud Resource Manager v1 testIamPermissions REST endpoint directly
+# rather than 'gcloud projects test-iam-permissions', which has a quoting bug
+# when permissions are passed via shell variable expansion and requires the
+# caller to already hold resourcemanager.projects.testIamPermissions.
 
-if [[ -z "$_ACCESS_TOKEN" ]]; then
-  warning "Could not obtain an access token — skipping IAM permission check."
-  warning "Run: gcloud auth application-default login"
-else
-  # Test permissions in batches of 20 (API limit).
-  # Uses the Cloud Resource Manager v1 testIamPermissions REST endpoint directly
-  # rather than 'gcloud projects test-iam-permissions', which has a quoting bug
-  # when permissions are passed via shell variable expansion and requires the
-  # caller to already hold resourcemanager.projects.testIamPermissions.
-  i=0
-  while [[ $i -lt ${#ALL_PERMISSIONS[@]} ]]; do
-    batch=("${ALL_PERMISSIONS[@]:$i:20}")
+# Build a JSON array of permission strings: ["perm1","perm2",...]
+json_perms=$(printf '"%s",' "${ALL_PERMISSIONS[@]}")
+json_perms="[${json_perms%,}]"
 
-    # Build a JSON array of permission strings: ["perm1","perm2",...]
-    json_perms=$(printf '"%s",' "${batch[@]}")
-    json_perms="[${json_perms%,}]"
-
-    result=$(curl -s -X POST \
-      "https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT_ID}:testIamPermissions" \
-      -H "Authorization: Bearer $_ACCESS_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{\"permissions\": ${json_perms}}" 2>/dev/null \
-      | python3 -c "
+reply=$(curl -s -X POST \
+  "https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT_ID}:testIamPermissions" \
+  -H "Authorization: Bearer $_ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"permissions\": ${json_perms}}" 2>/dev/null) || reply=""
+# An error reply must not read as "nothing granted", which would list every permission as missing.
+# An empty JSON object is a real answer: the caller holds none of them.
+if ! result=$(python3 -c "
 import sys, json
 try:
-    granted = set(json.load(sys.stdin).get('permissions', []))
-    print('\n'.join(granted))
+    reply = json.load(sys.stdin)
+    error = reply.get('error')
+    if reply and not error and not isinstance(reply.get('permissions'), list):
+        raise ValueError
 except Exception:
-    pass
-" 2>/dev/null || true)
-
-    for perm in "${batch[@]}"; do
-      if ! echo "$result" | grep -qF "$perm"; then
-        DENIED+=("$perm")
-      fi
-    done
-
-    i=$((i + 20))
+    sys.exit('no valid reply from cloudresourcemanager.googleapis.com. Check the network and any proxy.')
+if error:
+    message = error.get('message') if isinstance(error, dict) else None
+    sys.exit(' '.join(str(message or error).split()))
+print('\n'.join(reply.get('permissions', [])))
+" 2>&1 <<< "$reply"); then
+  # A proxy can echo the request back, and the request carries the token.
+  error "Could not check IAM permissions: ${result//"$_ACCESS_TOKEN"/<token>}"
+  IAM_CHECK_FAILED=true
+else
+  for perm in "${ALL_PERMISSIONS[@]}"; do
+    grep -qxF -- "$perm" <<< "$result" || DENIED+=("$perm")
   done
+fi
 
-  if [[ ${#DENIED[@]} -eq 0 ]]; then
-    success "IAM permissions: all required permissions granted"
-  else
-    error "Missing IAM permissions (${#DENIED[@]} total):"
-    for perm in "${DENIED[@]}"; do
-      error "  ✗ $perm"
-    done
-    info ""
-    info "Your account needs these permissions added via IAM before running terraform apply."
-    info "Common roles that grant them:"
-    info "  roles/owner                  — full access (not recommended for production)"
-    info "  roles/editor + roles/iam.serviceAccountAdmin + roles/iam.securityAdmin"
-    info "  Custom role with the specific permissions above"
-  fi
+if [[ ${#DENIED[@]} -eq 0 && "$IAM_CHECK_FAILED" == "false" ]]; then
+  success "IAM permissions: all required permissions granted"
+elif [[ ${#DENIED[@]} -gt 0 ]]; then
+  error "Missing IAM permissions (${#DENIED[@]} total):"
+  for perm in "${DENIED[@]}"; do
+    error "  ✗ $perm"
+  done
+  info ""
+  info "Your account needs these permissions added via IAM before running terraform apply."
+  info "Common roles that grant them:"
+  info "  roles/owner                  — full access (not recommended for production)"
+  info "  roles/editor + roles/iam.serviceAccountAdmin + roles/iam.securityAdmin"
+  info "  Custom role with the specific permissions above"
 fi
 
 warning "testIamPermissions does not check Organization Policy constraints (deny policies)."
@@ -484,7 +493,7 @@ if [[ "$(_tfvar "enable_gcp_iam_module")" != "false" ]]; then
 fi
 
 # setup-env.sh writes these before the first apply, so finding them without any infrastructure is normal on a first run and only worth a warning.
-# Describe reads metadata only, never a secret value.
+# Describe reads metadata only, never a secret value. One "secrets list" would be fewer calls, but it needs a different permission (secretmanager.secrets.list).
 if [[ "$NAMES_TAKEN" -eq 0 && "$NAMES_OWNED" -eq 0 ]]; then
   for _key in postgres-password langsmith-license-key api-key-salt jwt-secret admin-password; do
     _rc=0
@@ -515,23 +524,17 @@ info "Checking key service quotas in region '$REGION'..."
 # A projection like --format="value(quotas[name=CPUS].limit)" does not filter:
 # gcloud returns the entire quotas array, the value never parses as a number, and
 # this check used to warn unconditionally. `describe` also rejects --filter, being
-# a single-resource command, so flatten the list and select the row here. One
-# describe call is cached and reused because every metric comes from it.
-_QUOTAS_RAW=""
-_quota_avail() {
-  if [[ -z "$_QUOTAS_RAW" ]]; then
-    _QUOTAS_RAW=$(gcloud compute regions describe "$REGION" --project "$PROJECT_ID" \
-      --flatten="quotas[]" --format="value(quotas.metric,quotas.limit,quotas.usage)" \
-      2>/dev/null || true)
-  fi
-  awk -v m="$1" '$1 == m { print $2, $3; exit }' <<< "$_QUOTAS_RAW"
-}
+# a single-resource command, so flatten the list and select the rows below. Every
+# metric comes from this one call.
+_QUOTAS_RAW=$(gcloud compute regions describe "$REGION" --project "$PROJECT_ID" \
+  --flatten="quotas[]" --format="value(quotas.metric,quotas.limit,quotas.usage)" \
+  2>/dev/null || true)
 
 # Compares in awk rather than bash: limits arrive as floats ("3000.0") and the
 # unmetered ones as ~9.2e18, which overflows bash integer arithmetic.
 _check_quota() {
   local metric="$1" needed="$2" label="$3" line limit usage avail
-  line="$(_quota_avail "$metric")"
+  line="$(awk -v m="$metric" '$1 == m { print $2, $3; exit }' <<< "$_QUOTAS_RAW")"
   if [[ -z "$line" ]]; then
     warning "Could not read $metric quota — verify manually in: Console → IAM → Quotas"
     return 0
@@ -683,6 +686,10 @@ if [[ ${#DENIED[@]} -gt 0 ]]; then
   error "Preflight failed: ${#DENIED[@]} required IAM permission(s) missing. See the list above."
   exit 1
 fi
+if [[ "$IAM_CHECK_FAILED" == "true" ]]; then
+  error "Preflight failed: the IAM permissions could not be checked. See the reason above."
+  exit 1
+fi
 if [[ "$NAMES_TAKEN" -gt 0 ]]; then
   error "Preflight failed: the deployment name '$BASE_NAME' is already in use. See the list above."
   exit 1
@@ -712,12 +719,20 @@ trap cleanup_bucket EXIT
 info "Creating test GCS bucket: gs://$TEST_BUCKET ..."
 if gsutil mb -p "$PROJECT_ID" -l "$REGION" "gs://$TEST_BUCKET" 2>/dev/null; then
   success "GCS bucket created — storage.buckets.create confirmed"
-  gsutil rb "gs://$TEST_BUCKET" 2>/dev/null && TEST_BUCKET=""
-  success "GCS bucket deleted — cleanup OK"
+  if gsutil rb "gs://$TEST_BUCKET" 2>/dev/null; then
+    TEST_BUCKET=""
+    success "GCS bucket deleted — cleanup OK"
+  else
+    warning "Could not delete the test bucket gs://$TEST_BUCKET. Check that it is gone, and delete it yourself if not."
+  fi
 else
   error "Failed to create GCS bucket — verify storage.buckets.create permission."
   exit 1
 fi
 
 printf "\n"
-success "Preflight complete! All checks passed. You are ready to run 'terraform apply'."
+if [[ -n "$TEST_BUCKET" ]]; then
+  success "Preflight complete, except for the test bucket above. You are ready to run 'terraform apply'."
+else
+  success "Preflight complete! All checks passed. You are ready to run 'terraform apply'."
+fi
