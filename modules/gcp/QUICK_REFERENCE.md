@@ -94,7 +94,7 @@ enable_standalone_insights = true   # standalone Insights     (replaces enable_i
 
 # LLM Gateway at /gateway (optional, beta). Run make apply first on an existing install
 enable_llm_gateway           = true
-enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_llm_gateway
+enable_gateway_pii_redaction = false  # PII redaction for gateway policies; requires enable_llm_gateway
 
 # Usage telemetry (optional)
 enable_usage_telemetry = true

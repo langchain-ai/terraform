@@ -1083,7 +1083,7 @@ variable "enable_llm_gateway" {
 
 variable "enable_gateway_pii_redaction" {
   type        = bool
-  description = "Run the Presidio analyzer beside the LLM Gateway so it can redact PII (named entities) from gateway traffic, and turn the redaction feature on for new organizations. Requires enable_llm_gateway = true."
+  description = "Run the Presidio analyzer beside the LLM Gateway and make PII redaction available to every organization. Nothing is redacted until an organization admin adds a data protection policy that uses it. Requires enable_llm_gateway = true."
   default     = false
   validation {
     condition     = !var.enable_gateway_pii_redaction || var.enable_llm_gateway

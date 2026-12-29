@@ -397,7 +397,8 @@ enable_polly = false
 # After make deploy, clients call https://<langsmith host>/gateway/v1
 enable_llm_gateway = false
 
-# Presidio PII redaction for gateway traffic. Requires enable_llm_gateway.
+# Makes Presidio PII redaction available to gateway policies. Nothing is redacted
+# until an organization admin adds a policy that uses it. Requires enable_llm_gateway.
 enable_gateway_pii_redaction = false
 
 # Usage telemetry — extended usage reporting (PHONE_HOME_USAGE_REPORTING_ENABLED)

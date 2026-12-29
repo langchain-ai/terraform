@@ -484,14 +484,15 @@ make deploy
 ```hcl
 # infra/terraform.tfvars
 enable_llm_gateway           = true
-enable_gateway_pii_redaction = false  # Presidio PII redaction; requires enable_llm_gateway
+enable_gateway_pii_redaction = false  # PII redaction for gateway policies; requires enable_llm_gateway
 ```
 
 On an existing install, run `make apply` once so that the gateway's service account can use the LangSmith Google service account. Then run `make init-values` and `make deploy`. After the deploy, an organization admin adds provider secrets and grants access, as in [Admin setup](https://docs.langchain.com/langsmith/llm-gateway-admin-setup).
 
 - **Identity.** The gateway's service account, `langsmith-agent-gateway`, uses the LangSmith Google service account through Workload Identity.
 - **Timeouts.** Envoy ends a request after 15 s by default. `make deploy` applies the HTTPRoute `langsmith-llm-gateway`, which turns that limit off for `/gateway` only. The gateway itself ends a request after 10 minutes. If you deploy the values files with your own CI/CD, apply this route there too. Copy the `langsmith` HTTPRoute from the `helm template` output, give it another name, add `/gateway` to the end of its path (`/gateway` alone without a `config.basePath`), and set `timeouts.request: 0s` on its rule.
-- **PII redaction.** `enable_gateway_pii_redaction = true` adds the Presidio analyzer and turns redaction on for new organizations. Its image comes from `mcr.microsoft.com`. On a cluster without access to that registry, mirror the image and set `images.presidioAnalyzerImage.repository` in `langsmith-values-local.yaml`.
+- **PII redaction.** `enable_gateway_pii_redaction = true` adds the Presidio analyzer and makes PII redaction available to every organization. It redacts nothing by itself: an organization admin must also add a data protection policy that uses it. The analyzer's image comes from `mcr.microsoft.com`. On a cluster without access to that registry, mirror the image and set `images.presidioAnalyzerImage.repository` in `langsmith-values-local.yaml`.
+- **Sizing.** No `sizing_profile` changes the gateway's size. It requests 1 CPU and 1 GiB and scales to 5 replicas, and the Presidio analyzer adds 250m CPU and 2 GiB. On `minimum`, the two together double the CPU that LangSmith requests, so check that the node pool has room. To make them smaller, set `agentGateway` and `presidioAnalyzer` in `langsmith-values-local.yaml`.
 
 ---
 
