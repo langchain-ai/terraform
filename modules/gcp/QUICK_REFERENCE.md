@@ -152,8 +152,8 @@ cd modules/gcp/infra
 cp terraform.tfvars.example terraform.tfvars
 # Edit terraform.tfvars with your values
 
-# Direct Terraform (equivalent)
-terraform init
+# Direct Terraform commands, after make init, because terraform init ignores backend.hcl
+make -C .. init
 terraform plan -var-file=terraform.tfvars
 terraform apply -var-file=terraform.tfvars
 
@@ -470,7 +470,7 @@ make tf ARGS="validate"
 make tf ARGS="refresh"
 ```
 
-`make tf ARGS="..."` is exactly `terraform -chdir=infra ...`, so you can also run terraform directly from `modules/gcp/infra` if you prefer.
+`make tf ARGS="..."` runs `terraform -chdir=infra ...` after it checks that Terraform uses the state location in `infra/backend.hcl`. After `make init`, you can also run terraform directly from `modules/gcp/infra`, without that check.
 
 ---
 

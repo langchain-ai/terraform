@@ -16,7 +16,7 @@ modules/<provider>/
 │   ├── outputs.tf
 │   ├── versions.tf
 │   ├── terraform.tfvars.example
-│   ├── backend.tf.example
+│   ├── backend.tf                   # AWS, Azure, and GCP
 │   ├── modules/                     # provider-specific child modules
 │   └── scripts/                     # setup, quickstart, and secret helpers
 ├── helm/

@@ -68,19 +68,19 @@ All checks must be green before proceeding.
 
 ### Step 2 — Init
 ```bash
-terraform -chdir=infra init
+make init
 ```
 Downloads all providers and modules. Typical duration: 1–2 min.
 
 ### Step 3 — Validate
 ```bash
-terraform -chdir=infra validate
+make tf ARGS="validate"
 ```
 Must return `Success! The configuration is valid.` — fix any errors before continuing.
 
 ### Step 4 — Plan
 ```bash
-terraform -chdir=infra plan
+make plan
 ```
 Review the plan. Expected resource categories:
 - VPC, subnet, secondary IP ranges (pods/services), Cloud NAT, Cloud Router
@@ -98,7 +98,7 @@ Confirm no unexpected `destroy` or `replace` actions on existing resources.
 
 ### Step 5 — Apply
 ```bash
-terraform -chdir=infra apply
+make apply
 ```
 Typical duration: **25–40 min** (GKE cluster provisioning takes ~15–20 min; Cloud SQL adds 10 min).
 
@@ -307,7 +307,7 @@ helm uninstall cert-manager -n cert-manager 2>/dev/null || true
 helm uninstall envoy-gateway -n envoy-gateway-system 2>/dev/null || true
 
 # 2. Destroy all infrastructure
-terraform -chdir=infra destroy
+make destroy
 ```
 
 **Before destroy, verify:**

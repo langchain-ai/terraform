@@ -60,6 +60,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELM_DIR="$SCRIPT_DIR/.."
 MODULE_DIR="$(cd "$HELM_DIR/.." && pwd)"
 INFRA_DIR="${LANGSMITH_INFRA_DIR:-$MODULE_DIR/infra}"
+# The check covers only the infra directory of this module, because LANGSMITH_INFRA_DIR can point at a Terraform root with its own backend setup.
+[[ -n "${LANGSMITH_INFRA_DIR:-}" ]] || bash "$INFRA_DIR/scripts/backend-check.sh"
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 EXAMPLES_DIR="$HELM_DIR/values/examples"
 
@@ -191,12 +193,19 @@ echo ""
 # ── Terraform outputs ─────────────────────────────────────────────────────────
 echo "Reading Terraform outputs..."
 
-BUCKET_NAME=$(terraform -chdir="$INFRA_DIR" output -raw storage_bucket_name 2>/dev/null) || {
-  echo "ERROR: Could not read storage_bucket_name. Is 'terraform apply' complete?" >&2; exit 1
+# Without state, terraform output -raw prints nothing and exits 0.
+_required_output() {
+  local value
+  value=$(terraform -chdir="$INFRA_DIR" output -raw "$1" 2>/dev/null) || value=""
+  if [[ -z "$value" ]]; then
+    echo "ERROR: Could not read $1 from the Terraform state. Is 'terraform apply' complete?" >&2
+    echo "       If the state is in a bucket, check your access to it, and the bucket and prefix in infra/backend.hcl." >&2
+    return 1
+  fi
+  printf '%s' "$value"
 }
-CLUSTER_NAME=$(terraform -chdir="$INFRA_DIR" output -raw cluster_name 2>/dev/null) || {
-  echo "ERROR: Could not read cluster_name. Is 'terraform apply' complete?" >&2; exit 1
-}
+BUCKET_NAME=$(_required_output storage_bucket_name) || exit 1
+CLUSTER_NAME=$(_required_output cluster_name) || exit 1
 WI_ANNOTATION=$(terraform -chdir="$INFRA_DIR" output -raw workload_identity_annotation 2>/dev/null) || WI_ANNOTATION=""
 INGRESS_IP=$(terraform -chdir="$INFRA_DIR" output -raw ingress_ip 2>/dev/null) || INGRESS_IP=""
 SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME=$(terraform -chdir="$INFRA_DIR" output -raw sandbox_juicefs_csi_config_secret_name 2>/dev/null) || SANDBOX_JUICEFS_CSI_CONFIG_SECRET_NAME="juicefs-csi-config"

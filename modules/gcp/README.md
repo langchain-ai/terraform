@@ -112,6 +112,7 @@ gcp/
 │   ├── main.tf             ← Root module — enables APIs, wires sub-modules
 │   ├── variables.tf        ← All input variables with defaults
 │   ├── locals.tf           ← Naming: {prefix}-{env}-{resource}-{suffix}
+│   ├── backend.hcl.example ← Copy to backend.hcl (git-ignored) to keep state in GCS
 │   ├── outputs.tf          ← Cluster, DB, Redis, Storage, Helm command outputs
 │   └── modules/
 │       ├── networking/     ← VPC, subnet, Cloud Router, Cloud NAT, private service connection
@@ -133,6 +134,9 @@ gcp/
 │       ├── setup-env.sh        ← Exports TF_VAR_* secrets from Secret Manager (source it)
 │       ├── status.sh           ← Deployment health check — tells you what to run next
 │       ├── manage-secrets.sh   ← Secret Manager CRUD (list/get/set/validate/delete)
+│       ├── tf-init.sh          ← terraform init, with GCS state when backend.hcl exists (make init)
+│       ├── backend-check.sh    ← Stops a run when backend.hcl is not in use yet
+│       ├── test-tf-init.sh     ← Tests for the two scripts above
 │       └── tf-run.sh           ← Terraform wrapper that auto-sources setup-env.sh
 └── helm/
     ├── scripts/
@@ -206,14 +210,67 @@ Existing Secret Manager values replace shell values without displaying either cr
 
 ### Terraform state backend (recommended for production)
 
-Copy `backend.tf.example` to `backend.tf` and fill in your bucket:
+State is local by default (`infra/terraform.tfstate`). For anything beyond a test by one person, keep it in a GCS bucket. The state is then shared, locked during a run, and versioned.
 
-```hcl
-backend "gcs" {
-  bucket = "<your-terraform-state-bucket>"
-  prefix = "langsmith/state"
-}
-```
+1) Create the bucket. The module does not create it. Use a bucket of its own, not the LangSmith trace bucket, which this Terraform manages:
+
+   ```bash
+   gcloud storage buckets create gs://<state-bucket> --project=<project-id> --location=<region> \
+     --uniform-bucket-level-access --public-access-prevention
+   gcloud storage buckets update gs://<state-bucket> --versioning
+   ```
+
+2) Copy the example and set `bucket` and `prefix`. Git ignores the copy, so no tracked file changes:
+
+   ```bash
+   cp infra/backend.hcl.example infra/backend.hcl
+   ```
+
+3) Initialize:
+
+   ```bash
+   make init                           # new deployment
+   make init ARGS="-migrate-state"     # move existing local state into the bucket
+   ```
+
+After the move, check that `make plan` shows no unexpected changes. Then delete the local `infra/terraform.tfstate` and `infra/terraform.tfstate.backup`, because they still hold credentials.
+
+**One prefix per install.** Two installs that share a prefix share one state, and an apply for the second install would replace the resources of the first one. `make init` refuses a file without a prefix, and an example that is not filled in.
+
+**When a command stops.** Terraform reads `backend.hcl` only on init. If the file was added, changed or deleted since the last successful init, `make plan`, `make apply`, `make destroy`, `make tf`, `tf-run.sh`, `make init-values`, `make deploy`, `make uninstall` and `make kubeconfig` stop. Otherwise they would use the old state. A `terraform` command that you run yourself does not have this check. Choose the init that fits:
+
+| What you want | Command |
+|---|---|
+| Use the state that is already at the location in `backend.hcl` | `make init ARGS="-reconfigure"` |
+| Move the state of this checkout to that location | `make init ARGS="-migrate-state"` |
+
+> **Warning:** A move replaces any state that is already at the new location. If Terraform says that the location already holds state, answer `no`, and check `prefix`. It can be the state of another install, or a newer state of this one.
+
+**Locking.** GCS locks the state itself. A second run is refused while the first one holds the lock. A run that was killed can leave its lock behind. The error shows who holds the lock, since when, and its ID. Check that no other run is active, then run `make tf ARGS="force-unlock <ID>"`.
+
+**Access**, granted on the bucket to the identity in your Application Default Credentials:
+
+| Who | Role |
+|---|---|
+| Runs `make plan`, `make apply` or `make destroy` | `roles/storage.objectAdmin` |
+| Runs only `make init-values`, `make deploy` or `make status` | `roles/storage.objectViewer`, because these read the Terraform outputs from the state |
+
+Two optional settings in `backend.hcl` need more access:
+
+- `impersonate_service_account`: grant the bucket role to that service account, and give each person `roles/iam.serviceAccountTokenCreator` on it.
+- `kms_encryption_key`: grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key to the Cloud Storage service agent of the project that holds the bucket.
+
+**To join an existing install**, copy its `infra/backend.hcl` into your checkout and run `make init`. If your checkout has an old local state, Terraform asks whether to copy it to the bucket. Answer `no`, because `yes` replaces the shared state with your old one.
+
+The state holds the database password and connection URLs, and the bucket keeps earlier versions of it. Read access to the bucket is read access to those credentials.
+
+**Back to local state.** Delete `infra/backend.hcl` and run `make init ARGS="-migrate-state"`. This needs access to the bucket.
+
+**If you edited `infra/backend.tf` earlier**, that still works, but a `git pull` or a switch to another release stops on your edit. To move the settings:
+
+1) Copy every setting in the `backend "gcs"` block into `infra/backend.hcl` with the same values. The prefix in the old example was `langsmith/state`. If your block has no `prefix`, add one, and step 3 moves the state there.
+2) Run `git checkout infra/backend.tf`, then update the checkout.
+3) Run `make init ARGS="-migrate-state"`. With the same values, the state stays where it is.
 
 ---
 
@@ -229,10 +286,10 @@ make init
 make plan
 make apply
 
-# Equivalent direct Terraform flow
-cd gcp/infra
-
-terraform init
+# The same with direct Terraform commands. Use make init here too, because terraform init ignores infra/backend.hcl.
+cd gcp
+make init
+cd infra
 terraform plan -var-file=terraform.tfvars
 terraform apply -var-file=terraform.tfvars
 ```

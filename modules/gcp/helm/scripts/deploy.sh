@@ -33,6 +33,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELM_DIR="$SCRIPT_DIR/.."
 MODULE_DIR="$(cd "$HELM_DIR/.." && pwd)"
 INFRA_DIR="${LANGSMITH_INFRA_DIR:-$MODULE_DIR/infra}"
+# The check covers only the infra directory of this module, because LANGSMITH_INFRA_DIR can point at a Terraform root with its own backend setup.
+[[ -n "${LANGSMITH_INFRA_DIR:-}" ]] || bash "$INFRA_DIR/scripts/backend-check.sh"
 
 # Defined here rather than further down because CHART_VERSION resolution below
 # needs it, and the chart-line guard runs before the old definition site.
@@ -283,7 +285,8 @@ _region="$(awk -F= '/^[[:space:]]*region[[:space:]]*=/{gsub(/[ "]/, "", $2); pri
 _region="${_region:-us-west2}"
 
 if [[ -z "$_cluster_name" ]]; then
-  echo "ERROR: Could not resolve cluster_name from Terraform outputs. Run terraform apply first." >&2
+  echo "ERROR: Could not read cluster_name from the Terraform state. Is 'terraform apply' complete?" >&2
+  echo "       If the state is in a bucket, check your access to it, and the bucket and prefix in infra/backend.hcl." >&2
   exit 1
 fi
 

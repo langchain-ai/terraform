@@ -16,8 +16,8 @@
 #   - no secret reaches either file, and the chart reads each from langsmith-config;
 #   - a second run writes the same bytes, and the checks of deploy.sh pass.
 # Further checks cover langsmith-values-local.yaml, a hand edit, a terraform.tfvars
-# change, a langsmith_domain change, the Gateway IP refresh of deploy.sh, the 0.17
-# layout, and the sizing examples.
+# change, a run without Terraform state, a langsmith_domain change, the Gateway IP
+# refresh of deploy.sh, the 0.17 layout, and the sizing examples.
 #
 # Requires helm, and network access to fetch the chart unless LANGSMITH_CHART
 # names a local chart directory or archive.
@@ -532,6 +532,17 @@ printf 'enable_polly = true\nenable_deployments = true\n' | cat - "$dir/infra/te
 deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass after a terraform.tfvars change")
 grep -q 'terraform.tfvars has enable_polly = "true"' "$dir/check.err" || problems+=("the checks do not name enable_polly")
 report "a terraform.tfvars change after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
+
+# Terraform prints nothing and exits 0 for every output when it finds no state, for example with the wrong prefix in backend.hcl.
+problems=()
+dir="$TEST_TMP/no-state"
+make_case default "$dir"
+run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
+cp "$dir/values/$_VALUES_OVERRIDES" "$dir/kept.yaml"
+for output in "$dir"/infra/outputs/*; do : > "$output"; done
+run_init "$dir" && problems+=("init-values.sh passed without Terraform state")
+cmp -s "$dir/kept.yaml" "$dir/values/$_VALUES_OVERRIDES" || problems+=("init-values.sh changed the values file without Terraform state")
+report "init-values.sh stops and keeps the values files when Terraform finds no state" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/domain"
