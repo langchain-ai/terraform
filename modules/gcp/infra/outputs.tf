@@ -275,8 +275,11 @@ output "ingress_ip" {
 }
 
 output "langsmith_url" {
-  description = "LangSmith URL"
-  value       = "https://${var.langsmith_domain}"
+  description = "LangSmith URL. Uses langsmith_domain if set, otherwise the gateway IP."
+  value = (
+    local.langsmith_host != "" ? "${var.tls_certificate_source == "none" ? "http" : "https"}://${local.langsmith_host}" :
+    var.install_ingress ? "No langsmith_domain set and no gateway IP yet" : "No langsmith_domain set"
+  )
 }
 
 output "langsmith_domain" {
@@ -506,7 +509,7 @@ output "next_steps" {
          (or: ./helm/scripts/deploy.sh)
 
     3. Configure DNS:
-         Point ${var.langsmith_domain} → $(terraform output -raw ingress_ip)
+         ${var.langsmith_domain != "" ? "Point ${var.langsmith_domain} → $(terraform output -raw ingress_ip)" : var.install_ingress ? "Not needed: langsmith_domain is empty, so LangSmith uses the gateway IP" : "Set langsmith_domain to the name your ingress serves"}
 
     Cluster credentials:
          ${module.gke_cluster.cluster_name}

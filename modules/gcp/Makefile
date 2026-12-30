@@ -7,7 +7,7 @@
 # Where am I?           make status
 # Terraform flags:      make plan ARGS="-target=module.gke_cluster"   (see make help)
 
-.PHONY: help quickstart status status-quick setup-env secrets init plan apply destroy tf \
+.PHONY: help quickstart test-quickstart status status-quick setup-env secrets init plan apply destroy tf \
         preflight kubeconfig \
         init-values test-values deploy uninstall deploy-all \
         patch-lgp
@@ -44,6 +44,9 @@ status-quick: ## Quick status check (skip Secret Manager and K8s queries)
 
 quickstart: ## Interactive setup wizard — generates terraform.tfvars
 	$(INFRA_DIR)/scripts/quickstart.sh
+
+test-quickstart: ## Test the quickstart wizard and the terraform.tfvars it writes (no GCP calls)
+	$(INFRA_DIR)/scripts/test-quickstart.sh
 
 # ── Pass 1: Infrastructure ────────────────────────────────────────────────────
 
