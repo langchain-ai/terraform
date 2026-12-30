@@ -1087,6 +1087,26 @@ variable "enable_standalone_insights" {
   default     = false
 }
 
+#------------------------------------------------------------------------------
+# Monitoring
+#------------------------------------------------------------------------------
+variable "create_monitoring" {
+  type        = bool
+  description = "Create Cloud Monitoring alert policies on the memory and evictions of the main Redis and on the CPU of each Cloud SQL instance, at the thresholds of LangSmith's recommended self-hosted alerts. They notify monitoring_notification_channel when it is set."
+  default     = false
+}
+
+variable "monitoring_notification_channel" {
+  type        = string
+  description = "Existing Cloud Monitoring notification channel in project_id that receives the alerts of create_monitoring, as projects/<project>/notificationChannels/<number>. Empty creates the alert policies without a channel."
+  default     = ""
+
+  validation {
+    condition     = var.monitoring_notification_channel == "" || can(regex("^projects/[^/]+/notificationChannels/[0-9]+$", var.monitoring_notification_channel))
+    error_message = "monitoring_notification_channel must be empty or a full channel name, such as projects/my-project/notificationChannels/1234567890."
+  }
+}
+
 # Read by helm/scripts/init-values.sh out of terraform.tfvars, not by Terraform.
 # tflint-ignore: terraform_unused_declarations
 variable "enable_usage_telemetry" {

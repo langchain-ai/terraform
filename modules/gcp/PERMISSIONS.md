@@ -29,6 +29,7 @@ The predefined set, and the configuration that needs each role:
 | `roles/servicenetworking.networksAdmin` | VPC peering for Cloud SQL and Memorystore private IP | Cloud SQL or Memorystore is created, or `enable_sandboxes = true` |
 | `roles/secretmanager.admin` | Secret Manager secret | `enable_secret_manager_module = true` |
 | `roles/dns.admin` | Cloud DNS zone and records | `enable_dns_module = true` |
+| `roles/monitoring.alertPolicyEditor` | Cloud Monitoring alert policies | `create_monitoring = true` |
 | `roles/cloudkms.admin` on the key | Granting the Cloud Storage service agent use of the key | `smithdb_bucket_kms_key` is set |
 
 `roles/iam.serviceAccountUser` is needed even when `gke_node_service_account_email` is unset. GKE nodes then run as the Compute Engine default service account, and creating a node pool that runs as any service account requires `iam.serviceAccounts.actAs` on it. Grant the role on that one service account instead of the project to narrow it.
@@ -93,6 +94,7 @@ It adds these for the matching configuration:
 | `redis_source = "external"` | `redis.instances.create` |
 | Cloud SQL or Memorystore is created, or `enable_sandboxes = true` | `servicenetworking.services.addPeering`, `compute.globalAddresses.create` |
 | `enable_secret_manager_module = true` | `secretmanager.secrets.create` |
+| `create_monitoring = true` | `monitoring.alertPolicies.create` |
 | `enable_dns_module = true` | `dns.managedZones.create`, `dns.resourceRecordSets.create` |
 | `enable_dns_module = true`, unless `dns_create_certificate = false` | `compute.sslCertificates.create` |
 | `enable_smithdb = true` with `smithdb_metastore_source = "create"` | `cloudsql.instances.create`, `cloudsql.databases.create` |

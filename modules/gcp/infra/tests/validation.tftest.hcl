@@ -83,6 +83,7 @@ run "names_and_versions_reject_a_malformed_value" {
   command = plan
 
   variables {
+    monitoring_notification_channel    = "langsmith-alerts"
     project_id                         = "P"
     region                             = "us-central"
     zone                               = "us-central1"
@@ -97,6 +98,7 @@ run "names_and_versions_reject_a_malformed_value" {
   }
 
   expect_failures = [
+    var.monitoring_notification_channel,
     var.project_id,
     var.region,
     var.zone,

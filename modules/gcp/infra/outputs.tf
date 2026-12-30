@@ -489,6 +489,14 @@ output "resource_summary" {
 }
 
 #------------------------------------------------------------------------------
+# Monitoring
+#------------------------------------------------------------------------------
+output "monitoring_alert_policy_names" {
+  description = "Names of the alert policies that create_monitoring creates (empty when it is off)"
+  value       = var.create_monitoring ? module.monitoring[0].alert_policy_names : []
+}
+
+#------------------------------------------------------------------------------
 # Next Steps
 #------------------------------------------------------------------------------
 output "next_steps" {
