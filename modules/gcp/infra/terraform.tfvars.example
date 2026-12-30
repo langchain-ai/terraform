@@ -397,6 +397,11 @@ enable_polly = false
 # Enables additional product analytics sent back to LangChain
 enable_usage_telemetry = false
 
+# Monitoring: alert policies on Memorystore and Cloud SQL, sent to a notification channel you already have.
+# See "Monitoring" in the README.
+# create_monitoring               = false
+# monitoring_notification_channel = "projects/<project-id>/notificationChannels/<number>"
+
 # SSO login via any standard OIDC provider (config.oauth.enabled) — Entra ID,
 # Okta, Auth0, Google Workspace, etc. all work through the same generic
 # client_id/secret/issuer_url.

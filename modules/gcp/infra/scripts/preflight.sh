@@ -134,6 +134,7 @@ POSTGRES_SOURCE=$(_tfvar "postgres_source")
 REDIS_SOURCE=$(_tfvar "redis_source")
 ENABLE_SECRET_MANAGER=$(_tfvar "enable_secret_manager_module")
 ENABLE_DNS=$(_tfvar "enable_dns_module")
+CREATE_MONITORING=$(_tfvar "create_monitoring")
 DNS_CREATE_CERT=$(_tfvar "dns_create_certificate")
 ENABLE_SANDBOXES=$(_tfvar "enable_sandboxes")
 ENABLE_SMITHDB=$(_tfvar "enable_smithdb")
@@ -256,6 +257,9 @@ if [[ "$REDIS_SOURCE" == "external" ]]; then
 fi
 if [[ "$ENABLE_SECRET_MANAGER" == "true" ]]; then
   CONDITIONAL_PERMISSIONS+=("secretmanager.secrets.create")
+fi
+if [[ "$CREATE_MONITORING" == "true" ]]; then
+  CONDITIONAL_PERMISSIONS+=("monitoring.alertPolicies.create")
 fi
 if [[ "$ENABLE_DNS" == "true" ]]; then
   CONDITIONAL_PERMISSIONS+=("dns.managedZones.create" "dns.resourceRecordSets.create")

@@ -884,6 +884,29 @@ module "smithdb" {
 }
 
 #------------------------------------------------------------------------------
+# Monitoring Module (Optional, create_monitoring)
+# Alert policies on the main Memorystore instance and the Cloud SQL instances this root creates.
+#------------------------------------------------------------------------------
+module "monitoring" {
+  source = "./modules/monitoring"
+  count  = var.create_monitoring ? 1 : 0
+
+  name                 = local.base_name
+  project_id           = var.project_id
+  region               = var.region
+  notification_channel = var.monitoring_notification_channel
+
+  redis_instances = var.redis_source == "external" ? { redis = module.redis[0].instance_name } : {}
+  postgres_instances = merge(
+    var.postgres_source == "external" ? { postgres = module.cloudsql[0].instance_name } : {},
+    var.enable_smithdb && var.smithdb_metastore_source == "create" ? { metastore = module.smithdb[0].metastore_instance_name } : {},
+  )
+  labels = local.common_labels
+
+  depends_on = [google_project_service.apis]
+}
+
+#------------------------------------------------------------------------------
 # SmithDB Node Pools (Optional, enable_smithdb)
 # A cache pool (Local SSD, or none in network-disk mode) plus a compute pool.
 # Not created for smithdb_sizing = minimal, or on Autopilot, where Google

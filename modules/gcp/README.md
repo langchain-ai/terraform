@@ -123,6 +123,7 @@ gcp/
 │       ├── ingress/        ← Envoy Gateway (Gateway API), GatewayClass, HTTPRoute
 │       ├── iam/            ← Workload Identity service accounts and bindings (wired by default)
 │       ├── dns/            ← Cloud DNS managed zone + managed cert (optional via flags)
+│       ├── monitoring/     ← Alert policies on Memorystore and Cloud SQL (optional via flags)
 │       ├── secrets/        ← Secret Manager secrets for credentials (optional via flags)
 │       ├── smithdb/        ← SmithDB metastore, object-store bucket, Workload Identity SA (optional)
 │       └── smithdb-nodes/  ← SmithDB cache + compute GKE node pools (optional)
@@ -464,11 +465,42 @@ Terraform also creates the NetworkPolicy `allow-keda-to-postgres`, which admits 
 | `enable_gcp_iam_module` | `true` | Wires `modules/iam` for Workload Identity + bucket IAM binding |
 | `enable_secret_manager_module` | `false` | Wires `modules/secrets` for Secret Manager bootstrap secret |
 | `grant_project_secret_accessor` | `false` | Grants the LangSmith service account `roles/secretmanager.secretAccessor` on the whole project. No module component needs it |
+| `create_monitoring` | `false` | Wires `modules/monitoring`: alert policies on Memorystore and Cloud SQL. See [Monitoring](#monitoring) |
+| `monitoring_notification_channel` | `""` | Existing notification channel for those alerts; empty creates them without a channel |
 | `enable_dns_module` | `false` | Wires `modules/dns` for Cloud DNS + managed cert |
 | `dns_create_zone` | `true` | Create a DNS zone when DNS module is enabled |
 | `dns_existing_zone_name` | `""` | Existing zone to use when `dns_create_zone = false` |
 | `dns_create_certificate` | `true` | Create a Google-managed cert when DNS module is enabled |
 | `enable_smithdb` | `false` | Wires `modules/smithdb` + `modules/smithdb-nodes` — see [SmithDB](#smithdb-chart-017) and [SMITHDB.md](SMITHDB.md) |
+
+---
+
+## Monitoring
+
+`create_monitoring` adds Cloud Monitoring alert policies on the main Memorystore instance and the Cloud SQL instances that Terraform creates. It is off by default.
+
+```hcl
+# infra/terraform.tfvars
+create_monitoring               = true
+monitoring_notification_channel = "projects/<project-id>/notificationChannels/<number>"
+```
+
+Then run `make apply`. The thresholds come from [Recommended SmithDB alerts](https://docs.langchain.com/langsmith/self-host-smithdb-alerts):
+
+| Policies | Fires when |
+|---|---|
+| `<name_prefix>-<environment>-redis-memory-warning` and `-critical` | Memory is above 80% and above 90%, the maximum over 10 minutes |
+| `<name_prefix>-<environment>-redis-evictions` | Redis evicts a key, in any 5 minutes |
+| `<name_prefix>-<environment>-postgres-cpu-warning` and `-critical`, the same for `metastore` | The 15-minute average CPU is above 60% and above 80% |
+
+Terraform does not create the notification channel. List yours with `gcloud beta monitoring channels list --project <project-id> --format='value(name)'`, which needs the gcloud `beta` component and `roles/monitoring.notificationChannelViewer`. Without a channel, incidents show in the Cloud Monitoring console only. The `metastore` policies need SmithDB with `smithdb_metastore_source = "create"`.
+
+**Not covered:**
+
+- **Cloud SQL disk use.** The module's instances grow their own disks, but [Cloud SQL starts to grow a disk](https://docs.cloud.google.com/sql/docs/postgres/instance-settings) only when little space is left, which on a disk of 50 GB or more is past 85% used. The recommended 85% alert would therefore fire on a healthy instance.
+- **Database connections.** Google Cloud publishes no metric for the PostgreSQL `max_connections`, which the recommended alert needs.
+- **The sandbox Redis** that `enable_sandboxes` creates.
+- **LangSmith's own metrics**, which the LangSmith and SmithDB pods serve on `/metrics`, and the recommended alerts that need them, such as failed ingestion tasks. The module does not collect these metrics. Managed Prometheus is on in the GKE cluster, but it collects from a pod only when a `PodMonitoring` resource selects it, and the module creates none. The module's NetworkPolicies also keep collectors in other namespaces from reaching most LangSmith pods.
 
 ---
 
