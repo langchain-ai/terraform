@@ -291,6 +291,8 @@ kubectl get certificate -n langsmith
 
 ## Helm values
 
+For optional ingestion WAL batching and object spooling, see the [release prerequisites, rollout examples, and GKE disk sizing](../INGESTION-WAL-SPOOL.md).
+
 `make deploy` applies two values files, and nothing else except the sandbox-host image tag. AWS, Azure, and GCP use the same two file names.
 
 | File in `helm/values/` | Written by | Holds |

@@ -143,7 +143,7 @@ rustfs:
   # Each made by a Job if missing.
   buckets:
     - smithdb
-  # Buckets that take LangSmith's two expiry rules (ttl_s/ and ttl_l/): the blob bucket only.
+  # Only the blob bucket gets LangSmith's ttl_s/, ttl_l/, and one-day ttl_1d/ expiry rules.
   ttlBuckets: []
   ttlDays: { short: 14, long: 400 }
   abortIncompleteUploadDays: 0

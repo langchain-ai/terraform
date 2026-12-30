@@ -742,8 +742,16 @@ run "their_object_store_from_keys_given_needs_no_secret_made_by_hand" {
   }
 
   assert {
-    condition     = strcontains(kubernetes_job_v1.object_store_bucket["blobs"].spec[0].template[0].spec[0].container[0].env[2].value, "ttl_s/") && kubernetes_job_v1.object_store_bucket["smithdb"].spec[0].template[0].spec[0].container[0].env[2].value == ""
-    error_message = "Only the blob bucket takes the expiry; SmithDB manages its own."
+    condition = {
+      for rule in jsondecode(kubernetes_job_v1.object_store_bucket["blobs"].spec[0].template[0].spec[0].container[0].env[2].value).Rules :
+      rule.Filter.Prefix => rule.Expiration.Days if rule.Status == "Enabled"
+    } == { "ttl_s/" = 14, "ttl_l/" = 400, "ttl_1d/" = 1 }
+    error_message = "New external blob buckets should receive the short, long, and one-day prefix expiry rules."
+  }
+
+  assert {
+    condition     = kubernetes_job_v1.object_store_bucket["smithdb"].spec[0].template[0].spec[0].container[0].env[2].value == ""
+    error_message = "SmithDB manages its own expiration."
   }
 }
 

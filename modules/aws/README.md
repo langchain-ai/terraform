@@ -821,6 +821,8 @@ Every install runs one sizing, the scale guide's medium reads, medium writes pat
 
 ## Helm values
 
+For optional ingestion WAL batching and object spooling, see the [release prerequisites, rollout examples, and EKS disk sizing](../INGESTION-WAL-SPOOL.md).
+
 `make deploy` applies two values files, and nothing else except the sandbox-host image tag. AWS, Azure, and GCP use the same two file names.
 
 | File in `helm/values/` | Written by | Holds |

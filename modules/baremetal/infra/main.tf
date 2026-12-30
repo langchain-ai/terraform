@@ -346,6 +346,7 @@ resource "kubernetes_job_v1" "object_store_bucket" {
               Rules = [
                 { ID = "ttl-short", Status = "Enabled", Filter = { Prefix = "ttl_s/" }, Expiration = { Days = var.blob_storage_ttl_days.short } },
                 { ID = "ttl-long", Status = "Enabled", Filter = { Prefix = "ttl_l/" }, Expiration = { Days = var.blob_storage_ttl_days.long } },
+                { ID = "ttl-one-day", Status = "Enabled", Filter = { Prefix = "ttl_1d/" }, Expiration = { Days = 1 } },
               ]
             }) : ""
           }

@@ -36,6 +36,10 @@ Pass 3 — LangSmith Deployments (LangGraph Platform)
 - Terraform 1.11.0+
 - Cluster admin role for initial setup
 
+## Object storage lifecycle
+
+The Terraform storage module is a placeholder; configure lifecycle on the customer-managed blob bucket in ODF or your external S3-compatible store. In addition to your trace TTL rules, add a one-day expiry for the exact `ttl_1d/` prefix; it covers raw redaction data and default WAL batch objects. Do not apply this expiry to the SmithDB bucket. See [Ingestion WAL and object spool](../INGESTION-WAL-SPOOL.md) for release and node prerequisites before opting in.
+
 ## Secrets
 
 The chart can generate its own Kubernetes Secrets, or read secrets that already

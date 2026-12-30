@@ -268,10 +268,9 @@ buckets of `object_store_buckets`, and the store's keys (`access_key_id`, `secre
   run; a run without them stops at plan. Changing it from `true` to `false` deletes the Secret the module wrote:
   create yours after that apply, then apply again.
 
-A missing bucket is created, the blob bucket with its expiry. A bucket that exists is left as it is, lifecycle rules
-included: on a blob bucket you made, add the two expiry rules yourself (prefixes `ttl_s/` and `ttl_l/`, days from
-`blob_storage_ttl_days`), or payloads are kept forever. With Sandboxes, RustFS stays in the cluster for the JuiceFS
-bucket alone.
+A missing bucket is created, the blob bucket with its expiry. An existing external bucket is left unchanged, even if an upgrade recreates the bucket-init Job. On any existing external blob bucket, manage `ttl_s/` and `ttl_l/` using `blob_storage_ttl_days` and add a one-day expiry for `ttl_1d/` without replacing unrelated rules. With Sandboxes, RustFS stays in the cluster for the JuiceFS bucket alone.
+
+For an optional WAL or object-spool rollout, see [Ingestion WAL and object spool](../INGESTION-WAL-SPOOL.md).
 
 ### Helm values layering
 

@@ -100,6 +100,10 @@ Each provider then has its own secret and cluster-access steps, so follow its RE
 - GCP: [`gcp/README.md`](gcp/README.md)
 - OpenShift preview: [`ocp/README.md`](ocp/README.md)
 
+## Optional ingestion features
+
+See [Ingestion WAL and object spool](INGESTION-WAL-SPOOL.md) for release prerequisites, opt-in Helm examples, node disk sizing, and customer-managed blob lifecycle rules.
+
 ## Deployment tiers
 
 | Tier | Description |

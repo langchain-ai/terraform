@@ -344,7 +344,7 @@ variable "blob_storage_min_size_kb" {
 variable "blob_storage_ttl_days" {
   type        = object({ short = number, long = number })
   default     = { short = 14, long = 400 }
-  description = "Days before the blob bucket deletes ttl_s/ (short-lived) and ttl_l/ (long-lived) payloads, as the cloud modules' lifecycle rules do. LangSmith expects the bucket to expire them; match the chart's config.ttl if you change it. RustFS takes them on every apply. An external store takes them once, when the module creates the bucket: a later change, and a bucket of yours, take the rules by hand (put-bucket-lifecycle-configuration), since writing them replaces every rule the bucket has."
+  description = "Days before the blob bucket deletes ttl_s/ (short-lived) and ttl_l/ (long-lived) payloads, as the cloud modules' lifecycle rules do. LangSmith expects the bucket to expire them; match the chart's config.ttl if you change it. RustFS takes them on every apply. A separate rule expires ttl_1d/ objects after one day. An external store takes the rules once, when the module creates the bucket: later changes and buckets you supply need customer-managed lifecycle configuration."
 
   validation {
     condition     = var.blob_storage_ttl_days.short >= 1 && var.blob_storage_ttl_days.long >= var.blob_storage_ttl_days.short
