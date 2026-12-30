@@ -1,0 +1,54 @@
+name: smithtop
+
+# The read-only install dashboard in utils/smithtop. It is Python, outside the Terraform and shell checks in checks.yaml, so it gets its own workflow and paths.
+
+on:
+  pull_request:
+    paths:
+      - "utils/smithtop/**"
+      - ".github/workflows/smithtop.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "utils/smithtop/**"
+      - ".github/workflows/smithtop.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smithtop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smithtop:
+    name: smithtop
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: utils/smithtop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          # The package's pyproject.toml requires uv 0.13.4 or later.
+          version: "0.13.5"
+
+      - name: Ruff
+        run: uv run --group dev ruff check src tests
+
+      # Offline: the tests use a fake cluster and need no cloud or LangSmith instance.
+      - name: Tests
+        run: uv run --group dev pytest -q
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive terraform
