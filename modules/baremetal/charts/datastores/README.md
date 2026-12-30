@@ -66,7 +66,7 @@ refuses anything else.
 | `redis.image`, `.operatorImage`, `.sentinelImage` | the official image, and the OpsTree images the operator drives |
 | `redis.sentinelResources` | each Sentinel's requests and limits (100m, 128Mi: the operator's own replication-with-Sentinel example) |
 | `redis.instances.langsmith`, `.juicefs` | `enabled`, `namespace`, `password`, `persistence` (`rdb` or `aof`), `maxmemoryPolicy`, `allowedCidrs`, `replicas` (operator only), `resources`, `volumeSize` |
-| `rustfs` | `enabled`, `namespace`, `image`, `awsCliImage`, `accessKey`, `secretKey`, `buckets`, `ttlBuckets` (the blob bucket, with LangSmith's `ttl_s/` and `ttl_l/` expiry), `ttlDays`, `abortIncompleteUploadDays`, `allowedCidrs`, `resources`, `volumeSize` |
+| `rustfs` | `enabled`, `namespace`, `image`, `awsCliImage`, `accessKey`, `secretKey`, `buckets`, `ttlBuckets` (the blob bucket, with LangSmith's `ttl_s/`, `ttl_l/`, and one-day `ttl_1d/` expiry), `ttlDays`, `abortIncompleteUploadDays`, `allowedCidrs`, `resources`, `volumeSize` |
 
 `rustfs.abortIncompleteUploadDays` defaults to `0` (disabled). A positive value aborts incomplete
 multipart uploads older than that many days on every bucket. The bucket hook replaces the lifecycle

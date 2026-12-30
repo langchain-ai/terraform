@@ -127,5 +127,4 @@ So storage and compaction work on a deleted project continue for at least an hou
 Traces expire per their tier's TTL, applied by the compaction scheduler. The chart's long-lived retention (400 days by
 default) and SmithDB's own cap (180 days) differ; confirm the effective retention for your version before relying on it.
 The `langsmith-blobs` bucket expires `ttl_s/` and `ttl_l/` payloads as the cloud modules do (`blob_storage_ttl_days`,
-14 and 400 days by default); match them to your trace TTLs. The `smithdb` bucket has no lifecycle rules: SmithDB
-manages its own segments.
+14 and 400 days by default); match them to your trace TTLs. The blob bucket also has a fixed one-day rule for `ttl_1d/`, which includes raw redaction values and default WAL batch objects. The `smithdb` bucket has no expiry rules: SmithDB manages its own segments.

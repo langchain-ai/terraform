@@ -146,7 +146,7 @@ spec:
         {{- include "datastores.claimSpec" (dict "root" $ "ns" $ns "name" "rustfs" "size" .volumeSize) | nindent 8 }}
 {{- /*
 Bucket hooks create missing buckets after RustFS is ready. Only ttlBuckets get object expiry rules
-for LangSmith's ttl_s/ and ttl_l/ payloads; SmithDB manages its own retention. When opted in, every
+for LangSmith's ttl_s/, ttl_l/, and ttl_1d/ payloads; SmithDB manages its own retention. When opted in, every
 bucket aborts abandoned multipart uploads without expiring objects. Buckets with no configured
 rules keep their existing lifecycle configuration.
 */}}
@@ -160,7 +160,10 @@ rules keep their existing lifecycle configuration.
 {{- $rules = append $rules (dict "ID" "abandoned-uploads" "Status" "Enabled" "Filter" (dict "Prefix" "") "AbortIncompleteMultipartUpload" (dict "DaysAfterInitiation" $abortDays)) }}
 {{- end }}
 {{- if has . $ttlBuckets }}
-{{- $rules = concat $rules (list (dict "ID" "ttl-short" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_s/") "Expiration" (dict "Days" $ttl.short)) (dict "ID" "ttl-long" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_l/") "Expiration" (dict "Days" $ttl.long))) }}
+{{- $rules = concat $rules (list
+  (dict "ID" "ttl-short" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_s/") "Expiration" (dict "Days" $ttl.short))
+  (dict "ID" "ttl-long" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_l/") "Expiration" (dict "Days" $ttl.long))
+  (dict "ID" "ttl-one-day" "Status" "Enabled" "Filter" (dict "Prefix" "ttl_1d/") "Expiration" (dict "Days" 1))) }}
 {{- end }}
 {{- $lifecycle := "" }}
 {{- if $rules }}

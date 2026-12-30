@@ -73,7 +73,7 @@ metallb_addresses = ["10.20.0.51-10.20.0.59"]
 # object_store_gi               = 1800         # the object store's volume, from the retained volume (SIZING.md, Object storage)
 # enable_blob_storage           = true         # large payloads to the blob bucket, not Redis
 # blob_storage_min_size_kb      = 20
-# blob_storage_ttl_days         = { short = 14, long = 400 } # expiry of ttl_s/ and ttl_l/
+# blob_storage_ttl_days         = { short = 14, long = 400 } # expiry of ttl_s/ and ttl_l/; ttl_1d/ always uses one day on managed buckets
 
 # ── Optional: Sandboxes and Engine (README, "Sandboxes and Engine") ──────────
 
