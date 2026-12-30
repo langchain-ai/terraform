@@ -16,11 +16,15 @@ Neither feature is enabled by these Terraform modules. Use the examples below on
 | GCP GKE | Increase `gke_disk_size` in `infra/terraform.tfvars` for the application node pool; review the planned node rotation before deploying. |
 | Bare metal / OpenShift | Size the filesystem kubelet uses for pods and the container runtime on the eligible workers. The bare-metal Terraform budget does not account for these WAL/spool ephemeral-storage settings. |
 
+## Apply Helm overrides
+
+On AWS, GCP, and bare metal, edit `helm/values/langsmith-values-local.yaml` in your provider directory. On AWS and GCP, run `make init-values` after every edit to regenerate the merged values before rendering them or running `make deploy`. This applies to worker preparation, writer enablement, rollback, and object spooling. On bare metal, `make deploy` runs `make init-values` automatically. On OpenShift preview, edit `helm/values/values-overrides.yaml` and use `helm/scripts/deploy.sh`.
+
 ## Roll out WAL batching to one tenant
 
 WAL batching requires SmithDB ingestion, disabled ClickHouse ingestion, and enabled ingest-queue workers. Verify the existing deployment values meet those requirements; do not use this example to switch a live trace store. With the chart's default `emptyDir`, acknowledged writes not yet uploaded can be lost on eviction, node loss, or forced termination. Keep the chart's graceful shutdown settings, and choose storage and a recovery approach appropriate to your durability requirements before enabling WAL.
 
-1. Merge the following worker-only settings into `helm/values/langsmith-values-local.yaml` on AWS, GCP, or bare metal (OpenShift preview uses `helm/values/values-overrides.yaml`). Deploy and wait for all ingest-queue workers to roll out with the compatible batch handlers.
+1. Add the worker-only settings below to your Helm overrides. Deploy and wait for all ingest-queue workers to roll out with the compatible batch handlers.
 
    ```yaml
    ingestQueue:
