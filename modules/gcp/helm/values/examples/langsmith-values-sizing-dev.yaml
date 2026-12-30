@@ -190,7 +190,8 @@ fleetToolServer:
         cpu: "500m"
         memory: "1Gi"
       limits:
-        cpu: "1"
+        # On 1 CPU it starts in about 60 s, which is where the chart's startup probe restarts it.
+        cpu: "2"
         memory: "2Gi"
 
 fleetTriggerServer:
