@@ -73,8 +73,8 @@ run "envoy_ingress_plans_the_gateway_delete" {
   }
 
   assert {
-    condition     = helm_release.envoy_gateway[0].version == "v1.9.2"
-    error_message = "The Envoy Gateway chart is not pinned to v1.9.2"
+    condition     = helm_release.envoy_gateway[0].version == "v1.9.4"
+    error_message = "The Envoy Gateway chart is not pinned to v1.9.4"
   }
 
   # Helm does not upgrade CRDs, so the module applies them and the chart skips its copy.
@@ -87,9 +87,9 @@ run "envoy_ingress_plans_the_gateway_delete" {
   assert {
     condition = (
       strcontains(null_resource.install_gateway_api_crds[0].triggers["crds_url"], "/v1.6.1/standard-install.yaml")
-      && strcontains(null_resource.install_envoy_gateway_crds[0].triggers["crds_url"], "/v1.9.2/envoy-gateway-crds.yaml")
+      && strcontains(null_resource.install_envoy_gateway_crds[0].triggers["crds_url"], "/v1.9.4/envoy-gateway-crds.yaml")
     )
-    error_message = "The CRD steps do not pin Gateway API v1.6.1 and the Envoy Gateway v1.9.2 CRDs"
+    error_message = "The CRD steps do not pin Gateway API v1.6.1 and the Envoy Gateway v1.9.4 CRDs"
   }
 }
 
