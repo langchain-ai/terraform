@@ -6,11 +6,14 @@
 locals {
   # Gateway API standard channel. Envoy Gateway v1.9 needs Gateway API v1.6, and
   # the upstream upgrade order is Gateway API first, then Envoy Gateway.
-  gateway_api_crds_url = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
+  gateway_api_crds_url    = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
+  gateway_api_crds_sha256 = "24d931f22abd8e40c973264319ead7cfa09d0fb7716b7ab1ee2ff174cb063a73"
 
-  envoy_gateway_version = "v1.9.2"
+  envoy_gateway_version = "v1.9.4"
   # The Envoy Gateway CRDs of that release, without the Gateway API CRDs.
-  envoy_gateway_crds_url = "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
+  # Change the digest together with the version.
+  envoy_gateway_crds_url    = "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
+  envoy_gateway_crds_sha256 = "b339119f8f3a4046688fc96837b4129553f42c9998976913ef9dff25694d85cc"
 
   # Every kubectl provisioner in this module starts with this. Without it kubectl
   # uses whatever context the operator's kubeconfig happens to have selected,
@@ -26,6 +29,21 @@ locals {
     trap 'rm -f "$KUBECONFIG"' EXIT
     gcloud container clusters get-credentials ${var.cluster_name} \
       --region ${var.region} --project ${var.project_id} --quiet || exit 1
+  EOT
+
+  # Defines apply_crds <url> <sha256>, which refuses a file that does not match its pinned digest.
+  apply_crds = <<-EOT
+    apply_crds() {
+      crds="$(mktemp -t ls-crds.XXXXXX)"
+      trap 'rm -f "$KUBECONFIG" "$crds"' EXIT
+      curl -fsSL --retry 3 -o "$crds" "$1" || return 1
+      sum="$( (shasum -a 256 "$crds" 2>/dev/null || sha256sum "$crds") | cut -d' ' -f1)"
+      if [ "$sum" != "$2" ]; then
+        echo "ERROR: $1 has sha256 $sum, expected $2" >&2
+        return 1
+      fi
+      kubectl apply --server-side --force-conflicts -f "$crds"
+    }
   EOT
 }
 
@@ -49,9 +67,10 @@ resource "null_resource" "install_gateway_api_crds" {
         sleep 2
       done
       
+      ${local.apply_crds}
       # Install Gateway API CRDs. Server-side apply with --force-conflicts takes
       # over the fields that an earlier client-side apply or Helm wrote.
-      kubectl apply --server-side --force-conflicts -f ${local.gateway_api_crds_url}
+      apply_crds ${local.gateway_api_crds_url} ${local.gateway_api_crds_sha256}
     EOT
   }
 
@@ -71,7 +90,8 @@ resource "null_resource" "install_envoy_gateway_crds" {
   provisioner "local-exec" {
     command = <<-EOT
       ${local.kubectl_creds}
-      kubectl apply --server-side --force-conflicts -f ${local.envoy_gateway_crds_url}
+      ${local.apply_crds}
+      apply_crds ${local.envoy_gateway_crds_url} ${local.envoy_gateway_crds_sha256}
     EOT
   }
 
