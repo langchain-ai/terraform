@@ -278,8 +278,8 @@ fi
 
 # ── Resolve cluster from tfvars + terraform output ────────────────────────────
 _cluster_name="$(terraform -chdir="$INFRA_DIR" output -raw cluster_name 2>/dev/null || true)"
-_project_id="$(awk -F= '/^[[:space:]]*project_id[[:space:]]*=/{gsub(/[ "]/, "", $2); print $2; exit}' "$INFRA_DIR/terraform.tfvars" 2>/dev/null || true)"
-_region="$(awk -F= '/^[[:space:]]*region[[:space:]]*=/{gsub(/[ "]/, "", $2); print $2; exit}' "$INFRA_DIR/terraform.tfvars" 2>/dev/null || true)"
+_project_id="$(_parse_tfvar project_id)"
+_region="$(_parse_tfvar region)"
 _region="${_region:-us-west2}"
 
 if [[ -z "$_cluster_name" ]]; then

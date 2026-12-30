@@ -120,7 +120,7 @@ sizing_profile = "production"   # default | minimum | dev | production | product
 |---|---|
 | `default` | Chart defaults — quick tests, no overlay applied |
 | `minimum` | Absolute floor — fits e2-standard-4; use for cost parking or CI smoke tests |
-| `dev` | Single replica, minimal resources — dev/CI environments |
+| `dev` | Single replica, no autoscaling except for the Deployments and Fleet add-ons, minimal resources — dev/CI environments |
 | `production` | Multi-replica with HPA — recommended for real workloads |
 | `production-large` | High-memory / high-CPU — 50+ users or 1000+ traces/sec |
 
@@ -149,7 +149,7 @@ make apply
 
 # Configure
 cd modules/gcp/infra
-cp terraform.tfvars.example terraform.tfvars
+cp terraform.tfvars.dev terraform.tfvars   # or .production; .example explains every option
 # Edit terraform.tfvars with your values
 
 # Direct Terraform (equivalent)
@@ -487,4 +487,4 @@ make uninstall    # or: helm/scripts/uninstall.sh
 make destroy
 ```
 
-> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` before running `make destroy` in production.
+> Set `gke_deletion_protection = false` and `postgres_deletion_protection = false` before running `make destroy` in production. To delete the traces bucket too, set `storage_force_destroy = true`. Apply the changes first, as in [TEARDOWN.md](TEARDOWN.md).

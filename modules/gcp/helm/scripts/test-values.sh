@@ -167,7 +167,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-db ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sizing-dev sso in-cluster-db ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -193,6 +193,7 @@ case_tfvars() {
     smithdb) printf '%s\n' 'enable_smithdb = true' 'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' ;;
     sizing-production) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' ;;
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
+    sizing-dev) echo 'sizing_profile = "dev"' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     in-cluster-db) printf '%s\n' 'postgres_source = "in-cluster"' 'redis_source = "in-cluster"' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
@@ -424,6 +425,12 @@ check_case() {
       ;;
     sizing-production) expect_order "$dir" production ;;
     sizing-minimum) expect_order "$dir" minimum ;;
+    sizing-dev)
+      expect_order "$dir" dev
+      if grep -q '^kind: HorizontalPodAutoscaler' "$out"; then
+        echo "the dev profile runs an autoscaler"
+      fi
+      ;;
     sso)
       [[ "$(value "$dir" config oauth enabled || true)" == true ]] || echo "config.oauth.enabled is not true"
       [[ "$(value "$dir" config basicAuth enabled || true)" == false ]] || echo "config.basicAuth.enabled is not false"
@@ -640,6 +647,25 @@ order=$(awk -v kube='"$SCRIPT_DIR/get-kubeconfig.sh"' '
 ' "$SCRIPT_DIR/deploy.sh")
 [[ "$order" == ok ]] || problems+=("the lines are out of order: $order")
 report "deploy.sh checks the ClickHouse Secret in this cluster before the Helm upgrade" ${problems[@]+"${problems[@]}"}
+
+# A setting can have a comment on its line, as region does in terraform.tfvars.production.
+problems=()
+dir="$TEST_TMP/kubeconfig"
+mkdir -p "$dir/helm/scripts" "$dir/infra/scripts" "$dir/bin"
+cp "$SCRIPT_DIR/get-kubeconfig.sh" "$dir/helm/scripts/"
+cp "$MODULE_DIR/infra/scripts/_common.sh" "$dir/infra/scripts/"
+printf '%s\n' 'project_id = "acme-project" # shared' 'region = "europe-west1" # closest to your users' > "$dir/infra/terraform.tfvars"
+printf '#!/usr/bin/env bash\necho "$*" > "%s/gcloud-args"\n' "$dir" > "$dir/bin/gcloud"
+chmod +x "$dir/bin/gcloud"
+PATH="$dir/bin:$STUB_BIN:$PATH" bash "$dir/helm/scripts/get-kubeconfig.sh" acme-gke > "$dir/log" 2>&1 || problems+=("get-kubeconfig.sh failed: $(tail -n 1 "$dir/log")")
+want="container clusters get-credentials acme-gke --region europe-west1 --project acme-project"
+[[ "$(cat "$dir/gcloud-args" 2>/dev/null)" == "$want" ]] || problems+=("get-kubeconfig.sh ran gcloud $(cat "$dir/gcloud-args" 2>/dev/null)")
+# deploy.sh passes its own reading of both settings.
+grep -E '^(_project_id|_region)=' "$SCRIPT_DIR/deploy.sh" > "$dir/deploy-lines"
+# shellcheck disable=SC1091,SC2154
+got=$(INFRA_DIR="$dir/infra"; source "$dir/deploy-lines"; echo "$_region $_project_id")
+[[ "$got" == "europe-west1 acme-project" ]] || problems+=("deploy.sh reads $got")
+report "a comment after region or project_id is not part of the value" ${problems[@]+"${problems[@]}"}
 
 # ── The example files ─────────────────────────────────────────────────────────
 problems=()

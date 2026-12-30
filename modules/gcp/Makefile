@@ -83,6 +83,10 @@ tf: ## Any terraform command in infra/ (make tf ARGS="state list")
 preflight: ## Run GCP infra preflight checks (ARGS="--domain <d>" / "--create-test-resources")
 	$(INFRA_DIR)/scripts/preflight.sh $(ARGS)
 
+.PHONY: test-tfvars-templates
+test-tfvars-templates: ## Plan with each terraform.tfvars.<profile> file, using mock providers (no GCP calls)
+	$(INFRA_DIR)/scripts/test-tfvars-templates.sh
+
 kubeconfig: ## Fetch kubeconfig for the GKE cluster
 	$(HELM_DIR)/scripts/get-kubeconfig.sh
 
