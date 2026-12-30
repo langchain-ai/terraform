@@ -10,7 +10,7 @@
 .PHONY: help quickstart status status-quick setup-env secrets init plan apply destroy tf \
         preflight kubeconfig \
         init-values test-values deploy uninstall deploy-all \
-        patch-lgp
+        patch-lgp clean
 
 INFRA_DIR := infra
 HELM_DIR  := helm
@@ -108,3 +108,8 @@ patch-lgp: ## Patch LGP CRs for minimum/dev profiles (right-sizes redis sidecars
 # ── Combo Targets ─────────────────────────────────────────────────────────────
 
 deploy-all: apply init-values deploy ## Full deploy: infra apply → init-values → helm deploy
+
+# ── Cleanup ───────────────────────────────────────────────────────────────────
+
+clean: ## Remove local generated files after teardown (state, tfvars, Helm values)
+	$(INFRA_DIR)/scripts/clean.sh
