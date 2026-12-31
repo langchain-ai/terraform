@@ -5,19 +5,11 @@
 #
 # ── Deployment Tier Guide ─────────────────────────────────────────────────────
 #
-# Tier 1 — Cloud SQL, in-cluster Redis + ClickHouse (dev/POC only)
-#   redis_source      = "in-cluster"
-#   clickhouse_source = "in-cluster"
-#   No Memorystore or external ClickHouse provisioned.
-#   ⚠ Not for production — Redis and ClickHouse have no HA, no managed backups, no SLAs.
-#
-# Tier 2 — Cloud SQL + external Redis, in-cluster ClickHouse (quick-start)
-#   redis_source      = "external"   → Memorystore (private IP)
+# Tier 1 — Cloud SQL + Memorystore, in-cluster ClickHouse (quick-start)
 #   clickhouse_source = "in-cluster"
 #   ⚠ In-cluster ClickHouse is dev/POC only — single pod, no replication.
 #
-# Tier 3 — All external (production recommended)
-#   redis_source      = "external"
+# Tier 2 — All external (production recommended)
 #   clickhouse_source = "langsmith-managed"  (or "external" for self-hosted)
 #   See: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
 #
@@ -135,9 +127,7 @@ postgres_deletion_protection = true                 # Blocks Terraform and the C
 #------------------------------------------------------------------------------
 # Optional: Redis Configuration
 #------------------------------------------------------------------------------
-# "external" — Memorystore (recommended)
-# "in-cluster" — Redis runs as a pod inside GKE (dev/POC only)
-redis_source            = "external"
+# Memorystore with private IP.
 redis_version           = "REDIS_7_2"
 redis_memory_size       = 5    # GB
 redis_high_availability = true # Standard HA tier

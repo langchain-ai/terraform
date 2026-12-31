@@ -141,7 +141,6 @@ name_prefix = "vt"
 environment = "test"
 region = "us-west2"
 tls_certificate_source = "letsencrypt"
-redis_source = "external"
 langsmith_admin_email = "admin@example.com"'
 # name=value; a name ending in .json answers terraform output -json.
 WI_SA="values-test@values-test-project.iam.gserviceaccount.com"
@@ -166,7 +165,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso in-cluster-redis ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -193,7 +192,6 @@ case_tfvars() {
     sizing-production) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' ;;
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
-    in-cluster-redis) echo 'redis_source = "in-cluster"' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
       'enable_insights = true' 'enable_polly = true' 'enable_sandboxes = true' 'enable_smithdb = true' \
       'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' 'enable_sso_oidc = true' ;;
@@ -368,6 +366,10 @@ check_case() {
       ! has "$out" Deployment langsmith-host-backend || echo "Deployments are off, but host-backend is rendered"
       [[ "$(value "$dir" postgres external existingSecretName || true)" == langsmith-postgres-credentials ]] ||
         echo "postgres.external.existingSecretName is not langsmith-postgres-credentials"
+      [[ "$(value "$dir" redis external existingSecretName || true)" == langsmith-redis-credentials ]] ||
+        echo "redis.external.existingSecretName is not langsmith-redis-credentials"
+      ! has "$out" StatefulSet langsmith-postgres || echo "a Postgres StatefulSet rendered"
+      ! has "$out" StatefulSet langsmith-redis || echo "a Redis StatefulSet rendered"
       [[ "$(value "$dir" config blobStorage bucketName || true)" == values-test-blob ]] || echo "config.blobStorage.bucketName is not values-test-blob"
       [[ "$(_values_resolved "$dir/values/$_VALUES_OVERRIDES" langsmith_domain)" == "$([[ "$name" == ip ]] || echo langsmith.example.com)" ]] ||
         echo "the header does not record the langsmith_domain output"
@@ -428,10 +430,6 @@ check_case() {
       [[ "$(value "$dir" config basicAuth enabled || true)" == false ]] || echo "config.basicAuth.enabled is not false"
       grep -q 'name: langsmith-config$' <<< "$(manifest "$out" Deployment langsmith-backend | grep -A4 'name: OAUTH_CLIENT_ID$')" ||
         echo "the backend does not read OAUTH_CLIENT_ID from the Secret langsmith-config"
-      ;;
-    in-cluster-redis)
-      ! has "$out" StatefulSet langsmith-postgres || echo "a Postgres StatefulSet rendered"
-      has "$out" StatefulSet langsmith-redis || echo "in-cluster Redis: no StatefulSet rendered"
       ;;
     all)
       expect_order "$dir" production

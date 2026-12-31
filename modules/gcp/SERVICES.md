@@ -68,12 +68,13 @@ Secret Manager for optional secret storage (no SSM/ESO required for core secrets
 - **What**: Relational DB — orgs, users, projects, API keys, settings
 - **Default size**: `db-custom-2-8192` (2 vCPU, 8 GB) · private IP only · port 5432
 - **HA**: REGIONAL availability (automatic failover to standby replica)
-- **Secret flow**: Terraform writes connection URL directly to `langsmith-postgres` K8s Secret in k8s-bootstrap module
+- **Secret flow**: Terraform writes connection URL directly to `langsmith-postgres-credentials` K8s Secret in k8s-bootstrap module
 
 ### Memorystore Redis
 - **What**: Queue + cache — trace ingestion queue, pub/sub, short-lived cache
 - **Default size**: 5 GB · STANDARD_HA tier · private IP only · port 6379
-- **Secret flow**: Terraform writes connection URL directly to `langsmith-redis` K8s Secret in k8s-bootstrap module
+- **Cluster mode**: off, because LangSmith and the add-ons that share this instance each use a separate logical database, and cluster mode has only one
+- **Secret flow**: Terraform writes connection URL directly to `langsmith-redis-credentials` K8s Secret in k8s-bootstrap module
 - **Note**: No auth token required — access is controlled by VPC private IP only
 
 ### Cloud Storage Bucket

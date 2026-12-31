@@ -98,16 +98,9 @@ variable "postgres_connection_url" {
 #------------------------------------------------------------------------------
 # Redis Credentials
 #------------------------------------------------------------------------------
-variable "use_managed_redis" {
-  description = "Whether using managed Redis (Memorystore). When false, skips Redis secret creation."
-  type        = bool
-  default     = true
-}
-
 variable "redis_connection_url" {
-  description = "Redis connection URL (format: redis://host:port) - only used when use_managed_redis = true"
+  description = "Redis connection URL (format: redis://host:port)"
   type        = string
-  default     = ""
   sensitive   = true
 }
 

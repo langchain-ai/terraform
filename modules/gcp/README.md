@@ -20,7 +20,7 @@ This directory contains the Terraform configuration to deploy LangSmith on GCP. 
 
 | Tier | Postgres | Redis | ClickHouse | Use case |
 |------|---------|-------|-----------|---------|
-| **Light** | Cloud SQL (small instance) | In-cluster pod | In-cluster pod | Demo / POC |
+| **Light** | Cloud SQL (small instance) | Memorystore (small instance) | In-cluster pod | Demo / POC |
 | **Production** | Cloud SQL (private IP) | Memorystore (private IP) | [LangChain Managed](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse) | Scalable / persistent |
 
 > **Blob storage is always required.** Trace payloads must go to GCS — never to ClickHouse.
@@ -181,9 +181,6 @@ zone   = "us-west2-a"
 # PostgreSQL (Cloud SQL)
 postgres_password = "<strong-password>"   # or: export TF_VAR_postgres_password=...
 
-# Redis
-redis_source = "external"
-
 # ClickHouse (in-cluster is default)
 clickhouse_source = "in-cluster"
 
@@ -300,7 +297,7 @@ kubectl get certificate -n langsmith
 
 The values files hold no secrets. The base values set `config.existingSecretName: langsmith-config`, and `make deploy` writes that Secret from the `TF_VAR_*` values that `source infra/scripts/setup-env.sh` exports from Secret Manager: the license key, the API key salt, the JWT secret, the admin password, the OIDC client, and the encryption keys of the enabled features.
 
-`make init-values` merges the overrides file in the order 0.17 layered its files, so a later source wins: the values from the Terraform outputs (hostname, admin email, GCS bucket, Gateway, Workload Identity, sandboxes, in-cluster Redis), the `sizing_profile` example, the example of each enabled feature, SmithDB, then `langsmith-values-local.yaml`. While Fleet is on, `hostBackend.enabled` is set after every file. The header of the file lists the sources in that order, and the inputs of the file.
+`make init-values` merges the overrides file in the order 0.17 layered its files, so a later source wins: the values from the Terraform outputs (hostname, admin email, GCS bucket, Gateway, Workload Identity, sandboxes), the `sizing_profile` example, the example of each enabled feature, SmithDB, then `langsmith-values-local.yaml`. While Fleet is on, `hostBackend.enabled` is set after every file. The header of the file lists the sources in that order, and the inputs of the file.
 
 ### Change a value
 
@@ -388,6 +385,8 @@ Can't use Cloud SQL? Stay on 0.18, or install with the Helm chart and [connect i
 
 From 0.19 the module always creates Cloud SQL, and `postgres_source = "in-cluster"` fails at plan. The in-cluster database keeps running until `make deploy`, which points LangSmith at the new instance. Writes made after the dump are not copied, so LangSmith is down until the move is done. The commands use the default namespace and release name, `langsmith`.
 
+If Redis is in-cluster too, first do step 1 of [Move an in-cluster Redis to Memorystore](#move-an-in-cluster-redis-to-memorystore): the queue cannot drain once LangSmith stops.
+
 1) Stop LangSmith, so nothing writes to the database. `make deploy` creates the Deployments again:
 
 ```bash
@@ -443,6 +442,23 @@ kubectl delete pod -n langsmith pg-restore
 kubectl delete pvc -n langsmith data-langsmith-postgres-0
 ```
 
+### Move an in-cluster Redis to Memorystore
+
+From 0.19 the module always creates Memorystore, and `redis_source = "in-cluster"` fails at plan. Redis holds queues and caches, so there is no data to copy. Runs still in the old queue when you run `make deploy` are lost.
+
+This covers LangSmith's main Redis. Each agent deployment still runs its own Redis pod, and so do Insights and Chat with `enable_insights` or `enable_polly`.
+
+If PostgreSQL is in-cluster too, do step 1 before you follow "Move an in-cluster PostgreSQL to Cloud SQL". Remove both lines there, and its apply and deploy also move Redis.
+
+1) Stop sending traces, and wait until the last ones show in LangSmith.
+2) Remove `redis_source = "in-cluster"` from `infra/terraform.tfvars`, then run `source infra/scripts/setup-env.sh` and `make apply`. It creates the Memorystore instance, 5 GB with high availability by default. For a dev install, set `redis_memory_size = 2` and `redis_high_availability = false` first.
+3) Run `make init-values` and `make deploy`. The deploy removes the in-cluster Redis and keeps its volume.
+4) When new traces show in LangSmith, delete the old volume:
+
+```bash
+kubectl delete pvc -n langsmith data-langsmith-redis-0
+```
+
 ---
 
 ## Pass 3 — LangSmith Deployments (Optional)
@@ -496,7 +512,7 @@ make deploy
 | `postgres_high_availability` | `true` | no | Enable Cloud SQL HA (regional standby) |
 | `postgres_deletion_protection` | `true` | no | Block deletion of the Cloud SQL instance from both Terraform and the Cloud SQL API; set `false` and apply before a destroy |
 | `postgres_password` | `""` | yes | PostgreSQL password — use `TF_VAR_postgres_password` |
-| `redis_source` | `external` | no | `external` (Memorystore) or `in-cluster` (Helm) |
+| `redis_source` | `external` | no | Only `external` (Memorystore) from 0.19; `in-cluster` fails at plan. See [Move an in-cluster Redis to Memorystore](#move-an-in-cluster-redis-to-memorystore) |
 | `redis_version` | `REDIS_7_0` | no | Redis version for Memorystore |
 | `redis_memory_size` | `5` | no | Memorystore Redis memory size in GB |
 | `redis_high_availability` | `true` | no | Enable Memorystore HA tier (Standard HA) |

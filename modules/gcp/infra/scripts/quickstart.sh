@@ -106,6 +106,13 @@ _section() {
 
 PG_VERSION=""
 if [[ -f "$OUTPUT" ]]; then
+  if [[ "$(_parse_tfvar redis_source)" == "in-cluster" ]]; then
+    _red "  ERROR: redis_source = \"in-cluster\" was removed in 0.19."; echo ""
+    printf "  Let the LangSmith queues drain before you remove the line: the next deploy points\n"
+    printf "  LangSmith at a new, empty Memorystore instance. See \"Move an in-cluster Redis to\n"
+    printf "  Memorystore\" in README.md.\n"
+    exit 1
+  fi
   if [[ "$(_parse_tfvar postgres_source)" == "in-cluster" ]]; then
     _red "  ERROR: postgres_source = \"in-cluster\" was removed in 0.19."; echo ""
     printf "  Back up the database before you remove the line: the next deploy points LangSmith\n"
@@ -250,22 +257,8 @@ fi
 
 _section "4. Backend Services"
 
-if [[ "$PROFILE" == "prod" ]]; then
-  echo ""
-  printf "  $(_dim "PostgreSQL runs on Cloud SQL. Memorystore is recommended for Redis.")\n"
-  REDIS_SOURCE="external"
-
-  if ! _ask_yn "Use external Redis (Memorystore)?" "y"; then
-    REDIS_SOURCE="in-cluster"
-  fi
-else
-  _ask_choice "Redis (PostgreSQL runs on Cloud SQL):" \
-    "Memorystore — external and managed by Google (recommended even for dev)" \
-    "In-cluster — runs as a pod (simplest, least durable)"
-
-  REDIS_SOURCE="external"
-  [[ "$_CHOICE" == "2" ]] && REDIS_SOURCE="in-cluster"
-fi
+echo ""
+printf "  $(_dim "PostgreSQL runs on Cloud SQL, and Redis on Memorystore.")\n"
 
 # Postgres sizing
 PG_TIER="db-custom-2-8192"
@@ -290,11 +283,9 @@ fi
 
 # Redis sizing
 REDIS_MEMORY=5
-if [[ "$REDIS_SOURCE" == "external" ]]; then
-  [[ "$PROFILE" != "prod" ]] && REDIS_MEMORY=2
-  _ask_int "Memorystore memory size (GB)" "$REDIS_MEMORY"
-  REDIS_MEMORY="$_REPLY"
-fi
+[[ "$PROFILE" != "prod" ]] && REDIS_MEMORY=2
+_ask_int "Memorystore memory size (GB)" "$REDIS_MEMORY"
+REDIS_MEMORY="$_REPLY"
 
 # ClickHouse
 echo ""
@@ -504,8 +495,6 @@ gke_deletion_protection = $( [[ "$PROFILE" == "prod" ]] && echo "true" || echo "
 #------------------------------------------------------------------------------
 # Backend Services
 #------------------------------------------------------------------------------
-redis_source = "${REDIS_SOURCE}"
-
 # PostgreSQL (Cloud SQL)
 postgres_tier                = "${PG_TIER}"
 postgres_disk_size           = ${PG_DISK}
@@ -518,16 +507,11 @@ if [[ -n "$PG_VERSION" ]]; then
   echo "postgres_version = \"${PG_VERSION}\"" >> "$OUTPUT"
 fi
 
-if [[ "$REDIS_SOURCE" == "external" ]]; then
-  cat >> "$OUTPUT" << TFVARS
+cat >> "$OUTPUT" << TFVARS
 
 # Redis (Memorystore)
 redis_memory_size       = ${REDIS_MEMORY}
 redis_high_availability = $( [[ "$PROFILE" == "prod" ]] && echo "true" || echo "false" )
-TFVARS
-fi
-
-cat >> "$OUTPUT" << TFVARS
 
 # ClickHouse
 clickhouse_source = "${CH_SOURCE}"
@@ -619,7 +603,7 @@ printf "  %-22s %s\n" "Region:"     "${REGION} / ${ZONE}"
 printf "  %-22s %s\n" "Admin email:" "$ADMIN_EMAIL"
 printf "  %-22s %s\n" "GKE:"        "$( [[ "$USE_AUTOPILOT" == "true" ]] && echo "Autopilot" || echo "Standard (${MACHINE_TYPE})" )"
 printf "  %-22s %s\n" "PostgreSQL:" "external (Cloud SQL)"
-printf "  %-22s %s\n" "Redis:"      "$REDIS_SOURCE"
+printf "  %-22s %s\n" "Redis:"      "external (Memorystore)"
 printf "  %-22s %s\n" "ClickHouse:" "$CH_SOURCE"
 printf "  %-22s %s\n" "TLS:"        "$TLS_SOURCE"
 [[ -n "$DOMAIN" ]] && printf "  %-22s %s\n" "Domain:" "$DOMAIN"

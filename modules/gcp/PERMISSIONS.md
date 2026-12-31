@@ -25,7 +25,7 @@ The predefined set, and the configuration that needs each role:
 | `roles/serviceusage.serviceUsageAdmin` | Enabling the project's APIs | Always |
 | `roles/storage.admin` | GCS buckets, and the bucket-level role grants | Always |
 | `roles/cloudsql.admin` | Cloud SQL instances, databases, and users | Always |
-| `roles/redis.admin` | Memorystore instance | `redis_source = "external"` (the default) |
+| `roles/redis.admin` | Memorystore instance | Always |
 | `roles/servicenetworking.networksAdmin` | VPC peering for Cloud SQL and Memorystore private IP | Always |
 | `roles/secretmanager.admin` | Secret Manager secret | `enable_secret_manager_module = true` |
 | `roles/dns.admin` | Cloud DNS zone and records | `enable_dns_module = true` |
@@ -85,6 +85,7 @@ resourcemanager.projects.setIamPolicy
 serviceusage.services.enable
 cloudsql.instances.create
 cloudsql.databases.create
+redis.instances.create
 servicenetworking.services.addPeering
 compute.globalAddresses.create
 ```
@@ -93,7 +94,6 @@ It adds these for the matching configuration:
 
 | Configuration | Permissions added |
 |---------------|------------------|
-| `redis_source = "external"` | `redis.instances.create` |
 | `enable_secret_manager_module = true` | `secretmanager.secrets.create` |
 | `enable_dns_module = true` | `dns.managedZones.create`, `dns.resourceRecordSets.create` |
 | `enable_dns_module = true`, unless `dns_create_certificate = false` | `compute.sslCertificates.create` |

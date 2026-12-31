@@ -89,7 +89,7 @@ Review the plan. Expected resource categories:
 - Memorystore Redis instance
 - Cloud Storage bucket + lifecycle rules
 - GCP service account + IAM bindings (storage.objectAdmin; secretmanager.secretAccessor only with `grant_project_secret_accessor = true`)
-- Kubernetes namespace `langsmith`, K8s Secrets (`langsmith-postgres`, `langsmith-redis`)
+- Kubernetes namespace `langsmith`, K8s Secrets (`langsmith-postgres-credentials`, `langsmith-redis-credentials`)
 - Helm releases: ESO (external-secrets), optionally KEDA, optionally cert-manager
 - Envoy Gateway (GatewayClass + Gateway resources)
 - GCP API enablement (12 services)
@@ -136,7 +136,7 @@ kubectl get pods -n envoy-gateway-system  # Envoy Gateway controller
 kubectl get all -n langsmith
 kubectl get secret -n langsmith
 ```
-Expected: namespace exists, `langsmith-postgres` and `langsmith-redis` secrets present.
+Expected: namespace exists, `langsmith-postgres-credentials` and `langsmith-redis-credentials` secrets present.
 
 ### Workload Identity
 ```bash
@@ -327,8 +327,8 @@ Core secrets are written as K8s Secrets by the k8s-bootstrap Terraform module:
 
 | K8s Secret | Namespace | Contents |
 |------------|-----------|---------|
-| `langsmith-postgres` | `langsmith` | `connection_url` — full Postgres connection string |
-| `langsmith-redis` | `langsmith` | `connection_url` — Redis connection URL |
+| `langsmith-postgres-credentials` | `langsmith` | `connection_url` — full Postgres connection string |
+| `langsmith-redis-credentials` | `langsmith` | `connection_url` — Redis connection URL |
 
 The Helm values hold no secrets. `make deploy` writes them into the `langsmith-config` Secret from the `TF_VAR_*` values that `source infra/scripts/setup-env.sh` exports from Secret Manager, and the chart reads them from it (`config.existingSecretName`):
 

@@ -45,7 +45,7 @@ kubectl get namespaces
 
 **Data warning:** Teardown permanently deletes the Cloud SQL instance, GCS bucket contents, and Secret Manager secrets. Export any data you need to retain before proceeding.
 
-**In-cluster PostgreSQL:** 0.19 rejects `postgres_source = "in-cluster"`, so tear down such an install from the 0.18 checkout that created it.
+**In-cluster PostgreSQL or Redis:** 0.19 rejects `postgres_source = "in-cluster"` and `redis_source = "in-cluster"`, so tear down such an install from the 0.18 checkout that created it.
 
 ---
 

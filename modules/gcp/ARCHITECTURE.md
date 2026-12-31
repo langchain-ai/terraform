@@ -42,19 +42,19 @@ LangSmith is deployed in three passes. Each pass adds a capability layer on top 
 
 ## Deployment Tiers
 
-### Light Deploy (Cloud SQL, Redis and ClickHouse In-Cluster)
+### Light Deploy (ClickHouse In-Cluster)
 
 ```
 VPC
 ├── subnet (10.0.0.0/20 — GKE nodes)
 └── Private service connection (VPC peering to Google managed network)
-    └── Cloud SQL PostgreSQL   (private IP)
+    ├── Cloud SQL PostgreSQL   (private IP)
+    └── Memorystore Redis      (private IP)
 
 GKE Cluster
 ├── langsmith namespace
 │   ├── frontend / backend / platform-backend / queue / ace-backend
-│   ├── clickhouse   (in-cluster)
-│   └── redis        (in-cluster)
+│   └── clickhouse   (in-cluster)
 ├── cert-manager
 ├── keda
 └── envoy-gateway-system
@@ -64,7 +64,6 @@ GCS Bucket  (trace payloads — always external)
 
 Set in `terraform.tfvars`:
 ```hcl
-redis_source      = "in-cluster"
 clickhouse_source = "in-cluster"
 ```
 
@@ -100,7 +99,7 @@ GCS Bucket  (Workload Identity — no static HMAC keys for GCS SA auth)
 | Services | `10.8.0.0/20` | GKE ClusterIP services (secondary range) |
 | Private service connection | `/16` allocated by Google | Cloud SQL, Memorystore private IPs |
 
-Cloud SQL and Memorystore are accessed exclusively via private IP. No public endpoints are created for database or cache resources. A **private service connection** (VPC peering to Google's managed network) is established by the networking module whenever `postgres_source = "external"`, `redis_source = "external"`, or `enable_sandboxes = true` for the dedicated JuiceFS metadata Redis.
+Cloud SQL and Memorystore are accessed exclusively via private IP. No public endpoints are created for database or cache resources. A **private service connection** (VPC peering to Google's managed network) is always established by the networking module.
 
 ---
 
@@ -161,7 +160,7 @@ google_project_service (APIs enabled)
         ├── module.gke_cluster
         │     └── null_resource.wait_for_cluster
         │           ├── module.cloudsql      (always)
-        │           ├── module.redis         (count = redis_source    == "external")
+        │           ├── module.redis         (always)
         │           ├── module.storage
         │           ├── module.iam           (count = enable_gcp_iam_module)
         │           ├── module.secrets       (count = enable_secret_manager_module)

@@ -102,7 +102,7 @@ locals {
   workload_identity_gsa_account_id = "${var.name_prefix}-langsmith"
   workload_identity_gsa_email      = "${local.workload_identity_gsa_account_id}@${var.project_id}.iam.gserviceaccount.com"
 
-  redis_connection_url = var.redis_source == "external" ? "redis://${module.redis[0].host}:${module.redis[0].port}" : ""
+  redis_connection_url = "redis://${module.redis[0].host}:${module.redis[0].port}"
 
   # DB 0 is reserved for the main LangSmith install.
   redis_db_fleet    = 1
@@ -743,12 +743,13 @@ module "cloudsql" {
 }
 
 #------------------------------------------------------------------------------
-# Redis Module (only created when using external Redis)
+# Redis Module
 # Memorystore Redis requires private service access
 #------------------------------------------------------------------------------
 module "redis" {
   source = "./modules/redis"
-  count  = var.redis_source == "external" ? 1 : 0
+  # The count keeps the module.redis[0] address that existing state holds.
+  count = 1
 
   project_id  = var.project_id
   region      = var.region
@@ -1052,8 +1053,7 @@ module "k8s_bootstrap" {
   # PostgreSQL connection
   postgres_connection_url = "postgresql://${urlencode(module.cloudsql[0].username)}:${urlencode(module.cloudsql[0].password)}@${module.cloudsql[0].connection_ip}:5432/${module.cloudsql[0].database_name}?sslmode=require"
 
-  # Redis connection - only when using external Redis
-  use_managed_redis    = var.redis_source == "external"
+  # Redis connection
   redis_connection_url = local.redis_connection_url
 
   # KEDA for LangSmith Deployment feature
@@ -1217,7 +1217,7 @@ resource "kubernetes_secret" "fleet_postgres" {
 # For non-cluster Redis, DB 0 is reserved for the main LangSmith install,
 # DB 1 for Fleet, DB 2 for Polly, and DB 3 for Insights.
 resource "kubernetes_secret" "fleet_redis" {
-  count = var.enable_fleet && var.redis_source == "external" ? 1 : 0
+  count = var.enable_fleet ? 1 : 0
   metadata {
     name      = "langsmith-fleet-redis"
     namespace = var.langsmith_namespace
@@ -1249,7 +1249,7 @@ resource "kubernetes_secret" "standalone_polly_postgres" {
 }
 
 resource "kubernetes_secret" "standalone_polly_redis" {
-  count = var.enable_standalone_polly && var.redis_source == "external" ? 1 : 0
+  count = var.enable_standalone_polly ? 1 : 0
   metadata {
     name      = "langsmith-polly-redis"
     namespace = var.langsmith_namespace
@@ -1281,7 +1281,7 @@ resource "kubernetes_secret" "standalone_insights_postgres" {
 }
 
 resource "kubernetes_secret" "standalone_insights_redis" {
-  count = var.enable_standalone_insights && var.redis_source == "external" ? 1 : 0
+  count = var.enable_standalone_insights ? 1 : 0
   metadata {
     name      = "langsmith-insights-redis"
     namespace = var.langsmith_namespace

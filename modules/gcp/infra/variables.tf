@@ -370,13 +370,13 @@ variable "postgres_ssl_mode" {
 # Redis Configuration
 #------------------------------------------------------------------------------
 variable "redis_source" {
-  description = "Redis deployment type: 'external' (default, Memorystore with private IP), or 'in-cluster' (deployed via Helm)"
+  description = "Redis deployment type. Only 'external' (Memorystore with private IP) from 0.19."
   type        = string
   default     = "external"
 
   validation {
-    condition     = contains(["external", "in-cluster"], var.redis_source)
-    error_message = "redis_source must be one of: external, in-cluster"
+    condition     = var.redis_source == "external"
+    error_message = "redis_source must be \"external\". In-cluster Redis was removed in 0.19. Stop sending traces and let the queues drain before you remove this line, because the next deploy points LangSmith at a new, empty Memorystore instance. See 'Move an in-cluster Redis to Memorystore' in the README."
   }
 }
 
