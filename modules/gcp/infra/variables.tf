@@ -940,16 +940,9 @@ variable "enable_agent_builder" {
   default     = false
 }
 
-# No Terraform resource reads this one, and unlike enable_deployments and
-# enable_agent_builder above it is not referenced in a precondition either (the
-# "enable_agent_builder requires enable_deployments" precondition in main.tf is
-# what keeps those two out of this rule), so tflint sees nothing using it.
-# helm/scripts/deploy.sh and init-values.sh parse it out of terraform.tfvars to
-# pick the values overlay.
-# tflint-ignore: terraform_unused_declarations
 variable "enable_insights" {
   type        = bool
-  description = "Enable Insights (ClickHouse-backed analytics). Requires Insights entitlement in license."
+  description = "Enable Insights (ClickHouse-backed analytics), on its own database in the shared Cloud SQL and Memorystore instances. Turning it off deletes that database at the next apply. Requires Insights entitlement in license."
   default     = false
 }
 
@@ -1015,7 +1008,7 @@ variable "langsmith_agent_builder_encryption_key" {
 # tflint-ignore: terraform_unused_declarations
 variable "langsmith_insights_encryption_key" {
   type        = string
-  description = "Fernet key for Insights. Generate once — changing breaks existing Insights data. Shared by enable_insights and enable_standalone_insights."
+  description = "Fernet key for Insights. Generate once — changing breaks existing Insights data."
   sensitive   = true
   default     = ""
 }
@@ -1023,7 +1016,7 @@ variable "langsmith_insights_encryption_key" {
 # tflint-ignore: terraform_unused_declarations
 variable "langsmith_polly_encryption_key" {
   type        = string
-  description = "Fernet key for Polly. Generate once — changing breaks existing Polly data. Shared by enable_polly and enable_standalone_polly."
+  description = "Fernet key for Polly. Generate once — changing breaks existing Polly data."
   sensitive   = true
   default     = ""
 }
@@ -1065,7 +1058,7 @@ variable "sizing_profile" {
 #------------------------------------------------------------------------------
 variable "enable_polly" {
   type        = bool
-  description = "Enable Polly (AI-powered evaluation and monitoring). Requires enable_deployments = true and Polly entitlement in license."
+  description = "Enable LangSmith Chat (Polly), on its own database in the shared Cloud SQL and Memorystore instances. Turning it off deletes that database at the next apply. Requires Polly entitlement in license."
   default     = false
 }
 
@@ -1075,16 +1068,28 @@ variable "enable_fleet" {
   default     = false
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "enable_standalone_polly" {
   type        = bool
-  description = "Enable Polly standalone deployment (chart v0.15+). Does NOT require enable_deployments. Reuses langsmith_polly_encryption_key."
+  description = "Removed in 0.19. Use enable_polly."
   default     = false
+
+  validation {
+    condition     = !var.enable_standalone_polly
+    error_message = "enable_standalone_polly was removed in 0.19. Replace it with enable_polly = true, which uses the same Cloud SQL database and Memorystore."
+  }
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "enable_standalone_insights" {
   type        = bool
-  description = "Enable Insights standalone deployment (chart v0.15+). Does NOT require enable_deployments. Reuses langsmith_insights_encryption_key."
+  description = "Removed in 0.19. Use enable_insights."
   default     = false
+
+  validation {
+    condition     = !var.enable_standalone_insights
+    error_message = "enable_standalone_insights was removed in 0.19. Replace it with enable_insights = true, which uses the same Cloud SQL database and Memorystore."
+  }
 }
 
 # Read by helm/scripts/init-values.sh out of terraform.tfvars, not by Terraform.

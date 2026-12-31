@@ -3,8 +3,8 @@
 # init-values.sh merges this file into ../langsmith-values-overrides.yaml when
 # enable_insights = true. Put your changes in ../langsmith-values-local.yaml.
 #
-# This overlay only turns the feature on. Where ClickHouse lives is a separate
-# decision, made by clickhouse_source in terraform.tfvars:
+# Where ClickHouse lives is a separate decision, made by clickhouse_source in
+# terraform.tfvars:
 #
 #   clickhouse_source = "in-cluster"                    → the chart runs ClickHouse as a StatefulSet
 #   clickhouse_source = "langsmith-managed" or "external" → init-values.sh points the chart at
@@ -20,10 +20,49 @@
 #
 # Chart 0.15.1 removed the bundled config.insights path and its validator hard-fails
 # on the mere presence of the key (hasKey), even when set to false. The top-level
-# insights block is the only supported path. Workload settings (scaling, databases,
-# resources) live in engineInsightsAgent — see langsmith-values-standalone-insights.yaml.
+# insights block is the only supported path.
 insights:
   enabled: true
   # encryptionKey is read from the langsmith-config Secret (insights_encryption_key),
   # which deploy.sh writes from Secret Manager. Do not set it here.
   # Rotating this key requires re-encrypting all existing Insights data.
+
+# Chart 0.16 co-hosts the Engine and Insights agents on one deployment, so every
+# workload setting moved out of `insights` into `engineInsightsAgent`. Only
+# insights.enabled and insights.encryptionKey stay above; the chart hard-fails on
+# insights.{namePrefix,apiServer,queue,postgres,redis}.
+engineInsightsAgent:
+  # Explicit resources: the chart sets none for these blocks. Sizing mirrors
+  # the legacy `config.insights.agent.resources` defaults
+  # (cpu: 2/4, memoryMb: 4096/8192) split between api-server and queue.
+  apiServer:
+    deployment:
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          cpu: "4"
+          memory: 8Gi
+
+  queue:
+    deployment:
+      resources:
+        requests:
+          cpu: "1"
+          memory: 2Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+
+  postgres:
+    external:
+      enabled: true
+      # Secret created by Terraform (infra/main.tf: kubernetes_secret.standalone_insights_postgres).
+      existingSecretName: "langsmith-insights-postgres"
+
+  redis:
+    external:
+      enabled: true
+      # Secret created by Terraform (infra/main.tf: kubernetes_secret.standalone_insights_redis).
+      existingSecretName: "langsmith-insights-redis"

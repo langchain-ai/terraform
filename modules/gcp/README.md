@@ -140,6 +140,7 @@ gcp/
     │   ├── get-kubeconfig.sh     ← gcloud get-credentials wrapper
     │   ├── init-values.sh        ← Writes the two values files from Terraform outputs
     │   ├── _values.sh            ← Merge, seal, and check the values files (same on every cloud)
+    │   ├── _storage-checks.sh    ← Checks for data and Secrets of in-cluster storage before a deploy
     │   ├── test-values.sh        ← Render each feature against the chart (make test-values)
     │   ├── preflight-check.sh    ← Pre-deploy validation (tools, cluster, values)
     │   └── uninstall.sh          ← Helm uninstall + operator resource cleanup
@@ -315,7 +316,7 @@ Before it touches the cluster, `make deploy` stops when:
 - the `langsmith_domain` output differs from the file, because Terraform creates the Gateway listener for that domain;
 - a values file from the 0.17 layout is still in `helm/values` (see [Move from the 0.17 values layout](#move-from-the-017-values-layout)).
 
-After it points kubectl at the cluster, and before the Helm upgrade, `make deploy` also stops when the values turn on an external ClickHouse and the namespace has no Secret of the name they read (`langsmith-clickhouse`). `make init-values` asks for the ClickHouse details on its first run only. A later run finds the Secret name in the earlier overrides file, or in `langsmith-values-local.yaml`, and does not contact the cluster.
+After it points kubectl at the cluster, and before the Helm upgrade, `make deploy` also stops when the values turn on an external ClickHouse and the namespace has no Secret of the name they read (`langsmith-clickhouse`), or only the one that the chart made for its in-cluster ClickHouse. `make init-values` asks for the ClickHouse details on its first run only. A later run finds the Secret name in the earlier overrides file, or in `langsmith-values-local.yaml`, and does not contact the cluster. It stops too while Insights or Chat keeps its data in the cluster (see [Move Insights or Chat data to Cloud SQL](#move-insights-or-chat-data-to-cloud-sql)).
 
 Each message names the fix. In most cases it is `make init-values`. For an install without `langsmith_domain`, `make deploy` writes a changed Gateway IP into the hostname of the overrides file through the same merge, so the file stays sealed.
 
@@ -335,7 +336,7 @@ helm upgrade --install langsmith langchain/langsmith \
   --set-string images.sandboxHostImage.tag=<chart-appVersion>   # only with enable_sandboxes = true
 ```
 
-`deploy.sh` also refreshes an IP-based hostname from the Gateway, checks the sandbox values, the chart line, and that the external ClickHouse Secret exists, and annotates `langsmith-ksa` for Workload Identity after the upgrade. A pipeline that skips `deploy.sh` must do those steps.
+`deploy.sh` also refreshes an IP-based hostname from the Gateway, checks the sandbox values, the chart line, that the external ClickHouse Secret exists, and that no Insights or Chat data is still in the cluster (see [Move Insights or Chat data to Cloud SQL](#move-insights-or-chat-data-to-cloud-sql)), and annotates `langsmith-ksa` for Workload Identity after the upgrade. A pipeline that skips `deploy.sh` must do those steps.
 
 ### Move from the 0.17 values layout
 
@@ -446,7 +447,7 @@ kubectl delete pvc -n langsmith data-langsmith-postgres-0
 
 From 0.19 the module always creates Memorystore, and `redis_source = "in-cluster"` fails at plan. Redis holds queues and caches, so there is no data to copy. Runs still in the old queue when you run `make deploy` are lost.
 
-This covers LangSmith's main Redis. Each agent deployment still runs its own Redis pod, and so do Insights and Chat with `enable_insights` or `enable_polly`.
+This covers LangSmith's main Redis. Each agent deployment still runs its own Redis pod. For Insights and Chat, see [Move Insights or Chat data to Cloud SQL](#move-insights-or-chat-data-to-cloud-sql).
 
 If PostgreSQL is in-cluster too, do step 1 before you follow "Move an in-cluster PostgreSQL to Cloud SQL". Remove both lines there, and its apply and deploy also move Redis.
 
@@ -457,6 +458,42 @@ If PostgreSQL is in-cluster too, do step 1 before you follow "Move an in-cluster
 
 ```bash
 kubectl delete pvc -n langsmith data-langsmith-redis-0
+```
+
+### Move Insights or Chat data to Cloud SQL
+
+From 0.19 `enable_insights` and `enable_polly` (LangSmith Chat) always use their own database on the shared Cloud SQL instance and the shared Memorystore. Before 0.19 they ran PostgreSQL and Redis in the cluster, so `make deploy` stops until you confirm that the data was moved.
+
+If you used `enable_standalone_insights` or `enable_standalone_polly`, the data is already there: replace the line with `enable_insights = true` or `enable_polly = true`, then run `make apply`, `make init-values`, and `make deploy`. `enable_standalone_insights` ignored `clickhouse_source` and always ran ClickHouse in the cluster, so set `clickhouse_source = "in-cluster"` to keep the traces there.
+
+Before you start, check these cases:
+
+- **The add-on is off, but you want its earlier data back.** Turn it on under 0.18 first, then follow the steps. `make deploy` does not see data that is only on an old volume.
+- **`langsmith-values-local.yaml` gives the add-on a database of your own.** Set `existingSecretName` under its `postgres.external` or `redis.external`. A `connectionUrl` alone no longer has an effect, because the add-on reads the Secret that Terraform creates.
+- **You turn an add-on off later.** The next `make apply` deletes its Cloud SQL database and the data in it.
+
+The steps use Chat (`polly`). For Insights, put `insights` in its place. If both are on, do steps 1 to 3 for each before you deploy. Stop using the feature until the move is done: writes made after the dump are not copied, and jobs still in the old queue are lost. If you also move LangSmith's own PostgreSQL, do steps 1 and 3 before the `make deploy` in that guide.
+
+1) Dump the in-cluster database to your machine:
+
+```bash
+kubectl exec -n langsmith langsmith-standalone-polly-postgres-0 -c postgres -- \
+  sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > polly.dump
+```
+
+2) Run `source infra/scripts/setup-env.sh` and `make apply`. It creates the `langsmith_polly` database and the Secret `langsmith-polly-postgres`.
+3) Restore the dump with the `pg-restore` pod from [Move an in-cluster PostgreSQL to Cloud SQL](#move-an-in-cluster-postgresql-to-cloud-sql). Use the Secret name `langsmith-polly-postgres`, the key `postgres_connection_url`, and `polly.dump` as the file.
+4) Run `make init-values`, then confirm the move. The deploy removes the in-cluster PostgreSQL and Redis and keeps their volumes:
+
+```bash
+ADDON_DATA_MOVED=true make deploy
+```
+
+5) When the feature shows its data, delete the old volumes. This cannot be undone:
+
+```bash
+kubectl delete pvc -n langsmith data-langsmith-standalone-polly-postgres-0 data-langsmith-standalone-polly-redis-0
 ```
 
 ---
@@ -538,11 +575,9 @@ make deploy
 | `enable_langsmith_deployment` | `true` | no | Enable LangSmith Deployments — installs KEDA |
 | `enable_deployments` | `false` | no | Enable LangGraph Platform (host-backend, listener, operator) |
 | `enable_fleet` | `false` | no | Enable Fleet standalone (chart v0.15+) — replaces `enable_agent_builder`; does not require `enable_deployments` |
-| `enable_standalone_polly` | `false` | no | Enable Polly standalone (chart v0.15+) — replaces `enable_polly`; does not require `enable_deployments` |
-| `enable_standalone_insights` | `false` | no | Enable Insights standalone (chart v0.15+) — replaces `enable_insights`; does not require `enable_deployments` |
 | `enable_agent_builder` | `false` | no | Deprecated (chart v0.15+) — `config.agentBuilder.*` is superseded by `enable_fleet` (`fleet.*`) |
-| `enable_insights` | `false` | no | Enables Insights without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_insights` is preferred |
-| `enable_polly` | `false` | no | Enables Polly without the dedicated Cloud SQL/Memorystore wiring; `enable_standalone_polly` is preferred |
+| `enable_insights` | `false` | no | Enable Insights, on the shared Cloud SQL and Memorystore. See [Move Insights or Chat data to Cloud SQL](#move-insights-or-chat-data-to-cloud-sql) |
+| `enable_polly` | `false` | no | Enable LangSmith Chat (Polly), on the shared Cloud SQL and Memorystore; does not require `enable_deployments` |
 | `owner` | `platform-team` | no | Owner label applied to all resources |
 | `cost_center` | `""` | no | Cost center label for billing attribution |
 | `product` | `""` | no | Product label (e.g. `"langsmith"`); omitted when blank |

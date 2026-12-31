@@ -49,6 +49,8 @@ _parse_tfvar() {
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_storage-checks.sh
+source "$SCRIPT_DIR/_storage-checks.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
@@ -299,6 +301,8 @@ echo ""
 # Here, after kubectl points at this cluster: make init-values asks for the
 # external ClickHouse details on its first run only.
 _values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
+_clickhouse_chart_secret_check "$NAMESPACE" "$RELEASE_NAME" "$BASE_FILE" "$ENV_FILE" || exit 1
+_addon_storage_check "$NAMESPACE" "$RELEASE_NAME" "$BASE_FILE" "$ENV_FILE" || exit 1
 
 # Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
 # chart 0.17 deletes. If the upgrade removes the driver while those volumes are
@@ -428,8 +432,6 @@ _enable_agent_builder=false
 _enable_insights=false
 _enable_polly=false
 _enable_fleet=false
-_enable_standalone_polly=false
-_enable_standalone_insights=false
 _enable_sandboxes=false
 _enable_sso_oidc=false
 _tfvar_is_true "enable_deployments"         && _enable_deployments=true
@@ -437,18 +439,11 @@ _tfvar_is_true "enable_agent_builder"       && _enable_agent_builder=true
 _tfvar_is_true "enable_insights"            && _enable_insights=true
 _tfvar_is_true "enable_polly"               && _enable_polly=true
 _tfvar_is_true "enable_fleet"               && _enable_fleet=true
-_tfvar_is_true "enable_standalone_polly"    && _enable_standalone_polly=true
-_tfvar_is_true "enable_standalone_insights" && _enable_standalone_insights=true
 _tfvar_is_true "enable_sandboxes"           && _enable_sandboxes=true
 _tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
 
-# Validate legacy addon dependencies (standalone flags do not require enable_deployments).
 if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]]; then
   echo "ERROR: enable_agent_builder requires enable_deployments = true in terraform.tfvars." >&2
-  exit 1
-fi
-if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
-  echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
   exit 1
 fi
 
@@ -488,10 +483,10 @@ if ! _langsmith_config_env=$(
   if [[ "$_enable_agent_builder" == "true" || "$_enable_fleet" == "true" ]]; then
     printf 'agent_builder_encryption_key=%s\n' "${TF_VAR_langsmith_agent_builder_encryption_key:?}"
   fi
-  if [[ "$_enable_insights" == "true" || "$_enable_standalone_insights" == "true" ]]; then
+  if [[ "$_enable_insights" == "true" ]]; then
     printf 'insights_encryption_key=%s\n' "${TF_VAR_langsmith_insights_encryption_key:?}"
   fi
-  if [[ "$_enable_polly" == "true" || "$_enable_standalone_polly" == "true" ]]; then
+  if [[ "$_enable_polly" == "true" ]]; then
     printf 'polly_encryption_key=%s\n' "${TF_VAR_langsmith_polly_encryption_key:?}"
   fi
   if [[ "$_enable_sandboxes" == "true" ]]; then
@@ -735,8 +730,8 @@ if [[ "$_enable_deployments" == "true" ]]; then
   )
 fi
 [[ "$_enable_fleet" == "true" ]]              && _core_deployments+=("langsmith-standalone-fleet-api-server")
-[[ "$_enable_standalone_polly" == "true" ]]   && _core_deployments+=("langsmith-standalone-polly-api-server")
-[[ "$_enable_standalone_insights" == "true" ]] && _core_deployments+=("langsmith-standalone-insights-api-server")
+[[ "$_enable_polly" == "true" ]]              && _core_deployments+=("langsmith-standalone-polly-api-server")
+[[ "$_enable_insights" == "true" ]]           && _core_deployments+=("langsmith-standalone-insights-api-server")
 
 # SmithDB pods wait on the cluster autoscaler adding a node to the tainted
 # SmithDB pools, which is slower than a normal rollout on a warm cluster.
