@@ -14,7 +14,7 @@ This directory contains the Terraform configuration to deploy LangSmith on GCP. 
 |------|------|------|
 | **Pass 1** | GKE cluster, VPC, Cloud SQL, Memorystore Redis, GCS bucket, K8s bootstrap | ~25–35 min |
 | **Pass 2** | LangSmith Helm chart | ~10 min |
-| **Pass 3** | LangSmith Deployments (KEDA-based, optional) | ~5 min |
+| **Pass 3** | LangSmith Deployments (optional) | ~5 min |
 
 ### Two deployment tiers
 
@@ -188,9 +188,6 @@ clickhouse_source = "in-cluster"
 # TLS
 tls_certificate_source = "letsencrypt"
 letsencrypt_email      = "<ops@your-domain>"
-
-# LangSmith Deployments (Pass 3)
-enable_langsmith_deployment = true
 ```
 
 ### Setup credentials
@@ -496,16 +493,52 @@ ADDON_DATA_MOVED=true make deploy
 kubectl delete pvc -n langsmith data-langsmith-standalone-polly-postgres-0 data-langsmith-standalone-polly-redis-0
 ```
 
+### Move the queues to KEDA
+
+From 0.19 KEDA scales `queue`, `ingest-queue`, and the SmithDB compaction worker on their backlog. Before, HPAs scaled them on CPU and memory, or they ran a fixed number of replicas.
+
+1) Remove `enable_langsmith_deployment` from `infra/terraform.tfvars`.
+2) If `langsmith-values-local.yaml` sets `autoscaling.hpa` or `deployment.replicas` for one of the three, set `autoscaling.keda.minReplicaCount` and `maxReplicaCount` instead. `make init-values` stops until you do. To keep the HPA, set `autoscaling.keda.enabled: false` and `autoscaling.hpa.enabled: true`. To keep a fixed count, set `autoscaling.keda.enabled: false` and `deployment.replicas`.
+3) Run `make apply` before `make init-values` and `make deploy`. It installs or upgrades KEDA and lets it read the queue lengths.
+
+| `sizing_profile` | `queue` | `ingest-queue` |
+| --- | --- | --- |
+| `default` | 1 to 10 | 3 to 6 |
+| `minimum` | 1 | 1 |
+| `dev` | 1 to 5 | 1 to 5 |
+| `production` | 3 to 10 | 3 to 10 |
+| `production-large` | 6 to 24 | 6 to 24 |
+
+#### Roll back to 0.18
+
+This rolls back these modules, with LangSmith on the same chart version. LangSmith itself cannot be downgraded.
+
+1) Check out the latest `v0.18.*` tag.
+2) In `infra/terraform.tfvars`, replace `enable_insights` with `enable_standalone_insights`, and `enable_polly` with `enable_standalone_polly`. Otherwise they go back to a database in the cluster, without the data in Cloud SQL. Set `postgres_version` to the version Cloud SQL runs: 0.18 defaults to `POSTGRES_15`, and Cloud SQL cannot be downgraded.
+3) Run `make apply`, then `make init-values`.
+4) Delete the ScaledObjects. Helm 4 otherwise stops with `conflict with "keda"`, because the HPAs of 0.18 have the same names:
+
+```bash
+kubectl delete scaledobject -n langsmith langsmith-queue langsmith-ingest-queue langsmith-smithdb-compaction-worker
+```
+
+5) With the `default` or `dev` profile, set `ingest-queue` back to its fixed count in 0.18: 3 for `default`, 1 for `dev`. Helm 4 otherwise stops on `.spec.replicas` if KEDA changed the count:
+
+```bash
+kubectl scale deployment -n langsmith langsmith-ingest-queue --replicas=3
+```
+
+6) Run `make deploy`.
+
 ---
 
 ## Pass 3 — LangSmith Deployments (Optional)
 
-Enables deploying and managing LangGraph graphs from the LangSmith UI. Requires KEDA (auto-installed when `enable_langsmith_deployment = true`).
+Enables deploying and managing LangGraph graphs from the LangSmith UI. KEDA, which `make apply` installs on every install, scales the agents.
 
 ```hcl
 # terraform.tfvars
-enable_langsmith_deployment = true   # KEDA
-enable_deployments          = true   # the Deployments values
+enable_deployments = true
 ```
 
 ```bash
@@ -572,7 +605,7 @@ make deploy
 | `tls_certificate_source` | `none` | no | `none`, `letsencrypt`, or `existing` |
 | `letsencrypt_email` | `""` | when letsencrypt | Email for Let's Encrypt notifications |
 | `tls_secret_name` | `langsmith-tls` | no | Name for the TLS secret in Kubernetes |
-| `enable_langsmith_deployment` | `true` | no | Enable LangSmith Deployments — installs KEDA |
+| `enable_langsmith_deployment` | `true` | no | No effect from 0.19: KEDA is on every install. `false` is rejected |
 | `enable_deployments` | `false` | no | Enable LangGraph Platform (host-backend, listener, operator) |
 | `enable_fleet` | `false` | no | Enable Fleet standalone (chart v0.15+) — replaces `enable_agent_builder`; does not require `enable_deployments` |
 | `enable_agent_builder` | `false` | no | Deprecated (chart v0.15+) — `config.agentBuilder.*` is superseded by `enable_fleet` (`fleet.*`) |

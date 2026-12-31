@@ -148,6 +148,21 @@ for _addon in insights polly; do
     exit 1
   fi
 done
+# KEDA scales these three from 0.19, so an HPA setting or a fixed replica count in
+# the local file would have no effect. A file that sets keda.enabled has chosen.
+if [[ -f "$VALUES_DIR/$_VALUES_LOCAL" ]]; then
+  for _service in queue ingestQueue "smithdb compactionWorker"; do
+    # shellcheck disable=SC2086 # one key per word
+    _values_get "$VALUES_DIR/$_VALUES_LOCAL" -- $_service autoscaling keda enabled >/dev/null 2>&1 && continue
+    for _key in "autoscaling hpa enabled" "autoscaling hpa minReplicas" "autoscaling hpa maxReplicas" "deployment replicas"; do
+      # shellcheck disable=SC2086
+      _values_get "$VALUES_DIR/$_VALUES_LOCAL" -- $_service $_key >/dev/null 2>&1 || continue
+      echo "ERROR: $_VALUES_LOCAL sets ${_service// /.}.${_key// /.}, but KEDA scales this service from 0.19." >&2
+      echo "       Set autoscaling.keda.minReplicaCount and maxReplicaCount instead, or autoscaling.keda.enabled: false to keep this setting. See \"Move the queues to KEDA\" in README.md." >&2
+      exit 1
+    done
+  done
+fi
 _clickhouse_source=$(_parse_tfvar "clickhouse_source")
 _clickhouse_source="${_clickhouse_source:-in-cluster}"
 _sizing_profile=$(_parse_tfvar "sizing_profile")

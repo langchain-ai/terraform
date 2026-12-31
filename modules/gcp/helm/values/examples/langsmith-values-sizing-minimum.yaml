@@ -18,11 +18,9 @@
 
 # -- Application components ----------------------------------------------------
 #
-# The core HPAs are pinned to 1 replica. The base values.yaml turns on 7 of
-# these HPAs with higher bounds (queue: min 3, max 10, 50% CPU target). This
-# file pins ingestQueue too. The CPU requests in this file are small, so the
-# HPA reads normal load as several hundred percent and scales out until the
-# nodes have no free CPU.
+# The HPAs and the KEDA scalers of the two queues are pinned to 1 replica. The
+# CPU requests in this file are small, so a scaler reads normal load as several
+# hundred percent and scales out until the nodes have no free CPU.
 #
 # backend, hostBackend, and playground import many Python modules at startup.
 # Their CPU limits are higher than the other limits here, so that each one
@@ -112,10 +110,10 @@ queue:
         cpu: "1"
         memory: "1536Mi"
   autoscaling:
-    hpa:
+    keda:
       enabled: true
-      minReplicas: 1
-      maxReplicas: 1
+      minReplicaCount: 1
+      maxReplicaCount: 1
 
 ingestQueue:
   deployment:
@@ -128,10 +126,10 @@ ingestQueue:
         cpu: "250m"
         memory: "256Mi"
   autoscaling:
-    hpa:
+    keda:
       enabled: true
-      minReplicas: 1
-      maxReplicas: 1
+      minReplicaCount: 1
+      maxReplicaCount: 1
 
 aceBackend:
   deployment:

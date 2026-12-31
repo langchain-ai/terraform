@@ -1051,9 +1051,6 @@ module "k8s_bootstrap" {
   # Redis connection
   redis_connection_url = local.redis_connection_url
 
-  # KEDA for LangSmith Deployment feature
-  install_keda = var.enable_langsmith_deployment
-
   # TLS Configuration
   tls_certificate_source = var.tls_certificate_source
   install_cert_manager   = var.install_cert_manager || var.tls_certificate_source == "letsencrypt"

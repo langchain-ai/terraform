@@ -6,7 +6,7 @@
 #
 # init-values.sh merges three SmithDB sources into ../langsmith-values-overrides.yaml
 # when enable_smithdb = true, and a later source wins:
-#   1. terraform output smithdb_helm_values: tier, resources, HPA minimum
+#   1. terraform output smithdb_helm_values: tier, resources, scaler minimum
 #      replicas, cache volumes, node placement
 #   2. this file
 #   3. bucket, Workload Identity, metastore mapping, Auth Proxy, and rollout

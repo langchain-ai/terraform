@@ -171,9 +171,16 @@ sandbox_cluster_name=values-test-sandbox
 sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 # terraform output -raw smithdb_helm_values, as yamlencode writes it.
 SMITHDB_HELM_VALUES='"smithdb":
-  "resourceTier": "medium"'
+  "resourceTier": "medium"
+  "compactionWorker":
+    "autoscaling":
+      "hpa":
+        "enabled": false
+      "keda":
+        "enabled": true
+        "minReplicaCount": 1'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly sandboxes smithdb sizing-production sizing-minimum sso ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly sandboxes smithdb sizing-dev sizing-minimum sizing-production sizing-production-large sso ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -196,6 +203,8 @@ case_tfvars() {
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
     smithdb) printf '%s\n' 'enable_smithdb = true' 'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' ;;
     sizing-production) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' ;;
+    sizing-dev) echo 'sizing_profile = "dev"' ;;
+    sizing-production-large) echo 'sizing_profile = "production-large"' ;;
     sizing-minimum) printf '%s\n' 'sizing_profile = "minimum"' 'enable_deployments = true' ;;
     sso) echo 'enable_sso_oidc = true' ;;
     all) printf '%s\n' 'sizing_profile = "production"' 'enable_deployments = true' 'enable_fleet = true' \
@@ -312,6 +321,21 @@ expect_identity() {
     { echo "$name: the ServiceAccount does not carry $sa"; return 1; }
 }
 
+# KEDA scales the service between min and max, with no HPA beside it, and reads
+# its backlog on a port that the default NetworkPolicy admits.
+expect_keda() {
+  local out="$1" name="$2" min="$3" max="$4" so port
+  so=$(manifest "$out" ScaledObject "$name")
+  [[ -n "$so" ]] || { echo "$name: no ScaledObject"; return; }
+  ! has "$out" HorizontalPodAutoscaler "$name" || echo "$name: an HPA beside the ScaledObject"
+  grep -q "^  minReplicaCount: $min\$" <<< "$so" && grep -q "^  maxReplicaCount: $max\$" <<< "$so" ||
+    echo "$name: KEDA does not scale from $min to $max"
+  for port in $(sed -nE 's|.*url: "http://[^:/]*:([0-9]+)/.*|\1|p' <<< "$so" | sort -u); do
+    grep -q "keda_ingress_ports = \[.*\"$port\"" "$MODULE_DIR/infra/modules/k8s-bootstrap/main.tf" ||
+      echo "$name: KEDA reads port $port, which keda_ingress_ports does not admit"
+  done
+}
+
 # The feature examples merge after the sizing profile: each hostBackend
 # autoscaling setting that both the agent-deploys example and the profile set
 # comes from the example, and a backend setting only the profile sets comes from
@@ -344,6 +368,14 @@ check_case() {
   [[ "$name" != tls-none ]] || want_url="http://$want_host"
   [[ "$(value "$dir" config hostname || true)" == "$want_host" ]] || echo "config.hostname is not $want_host"
   [[ "$(value "$dir" config deployment url || true)" == "$want_url" ]] || echo "config.deployment.url is not $want_url"
+  case "$tfvars" in
+    *'"dev"'*) expect_keda "$out" langsmith-queue 1 5; expect_keda "$out" langsmith-ingest-queue 1 5 ;;
+    *'"minimum"'*) expect_keda "$out" langsmith-queue 1 1; expect_keda "$out" langsmith-ingest-queue 1 1 ;;
+    *'"production"'*) expect_keda "$out" langsmith-queue 3 10; expect_keda "$out" langsmith-ingest-queue 3 10 ;;
+    *'"production-large"'*) expect_keda "$out" langsmith-queue 6 24; expect_keda "$out" langsmith-ingest-queue 6 24 ;;
+    *) expect_keda "$out" langsmith-queue 1 10; expect_keda "$out" langsmith-ingest-queue 3 6 ;;
+  esac
+  [[ "$tfvars" != *enable_smithdb* ]] || expect_keda "$out" langsmith-smithdb-compaction-worker 1 10
   [[ "$(value "$dir" config existingSecretName || true)" == langsmith-config ]] ||
     echo "config.existingSecretName is not langsmith-config"
   for key in $INLINE_SECRET_KEYS; do
@@ -629,6 +661,23 @@ printf 'clickhouse:\n  external:\n    existingSecretName: my-clickhouse\n' > "$d
 [[ "$(value "$dir" clickhouse external existingSecretName || true)" == my-clickhouse ]] ||
   problems+=("the values do not read the Secret that the local file names")
 report "external ClickHouse: a Secret named in langsmith-values-local.yaml needs no cluster" ${problems[@]+"${problems[@]}"}
+
+# KEDA scales the queues, so an HPA range or a fixed replica count in the local
+# file stops init-values.sh, unless the file turns KEDA off for that service.
+problems=()
+dir="$TEST_TMP/local-hpa"
+make_case default "$dir"
+printf 'queue:\n  autoscaling:\n    hpa:\n      maxReplicas: 20\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" && problems+=("init-values.sh passed with an HPA range that has no effect")
+grep -q 'sets queue.autoscaling.hpa.maxReplicas' "$dir/init.log" || problems+=("the stop does not name the setting")
+printf 'queue:\n  autoscaling:\n    keda:\n      enabled: false\n    hpa:\n      enabled: true\n      maxReplicas: 20\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" || problems+=("init-values.sh stopped with KEDA off for the service: $(tail -n 1 "$dir/init.log")")
+printf 'ingestQueue:\n  deployment:\n    replicas: 5\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" && problems+=("init-values.sh passed with a replica count that has no effect")
+grep -q 'sets ingestQueue.deployment.replicas' "$dir/init.log" || problems+=("the stop does not name the replica count")
+printf 'ingestQueue:\n  autoscaling:\n    keda:\n      enabled: false\n  deployment:\n    replicas: 5\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" || problems+=("init-values.sh stopped on a replica count with KEDA off: $(tail -n 1 "$dir/init.log")")
+report "an HPA range or replica count that KEDA replaces stops init-values.sh" ${problems[@]+"${problems[@]}"}
 
 # deploy.sh stops while Insights or Chat keeps its data in the cluster. "all" has
 # both add-ons on, and "default" has both off.

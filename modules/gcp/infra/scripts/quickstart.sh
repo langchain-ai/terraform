@@ -555,7 +555,6 @@ ingress_type    = "envoy"
 #------------------------------------------------------------------------------
 enable_gcp_iam_module        = true
 enable_secret_manager_module = false
-enable_langsmith_deployment  = true
 
 #------------------------------------------------------------------------------
 # Product Features

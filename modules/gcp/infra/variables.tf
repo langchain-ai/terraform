@@ -833,10 +833,16 @@ variable "clickhouse_ca_cert" {
 # LangSmith Deployment Configuration
 # Reference: https://docs.langchain.com/langsmith/deploy-self-hosted-full-platform
 #------------------------------------------------------------------------------
+# tflint-ignore: terraform_unused_declarations
 variable "enable_langsmith_deployment" {
-  description = "Enable LangSmith Deployment feature (deploy agents/apps from UI). Installs KEDA."
+  description = "No effect from 0.19: KEDA is on every install. Use enable_deployments for LangSmith Deployments."
   type        = bool
   default     = true
+
+  validation {
+    condition     = var.enable_langsmith_deployment
+    error_message = "enable_langsmith_deployment = false is not supported from 0.19: it only left out KEDA, which now scales LangSmith's queues on every install. Remove the line. To turn off LangSmith Deployments, use enable_deployments = false."
+  }
 }
 
 #------------------------------------------------------------------------------

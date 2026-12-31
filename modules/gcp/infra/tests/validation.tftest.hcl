@@ -246,3 +246,13 @@ run "smithdb_disabled_ignores_the_metastore_tls_variables" {
     error_message = "With SmithDB disabled, the metastore TLS outputs, the metastore tier, or the Helm values are not empty"
   }
 }
+
+run "leaving_out_keda_is_rejected" {
+  command = plan
+
+  variables {
+    enable_langsmith_deployment = false
+  }
+
+  expect_failures = [var.enable_langsmith_deployment]
+}

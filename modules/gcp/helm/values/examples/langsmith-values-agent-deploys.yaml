@@ -5,7 +5,7 @@
 #
 # Prerequisites:
 #   - LangGraph Platform entitlement in your LangSmith license
-#   - KEDA installed (var.enable_langsmith_deployment = true in terraform.tfvars)
+#   - KEDA, which Terraform installs on every install
 
 config:
   deployment:

@@ -344,9 +344,9 @@ run "smithdb_plans_its_own_node_pool" {
         yamldecode(output.smithdb_helm_values).smithdb[c].deployment.volumes == [{ name = "cache", emptyDir = { sizeLimit = c == "query" ? "200Gi" : "100Gi" } }] &&
         yamldecode(output.smithdb_helm_values).smithdb[c].deployment.nodeSelector == { "smithdb-local/instance-store" = "true" } &&
         yamldecode(output.smithdb_helm_values).smithdb[c].deployment.replicas == 1 &&
-        yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
+        try(yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.hpa.minReplicas, yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.keda.minReplicaCount) == 1
     ])
-    error_message = "SmithDB local-ssd cache components are not an emptyDir named cache on the cache pool with the tier resources, 1 replica, and an HPA minimum of 1"
+    error_message = "SmithDB local-ssd cache components are not an emptyDir named cache on the cache pool with the tier resources, 1 replica, and a scaler minimum of 1"
   }
   assert {
     condition = (
@@ -406,14 +406,16 @@ run "smithdb_minimal_runs_on_the_general_pool" {
       !strcontains(output.smithdb_helm_values, "nodeSelector") &&
       alltrue([
         for c in ["query", "ingestion", "compactionWorker"] :
-        yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1, maxReplicas = 1 } } &&
+        jsonencode(yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling) == (
+          c == "compactionWorker" ? jsonencode({ hpa = { enabled = false }, keda = { enabled = true, maxReplicaCount = 1, minReplicaCount = 1 } }) : jsonencode({ hpa = { maxReplicas = 1, minReplicas = 1 } })
+        ) &&
         yamldecode(output.smithdb_helm_values).smithdb[c].deployment.resources == {
           requests = { cpu = "1", memory = "2Gi" }
           limits   = { cpu = "2", memory = "4Gi" }
         }
       ])
     )
-    error_message = "SmithDB minimal values are not the small tier on standard-rwo, with no pins, 1/2Gi requests, 2/4Gi limits, and one HPA replica"
+    error_message = "SmithDB minimal values are not the small tier on standard-rwo, with no pins, 1/2Gi requests, 2/4Gi limits, and one replica"
   }
   assert {
     condition     = output.smithdb_metastore_tier == "db-custom-2-8192"
@@ -460,10 +462,10 @@ run "smithdb_network_disk_uses_the_created_storage_class" {
         for c in ["query", "ingestion", "compactionWorker"] :
         keys(yamldecode(output.smithdb_helm_values).smithdb[c].deployment) == ["nodeSelector", "replicas", "tolerations"] &&
         yamldecode(output.smithdb_helm_values).smithdb[c].deployment.replicas == 1 &&
-        yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
+        try(yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.hpa.minReplicas, yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.keda.minReplicaCount) == 1
       ])
     )
-    error_message = "SmithDB network-disk did not select the created StorageClass, or a cache pod carries more than the pool pins, 1 replica, and an HPA minimum of 1"
+    error_message = "SmithDB network-disk did not select the created StorageClass, or a cache pod carries more than the pool pins, 1 replica, and a scaler minimum of 1"
   }
 }
 
@@ -528,9 +530,9 @@ run "smithdb_sizing_follows_sizing_profile_production" {
     condition = alltrue([
       for c in ["query", "ingestion", "compactionWorker"] :
       yamldecode(output.smithdb_helm_values).smithdb[c].deployment.replicas == 1 &&
-      yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
+      try(yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.hpa.minReplicas, yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.keda.minReplicaCount) == 1
     ])
-    error_message = "SmithDB medium local-ssd values do not set 1 replica and an HPA minimum of 1 for query, ingestion, and compactionWorker"
+    error_message = "SmithDB medium local-ssd values do not set 1 replica and a scaler minimum of 1 for query, ingestion, and compactionWorker"
   }
   assert {
     condition     = output.smithdb_metastore_tier == "db-custom-6-32768"
@@ -564,10 +566,10 @@ run "smithdb_medium_network_disk_uses_the_c3_pool" {
         for c in ["query", "ingestion", "compactionWorker"] :
         keys(yamldecode(output.smithdb_helm_values).smithdb[c].deployment) == ["nodeSelector", "replicas", "tolerations"] &&
         yamldecode(output.smithdb_helm_values).smithdb[c].deployment.replicas == 1 &&
-        yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
+        try(yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.hpa.minReplicas, yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.keda.minReplicaCount) == 1
       ])
     )
-    error_message = "SmithDB medium network-disk values are not the medium tier on the created StorageClass, with only the pool pins, 1 replica, and an HPA minimum of 1 on each cache pod"
+    error_message = "SmithDB medium network-disk values are not the medium tier on the created StorageClass, with only the pool pins, 1 replica, and a scaler minimum of 1 on each cache pod"
   }
 }
 
@@ -596,13 +598,13 @@ run "smithdb_sizing_follows_sizing_profile_production_large" {
       yamldecode(output.smithdb_helm_values).smithdb.resourceTier == "large" &&
       yamldecode(output.smithdb_helm_values).smithdb.query.autoscaling == { hpa = { minReplicas = 4 } } &&
       yamldecode(output.smithdb_helm_values).smithdb.ingestion.autoscaling == { hpa = { minReplicas = 2 } } &&
-      yamldecode(output.smithdb_helm_values).smithdb.compactionWorker.autoscaling == { hpa = { minReplicas = 4 } } &&
+      yamldecode(output.smithdb_helm_values).smithdb.compactionWorker.autoscaling == { hpa = { enabled = false }, keda = { enabled = true, minReplicaCount = 4 } } &&
       yamldecode(output.smithdb_helm_values).smithdb.query.deployment.replicas == 4 &&
       yamldecode(output.smithdb_helm_values).smithdb.ingestion.deployment.replicas == 2 &&
       yamldecode(output.smithdb_helm_values).smithdb.compactionWorker.deployment.replicas == 4 &&
       !contains(keys(yamldecode(output.smithdb_helm_values).smithdb.compaction), "autoscaling")
     )
-    error_message = "SmithDB large values do not set the HPA minimum and the replicas to 4 query, 2 ingestion, and 4 compactionWorker"
+    error_message = "SmithDB large values do not set the scaler minimum and the replicas to 4 query, 2 ingestion, and 4 compactionWorker"
   }
   assert {
     condition     = output.smithdb_metastore_tier == "db-custom-10-65536"
@@ -653,9 +655,9 @@ run "smithdb_explicit_sizing_wins_over_sizing_profile" {
       compute_machine_type           = "n2-standard-8"
       } && alltrue([
         for c in ["query", "ingestion", "compactionWorker"] :
-        yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling == { hpa = { minReplicas = 1 } }
+        try(yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.hpa.minReplicas, yamldecode(output.smithdb_helm_values).smithdb[c].autoscaling.keda.minReplicaCount) == 1
     ])
-    error_message = "smithdb_sizing = medium did not win over sizing_profile = production-large: n2-standard-32, 4 Local SSD, n2-standard-8 compute, HPA minimum 1"
+    error_message = "smithdb_sizing = medium did not win over sizing_profile = production-large: n2-standard-32, 4 Local SSD, n2-standard-8 compute, scaler minimum 1"
   }
   # The metastore tier follows the resolved smithdb_sizing, not sizing_profile.
   assert {
@@ -806,6 +808,32 @@ run "smithdb_created_metastore_mode_2_plans" {
     smithdb_metastore_use_auth_proxy = false
     smithdb_metastore_use_ssl        = false
     smithdb_metastore_ssl_mode       = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
+  }
+}
+
+# ── KEDA ─────────────────────────────────────────────────────────────────────
+
+# The queues' ScaledObjects need KEDA on every install, and the default
+# NetworkPolicy of the namespace must let it read their backlog and the PostgreSQL
+# of each agent deployment.
+run "keda_is_planned_and_admitted" {
+  command = plan
+
+  variables {
+    enable_smithdb = true
+  }
+
+  assert {
+    condition     = output.keda_namespace == "keda"
+    error_message = "KEDA was not planned"
+  }
+  assert {
+    condition     = jsonencode(module.k8s_bootstrap.keda_ingress) == jsonencode({ from = "keda", ports = ["1984", "1986", "5432", "8070"] })
+    error_message = "the default NetworkPolicy does not admit namespace keda on exactly 1984, 1986, 5432 and 8070, got ${jsonencode(module.k8s_bootstrap.keda_ingress)}"
+  }
+  assert {
+    condition     = yamldecode(output.smithdb_helm_values).smithdb.compactionWorker.autoscaling == { hpa = { enabled = false }, keda = { enabled = true, minReplicaCount = 1 } }
+    error_message = "KEDA does not replace the HPA of the SmithDB compaction worker"
   }
 }
 

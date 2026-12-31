@@ -36,12 +36,12 @@ Secret Manager for optional secret storage (no SSM/ESO required for core secrets
 ### `langsmith-queue`
 - **What**: Trace ingestion worker — dequeues from Redis, writes to ClickHouse + GCS
 - **Depends on**: Redis, ClickHouse, GCS
-- **HPA**: 3–10 replicas + KEDA (Redis queue depth) · **Workload Identity**
+- **KEDA**: 1–10 replicas by default (queue backlog from the `backend` metrics API, CPU, memory) · **Workload Identity**
 
 ### `langsmith-ingest-queue`
 - **What**: Dedicated high-throughput ingestion worker — parallel to `queue`, handles burst traffic
 - **Depends on**: Redis, GCS
-- **HPA**: 3–10 replicas + KEDA (Redis queue depth) · **Workload Identity**
+- **KEDA**: 3–6 replicas by default (ingest backlog from the `platform-backend` metrics API, CPU, memory) · **Workload Identity**
 
 ### `langsmith-ace-backend`
 - **What**: Async compute engine — dataset runs, evaluations, background jobs
@@ -133,9 +133,9 @@ Secret Manager for optional secret storage (no SSM/ESO required for core secrets
 - **Note**: The `Gateway` resource is managed by Terraform; the `HTTPRoute` is managed by Helm. Do not delete the Gateway resource manually — it takes the external IP with it.
 
 ### KEDA
-- **What**: Kubernetes Event-driven Autoscaling — scales `queue` and `ingest-queue` based on Redis queue depth
-- **Deployed by**: Terraform `k8s-bootstrap` module when `enable_langsmith_deployment = true`
-- **Required for**: Pass 3+ (LangGraph Platform prerequisite)
+- **What**: Kubernetes Event-driven Autoscaling — scales `queue`, `ingest-queue`, the SmithDB compaction worker, and the agents of LangSmith Deployments
+- **Namespace**: `keda`
+- **Deployed by**: Terraform `k8s-bootstrap` module, on every install. The default NetworkPolicy of the LangSmith namespace lets it read the queue lengths and the PostgreSQL of each agent deployment
 
 ### cert-manager
 - **What**: Automates TLS certificate issuance and renewal
