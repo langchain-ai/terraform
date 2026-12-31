@@ -176,25 +176,13 @@ fleetTriggerServer:
         cpu: "500m"
         memory: "1Gi"
 
-# -- In-cluster data services (Tier 1 only) -----------------------------------
-# These apply when using in-cluster redis and clickhouse.
-# If pointing at managed services (Memorystore, ClickHouse Cloud),
-# these blocks are ignored — the StatefulSets won't be created.
+# -- In-cluster ClickHouse ----------------------------------------------------
+# Ignored with external ClickHouse, because its StatefulSet is not created.
 #
 # GCP storage class: premium-rwo (zonal SSD) is the default for StatefulSets.
 # Chart default for ClickHouse is 3.5 CPU / 12Gi — oversized for dev, but the
 # 512Mi/1.5Gi this file used to carry is under what a single ClickHouse pod
 # holds at idle once traces start landing.
-
-redis:
-  statefulSet:
-    resources:
-      requests:
-        cpu: "200m"
-        memory: "256Mi"
-      limits:
-        cpu: "500m"
-        memory: "512Mi"
 
 clickhouse:
   statefulSet:

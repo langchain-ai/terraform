@@ -46,7 +46,7 @@ run "enums_reject_an_unlisted_value" {
     gke_network_policy_provider               = "CILIUM"
     postgres_source                           = "in-cluster"
     postgres_ssl_mode                         = "REQUIRED"
-    redis_source                              = "memorystore"
+    redis_source                              = "in-cluster"
     ingress_type                              = "unsupported"
     clickhouse_source                         = "clickhouse-cloud"
     tls_certificate_source                    = "acm"

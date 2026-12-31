@@ -130,7 +130,6 @@ _tfvar() {
 PROJECT_ID=$(_tfvar "project_id")
 REGION=$(_tfvar "region")
 REGION="${REGION:-us-west2}"
-REDIS_SOURCE=$(_tfvar "redis_source")
 ENABLE_SECRET_MANAGER=$(_tfvar "enable_secret_manager_module")
 ENABLE_DNS=$(_tfvar "enable_dns_module")
 DNS_CREATE_CERT=$(_tfvar "dns_create_certificate")
@@ -263,15 +262,13 @@ CORE_PERMISSIONS=(
   "serviceusage.services.enable"
   "cloudsql.instances.create"
   "cloudsql.databases.create"
+  "redis.instances.create"
   "servicenetworking.services.addPeering"
   "compute.globalAddresses.create"
 )
 
 # Conditional permissions based on tfvars
 CONDITIONAL_PERMISSIONS=()
-if [[ "$REDIS_SOURCE" == "external" ]]; then
-  CONDITIONAL_PERMISSIONS+=("redis.instances.create")
-fi
 if [[ "$ENABLE_SECRET_MANAGER" == "true" ]]; then
   CONDITIONAL_PERMISSIONS+=("secretmanager.secrets.create")
 fi

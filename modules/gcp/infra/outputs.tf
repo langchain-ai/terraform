@@ -111,23 +111,23 @@ output "postgres_password" {
 # Redis Outputs
 #------------------------------------------------------------------------------
 output "redis_source" {
-  description = "Redis deployment type"
+  description = "Redis deployment type: always external (Memorystore) from 0.19"
   value       = var.redis_source
 }
 
 output "redis_instance_name" {
-  description = "Redis instance name (null if using in-cluster Redis)"
-  value       = var.redis_source == "external" ? module.redis[0].instance_name : null
+  description = "Redis instance name"
+  value       = module.redis[0].instance_name
 }
 
 output "redis_host" {
-  description = "Redis host address (null if using in-cluster Redis)"
-  value       = var.redis_source == "external" ? module.redis[0].host : null
+  description = "Redis host address"
+  value       = module.redis[0].host
 }
 
 output "redis_port" {
-  description = "Redis port (null if using in-cluster Redis)"
-  value       = var.redis_source == "external" ? module.redis[0].port : null
+  description = "Redis port"
+  value       = module.redis[0].port
 }
 
 output "sandbox_juicefs_csi_config_secret_name" {
@@ -474,7 +474,7 @@ output "resource_summary" {
     postgres_instance    = module.cloudsql[0].instance_name
     postgres_ip_type     = "private"
     redis_source         = var.redis_source
-    redis_instance       = var.redis_source == "external" ? module.redis[0].instance_name : "in-cluster (Helm)"
+    redis_instance       = module.redis[0].instance_name
     clickhouse_source    = var.clickhouse_source
     clickhouse           = var.clickhouse_source == "in-cluster" ? "in-cluster (Helm)" : "${var.clickhouse_source} (${var.clickhouse_host})"
     storage_bucket       = module.storage.bucket_name

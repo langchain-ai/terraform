@@ -16,13 +16,8 @@ output "postgres_secret_name" {
 }
 
 output "redis_secret_name" {
-  description = "Redis credentials secret name (null if using in-cluster Redis)"
-  value       = var.use_managed_redis ? kubernetes_secret.redis_credentials[0].metadata[0].name : null
-}
-
-output "use_managed_redis" {
-  description = "Whether using managed Redis (Memorystore)"
-  value       = var.use_managed_redis
+  description = "Redis credentials secret name"
+  value       = kubernetes_secret.redis_credentials.metadata[0].name
 }
 
 output "keda_installed" {

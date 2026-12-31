@@ -49,7 +49,6 @@ if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
   _region=$(_read_tfvar region)
   _region="${_region:-us-west2}"
   _tls=$(_read_tfvar tls_certificate_source)
-  _redis_source=$(_read_tfvar redis_source)
   _ch_source=$(_read_tfvar clickhouse_source)
 
   if [[ -n "$_project_id" ]]; then
@@ -62,7 +61,7 @@ if [[ -f "$INFRA_DIR/terraform.tfvars" ]]; then
     set_next "Edit infra/terraform.tfvars — fill in project_id"
   fi
   [[ -n "$_tls" ]] && info "TLS: ${_tls}" || info "TLS: not set (defaults to none)"
-  info "Services: postgres=external  redis=${_redis_source:-external}  clickhouse=${_ch_source:-in-cluster}"
+  info "Services: postgres=external  redis=external  clickhouse=${_ch_source:-in-cluster}"
   info "Region: ${_region}"
 else
   fail "terraform.tfvars not found"
@@ -219,7 +218,7 @@ if [[ -n "$_tf_output" ]] && echo "$_tf_output" | grep -q '"cluster_name"'; then
   _sandbox_cluster_name=$(echo "$_tf_output" | grep -A2 '"sandbox_cluster_name"' | grep '"value"' \
     | sed -n 's/.*"value":[[:space:]]*"\(.*\)".*/\1/p') || _sandbox_cluster_name=""
   [[ -n "$_sandbox_cluster_name" ]] && info "Sandbox GKE cluster: ${_sandbox_cluster_name} (external runtime; kubectl checks below cover the LangSmith cluster only)"
-  info "Services: postgres=external  redis=${_redis_source:-?}  tls=${_tls:-?}"
+  info "Services: postgres=external  redis=external  tls=${_tls:-?}"
 else
   fail "terraform output — empty (no state file or infra not yet applied)"
   info "If infra was applied from another machine, configure a GCS remote backend."
@@ -340,7 +339,7 @@ else
   fi
 
   # K8s secrets created by k8s-bootstrap
-  for secret in langsmith-postgres langsmith-redis; do
+  for secret in langsmith-postgres-credentials langsmith-redis-credentials; do
     if kubectl get secret "$secret" -n "$_NAMESPACE" &>/dev/null; then
       pass "Secret: ${secret}"
     else

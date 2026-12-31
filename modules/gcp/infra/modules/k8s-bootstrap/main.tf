@@ -71,8 +71,6 @@ resource "kubernetes_secret" "postgres_credentials" {
 # Redis Credentials Secret
 #------------------------------------------------------------------------------
 resource "kubernetes_secret" "redis_credentials" {
-  count = var.use_managed_redis ? 1 : 0
-
   metadata {
     name      = "langsmith-redis-credentials"
     namespace = kubernetes_namespace.langsmith.metadata[0].name

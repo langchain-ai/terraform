@@ -11,7 +11,7 @@
 #
 # Reads:
 #   - gcp/infra/terraform.tfvars    → project_id, region, name_prefix, environment,
-#                                     tls_certificate_source, redis_source, clickhouse_source,
+#                                     tls_certificate_source, clickhouse_source,
 #                                     sizing_profile, the enable_* flags
 #   - terraform output              → langsmith_domain, storage_bucket_name, cluster_name,
 #                                     workload_identity_annotation, ingress_ip, and the
@@ -132,12 +132,14 @@ if ! _domain=$(terraform -chdir="$INFRA_DIR" output -raw langsmith_domain 2>/dev
   _domain_source="terraform.tfvars"
   _domain=$(_parse_tfvar "langsmith_domain") || _domain=""
 fi
+if [[ "$(_parse_tfvar "redis_source")" == "in-cluster" ]]; then
+  echo "ERROR: redis_source = \"in-cluster\" was removed in 0.19. See \"Move an in-cluster Redis to Memorystore\" in README.md." >&2
+  exit 1
+fi
 if [[ "$(_parse_tfvar "postgres_source")" == "in-cluster" ]]; then
   echo "ERROR: postgres_source = \"in-cluster\" was removed in 0.19. See \"Move an in-cluster PostgreSQL to Cloud SQL\" in README.md." >&2
   exit 1
 fi
-_redis_source=$(_parse_tfvar "redis_source")
-_redis_source="${_redis_source:-external}"
 _clickhouse_source=$(_parse_tfvar "clickhouse_source")
 _clickhouse_source="${_clickhouse_source:-in-cluster}"
 _sizing_profile=$(_parse_tfvar "sizing_profile")
@@ -183,7 +185,6 @@ echo "  environment            = $_environment"
 echo "  region                 = $_region"
 echo "  tls_certificate_source = $_tls_source (protocol: $_protocol)"
 echo "  langsmith_domain       = ${_domain:-(none)} (from $_domain_source)"
-echo "  redis_source           = $_redis_source"
 echo "  clickhouse_source      = $_clickhouse_source"
 echo "  sizing_profile         = $_sizing_profile"
 echo "  enable_smithdb         = $_enable_smithdb"
@@ -655,18 +656,6 @@ SMITHDBYAML
   echo ""
 fi
 
-# ── In-cluster redis override ─────────────────────────────────────────────────
-# The base values name the Secret that k8s-bootstrap creates only for Memorystore.
-# The chart uses existingSecretName whenever it is set, so clear it here, and the chart creates its own in-cluster Secret.
-_external_services_block=""
-if [[ "$_redis_source" == "in-cluster" ]]; then
-  _external_services_block+="
-redis:
-  external:
-    enabled: false
-    existingSecretName: \"\""
-fi
-
 # ── Sandboxes ─────────────────────────────────────────────────────────────────
 # The callback signing key is not written here: the chart reads it from the
 # langsmith-config Secret (sandbox_callback_signing_jwk), which deploy.sh writes.
@@ -820,7 +809,6 @@ gateway:
   name: "${_gateway_name}"
   namespace: "envoy-gateway-system"
 ${_wi_block}
-${_external_services_block}
 ${_agent_defaults_block}
 YAML
 
@@ -907,7 +895,7 @@ fi
 
 # Recorded in the header, so make deploy stops when one of them changes.
 _values_plan_tfvars project_id name_prefix environment region tls_certificate_source \
-  langsmith_domain redis_source clickhouse_source sizing_profile \
+  langsmith_domain clickhouse_source sizing_profile \
   langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
   enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
   enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \

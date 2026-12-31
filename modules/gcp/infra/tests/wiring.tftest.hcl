@@ -808,32 +808,3 @@ run "smithdb_created_metastore_mode_2_plans" {
     smithdb_metastore_ssl_mode       = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
   }
 }
-
-# ── Data plane source switches ───────────────────────────────────────────────
-# in-cluster means the chart runs it, so Terraform must plan nothing.
-
-run "external_redis_is_planned" {
-  command = plan
-
-  variables {
-    redis_source = "external"
-  }
-
-  assert {
-    condition     = length(module.redis) == 1
-    error_message = "redis_source = external did not plan Memorystore"
-  }
-}
-
-run "in_cluster_redis_plans_nothing" {
-  command = plan
-
-  variables {
-    redis_source = "in-cluster"
-  }
-
-  assert {
-    condition     = length(module.redis) == 0
-    error_message = "redis_source = in-cluster still planned Memorystore"
-  }
-}

@@ -51,8 +51,7 @@ postgres_deletion_protection = false                 # required for clean terraf
 smithdb_metastore_deletion_protection = false
 smithdb_bucket_force_destroy          = true
 
-redis_source        = "external"
-redis_memory_size   = 1
+redis_memory_size = 1
 
 #------------------------------------------------------------------------------
 # ClickHouse — in-cluster for minimum
