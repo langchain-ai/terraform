@@ -49,6 +49,8 @@ _parse_tfvar() {
 VALUES_DIR="${LANGSMITH_VALUES_DIR:-$HELM_DIR/values}"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_storage-checks.sh
+source "$SCRIPT_DIR/_storage-checks.sh"
 BASE_FILE="$VALUES_DIR/$_VALUES_BASE"
 ENV_FILE="$VALUES_DIR/$_VALUES_OVERRIDES"
 
@@ -298,8 +300,9 @@ echo ""
 
 # Here, after kubectl points at this cluster: make init-values asks for the
 # external ClickHouse details on its first run only.
-_values_clickhouse_secret_check "$NAMESPACE" "$RELEASE_NAME" "$BASE_FILE" "$ENV_FILE" || exit 1
-_values_addon_storage_check "$NAMESPACE" "$RELEASE_NAME" "$BASE_FILE" "$ENV_FILE" || exit 1
+_values_clickhouse_secret_check "$NAMESPACE" "$BASE_FILE" "$ENV_FILE" || exit 1
+_clickhouse_chart_secret_check "$NAMESPACE" "$RELEASE_NAME" "$BASE_FILE" "$ENV_FILE" || exit 1
+_addon_storage_check "$NAMESPACE" "$RELEASE_NAME" "$BASE_FILE" "$ENV_FILE" || exit 1
 
 # Chart 0.16 mounted sandbox volumes through a bundled JuiceFS CSI driver, which
 # chart 0.17 deletes. If the upgrade removes the driver while those volumes are

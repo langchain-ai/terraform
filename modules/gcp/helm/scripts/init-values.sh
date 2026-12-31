@@ -85,6 +85,8 @@ _tfvar_is_true() {
 
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_storage-checks.sh
+source "$SCRIPT_DIR/_storage-checks.sh"
 
 # ── Parse terraform.tfvars ────────────────────────────────────────────────────
 if [[ ! -f "$INFRA_DIR/terraform.tfvars" ]]; then
@@ -446,14 +448,13 @@ CHEOF
     _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
   done
   _ch_state=present
-  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse "${RELEASE_NAME:-langsmith}"); then
+  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
     echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
     echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
     exit 1
   fi
-  if [[ "$_ch_state" == chart ]]; then
-    _values_chart_secret_error "${NAMESPACE:-langsmith}" langsmith-clickhouse
-    exit 1
+  if [[ -z "$_ch_ref" && "$_ch_state" == present ]]; then
+    _clickhouse_chart_secret_check "${NAMESPACE:-langsmith}" "${RELEASE_NAME:-langsmith}" "$_frag_dir/clickhouse.yaml" || exit 1
   fi
   if [[ "$_ch_state" == missing ]]; then
     if [[ ! -t 0 ]]; then

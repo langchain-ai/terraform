@@ -70,6 +70,8 @@ INFRA_DIR="$TEST_TMP/no-case"
 source "$MODULE_DIR/infra/scripts/_common.sh"
 # shellcheck source=_values.sh
 source "$SCRIPT_DIR/_values.sh"
+# shellcheck source=_storage-checks.sh
+source "$SCRIPT_DIR/_storage-checks.sh"
 
 # ── Stub commands ─────────────────────────────────────────────────────────────
 STUB_BIN="$TEST_TMP/bin"
@@ -609,13 +611,13 @@ problems=()
 clickhouse_check() (
   export CLICKHOUSE_SECRET="$1"
   PATH="$STUB_BIN:$PATH"
-  _values_clickhouse_secret_check langsmith langsmith "$dir/values/$_VALUES_BASE" "$dir/values/$_VALUES_OVERRIDES" 2> /dev/null
+  _clickhouse_chart_secret_check langsmith langsmith "$dir/values/$_VALUES_BASE" "$dir/values/$_VALUES_OVERRIDES" 2> /dev/null
 )
 clickhouse_check present || problems+=("the check stops with the Secret in place")
-for state in chart missing error; do
+for state in chart error; do
   clickhouse_check "$state" && problems+=("the check passes with CLICKHOUSE_SECRET=$state")
 done
-report "deploy.sh stops without a ClickHouse Secret of your own" ${problems[@]+"${problems[@]}"}
+report "deploy.sh stops on the Secret of the in-cluster ClickHouse" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/clickhouse-local"
@@ -635,7 +637,7 @@ in_cluster="statefulset.apps/langsmith-standalone-insights-postgres statefulset.
 storage_check() (
   export STATEFULSETS="$2"
   PATH="$STUB_BIN:$PATH"
-  _values_addon_storage_check langsmith langsmith "$TEST_TMP/case-$1/values/$_VALUES_BASE" "$TEST_TMP/case-$1/values/$_VALUES_OVERRIDES" 2> "$TEST_TMP/storage.err"
+  _addon_storage_check langsmith langsmith "$TEST_TMP/case-$1/values/$_VALUES_BASE" "$TEST_TMP/case-$1/values/$_VALUES_OVERRIDES" 2> "$TEST_TMP/storage.err"
 )
 storage_check all "$in_cluster" && problems+=("the check passes with both add-ons in the cluster")
 grep -q 'on Cloud SQL: insights polly$' "$TEST_TMP/storage.err" || problems+=("the stop does not name both add-ons")
