@@ -51,8 +51,6 @@ resource "kubernetes_service_account" "langsmith" {
 # PostgreSQL Credentials Secret
 #------------------------------------------------------------------------------
 resource "kubernetes_secret" "postgres_credentials" {
-  count = var.use_external_postgres ? 1 : 0
-
   metadata {
     name      = "langsmith-postgres-credentials"
     namespace = kubernetes_namespace.langsmith.metadata[0].name

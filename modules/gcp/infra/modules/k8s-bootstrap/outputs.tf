@@ -11,8 +11,8 @@ output "service_account_name" {
 }
 
 output "postgres_secret_name" {
-  description = "PostgreSQL credentials secret name (null if using in-cluster PostgreSQL)"
-  value       = var.use_external_postgres ? kubernetes_secret.postgres_credentials[0].metadata[0].name : null
+  description = "PostgreSQL credentials secret name"
+  value       = kubernetes_secret.postgres_credentials.metadata[0].name
 }
 
 output "redis_secret_name" {

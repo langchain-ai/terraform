@@ -130,12 +130,10 @@ _tfvar() {
 PROJECT_ID=$(_tfvar "project_id")
 REGION=$(_tfvar "region")
 REGION="${REGION:-us-west2}"
-POSTGRES_SOURCE=$(_tfvar "postgres_source")
 REDIS_SOURCE=$(_tfvar "redis_source")
 ENABLE_SECRET_MANAGER=$(_tfvar "enable_secret_manager_module")
 ENABLE_DNS=$(_tfvar "enable_dns_module")
 DNS_CREATE_CERT=$(_tfvar "dns_create_certificate")
-ENABLE_SANDBOXES=$(_tfvar "enable_sandboxes")
 ENABLE_SMITHDB=$(_tfvar "enable_smithdb")
 SMITHDB_METASTORE_SOURCE=$(_tfvar "smithdb_metastore_source")
 SMITHDB_METASTORE_SOURCE="${SMITHDB_METASTORE_SOURCE:-create}"
@@ -182,6 +180,25 @@ elif [[ -z "$BILLING_ENABLED" ]]; then
   warning "Could not verify billing status (may lack billing.resourceAssociations.list). Verify manually."
 else
   success "Billing enabled"
+fi
+
+# ── PostgreSQL version check ──────────────────────────────────────────────────
+# Without postgres_version, a newer module default upgrades the live instance in place on the next apply.
+PG_INSTANCE=$(terraform -chdir="$SCRIPT_DIR/.." output -raw postgres_instance_name 2>/dev/null || true)
+# Without outputs, some Terraform versions exit 0 and print a warning to stdout.
+[[ "$PG_INSTANCE" =~ ^[a-z][a-z0-9-]*$ ]] || PG_INSTANCE=""
+if [[ -n "$PG_INSTANCE" && -z "$(_tfvar "postgres_version")" ]]; then
+  PG_LIVE=$(gcloud sql instances describe "$PG_INSTANCE" --project "$PROJECT_ID" \
+    --format="value(databaseVersion)" 2>/dev/null || true)
+  PG_DEFAULT=$(awk '/^variable "postgres_version"/{f=1} f && /default/{gsub(/"/, "", $3); print $3; exit}' "$SCRIPT_DIR/../variables.tf")
+  if [[ -z "$PG_LIVE" ]]; then
+    warning "Could not read the version of Cloud SQL instance '$PG_INSTANCE'. Check it before you apply."
+  elif [[ "$PG_LIVE" != "$PG_DEFAULT" ]]; then
+    error "Cloud SQL runs $PG_LIVE, and the next apply upgrades it in place to $PG_DEFAULT."
+    error "  Set postgres_version in terraform.tfvars: \"$PG_LIVE\" to stay, \"$PG_DEFAULT\" to upgrade."
+    error "  See \"Keep the Cloud SQL PostgreSQL version\" in README.md."
+    exit 1
+  fi
 fi
 
 # ── Required APIs check ───────────────────────────────────────────────────────
@@ -244,13 +261,14 @@ CORE_PERMISSIONS=(
   "resourcemanager.projects.getIamPolicy"
   "resourcemanager.projects.setIamPolicy"
   "serviceusage.services.enable"
+  "cloudsql.instances.create"
+  "cloudsql.databases.create"
+  "servicenetworking.services.addPeering"
+  "compute.globalAddresses.create"
 )
 
 # Conditional permissions based on tfvars
 CONDITIONAL_PERMISSIONS=()
-if [[ "$POSTGRES_SOURCE" == "external" ]]; then
-  CONDITIONAL_PERMISSIONS+=("cloudsql.instances.create" "cloudsql.databases.create")
-fi
 if [[ "$REDIS_SOURCE" == "external" ]]; then
   CONDITIONAL_PERMISSIONS+=("redis.instances.create")
 fi
@@ -264,19 +282,6 @@ fi
 # dns_create_certificate is set to false.
 if [[ "$ENABLE_DNS" == "true" && "$DNS_CREATE_CERT" != "false" ]]; then
   CONDITIONAL_PERMISSIONS+=("compute.sslCertificates.create")
-fi
-# The SmithDB metastore is its own Cloud SQL instance, so these are needed even
-# when postgres_source is not "external" and the block above did not add them.
-if [[ "$ENABLE_SMITHDB" == "true" && "$SMITHDB_METASTORE_SOURCE" == "create" ]]; then
-  for _p in "cloudsql.instances.create" "cloudsql.databases.create"; do
-    case " ${CONDITIONAL_PERMISSIONS[*]-} " in *" $_p "*) ;; *) CONDITIONAL_PERMISSIONS+=("$_p") ;; esac
-  done
-fi
-# The private service connection (VPC peering). Same condition as
-# enable_private_service_connection in main.tf.
-if [[ "$POSTGRES_SOURCE" == "external" || "$REDIS_SOURCE" == "external" || "$ENABLE_SANDBOXES" == "true" ||
-  ( "$ENABLE_SMITHDB" == "true" && "$SMITHDB_METASTORE_SOURCE" == "create" ) ]]; then
-  CONDITIONAL_PERMISSIONS+=("servicenetworking.services.addPeering" "compute.globalAddresses.create")
 fi
 # Granting roles/cloudsql.client to the SmithDB service account is a
 # project-level IAM policy write, which setIamPolicy covers. The apply fails at

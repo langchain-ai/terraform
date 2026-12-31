@@ -72,38 +72,38 @@ output "get_credentials_command" {
 # Database Outputs
 #------------------------------------------------------------------------------
 output "postgres_source" {
-  description = "PostgreSQL deployment type"
+  description = "PostgreSQL deployment type: always external (Cloud SQL) from 0.19"
   value       = var.postgres_source
 }
 
 output "postgres_instance_name" {
-  description = "Cloud SQL instance name (null if using in-cluster PostgreSQL)"
-  value       = var.postgres_source == "external" ? module.cloudsql[0].instance_name : null
+  description = "Cloud SQL instance name"
+  value       = module.cloudsql[0].instance_name
 }
 
 output "postgres_connection_ip" {
-  description = "Cloud SQL private IP address (null if using in-cluster PostgreSQL)"
-  value       = var.postgres_source == "external" ? module.cloudsql[0].connection_ip : null
+  description = "Cloud SQL private IP address"
+  value       = module.cloudsql[0].connection_ip
 }
 
 output "postgres_private_ip" {
-  description = "Cloud SQL private IP address (null if using in-cluster PostgreSQL)"
-  value       = var.postgres_source == "external" ? module.cloudsql[0].private_ip : null
+  description = "Cloud SQL private IP address"
+  value       = module.cloudsql[0].private_ip
 }
 
 output "postgres_database" {
-  description = "PostgreSQL database name (null if using in-cluster PostgreSQL)"
-  value       = var.postgres_source == "external" ? module.cloudsql[0].database_name : null
+  description = "PostgreSQL database name"
+  value       = module.cloudsql[0].database_name
 }
 
 output "postgres_username" {
-  description = "PostgreSQL username (null if using in-cluster PostgreSQL)"
-  value       = var.postgres_source == "external" ? module.cloudsql[0].username : null
+  description = "PostgreSQL username"
+  value       = module.cloudsql[0].username
 }
 
 output "postgres_password" {
-  description = "PostgreSQL password (null if using in-cluster PostgreSQL)"
-  value       = var.postgres_source == "external" ? module.cloudsql[0].password : null
+  description = "PostgreSQL password"
+  value       = module.cloudsql[0].password
   sensitive   = true
 }
 
@@ -471,8 +471,8 @@ output "resource_summary" {
     subnet               = module.networking.subnet_name
     gke_cluster          = module.gke_cluster.cluster_name
     postgres_source      = var.postgres_source
-    postgres_instance    = var.postgres_source == "external" ? module.cloudsql[0].instance_name : "in-cluster (Helm)"
-    postgres_ip_type     = var.postgres_source == "external" ? "private" : "N/A"
+    postgres_instance    = module.cloudsql[0].instance_name
+    postgres_ip_type     = "private"
     redis_source         = var.redis_source
     redis_instance       = var.redis_source == "external" ? module.redis[0].instance_name : "in-cluster (Helm)"
     clickhouse_source    = var.clickhouse_source

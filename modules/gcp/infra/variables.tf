@@ -259,9 +259,9 @@ variable "gke_master_authorized_cidrs" {
 # Cloud SQL (PostgreSQL) Configuration
 #------------------------------------------------------------------------------
 variable "postgres_version" {
-  description = "PostgreSQL version"
+  description = "Cloud SQL PostgreSQL version. Raising it upgrades an existing instance in place, which cannot be undone. See 'Keep the Cloud SQL PostgreSQL version' in the README."
   type        = string
-  default     = "POSTGRES_15"
+  default     = "POSTGRES_18"
 
   validation {
     condition     = can(regex("^POSTGRES_[0-9]+$", var.postgres_version))
@@ -333,18 +333,18 @@ variable "postgres_database_flags" {
 }
 
 variable "postgres_source" {
-  description = "PostgreSQL deployment type: 'external' (default, Cloud SQL with private IP), or 'in-cluster' (deployed via Helm)"
+  description = "PostgreSQL deployment type. Only 'external' (Cloud SQL with private IP) from 0.19."
   type        = string
   default     = "external"
 
   validation {
-    condition     = contains(["external", "in-cluster"], var.postgres_source)
-    error_message = "postgres_source must be one of: external, in-cluster"
+    condition     = var.postgres_source == "external"
+    error_message = "postgres_source must be \"external\". In-cluster PostgreSQL was removed in 0.19. Back up the in-cluster database before you remove this line, because the next deploy points LangSmith at a new, empty Cloud SQL instance. See 'Move an in-cluster PostgreSQL to Cloud SQL' in the README."
   }
 }
 
 variable "postgres_password" {
-  description = "PostgreSQL database password (required when postgres_source='external', sensitive - use TF_VAR_postgres_password env var)"
+  description = "PostgreSQL database password (required, sensitive - use TF_VAR_postgres_password env var)"
   type        = string
   default     = ""
   sensitive   = true

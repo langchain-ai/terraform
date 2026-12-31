@@ -17,8 +17,7 @@ mock_provider "local" {}
 
 variables {
   project_id = "langsmith-plan-tests"
-  # postgres_source defaults to external, and both the root precondition and
-  # the postgres module's own length validation require a value.
+  # Both the root precondition and the postgres module's own length validation require a value.
   postgres_password = "fixture-not-a-real-secret-Aa1"
 }
 
@@ -812,32 +811,6 @@ run "smithdb_created_metastore_mode_2_plans" {
 
 # ── Data plane source switches ───────────────────────────────────────────────
 # in-cluster means the chart runs it, so Terraform must plan nothing.
-
-run "external_postgres_is_planned" {
-  command = plan
-
-  variables {
-    postgres_source = "external"
-  }
-
-  assert {
-    condition     = length(module.cloudsql) == 1
-    error_message = "postgres_source = external did not plan Cloud SQL"
-  }
-}
-
-run "in_cluster_postgres_plans_nothing" {
-  command = plan
-
-  variables {
-    postgres_source = "in-cluster"
-  }
-
-  assert {
-    condition     = length(module.cloudsql) == 0
-    error_message = "postgres_source = in-cluster still planned Cloud SQL"
-  }
-}
 
 run "external_redis_is_planned" {
   command = plan

@@ -20,7 +20,7 @@ This directory contains the Terraform configuration to deploy LangSmith on GCP. 
 
 | Tier | Postgres | Redis | ClickHouse | Use case |
 |------|---------|-------|-----------|---------|
-| **Light** | In-cluster pod | In-cluster pod | In-cluster pod | Demo / POC |
+| **Light** | Cloud SQL (small instance) | In-cluster pod | In-cluster pod | Demo / POC |
 | **Production** | Cloud SQL (private IP) | Memorystore (private IP) | [LangChain Managed](https://docs.langchain.com/langsmith/langsmith-managed-clickhouse) | Scalable / persistent |
 
 > **Blob storage is always required.** Trace payloads must go to GCS — never to ClickHouse.
@@ -178,8 +178,7 @@ langsmith_domain      = "langsmith.<your-domain>"
 region = "us-west2"
 zone   = "us-west2-a"
 
-# PostgreSQL (required when postgres_source = "external")
-postgres_source   = "external"
+# PostgreSQL (Cloud SQL)
 postgres_password = "<strong-password>"   # or: export TF_VAR_postgres_password=...
 
 # Redis
@@ -301,7 +300,7 @@ kubectl get certificate -n langsmith
 
 The values files hold no secrets. The base values set `config.existingSecretName: langsmith-config`, and `make deploy` writes that Secret from the `TF_VAR_*` values that `source infra/scripts/setup-env.sh` exports from Secret Manager: the license key, the API key salt, the JWT secret, the admin password, the OIDC client, and the encryption keys of the enabled features.
 
-`make init-values` merges the overrides file in the order 0.17 layered its files, so a later source wins: the values from the Terraform outputs (hostname, admin email, GCS bucket, Gateway, Workload Identity, sandboxes, in-cluster databases), the `sizing_profile` example, the example of each enabled feature, SmithDB, then `langsmith-values-local.yaml`. While Fleet is on, `hostBackend.enabled` is set after every file. The header of the file lists the sources in that order, and the inputs of the file.
+`make init-values` merges the overrides file in the order 0.17 layered its files, so a later source wins: the values from the Terraform outputs (hostname, admin email, GCS bucket, Gateway, Workload Identity, sandboxes, in-cluster Redis), the `sizing_profile` example, the example of each enabled feature, SmithDB, then `langsmith-values-local.yaml`. While Fleet is on, `hostBackend.enabled` is set after every file. The header of the file lists the sources in that order, and the inputs of the file.
 
 ### Change a value
 
@@ -366,6 +365,84 @@ mkdir -p ~/langsmith-values-0.17
 
 5) Run `make init-values`, then `make deploy`. Delete the 0.17 `values-overrides.yaml` when you no longer need it, because it holds plaintext secrets.
 
+### Keep the Cloud SQL PostgreSQL version
+
+From 0.19 `postgres_version` defaults to `POSTGRES_18`. Before that, the default was `POSTGRES_15`. If `terraform.tfvars` does not set it, the first 0.19 apply upgrades the instance in place, with downtime and no way back except restoring a backup. Read the running version before you apply:
+
+```bash
+gcloud sql instances describe "$(terraform -chdir=infra output -raw postgres_instance_name)" \
+  --project <your-project-id> --format="value(databaseVersion)"
+```
+
+`make preflight` also stops when the versions differ and `postgres_version` is not set. To stay on the running version, pin it in `terraform.tfvars`. QuickStart keeps the line when it rewrites the file:
+
+```hcl
+postgres_version = "POSTGRES_15"
+```
+
+To upgrade later, read [Upgrade the database major version in-place](https://docs.cloud.google.com/sql/docs/postgres/upgrade-major-db-version-inplace), run its precheck, set `"POSTGRES_18"`, and run `make apply` in a maintenance window. Then run `ANALYZE` on each database, as that page describes.
+
+### Move an in-cluster PostgreSQL to Cloud SQL
+
+Can't use Cloud SQL? Stay on 0.18, or install with the Helm chart and [connect it to a PostgreSQL you manage](https://docs.langchain.com/langsmith/self-host-external-postgres).
+
+From 0.19 the module always creates Cloud SQL, and `postgres_source = "in-cluster"` fails at plan. The in-cluster database keeps running until `make deploy`, which points LangSmith at the new instance. Writes made after the dump are not copied, so LangSmith is down until the move is done. The commands use the default namespace and release name, `langsmith`.
+
+1) Stop LangSmith, so nothing writes to the database. `make deploy` creates the Deployments again:
+
+```bash
+kubectl delete deployment -n langsmith -l app.kubernetes.io/instance=langsmith
+```
+
+2) Dump the in-cluster database to your machine. The password stays inside the pod:
+
+```bash
+kubectl exec -n langsmith langsmith-postgres-0 -c postgres -- \
+  sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > langsmith.dump
+```
+
+3) Remove `postgres_source = "in-cluster"` from `infra/terraform.tfvars`, then run `source infra/scripts/setup-env.sh` and `make apply`. It creates the Cloud SQL instance.
+4) Restore the dump before `make deploy`, which runs the LangSmith database migrations. Cloud SQL has only a private IP, so restore from a pod that reads the connection URL from the Secret. Save this as `pg-restore.yaml`, with the image at your `postgres_version`:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pg-restore
+  namespace: langsmith
+spec:
+  restartPolicy: Never
+  containers:
+    - name: pg-restore
+      image: postgres:18
+      command: ["sleep", "infinity"]
+      env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: langsmith-postgres-credentials
+              key: connection_url
+```
+
+Then copy the dump into the pod and restore it. `--no-comments` is there because Cloud SQL refuses comments on extensions:
+
+```bash
+kubectl apply -f pg-restore.yaml
+kubectl wait -n langsmith --for=condition=Ready pod/pg-restore --timeout=180s
+kubectl cp langsmith.dump langsmith/pg-restore:/tmp/langsmith.dump
+kubectl exec -n langsmith pg-restore -- \
+  sh -c 'pg_restore --no-owner --no-privileges --no-comments -d "$DATABASE_URL" /tmp/langsmith.dump'
+kubectl delete pod -n langsmith pg-restore
+```
+
+5) Run `make init-values` and `make deploy`. The deploy removes the in-cluster PostgreSQL StatefulSet and keeps its volume.
+6) When LangSmith shows your organizations, projects, and datasets, delete the old volume. This cannot be undone, so keep `langsmith.dump` until you no longer need it:
+
+```bash
+kubectl delete pvc -n langsmith data-langsmith-postgres-0
+```
+
 ---
 
 ## Pass 3 — LangSmith Deployments (Optional)
@@ -412,13 +489,13 @@ make deploy
 | `gke_release_channel` | `REGULAR` | no | GKE release channel: RAPID, REGULAR, STABLE |
 | `gke_deletion_protection` | `true` | no | Enable deletion protection on GKE cluster |
 | `gke_network_policy_provider` | `DATA_PLANE_V2` | no | Network policy: CALICO or DATA_PLANE_V2 |
-| `postgres_source` | `external` | no | `external` (Cloud SQL) or `in-cluster` (Helm) |
-| `postgres_version` | `POSTGRES_15` | no | PostgreSQL version for Cloud SQL |
+| `postgres_source` | `external` | no | Only `external` (Cloud SQL) from 0.19; `in-cluster` fails at plan. See [Move an in-cluster PostgreSQL to Cloud SQL](#move-an-in-cluster-postgresql-to-cloud-sql) |
+| `postgres_version` | `POSTGRES_18` | no | PostgreSQL version for Cloud SQL. Before 0.19 the default was `POSTGRES_15`; see [Keep the Cloud SQL PostgreSQL version](#keep-the-cloud-sql-postgresql-version) |
 | `postgres_tier` | `db-custom-2-8192` | no | Cloud SQL machine tier |
 | `postgres_disk_size` | `50` | no | Cloud SQL disk size in GB |
 | `postgres_high_availability` | `true` | no | Enable Cloud SQL HA (regional standby) |
 | `postgres_deletion_protection` | `true` | no | Block deletion of the Cloud SQL instance from both Terraform and the Cloud SQL API; set `false` and apply before a destroy |
-| `postgres_password` | `""` | when external | PostgreSQL password — use `TF_VAR_postgres_password` |
+| `postgres_password` | `""` | yes | PostgreSQL password — use `TF_VAR_postgres_password` |
 | `redis_source` | `external` | no | `external` (Memorystore) or `in-cluster` (Helm) |
 | `redis_version` | `REDIS_7_0` | no | Redis version for Memorystore |
 | `redis_memory_size` | `5` | no | Memorystore Redis memory size in GB |
@@ -669,7 +746,7 @@ Both pools are tainted and default to `min_node_count = 0`, so the cluster autos
 
 ### Networking
 
-The metastore is private-IP only, so `enable_smithdb` with `smithdb_metastore_source = "create"` turns on the VPC private service connection automatically, the same way `postgres_source = "external"` does.
+The metastore is private-IP only, and it uses the VPC private service connection that the module always creates.
 
 Segment traffic to GCS stays on Google's network. The subnet already sets `private_ip_google_access = true` (see `infra/modules/networking/main.tf`), so nodes without external IPs reach `storage.googleapis.com` directly rather than egressing through Cloud NAT. This is the GCP analogue of the S3 Gateway VPC endpoint on the AWS module, and it needs no additional resources.
 
