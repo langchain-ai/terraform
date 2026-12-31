@@ -374,7 +374,7 @@ enable_agent_builder = false
 enable_insights = false
 
 # Polly — AI-powered evaluation and monitoring
-# Requires: enable_deployments = true and Polly entitlement in your license
+# Requires: Polly entitlement in your license
 enable_polly = false
 
 # Usage telemetry — extended usage reporting (PHONE_HOME_USAGE_REPORTING_ENABLED)

@@ -47,6 +47,8 @@ run "enums_reject_an_unlisted_value" {
     postgres_source                           = "in-cluster"
     postgres_ssl_mode                         = "REQUIRED"
     redis_source                              = "in-cluster"
+    enable_standalone_polly                   = true
+    enable_standalone_insights                = true
     ingress_type                              = "unsupported"
     clickhouse_source                         = "clickhouse-cloud"
     tls_certificate_source                    = "acm"
@@ -66,6 +68,8 @@ run "enums_reject_an_unlisted_value" {
     var.postgres_source,
     var.postgres_ssl_mode,
     var.redis_source,
+    var.enable_standalone_polly,
+    var.enable_standalone_insights,
     var.ingress_type,
     var.clickhouse_source,
     var.tls_certificate_source,

@@ -808,3 +808,44 @@ run "smithdb_created_metastore_mode_2_plans" {
     smithdb_metastore_ssl_mode       = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
   }
 }
+
+# ── Insights and Chat storage ────────────────────────────────────────────────
+
+run "insights_and_chat_plan_their_shared_storage" {
+  command = plan
+
+  variables {
+    enable_insights = true
+    enable_polly    = true
+  }
+
+  # The Redis address is unknown at plan time, so fix it.
+  override_module {
+    target          = module.redis
+    override_during = plan
+    outputs         = { host = "10.0.0.2", port = 6379 }
+  }
+
+  assert {
+    condition     = google_sql_database.insights[0].name == "langsmith_insights" && google_sql_database.polly[0].name == "langsmith_polly"
+    error_message = "Insights or Chat did not plan its database on the shared Cloud SQL instance"
+  }
+
+  assert {
+    condition = [
+      kubernetes_secret.standalone_insights_postgres[0].metadata[0].name,
+      kubernetes_secret.standalone_insights_redis[0].metadata[0].name,
+      kubernetes_secret.standalone_polly_postgres[0].metadata[0].name,
+      kubernetes_secret.standalone_polly_redis[0].metadata[0].name,
+    ] == ["langsmith-insights-postgres", "langsmith-insights-redis", "langsmith-polly-postgres", "langsmith-polly-redis"]
+    error_message = "the Secrets do not have the names that the Insights and Chat values read"
+  }
+
+  assert {
+    condition = (
+      endswith(nonsensitive(kubernetes_secret.standalone_polly_redis[0].data["redis_connection_url"]), ":6379/2") &&
+      endswith(nonsensitive(kubernetes_secret.standalone_insights_redis[0].data["redis_connection_url"]), ":6379/3")
+    )
+    error_message = "Chat must keep Redis database 2 and Insights database 3, where installs already have their data"
+  }
+}

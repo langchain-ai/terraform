@@ -140,6 +140,12 @@ if [[ "$(_parse_tfvar "postgres_source")" == "in-cluster" ]]; then
   echo "ERROR: postgres_source = \"in-cluster\" was removed in 0.19. See \"Move an in-cluster PostgreSQL to Cloud SQL\" in README.md." >&2
   exit 1
 fi
+for _addon in insights polly; do
+  if _tfvar_is_true "enable_standalone_$_addon"; then
+    echo "ERROR: enable_standalone_$_addon was removed in 0.19. Replace it with enable_$_addon = true in terraform.tfvars, then run make apply." >&2
+    exit 1
+  fi
+done
 _clickhouse_source=$(_parse_tfvar "clickhouse_source")
 _clickhouse_source="${_clickhouse_source:-in-cluster}"
 _sizing_profile=$(_parse_tfvar "sizing_profile")
@@ -351,8 +357,6 @@ _enable_agent_builder=false
 _enable_insights=false
 _enable_polly=false
 _enable_fleet=false
-_enable_standalone_polly=false
-_enable_standalone_insights=false
 _enable_sandboxes=false
 _enable_sso_oidc=false
 _tfvar_is_true "enable_deployments"         && _enable_deployments=true
@@ -360,8 +364,6 @@ _tfvar_is_true "enable_agent_builder"       && _enable_agent_builder=true
 _tfvar_is_true "enable_insights"            && _enable_insights=true
 _tfvar_is_true "enable_polly"               && _enable_polly=true
 _tfvar_is_true "enable_fleet"               && _enable_fleet=true
-_tfvar_is_true "enable_standalone_polly"    && _enable_standalone_polly=true
-_tfvar_is_true "enable_standalone_insights" && _enable_standalone_insights=true
 _tfvar_is_true "enable_sandboxes"           && _enable_sandboxes=true
 _tfvar_is_true "enable_sso_oidc"            && _enable_sso_oidc=true
 
@@ -397,10 +399,6 @@ if [[ "$_enable_agent_builder" == "true" && "$_enable_deployments" != "true" ]];
   echo "ERROR: enable_agent_builder requires enable_deployments = true in terraform.tfvars." >&2
   exit 1
 fi
-if [[ "$_enable_polly" == "true" && "$_enable_deployments" != "true" ]]; then
-  echo "ERROR: enable_polly requires enable_deployments = true in terraform.tfvars." >&2
-  exit 1
-fi
 # Fleet is the standalone successor to Agent Builder. Chart 0.16 removed the
 # bundled agent-bootstrap Job, so the two paths can no longer be combined and
 # the legacy one has no agent runtime of its own.
@@ -415,9 +413,7 @@ for _addon in "Deployments:$_enable_deployments:enable_deployments" \
   "Agent Builder:$_enable_agent_builder:enable_agent_builder" \
   "Insights:$_enable_insights:enable_insights" \
   "Polly:$_enable_polly:enable_polly" \
-  "Fleet:$_enable_fleet:enable_fleet" \
-  "Standalone Polly:$_enable_standalone_polly:enable_standalone_polly" \
-  "Standalone Insights:$_enable_standalone_insights:enable_standalone_insights"; do
+  "Fleet:$_enable_fleet:enable_fleet"; do
   IFS=: read -r _label _on _flag <<< "$_addon"
   if [[ "$_on" == "true" ]]; then
     echo "  ✔ $_label"
@@ -450,9 +446,13 @@ CHEOF
     _ch_ref=$(_values_get "$_ch_file" -- clickhouse external existingSecretName 2>/dev/null) || _ch_ref=""
   done
   _ch_state=present
-  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse); then
+  if [[ -z "$_ch_ref" ]] && ! _ch_state=$(_values_secret_state "${NAMESPACE:-langsmith}" langsmith-clickhouse "${RELEASE_NAME:-langsmith}"); then
     echo "ERROR: kubectl could not check namespace ${NAMESPACE:-langsmith} for the Secret langsmith-clickhouse (message above)." >&2
     echo "       Point kubectl at this cluster (make kubeconfig), then re-run make init-values." >&2
+    exit 1
+  fi
+  if [[ "$_ch_state" == chart ]]; then
+    _values_chart_secret_error "${NAMESPACE:-langsmith}" langsmith-clickhouse
     exit 1
   fi
   if [[ "$_ch_state" == missing ]]; then
@@ -739,12 +739,12 @@ fi
 # terraform enable_* flags authoritative. The feature examples merge after the
 # core values, so an enabled feature still turns itself on.
 _agent_defaults_block=""
-if [[ "$_enable_insights" != "true" && "$_enable_standalone_insights" != "true" ]]; then
+if [[ "$_enable_insights" != "true" ]]; then
   _agent_defaults_block+="
 insights:
   enabled: false"
 fi
-if [[ "$_enable_polly" != "true" && "$_enable_standalone_polly" != "true" ]]; then
+if [[ "$_enable_polly" != "true" ]]; then
   _agent_defaults_block+="
 polly:
   enabled: false"
@@ -877,8 +877,7 @@ if [[ "$_enable_insights" == "true" ]]; then
     _values_plan_file generated "$_frag_dir/clickhouse.yaml" "the pointer to the langsmith-clickhouse Secret (clickhouse_source = ${_clickhouse_source})"
   fi
 fi
-for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet" \
-  standalone-polly:"$_enable_standalone_polly" standalone-insights:"$_enable_standalone_insights"; do
+for _addon in polly:"$_enable_polly" fleet:"$_enable_fleet"; do
   if [[ "${_addon#*:}" == "true" ]]; then
     _values_plan_file example "$EXAMPLES_DIR/langsmith-values-${_addon%%:*}.yaml"
   fi
@@ -897,7 +896,7 @@ fi
 _values_plan_tfvars project_id name_prefix environment region tls_certificate_source \
   langsmith_domain clickhouse_source sizing_profile \
   langsmith_admin_email enable_deployments enable_agent_builder enable_insights \
-  enable_polly enable_fleet enable_standalone_polly enable_standalone_insights \
+  enable_polly enable_fleet \
   enable_sandboxes enable_sso_oidc enable_smithdb smithdb_ingestion_enabled \
   smithdb_query_enabled sandbox_runtime_source sandbox_service_url_base_url
 _values_plan_resolved langsmith_domain "$_domain"

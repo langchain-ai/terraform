@@ -1,11 +1,9 @@
 # Polly — AI-powered evaluation and monitoring.
-# Requires config.deployment.enabled = true (LangGraph Platform).
 # Enable via: enable_polly = true in terraform.tfvars
 #
 # Chart 0.15.1 removed the bundled config.polly path and its validator hard-fails on
 # the mere presence of the key (hasKey), even when set to false. The top-level polly
-# block below is the only supported path. External Postgres/Redis wiring for the Polly
-# deployment lives in langsmith-values-standalone-polly.yaml; loading both is additive.
+# block below is the only supported path.
 polly:
   enabled: true
   # Sizing mirrors the legacy config.polly.agent.resources defaults
@@ -28,3 +26,15 @@ polly:
         limits:
           cpu: "2"
           memory: 4Gi
+
+  postgres:
+    external:
+      enabled: true
+      # Secret created by Terraform (infra/main.tf: kubernetes_secret.standalone_polly_postgres).
+      existingSecretName: "langsmith-polly-postgres"
+
+  redis:
+    external:
+      enabled: true
+      # Secret created by Terraform (infra/main.tf: kubernetes_secret.standalone_polly_redis).
+      existingSecretName: "langsmith-polly-redis"

@@ -155,11 +155,6 @@ resource "terraform_data" "validate_inputs" {
     }
 
     precondition {
-      condition     = !var.enable_polly || var.enable_deployments
-      error_message = "enable_polly requires enable_deployments = true. Polly depends on the Deployments feature."
-    }
-
-    precondition {
       condition     = !var.enable_smithdb || var.smithdb_metastore_source == "create" || (var.smithdb_external_metastore_host != null && var.smithdb_external_metastore_username != null)
       error_message = "smithdb_external_metastore_host and smithdb_external_metastore_username are required when smithdb_metastore_source = 'external'."
     }
@@ -1229,7 +1224,7 @@ resource "kubernetes_secret" "fleet_redis" {
 }
 
 resource "google_sql_database" "polly" {
-  count      = var.enable_standalone_polly ? 1 : 0
+  count      = var.enable_polly ? 1 : 0
   project    = var.project_id
   instance   = local.postgres_instance_name
   name       = "langsmith_polly"
@@ -1237,7 +1232,7 @@ resource "google_sql_database" "polly" {
 }
 
 resource "kubernetes_secret" "standalone_polly_postgres" {
-  count = var.enable_standalone_polly ? 1 : 0
+  count = var.enable_polly ? 1 : 0
   metadata {
     name      = "langsmith-polly-postgres"
     namespace = var.langsmith_namespace
@@ -1249,7 +1244,7 @@ resource "kubernetes_secret" "standalone_polly_postgres" {
 }
 
 resource "kubernetes_secret" "standalone_polly_redis" {
-  count = var.enable_standalone_polly ? 1 : 0
+  count = var.enable_polly ? 1 : 0
   metadata {
     name      = "langsmith-polly-redis"
     namespace = var.langsmith_namespace
@@ -1261,7 +1256,7 @@ resource "kubernetes_secret" "standalone_polly_redis" {
 }
 
 resource "google_sql_database" "insights" {
-  count      = var.enable_standalone_insights ? 1 : 0
+  count      = var.enable_insights ? 1 : 0
   project    = var.project_id
   instance   = local.postgres_instance_name
   name       = "langsmith_insights"
@@ -1269,7 +1264,7 @@ resource "google_sql_database" "insights" {
 }
 
 resource "kubernetes_secret" "standalone_insights_postgres" {
-  count = var.enable_standalone_insights ? 1 : 0
+  count = var.enable_insights ? 1 : 0
   metadata {
     name      = "langsmith-insights-postgres"
     namespace = var.langsmith_namespace
@@ -1281,7 +1276,7 @@ resource "kubernetes_secret" "standalone_insights_postgres" {
 }
 
 resource "kubernetes_secret" "standalone_insights_redis" {
-  count = var.enable_standalone_insights ? 1 : 0
+  count = var.enable_insights ? 1 : 0
   metadata {
     name      = "langsmith-insights-redis"
     namespace = var.langsmith_namespace

@@ -502,15 +502,16 @@ _values_set_strings() (
   _values_seal "$file" "$_VALUES_OVERRIDES, written by make init-values" "$work/notes" "$work/body" || return 1
 )
 
-# _values_secret_state <namespace> <name>
+# _values_secret_state <namespace> <name> <release>
 # Prints present or missing for the Secret <name> in the current kubectl context,
-# and reads its name only, never its data. Returns 1, with kubectl's message on
+# or chart when the Helm release <release> made it, and never reads its data. Returns 1, with kubectl's message on
 # stderr, when kubectl cannot tell: no context, expired credentials, or no
 # permission do not mean that the Secret is missing.
 _values_secret_state() {
-  local err
+  local err owner
   if err=$(kubectl get secret "$2" -n "$1" -o name 2>&1 >/dev/null); then
-    echo present
+    owner=$(kubectl get secret "$2" -n "$1" -o 'jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}') || return 1
+    [[ "$owner" == "$3" ]] && echo chart || echo present
   elif [[ "$err" == *"(NotFound)"* ]]; then
     echo missing
   else
@@ -519,20 +520,37 @@ _values_secret_state() {
   fi
 }
 
-# _values_clickhouse_secret_check <namespace> <values file>...
+# _values_chart_secret_error <namespace> <name>
+# The chart names the Secret of its in-cluster ClickHouse langsmith-clickhouse
+# too, and an upgrade to an external ClickHouse deletes it.
+_values_chart_secret_error() {
+  echo "ERROR: the Secret $2 in namespace $1 belongs to the in-cluster ClickHouse, and a deploy with an external ClickHouse deletes it." >&2
+  echo "       To keep the in-cluster ClickHouse, set clickhouse_source = \"in-cluster\" in infra/terraform.tfvars." >&2
+  echo "       To use the external one, create a Secret with another name and the keys clickhouse_host," >&2
+  echo "       clickhouse_port, clickhouse_native_port, clickhouse_user, clickhouse_password, clickhouse_db" >&2
+  echo "       and clickhouse_tls, and set clickhouse.external.existingSecretName to it in $_VALUES_LOCAL." >&2
+  echo "       Then run make init-values." >&2
+}
+
+# _values_clickhouse_secret_check <namespace> <release> <values file>...
 # Returns 1, with the fix, when the values turn on an external ClickHouse and
-# <namespace> holds no Secret of the name they read its connection from. make
+# <namespace> holds no Secret of the name they read its connection from, or only
+# the one that the chart made for its in-cluster ClickHouse. make
 # init-values asks for the connection details on its first run only, so deploy.sh
 # checks the Secret in the cluster it deploys to. The last file is the overrides.
 _values_clickhouse_secret_check() {
-  local namespace="$1" name state overrides
-  shift
+  local namespace="$1" release="$2" name state overrides
+  shift 2
   for overrides; do :; done
   [[ "$(_values_get "$@" -- clickhouse external enabled 2>/dev/null)" == true ]] || return 0
   name=$(_values_get "$@" -- clickhouse external existingSecretName 2>/dev/null) || name=""
   [[ -n "$name" ]] || return 0
-  if ! state=$(_values_secret_state "$namespace" "$name"); then
+  if ! state=$(_values_secret_state "$namespace" "$name" "$release"); then
     echo "ERROR: kubectl could not check namespace $namespace for the ClickHouse Secret $name (message above)." >&2
+    return 1
+  fi
+  if [[ "$state" == chart ]]; then
+    _values_chart_secret_error "$namespace" "$name"
     return 1
   fi
   [[ "$state" == missing ]] || return 0
@@ -542,5 +560,33 @@ _values_clickhouse_secret_check() {
   echo "       and run make init-values in a terminal. Or create $name with the keys clickhouse_host," >&2
   echo "       clickhouse_port, clickhouse_native_port, clickhouse_user, clickhouse_password," >&2
   echo "       clickhouse_db and clickhouse_tls." >&2
+  return 1
+}
+
+# _values_addon_storage_check <namespace> <release> <values file>...
+# Returns 1, with the fix, when the release runs PostgreSQL for Insights or Chat
+# in the cluster and the values move that add-on to Cloud SQL, where its new
+# database is empty. ADDON_DATA_MOVED=true confirms that the data was moved.
+_values_addon_storage_check() {
+  local namespace="$1" release="$2" live addon section found=""
+  shift 2
+  [[ "${ADDON_DATA_MOVED:-}" != true ]] || return 0
+  if ! live=$(kubectl get statefulsets -n "$namespace" -l "app.kubernetes.io/instance=$release" -o name); then
+    echo "ERROR: kubectl could not list the StatefulSets of release $release in namespace $namespace (message above)." >&2
+    return 1
+  fi
+  for addon in insights polly; do
+    section="$addon"
+    [[ "$addon" != insights ]] || section=engineInsightsAgent
+    grep -q -- "-standalone-$addon-postgres\$" <<< "$live" || continue
+    [[ "$(_values_get "$@" -- "$addon" enabled 2>/dev/null)" == true ]] || continue
+    [[ "$(_values_get "$@" -- "$section" postgres external enabled 2>/dev/null)" == true ]] || continue
+    found+=" $addon"
+  done
+  [[ -n "$found" ]] || return 0
+  echo "ERROR: these add-ons keep their data in the cluster, and this deploy would point them at new," >&2
+  echo "       empty databases on Cloud SQL:$found" >&2
+  echo "       Move the data as \"Move Insights or Chat data to Cloud SQL\" in README.md describes," >&2
+  echo "       then run: ADDON_DATA_MOVED=true make deploy" >&2
   return 1
 }

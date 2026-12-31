@@ -96,8 +96,9 @@ esac
 cat "$file"
 STUB
 # The external ClickHouse Secret exists.
-# CLICKHOUSE_SECRET (present, missing, error) sets the answer for the ClickHouse
-# Secret, and KUBECTL_LOG names a file that records each call.
+# CLICKHOUSE_SECRET (present, chart, missing, error) sets the answer for the ClickHouse
+# Secret, STATEFULSETS sets the StatefulSets of the release (error: the call
+# fails), and KUBECTL_LOG names a file that records each call.
 cat > "$STUB_BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
 [[ -z "${KUBECTL_LOG:-}" ]] || echo "kubectl $*" >> "$KUBECTL_LOG"
@@ -105,9 +106,14 @@ case "$*" in
   "get secret langsmith-clickhouse "*)
     case "${CLICKHOUSE_SECRET:-present}" in
       present) exit 0 ;;
+      chart) [[ "$*" != *release-name* ]] || echo langsmith; exit 0 ;;
       missing) echo 'Error from server (NotFound): secrets "langsmith-clickhouse" not found' >&2; exit 1 ;;
       *) echo 'The connection to the server localhost:8080 was refused' >&2; exit 1 ;;
     esac ;;
+  "get statefulsets "*)
+    [[ "${STATEFULSETS:-}" != error ]] || { echo 'The connection to the server localhost:8080 was refused' >&2; exit 1; }
+    printf '%s\n' ${STATEFULSETS:-}
+    exit 0 ;;
 esac
 echo "values test: unexpected kubectl $*" >&2
 exit 1
@@ -165,7 +171,7 @@ sandbox_runtime_secret_name=langsmith-sandbox-runtime"
 SMITHDB_HELM_VALUES='"smithdb":
   "resourceTier": "medium"'
 
-CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly standalone-polly standalone-insights sandboxes smithdb sizing-production sizing-minimum sso ip all"
+CASES="default deployments tls-none agent-builder fleet insights clickhouse-external polly sandboxes smithdb sizing-production sizing-minimum sso ip all"
 # The external sandbox runtime ships with chart 0.18, and deploy.sh refuses an
 # external runtime on an earlier chart.
 _chart_minor=$(awk -F. '{ print $1 * 1000 + $2 }' <<< "$chart_version")
@@ -183,9 +189,7 @@ case_tfvars() {
     fleet) echo 'enable_fleet = true' ;;
     insights) echo 'enable_insights = true' ;;
     clickhouse-external) printf '%s\n' 'enable_insights = true' 'clickhouse_source = "external"' ;;
-    polly) printf '%s\n' 'enable_deployments = true' 'enable_polly = true' ;;
-    standalone-polly) echo 'enable_standalone_polly = true' ;;
-    standalone-insights) echo 'enable_standalone_insights = true' ;;
+    polly) echo 'enable_polly = true' ;;
     sandboxes) echo 'enable_sandboxes = true' ;;
     sandboxes-external) printf '%s\n' 'enable_sandboxes = true' 'sandbox_runtime_source = "external"' ;;
     smithdb) printf '%s\n' 'enable_smithdb = true' 'smithdb_ingestion_enabled = true' 'smithdb_query_enabled = true' ;;
@@ -347,8 +351,12 @@ check_case() {
   [[ "$(value "$dir" gateway name || true)" == vt-test-gateway ]] || echo "gateway.name is not vt-test-gateway"
   expect_identity "$out" langsmith-backend "$WI_SA" || true
   for spec in polly:polly insights:insights fleet:fleet; do
-    if [[ "$tfvars" == *" enable_${spec%%:*} = true "* || "$tfvars" == *" enable_standalone_${spec%%:*} = true "* ]]; then
+    if [[ "$tfvars" == *" enable_${spec%%:*} = true "* ]]; then
       has "$out" Deployment "langsmith-standalone-${spec#*:}-api-server" || echo "${spec%%:*} is on, but its api-server is not rendered"
+      for key in postgres redis; do
+        grep -q "name: langsmith-${spec#*:}-$key\$" "$out" || echo "nothing reads the Secret langsmith-${spec#*:}-$key"
+        ! has "$out" StatefulSet "langsmith-standalone-${spec#*:}-$key" || echo "${spec%%:*} runs its own $key StatefulSet"
+      done
     else
       ! has "$out" Deployment "langsmith-standalone-${spec#*:}-api-server" || echo "${spec%%:*} is off, but its api-server is rendered"
     fi
@@ -395,9 +403,6 @@ check_case() {
       ! has "$out" StatefulSet langsmith-clickhouse || echo "external ClickHouse: the chart still runs its StatefulSet"
       grep -q 'name: langsmith-clickhouse$' <<< "$(manifest "$out" Deployment langsmith-backend | grep -A5 'name: CLICKHOUSE_HOST$')" ||
         echo "external ClickHouse: the backend does not read CLICKHOUSE_HOST from the Secret langsmith-clickhouse"
-      ;;
-    standalone-polly|standalone-insights)
-      grep -q "name: langsmith-${name#standalone-}-postgres\$" "$out" || echo "nothing reads the Secret langsmith-${name#standalone-}-postgres"
       ;;
     sandboxes)
       [[ "$(value "$dir" sandboxes juicefs existingSecretName || true)" == juicefs-csi-config ]] ||
@@ -523,7 +528,7 @@ report "a hand edit stops init-values.sh and deploy.sh, and is printed, not lost
 problems=()
 rm -f "$dir/values/$_VALUES_OVERRIDES"
 run_init "$dir" || problems+=("init-values.sh failed: $(tail -n 1 "$dir/init.log")")
-printf 'enable_polly = true\nenable_deployments = true\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
+printf 'enable_polly = true\n' | cat - "$dir/infra/terraform.tfvars" > "$dir/tfvars" && mv "$dir/tfvars" "$dir/infra/terraform.tfvars"
 deploy_checks "$dir" 2> "$dir/check.err" && problems+=("deploy.sh's checks pass after a terraform.tfvars change")
 grep -q 'terraform.tfvars has enable_polly = "true"' "$dir/check.err" || problems+=("the checks do not name enable_polly")
 report "a terraform.tfvars change after make init-values stops deploy.sh" ${problems[@]+"${problems[@]}"}
@@ -591,12 +596,26 @@ grep -q 'kubectl could not check namespace langsmith for the Secret langsmith-cl
   problems+=("the kubectl failure is not reported as one")
 grep -q 'The connection to the server' "$dir/init.log" || problems+=("the stop does not print kubectl's message")
 ! grep -q 'ClickHouse host' "$dir/init.log" || problems+=("a kubectl failure led to the prompt")
+(export CLICKHOUSE_SECRET=chart; run_init "$dir") && problems+=("a first run took the Secret of the in-cluster ClickHouse for the external one")
+grep -q 'belongs to the in-cluster ClickHouse' "$dir/init.log" || problems+=("the stop does not say whose Secret it is")
 [[ -z "$(ls -A "$dir/values")" ]] || problems+=("a stopped first run wrote values files")
 run_init "$dir" || problems+=("a first run with the Secret in place failed: $(tail -n 1 "$dir/init.log")")
 (export CLICKHOUSE_SECRET=error KUBECTL_LOG="$dir/kubectl.log"; run_init "$dir") ||
   problems+=("a re-run needs the cluster: $(tail -n 1 "$dir/init.log")")
 ! grep -q 'get secret' "$dir/kubectl.log" 2>/dev/null || problems+=("a re-run looked up the Secret")
-report "external ClickHouse: a first run stops on NotFound and on a kubectl failure, without asking, and a re-run needs no cluster" ${problems[@]+"${problems[@]}"}
+report "external ClickHouse: a first run stops on NotFound, on the chart's own Secret, and on a kubectl failure, without asking, and a re-run needs no cluster" ${problems[@]+"${problems[@]}"}
+
+problems=()
+clickhouse_check() (
+  export CLICKHOUSE_SECRET="$1"
+  PATH="$STUB_BIN:$PATH"
+  _values_clickhouse_secret_check langsmith langsmith "$dir/values/$_VALUES_BASE" "$dir/values/$_VALUES_OVERRIDES" 2> /dev/null
+)
+clickhouse_check present || problems+=("the check stops with the Secret in place")
+for state in chart missing error; do
+  clickhouse_check "$state" && problems+=("the check passes with CLICKHOUSE_SECRET=$state")
+done
+report "deploy.sh stops without a ClickHouse Secret of your own" ${problems[@]+"${problems[@]}"}
 
 problems=()
 dir="$TEST_TMP/clickhouse-local"
@@ -608,6 +627,23 @@ printf 'clickhouse:\n  external:\n    existingSecretName: my-clickhouse\n' > "$d
 [[ "$(value "$dir" clickhouse external existingSecretName || true)" == my-clickhouse ]] ||
   problems+=("the values do not read the Secret that the local file names")
 report "external ClickHouse: a Secret named in langsmith-values-local.yaml needs no cluster" ${problems[@]+"${problems[@]}"}
+
+# deploy.sh stops while Insights or Chat keeps its data in the cluster. "all" has
+# both add-ons on, and "default" has both off.
+problems=()
+in_cluster="statefulset.apps/langsmith-standalone-insights-postgres statefulset.apps/langsmith-standalone-polly-postgres"
+storage_check() (
+  export STATEFULSETS="$2"
+  PATH="$STUB_BIN:$PATH"
+  _values_addon_storage_check langsmith langsmith "$TEST_TMP/case-$1/values/$_VALUES_BASE" "$TEST_TMP/case-$1/values/$_VALUES_OVERRIDES" 2> "$TEST_TMP/storage.err"
+)
+storage_check all "$in_cluster" && problems+=("the check passes with both add-ons in the cluster")
+grep -q 'on Cloud SQL: insights polly$' "$TEST_TMP/storage.err" || problems+=("the stop does not name both add-ons")
+(export ADDON_DATA_MOVED=true; storage_check all "$in_cluster") || problems+=("ADDON_DATA_MOVED=true does not confirm the move")
+storage_check all "" || problems+=("the check stops an install with no in-cluster add-on: $(head -1 "$TEST_TMP/storage.err")")
+storage_check default "$in_cluster" || problems+=("the check stops for add-ons that are off")
+storage_check all error && problems+=("the check passes when kubectl fails")
+report "deploy.sh stops while Insights or Chat keeps its data in the cluster" ${problems[@]+"${problems[@]}"}
 
 # deploy.sh hands Helm the two values files and no other: no values file in
 # VALUES_ARGS or in the helm upgrade of the LangSmith release besides them.
