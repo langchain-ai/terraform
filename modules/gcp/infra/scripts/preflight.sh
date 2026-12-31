@@ -185,6 +185,8 @@ fi
 # ── PostgreSQL version check ──────────────────────────────────────────────────
 # Without postgres_version, a newer module default upgrades the live instance in place on the next apply.
 PG_INSTANCE=$(terraform -chdir="$SCRIPT_DIR/.." output -raw postgres_instance_name 2>/dev/null || true)
+# Without outputs, some Terraform versions exit 0 and print a warning to stdout.
+[[ "$PG_INSTANCE" =~ ^[a-z][a-z0-9-]*$ ]] || PG_INSTANCE=""
 if [[ -n "$PG_INSTANCE" && -z "$(_tfvar "postgres_version")" ]]; then
   PG_LIVE=$(gcloud sql instances describe "$PG_INSTANCE" --project "$PROJECT_ID" \
     --format="value(databaseVersion)" 2>/dev/null || true)
