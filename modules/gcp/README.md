@@ -509,6 +509,27 @@ From 0.19 KEDA scales `queue`, `ingest-queue`, and the SmithDB compaction worker
 | `production` | 3 to 10 | 3 to 10 |
 | `production-large` | 6 to 24 | 6 to 24 |
 
+#### Roll back to 0.18
+
+This rolls back these modules, with LangSmith on the same chart version. LangSmith itself cannot be downgraded.
+
+1) Check out the latest `v0.18.*` tag.
+2) In `infra/terraform.tfvars`, replace `enable_insights` with `enable_standalone_insights`, and `enable_polly` with `enable_standalone_polly`. Otherwise they go back to a database in the cluster, without the data in Cloud SQL. Set `postgres_version` to the version Cloud SQL runs: 0.18 defaults to `POSTGRES_15`, and Cloud SQL cannot be downgraded.
+3) Run `make apply`, then `make init-values`.
+4) Delete the ScaledObjects. Helm 4 otherwise stops with `conflict with "keda"`, because the HPAs of 0.18 have the same names:
+
+```bash
+kubectl delete scaledobject -n langsmith langsmith-queue langsmith-ingest-queue langsmith-smithdb-compaction-worker
+```
+
+5) With the `default` or `dev` profile, set `ingest-queue` back to its fixed count in 0.18: 3 for `default`, 1 for `dev`. Helm 4 otherwise stops on `.spec.replicas` if KEDA changed the count:
+
+```bash
+kubectl scale deployment -n langsmith langsmith-ingest-queue --replicas=3
+```
+
+6) Run `make deploy`.
+
 ---
 
 ## Pass 3 — LangSmith Deployments (Optional)
