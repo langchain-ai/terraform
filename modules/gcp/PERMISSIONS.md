@@ -24,9 +24,9 @@ The predefined set, and the configuration that needs each role:
 | `roles/resourcemanager.projectIamAdmin` | Project-level role grants to the service accounts Terraform creates | Always |
 | `roles/serviceusage.serviceUsageAdmin` | Enabling the project's APIs | Always |
 | `roles/storage.admin` | GCS buckets, and the bucket-level role grants | Always |
-| `roles/cloudsql.admin` | Cloud SQL instances, databases, and users | `postgres_source = "external"` (the default), or SmithDB with `smithdb_metastore_source = "create"` |
+| `roles/cloudsql.admin` | Cloud SQL instances, databases, and users | Always |
 | `roles/redis.admin` | Memorystore instance | `redis_source = "external"` (the default) |
-| `roles/servicenetworking.networksAdmin` | VPC peering for Cloud SQL and Memorystore private IP | Cloud SQL or Memorystore is created, or `enable_sandboxes = true` |
+| `roles/servicenetworking.networksAdmin` | VPC peering for Cloud SQL and Memorystore private IP | Always |
 | `roles/secretmanager.admin` | Secret Manager secret | `enable_secret_manager_module = true` |
 | `roles/dns.admin` | Cloud DNS zone and records | `enable_dns_module = true` |
 | `roles/cloudkms.admin` on the key | Granting the Cloud Storage service agent use of the key | `smithdb_bucket_kms_key` is set |
@@ -66,7 +66,7 @@ Terraform enables the rest: `container`, `compute`, `sqladmin`, `redis`, `storag
 
 ## Verify access before the first apply
 
-Run `make preflight`. It reads `terraform.tfvars`, builds the permission list for your configuration, and tests it against the project with the Cloud Resource Manager `testIamPermissions` API. It also confirms billing is enabled on the project, and reports which APIs Terraform will enable. It exits 1 and lists the missing permissions when any are denied.
+Run `make preflight`. It reads `terraform.tfvars`, builds the permission list for your configuration, and tests it against the project with the Cloud Resource Manager `testIamPermissions` API. It also confirms billing is enabled on the project, reports which APIs Terraform will enable, and stops when the apply would upgrade Cloud SQL without `postgres_version` set. It exits 1 and lists the missing permissions when any are denied.
 
 The script always tests:
 
@@ -83,15 +83,17 @@ storage.buckets.create
 resourcemanager.projects.getIamPolicy
 resourcemanager.projects.setIamPolicy
 serviceusage.services.enable
+cloudsql.instances.create
+cloudsql.databases.create
+servicenetworking.services.addPeering
+compute.globalAddresses.create
 ```
 
 It adds these for the matching configuration:
 
 | Configuration | Permissions added |
 |---------------|------------------|
-| `postgres_source = "external"` | `cloudsql.instances.create`, `cloudsql.databases.create` |
 | `redis_source = "external"` | `redis.instances.create` |
-| Cloud SQL or Memorystore is created, or `enable_sandboxes = true` | `servicenetworking.services.addPeering`, `compute.globalAddresses.create` |
 | `enable_secret_manager_module = true` | `secretmanager.secrets.create` |
 | `enable_dns_module = true` | `dns.managedZones.create`, `dns.resourceRecordSets.create` |
 | `enable_dns_module = true`, unless `dns_create_certificate = false` | `compute.sslCertificates.create` |

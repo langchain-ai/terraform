@@ -75,7 +75,7 @@ resource "google_sql_database_instance" "metastore" {
 
   timeouts {
     create = "30m"
-    update = "30m"
+    update = "90m"
     delete = "30m"
   }
 }

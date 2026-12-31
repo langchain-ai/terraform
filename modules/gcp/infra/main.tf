@@ -120,8 +120,8 @@ resource "terraform_data" "validate_inputs" {
 
   lifecycle {
     precondition {
-      condition     = var.postgres_source != "external" || var.postgres_password != ""
-      error_message = "postgres_password is required when postgres_source = 'external'. Set TF_VAR_postgres_password in your environment."
+      condition     = var.postgres_password != ""
+      error_message = "postgres_password is required. Set TF_VAR_postgres_password in your environment."
     }
 
     precondition {
@@ -478,10 +478,8 @@ module "networking" {
   sandbox_services_cidr = var.sandbox_services_cidr
 
   # Private service connection (requires servicenetworking.networksAdmin role).
-  # Needed by external PostgreSQL and Redis, by the SmithDB metastore, which is
-  # private-IP only, and by the Memorystore instance backing sandbox JuiceFS
-  # metadata.
-  enable_private_service_connection = var.postgres_source == "external" || var.redis_source == "external" || var.enable_sandboxes || (var.enable_smithdb && var.smithdb_metastore_source == "create")
+  # Always needed, because Cloud SQL has only a private IP.
+  enable_private_service_connection = true
 
   # Labels
   labels = local.common_labels
@@ -709,11 +707,12 @@ resource "google_compute_firewall" "sandbox_host_deny_private_services" {
 }
 
 #------------------------------------------------------------------------------
-# Cloud SQL Module (only created when using external PostgreSQL)
+# Cloud SQL Module
 #------------------------------------------------------------------------------
 module "cloudsql" {
   source = "./modules/postgres"
-  count  = var.postgres_source == "external" ? 1 : 0
+  # The count keeps the module.cloudsql[0] address that existing state holds.
+  count = 1
 
   project_id  = var.project_id
   region      = var.region
@@ -983,7 +982,7 @@ module "secrets" {
   project     = var.name_prefix
   environment = var.environment
 
-  postgres_password = var.postgres_source == "external" ? module.cloudsql[0].password : var.postgres_password
+  postgres_password = module.cloudsql[0].password
   redis_password    = ""
 }
 
@@ -1050,9 +1049,8 @@ module "k8s_bootstrap" {
     local.in_cluster_sandbox_runtime && var.gke_network_policy_provider == "DATA_PLANE_V2" ? var.platform_backend_component_label : ""
   )
 
-  # PostgreSQL connection - only when using external PostgreSQL
-  use_external_postgres   = var.postgres_source == "external"
-  postgres_connection_url = var.postgres_source == "external" ? "postgresql://${urlencode(module.cloudsql[0].username)}:${urlencode(module.cloudsql[0].password)}@${module.cloudsql[0].connection_ip}:5432/${module.cloudsql[0].database_name}?sslmode=require" : ""
+  # PostgreSQL connection
+  postgres_connection_url = "postgresql://${urlencode(module.cloudsql[0].username)}:${urlencode(module.cloudsql[0].password)}@${module.cloudsql[0].connection_ip}:5432/${module.cloudsql[0].database_name}?sslmode=require"
 
   # Redis connection - only when using external Redis
   use_managed_redis    = var.redis_source == "external"
@@ -1196,7 +1194,7 @@ resource "kubernetes_secret_v1" "sandbox_juicefs_config" {
 #------------------------------------------------------------------------------
 
 resource "google_sql_database" "fleet" {
-  count      = var.enable_fleet && var.postgres_source == "external" ? 1 : 0
+  count      = var.enable_fleet ? 1 : 0
   project    = var.project_id
   instance   = local.postgres_instance_name
   name       = "langsmith_fleet"
@@ -1204,7 +1202,7 @@ resource "google_sql_database" "fleet" {
 }
 
 resource "kubernetes_secret" "fleet_postgres" {
-  count = var.enable_fleet && var.postgres_source == "external" ? 1 : 0
+  count = var.enable_fleet ? 1 : 0
   metadata {
     name      = "langsmith-fleet-postgres"
     namespace = var.langsmith_namespace
@@ -1231,7 +1229,7 @@ resource "kubernetes_secret" "fleet_redis" {
 }
 
 resource "google_sql_database" "polly" {
-  count      = var.enable_standalone_polly && var.postgres_source == "external" ? 1 : 0
+  count      = var.enable_standalone_polly ? 1 : 0
   project    = var.project_id
   instance   = local.postgres_instance_name
   name       = "langsmith_polly"
@@ -1239,7 +1237,7 @@ resource "google_sql_database" "polly" {
 }
 
 resource "kubernetes_secret" "standalone_polly_postgres" {
-  count = var.enable_standalone_polly && var.postgres_source == "external" ? 1 : 0
+  count = var.enable_standalone_polly ? 1 : 0
   metadata {
     name      = "langsmith-polly-postgres"
     namespace = var.langsmith_namespace
@@ -1263,7 +1261,7 @@ resource "kubernetes_secret" "standalone_polly_redis" {
 }
 
 resource "google_sql_database" "insights" {
-  count      = var.enable_standalone_insights && var.postgres_source == "external" ? 1 : 0
+  count      = var.enable_standalone_insights ? 1 : 0
   project    = var.project_id
   instance   = local.postgres_instance_name
   name       = "langsmith_insights"
@@ -1271,7 +1269,7 @@ resource "google_sql_database" "insights" {
 }
 
 resource "kubernetes_secret" "standalone_insights_postgres" {
-  count = var.enable_standalone_insights && var.postgres_source == "external" ? 1 : 0
+  count = var.enable_standalone_insights ? 1 : 0
   metadata {
     name      = "langsmith-insights-postgres"
     namespace = var.langsmith_namespace

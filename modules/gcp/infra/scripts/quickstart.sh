@@ -104,8 +104,22 @@ _section() {
 
 # ── Guard ─────────────────────────────────────────────────────────────────────
 
+PG_VERSION=""
 if [[ -f "$OUTPUT" ]]; then
+  if [[ "$(_parse_tfvar postgres_source)" == "in-cluster" ]]; then
+    _red "  ERROR: postgres_source = \"in-cluster\" was removed in 0.19."; echo ""
+    printf "  Back up the database before you remove the line: the next deploy points LangSmith\n"
+    printf "  at a new, empty Cloud SQL instance. See \"Move an in-cluster PostgreSQL to Cloud SQL\"\n"
+    printf "  in README.md.\n"
+    exit 1
+  fi
+  # Kept in the new file, because a newer default upgrades the instance in place.
+  PG_VERSION=$(_parse_tfvar postgres_version)
   echo ""
+  if [[ -z "$PG_VERSION" ]]; then
+    _yellow "WARNING"; printf ": postgres_version is not set, so the next apply can upgrade an existing Cloud SQL\n"
+    printf "  instance in place. See \"Keep the Cloud SQL PostgreSQL version\" in README.md.\n"
+  fi
   _yellow "WARNING"; printf ": %s already exists.\n" "$OUTPUT"
   if ! _ask_yn "Overwrite it?" "n"; then
     echo "Aborted."
@@ -238,28 +252,19 @@ _section "4. Backend Services"
 
 if [[ "$PROFILE" == "prod" ]]; then
   echo ""
-  printf "  $(_dim "Production: external Cloud SQL and Memorystore recommended.")\n"
-  PG_SOURCE="external"
+  printf "  $(_dim "PostgreSQL runs on Cloud SQL. Memorystore is recommended for Redis.")\n"
   REDIS_SOURCE="external"
 
-  if ! _ask_yn "Use external PostgreSQL (Cloud SQL)?" "y"; then
-    PG_SOURCE="in-cluster"
-  fi
   if ! _ask_yn "Use external Redis (Memorystore)?" "y"; then
     REDIS_SOURCE="in-cluster"
   fi
 else
-  _ask_choice "Backend services:" \
-    "All external — Cloud SQL + Memorystore (recommended even for dev)" \
-    "All in-cluster — everything runs as pods (simplest, least durable)"
+  _ask_choice "Redis (PostgreSQL runs on Cloud SQL):" \
+    "Memorystore — external and managed by Google (recommended even for dev)" \
+    "In-cluster — runs as a pod (simplest, least durable)"
 
-  if [[ "$_CHOICE" == "1" ]]; then
-    PG_SOURCE="external"
-    REDIS_SOURCE="external"
-  else
-    PG_SOURCE="in-cluster"
-    REDIS_SOURCE="in-cluster"
-  fi
+  REDIS_SOURCE="external"
+  [[ "$_CHOICE" == "2" ]] && REDIS_SOURCE="in-cluster"
 fi
 
 # Postgres sizing
@@ -268,22 +273,19 @@ PG_DISK=50
 PG_HA="false"
 PG_DELETION_PROTECTION="false"
 
-if [[ "$PG_SOURCE" == "external" ]]; then
-  if [[ "$PROFILE" == "prod" ]]; then
-    PG_TIER="db-custom-4-16384"
-    PG_DISK=100
-    PG_HA="true"
-    PG_DELETION_PROTECTION="true"
-  fi
-  echo ""
-  _ask "Cloud SQL tier (vCPU-RAM in MB)" "$PG_TIER"
-  PG_TIER="$_REPLY"
-  _ask_int "Cloud SQL disk size (GB)" "$PG_DISK"
-  PG_DISK="$_REPLY"
-  if [[ "$PROFILE" == "prod" ]]; then
-    _ask_yn "Enable Cloud SQL HA (REGIONAL)?" "y" && PG_HA="true" || PG_HA="false"
-    PG_DELETION_PROTECTION="true"
-  fi
+if [[ "$PROFILE" == "prod" ]]; then
+  PG_TIER="db-custom-4-16384"
+  PG_DISK=100
+  PG_HA="true"
+  PG_DELETION_PROTECTION="true"
+fi
+echo ""
+_ask "Cloud SQL tier (vCPU-RAM in MB)" "$PG_TIER"
+PG_TIER="$_REPLY"
+_ask_int "Cloud SQL disk size (GB)" "$PG_DISK"
+PG_DISK="$_REPLY"
+if [[ "$PROFILE" == "prod" ]]; then
+  _ask_yn "Enable Cloud SQL HA (REGIONAL)?" "y" && PG_HA="true" || PG_HA="false"
 fi
 
 # Redis sizing
@@ -502,12 +504,7 @@ gke_deletion_protection = $( [[ "$PROFILE" == "prod" ]] && echo "true" || echo "
 #------------------------------------------------------------------------------
 # Backend Services
 #------------------------------------------------------------------------------
-postgres_source = "${PG_SOURCE}"
-redis_source    = "${REDIS_SOURCE}"
-TFVARS
-
-if [[ "$PG_SOURCE" == "external" ]]; then
-  cat >> "$OUTPUT" << TFVARS
+redis_source = "${REDIS_SOURCE}"
 
 # PostgreSQL (Cloud SQL)
 postgres_tier                = "${PG_TIER}"
@@ -516,6 +513,9 @@ postgres_high_availability   = ${PG_HA}
 postgres_deletion_protection = ${PG_DELETION_PROTECTION}
 # postgres_password = ""  # Set via: export TF_VAR_postgres_password=... OR source infra/scripts/setup-env.sh
 TFVARS
+
+if [[ -n "$PG_VERSION" ]]; then
+  echo "postgres_version = \"${PG_VERSION}\"" >> "$OUTPUT"
 fi
 
 if [[ "$REDIS_SOURCE" == "external" ]]; then
@@ -618,7 +618,7 @@ printf "  %-22s %s\n" "Name:"       "${NAME_PREFIX}-${ENVIRONMENT}"
 printf "  %-22s %s\n" "Region:"     "${REGION} / ${ZONE}"
 printf "  %-22s %s\n" "Admin email:" "$ADMIN_EMAIL"
 printf "  %-22s %s\n" "GKE:"        "$( [[ "$USE_AUTOPILOT" == "true" ]] && echo "Autopilot" || echo "Standard (${MACHINE_TYPE})" )"
-printf "  %-22s %s\n" "PostgreSQL:" "$PG_SOURCE"
+printf "  %-22s %s\n" "PostgreSQL:" "external (Cloud SQL)"
 printf "  %-22s %s\n" "Redis:"      "$REDIS_SOURCE"
 printf "  %-22s %s\n" "ClickHouse:" "$CH_SOURCE"
 printf "  %-22s %s\n" "TLS:"        "$TLS_SOURCE"

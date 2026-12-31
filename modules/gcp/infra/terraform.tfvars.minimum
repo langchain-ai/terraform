@@ -41,7 +41,6 @@ gke_deletion_protection = false         # required for clean terraform destroy
 #------------------------------------------------------------------------------
 # External Postgres + Redis (smallest managed instances)
 #------------------------------------------------------------------------------
-postgres_source              = "external"
 postgres_tier                = "db-custom-1-3840"   # 1 vCPU, 3.75 GB — bare minimum
 postgres_disk_size           = 20
 postgres_deletion_protection = false                 # required for clean terraform destroy

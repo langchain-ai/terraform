@@ -42,18 +42,18 @@ LangSmith is deployed in three passes. Each pass adds a capability layer on top 
 
 ## Deployment Tiers
 
-### Light Deploy (All In-Cluster)
+### Light Deploy (Cloud SQL, Redis and ClickHouse In-Cluster)
 
 ```
 VPC
-└── subnet (10.0.0.0/20 — GKE nodes)
-    └── No Cloud SQL / Memorystore — chart pods handle both
+├── subnet (10.0.0.0/20 — GKE nodes)
+└── Private service connection (VPC peering to Google managed network)
+    └── Cloud SQL PostgreSQL   (private IP)
 
 GKE Cluster
 ├── langsmith namespace
 │   ├── frontend / backend / platform-backend / queue / ace-backend
 │   ├── clickhouse   (in-cluster)
-│   ├── postgres     (in-cluster)
 │   └── redis        (in-cluster)
 ├── cert-manager
 ├── keda
@@ -64,7 +64,6 @@ GCS Bucket  (trace payloads — always external)
 
 Set in `terraform.tfvars`:
 ```hcl
-postgres_source   = "in-cluster"
 redis_source      = "in-cluster"
 clickhouse_source = "in-cluster"
 ```
@@ -161,7 +160,7 @@ google_project_service (APIs enabled)
   └── module.networking
         ├── module.gke_cluster
         │     └── null_resource.wait_for_cluster
-        │           ├── module.cloudsql      (count = postgres_source == "external")
+        │           ├── module.cloudsql      (always)
         │           ├── module.redis         (count = redis_source    == "external")
         │           ├── module.storage
         │           ├── module.iam           (count = enable_gcp_iam_module)

@@ -45,6 +45,8 @@ kubectl get namespaces
 
 **Data warning:** Teardown permanently deletes the Cloud SQL instance, GCS bucket contents, and Secret Manager secrets. Export any data you need to retain before proceeding.
 
+**In-cluster PostgreSQL:** 0.19 rejects `postgres_source = "in-cluster"`, so tear down such an install from the 0.18 checkout that created it.
+
 ---
 
 # Option A: Teardown With Terraform State
@@ -238,7 +240,7 @@ Terraform destroys in dependency order:
 - GCS bucket (only if `storage_force_destroy = true` or bucket is empty)
 - Workload Identity service accounts + IAM bindings (LangSmith and SmithDB)
 - GKE cluster and node pools, including the SmithDB cache and compute pools
-- Private service connection (only when `postgres_source` or `redis_source` is `"external"`, when `enable_sandboxes = true`, or when the module creates the SmithDB metastore): removed from state only (`deletion_policy = "ABANDON"`). The VPC delete removes its peering.
+- Private service connection: removed from state only (`deletion_policy = "ABANDON"`). The VPC delete removes its peering.
 - VPC, subnet, Cloud Router, Cloud NAT
 
 > **Note on `source infra/scripts/setup-env.sh`:** Terraform needs `TF_VAR_postgres_password` even during destroy for provider validation. If the Secret Manager secret no longer exists, set it manually: `export TF_VAR_postgres_password="any-placeholder"`

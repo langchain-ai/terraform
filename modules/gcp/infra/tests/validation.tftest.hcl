@@ -44,7 +44,7 @@ run "enums_reject_an_unlisted_value" {
     environment                               = "qa"
     gke_release_channel                       = "EXTENDED"
     gke_network_policy_provider               = "CILIUM"
-    postgres_source                           = "cloudsql"
+    postgres_source                           = "in-cluster"
     postgres_ssl_mode                         = "REQUIRED"
     redis_source                              = "memorystore"
     ingress_type                              = "unsupported"
@@ -213,8 +213,7 @@ run "local_ssd_count_rejects_an_unsupported_count" {
   expect_failures = [var.sandbox_host_ephemeral_local_ssd_count]
 }
 
-# An empty password is how in-cluster Postgres is expressed, so the validation
-# accepts "" and rejects anything shorter than 8 characters.
+# The root precondition reports an empty password, so the validation accepts "" and rejects anything shorter than 8 characters.
 run "postgres_password_rejects_a_short_value" {
   command = plan
 

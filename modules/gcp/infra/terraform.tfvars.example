@@ -5,21 +5,18 @@
 #
 # ── Deployment Tier Guide ─────────────────────────────────────────────────────
 #
-# Tier 1 — All in-cluster (dev/POC only)
-#   postgres_source   = "in-cluster"
+# Tier 1 — Cloud SQL, in-cluster Redis + ClickHouse (dev/POC only)
 #   redis_source      = "in-cluster"
 #   clickhouse_source = "in-cluster"
-#   No Cloud SQL, Memorystore, or external ClickHouse provisioned.
-#   ⚠ Not for production — no HA, no managed backups, no SLAs.
+#   No Memorystore or external ClickHouse provisioned.
+#   ⚠ Not for production — Redis and ClickHouse have no HA, no managed backups, no SLAs.
 #
-# Tier 2 — External Postgres + Redis, in-cluster ClickHouse (quick-start)
-#   postgres_source   = "external"   → Cloud SQL (private IP, VPC peering)
+# Tier 2 — Cloud SQL + external Redis, in-cluster ClickHouse (quick-start)
 #   redis_source      = "external"   → Memorystore (private IP)
 #   clickhouse_source = "in-cluster"
 #   ⚠ In-cluster ClickHouse is dev/POC only — single pod, no replication.
 #
 # Tier 3 — All external (production recommended)
-#   postgres_source   = "external"
 #   redis_source      = "external"
 #   clickhouse_source = "langsmith-managed"  (or "external" for self-hosted)
 #   See: https://docs.langchain.com/langsmith/langsmith-managed-clickhouse
@@ -108,11 +105,8 @@ gke_network_policy_provider = "DATA_PLANE_V2"  # CALICO (legacy) or DATA_PLANE_V
 #------------------------------------------------------------------------------
 # Optional: PostgreSQL Configuration
 #------------------------------------------------------------------------------
-# "external" — Cloud SQL with private IP (recommended)
-# "in-cluster" — Postgres runs as a pod inside GKE (dev/POC only)
-postgres_source = "external"
-
-# Configuration for external PostgreSQL (Cloud SQL)
+# Cloud SQL with private IP.
+# Raising postgres_version upgrades an existing instance in place: see ../README.md, "Keep the Cloud SQL PostgreSQL version".
 postgres_version             = "POSTGRES_18"
 postgres_tier                = "db-custom-2-8192"  # 2 vCPU, 8GB RAM
 postgres_disk_size           = 50                   # GB

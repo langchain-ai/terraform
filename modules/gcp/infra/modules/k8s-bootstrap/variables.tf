@@ -89,16 +89,9 @@ variable "default_deny_excluded_component" {
 #------------------------------------------------------------------------------
 # Database Credentials
 #------------------------------------------------------------------------------
-variable "use_external_postgres" {
-  description = "Whether using external PostgreSQL (Cloud SQL). When false, skips PostgreSQL secret creation."
-  type        = bool
-  default     = true
-}
-
 variable "postgres_connection_url" {
-  description = "PostgreSQL connection URL (format: postgresql://user:password@host:port/database) - only used when use_external_postgres = true"
+  description = "PostgreSQL connection URL (format: postgresql://user:password@host:port/database)"
   type        = string
-  default     = ""
   sensitive   = true
 }
 
