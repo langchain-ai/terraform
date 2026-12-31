@@ -228,7 +228,7 @@ kubectl get svc -n envoy-gateway-system
 kubectl get pods -n cert-manager
 kubectl get certificate -n langsmith
 
-# KEDA (Pass 3)
+# KEDA
 kubectl get pods -n keda
 
 # Cloud SQL connectivity test

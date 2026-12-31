@@ -123,7 +123,7 @@ kubectl delete scaledobjects --all -n langsmith 2>/dev/null || true
 helm uninstall cert-manager -n cert-manager
 kubectl delete namespace cert-manager
 
-# Uninstall KEDA (only installed if enable_langsmith_deployment = true)
+# Uninstall KEDA
 helm uninstall keda -n keda
 kubectl delete namespace keda
 

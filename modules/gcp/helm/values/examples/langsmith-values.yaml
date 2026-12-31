@@ -255,6 +255,8 @@ postgres:
     existingSecretName: "langsmith-postgres-credentials"  # created by k8s-bootstrap
     connectionUrlSecretKey: "connection_url"
 
+# KEDA scales the two queues on their backlog, CPU, and memory. The chart allows
+# one scaler per service, so a file that turns on their HPA must turn KEDA off.
 queue:
   deployment:
     resources:
@@ -265,12 +267,17 @@ queue:
         cpu: 1000m
         memory: 2Gi
   autoscaling:
-    hpa:
+    keda:
       enabled: true
-      minReplicas: 3
-      maxReplicas: 10
-      targetCPUUtilizationPercentage: 50
-      targetMemoryUtilizationPercentage: 80
+      minReplicaCount: 1
+      maxReplicaCount: 10
+
+ingestQueue:
+  autoscaling:
+    keda:
+      enabled: true
+      minReplicaCount: 3
+      maxReplicaCount: 6
 
 redis:
   external:

@@ -2,10 +2,10 @@
 # WARNING: NOT FOR PRODUCTION USE
 #
 # Resource profile for non-production environments: local dev, CI pipelines,
-# integration tests, demos, and short-lived POCs. Single replica per
-# component, no autoscaling, but enough headroom for a developer to actually
-# use the system — run traces, test agents, use the playground without
-# hitting OOM kills every five minutes.
+# integration tests, demos, and short-lived POCs. Small requests, with enough
+# headroom for a developer to actually use the system — run traces, test agents,
+# use the playground without hitting OOM kills every five minutes. KEDA scales the
+# two queues from 1 to 5 replicas; the other components keep the base autoscaling.
 #
 # For cost parking / idle standby: use langsmith-values-sizing-minimum.yaml
 # For production: use langsmith-values-sizing-production.yaml
@@ -86,7 +86,6 @@ playground:
 
 queue:
   deployment:
-    replicas: 1
     resources:
       requests:
         cpu: "500m"
@@ -94,10 +93,14 @@ queue:
       limits:
         cpu: "1"
         memory: "2Gi"
+  autoscaling:
+    keda:
+      enabled: true
+      minReplicaCount: 1
+      maxReplicaCount: 5
 
 ingestQueue:
   deployment:
-    replicas: 1
     resources:
       requests:
         cpu: "250m"
@@ -105,6 +108,11 @@ ingestQueue:
       limits:
         cpu: "1"
         memory: "1Gi"
+  autoscaling:
+    keda:
+      enabled: true
+      minReplicaCount: 1
+      maxReplicaCount: 5
 
 aceBackend:
   deployment:

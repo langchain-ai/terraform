@@ -296,18 +296,8 @@ output "langsmith_helm_chart_version" {
 }
 
 #------------------------------------------------------------------------------
-# LangSmith Deployment Outputs
+# KEDA Outputs
 #------------------------------------------------------------------------------
-output "langsmith_deployment_enabled" {
-  description = "Whether LangSmith Deployment feature is enabled"
-  value       = var.enable_langsmith_deployment
-}
-
-output "keda_installed" {
-  description = "Whether KEDA is installed (required for LangSmith Deployment)"
-  value       = module.k8s_bootstrap.keda_installed
-}
-
 output "keda_namespace" {
   description = "Namespace where KEDA is installed"
   value       = module.k8s_bootstrap.keda_namespace

@@ -58,12 +58,10 @@ ingestQueue:
         cpu: "2"
         memory: "4Gi"
   autoscaling:
-    hpa:
+    keda:
       enabled: true
-      minReplicas: 3
-      maxReplicas: 10
-      targetCPUUtilizationPercentage: 50
-      targetMemoryUtilizationPercentage: 80
+      minReplicaCount: 3
+      maxReplicaCount: 10
 
 queue:
   deployment:
@@ -75,12 +73,10 @@ queue:
         cpu: "2"
         memory: "4Gi"
   autoscaling:
-    hpa:
+    keda:
       enabled: true
-      minReplicas: 3
-      maxReplicas: 10
-      targetCPUUtilizationPercentage: 50
-      targetMemoryUtilizationPercentage: 80
+      minReplicaCount: 3
+      maxReplicaCount: 10
 
 frontend:
   deployment:

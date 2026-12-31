@@ -90,7 +90,7 @@ Review the plan. Expected resource categories:
 - Cloud Storage bucket + lifecycle rules
 - GCP service account + IAM bindings (storage.objectAdmin; secretmanager.secretAccessor only with `grant_project_secret_accessor = true`)
 - Kubernetes namespace `langsmith`, K8s Secrets (`langsmith-postgres-credentials`, `langsmith-redis-credentials`)
-- Helm releases: ESO (external-secrets), optionally KEDA, optionally cert-manager
+- Helm releases: ESO (external-secrets), KEDA, optionally cert-manager
 - Envoy Gateway (GatewayClass + Gateway resources)
 - GCP API enablement (12 services)
 
@@ -126,7 +126,7 @@ Expected `Running`: `coredns-*`, `fluentbit-*`, `kube-dns-*`, `kube-proxy-*`, `m
 ### Bootstrap components (Pass 2 prerequisites)
 ```bash
 kubectl get pods -n external-secrets   # ESO controller + cert-controller + webhook
-kubectl get pods -n keda               # KEDA controller (if enable_langsmith_deployment=true)
+kubectl get pods -n keda               # KEDA operator, metrics API server and webhooks
 kubectl get pods -n cert-manager       # cert-manager (if tls_certificate_source=letsencrypt)
 kubectl get pods -n envoy-gateway-system  # Envoy Gateway controller
 ```
@@ -223,20 +223,19 @@ kubectl get certificate -n langsmith
 
 ---
 
-### KEDA (Deployments feature)
+### KEDA
 
-```hcl
-# terraform.tfvars
-enable_langsmith_deployment = true
-```
+Every install scales `queue`, `ingest-queue`, and, with SmithDB, the compaction worker with KEDA. After `make deploy`:
 
-**Expected plan**: KEDA Helm release.
-
-**Verify**:
 ```bash
 kubectl get pods -n keda
-terraform -chdir=infra output keda_installed   # true
+kubectl get scaledobject -n langsmith   # READY is True and FALLBACK is not True for each
+kubectl get hpa -n langsmith            # KEDA owns these HPAs; TARGETS must show values, not <unknown>
 ```
+
+`FALLBACK` is `True` when KEDA cannot read a queue. The HPA of `queue` or `ingest-queue` can still show values then, so check both. `kubectl logs -n keda deploy/keda-operator` names the cause.
+
+To check a scale-up, send a burst of traces and watch `ingest-queue` grow above its minimum. KEDA adds about one replica for each 10 pending items in a queue.
 
 ---
 

@@ -115,15 +115,6 @@ variable "langsmith_license_key" {
 }
 
 #------------------------------------------------------------------------------
-# KEDA Configuration
-#------------------------------------------------------------------------------
-variable "install_keda" {
-  description = "Install KEDA for LangSmith Deployment feature (autoscaling agent deployments)"
-  type        = bool
-  default     = true
-}
-
-#------------------------------------------------------------------------------
 # TLS / Certificate Configuration
 #------------------------------------------------------------------------------
 variable "tls_certificate_source" {

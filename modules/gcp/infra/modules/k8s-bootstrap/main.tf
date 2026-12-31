@@ -278,8 +278,17 @@ resource "kubernetes_storage_class_v1" "smithdb_cache" {
 #------------------------------------------------------------------------------
 # Network Policy (restrict traffic)
 #------------------------------------------------------------------------------
+locals {
+  # What KEDA's operator reads to scale: the backlog from backend (1984),
+  # platform-backend (1986) and the SmithDB compaction service (8070), and the
+  # PostgreSQL of each agent deployment (5432). Without this, no scaler follows its
+  # backlog, and the queue workers of an agent get no autoscaler at all.
+  keda_ingress_ports = ["1984", "1986", "5432", "8070"]
+}
+
 # Default-deny-style ingress: only the langsmith and envoy-gateway namespaces may
-# reach LangSmith pods. Always created. When default_deny_excluded_component is set
+# reach LangSmith pods, and KEDA on the ports in keda_ingress_ports.
+# Always created. When default_deny_excluded_component is set
 # (GKE Dataplane V2 + sandboxes), that one component (platform-backend) is excluded
 # from the selector so the host-networked, node-sourced sandbox-host can reach it —
 # a standard NetworkPolicy can't authorize node traffic on Cilium (an ipBlock does
@@ -317,6 +326,23 @@ resource "kubernetes_network_policy" "langsmith_default" {
           match_labels = {
             name = "envoy-gateway-system"
           }
+        }
+      }
+    }
+
+    ingress {
+      from {
+        namespace_selector {
+          match_labels = {
+            "kubernetes.io/metadata.name" = "keda"
+          }
+        }
+      }
+      dynamic "ports" {
+        for_each = local.keda_ingress_ports
+        content {
+          protocol = "TCP"
+          port     = ports.value
         }
       }
     }
@@ -361,14 +387,14 @@ resource "kubernetes_network_policy" "sandbox_host_ingress" {
 
 #------------------------------------------------------------------------------
 # KEDA - Kubernetes Event-driven Autoscaling
+# On every install: the LangSmith chart renders KEDA ScaledObjects for its queues,
+# and the Deployments operator scales agents with KEDA.
 #------------------------------------------------------------------------------
 resource "helm_release" "keda" {
-  count = var.install_keda ? 1 : 0
-
   name             = "keda"
   repository       = "https://kedacore.github.io/charts"
   chart            = "keda"
-  version          = "2.14.0"
+  version          = "2.19.0"
   namespace        = "keda"
   create_namespace = true
 

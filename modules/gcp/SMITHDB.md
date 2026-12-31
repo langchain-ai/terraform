@@ -74,7 +74,7 @@ The component rows are per replica, as CPU / memory / cache size:
 | `compaction` | 500m / 1Gi | 2 / 4Gi | 4 / 8Gi | 8 / 16Gi |
 | `clusterManager` | 250m / 256Mi | 250m / 256Mi | 250m / 256Mi | 2 / 2Gi |
 | Sum at these replicas (pods) | 3.75 / 7.25Gi (5) | 18.25 / 36.25Gi (5) | 64.25 / 120.25Gi (5) | 346 / 718Gi (12) |
-| Cache HPA `maxReplicas` | 1 | 10 (chart default) | 10 (chart default) | 10 (chart default) |
+| Most replicas of each cache component | 1 | 10 (chart default) | 10 (chart default) | 10 (chart default) |
 | Cache pool, `local-ssd` (boot disk) | not allowed | n2-standard-16, 2 LSSD (100 GB) | n2-standard-32, 4 LSSD (100 GB) | n2-standard-64, 8 LSSD (100 GB) |
 | Cache pool, `network-disk` (boot disk) | no pool; `standard-rwo` | c3-standard-22 (300 GB) | c3-standard-44 (300 GB) | c3-standard-88 (300 GB) |
 | Compute pool | no pool | n2-standard-8 | n2-standard-8 | n2-standard-16 |
@@ -82,8 +82,9 @@ The component rows are per replica, as CPU / memory / cache size:
 
 - The throughput and replica rows come from the SmithDB sizing table in the
   [LangSmith self-hosted docs](https://docs.langchain.com/langsmith/self-host-smithdb-scale).
-  The replicas are the HPA `minReplicas` of the three cache components.
-  `compaction` and `clusterManager` have no HPA and run one replica.
+  The replicas are the scaler minimum of the three cache components. KEDA scales
+  `compactionWorker`, and an HPA scales the other two.
+  `compaction` and `clusterManager` have no scaler and run one replica.
   `smithdb_tier_replicas` in `infra/locals.tf` is the code copy.
 - The `small`, `medium`, and `large` component rows come from chart 0.17.0-rc.42
   `templates/_helpers.tpl` (`langsmith.smithdb.tierResources`), where requests
@@ -254,7 +255,7 @@ grant for an external instance.
 `helm/values/langsmith-values-overrides.yaml`, in this order, and a later
 source wins:
 
-1. `terraform output smithdb_helm_values`: the tier, resources, HPA minimum
+1. `terraform output smithdb_helm_values`: the tier, resources, scaler minimum
    replicas, cache volumes, and node placement. Change it through
    `smithdb_sizing` and `smithdb_cache_storage`.
 2. `helm/values/examples/langsmith-values-smithdb.yaml`, the SmithDB example.
@@ -357,12 +358,12 @@ so `REVOKE ... FROM PUBLIC` does not isolate the SmithDB user on a shared
 instance. Make the SmithDB user the owner of its database, run
 `REVOKE cloudsqlsuperuser FROM smithdb;`, and test access in both directions.
 
-### Cache volumes grow with HPA replicas
+### Cache volumes grow with replicas
 
-In `network-disk` mode, each HPA replica of a cache component gets its own PVC
+In `network-disk` mode, each replica of a cache component gets its own PVC
 at the tier cache size. Each PVC adds disk cost, and the replicas on a node
 share its throughput limit. `large` starts with 10 cache PVCs, 7200Gi in total.
-`minimal` caps each HPA at one replica.
+`minimal` caps each component at one replica.
 
 ## Node pools outside this module
 

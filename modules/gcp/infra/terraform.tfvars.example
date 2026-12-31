@@ -348,21 +348,13 @@ dns_existing_zone_name = ""
 dns_create_certificate = true
 
 #------------------------------------------------------------------------------
-# Optional: LangSmith Deployment (Deploy agents from UI)
-# Reference: https://docs.langchain.com/langsmith/deploy-self-hosted-full-platform
-#------------------------------------------------------------------------------
-# Enables deploying agents/apps directly from LangSmith UI.
-# Installs KEDA (Kubernetes Event-driven Autoscaling).
-enable_langsmith_deployment = true
-
-#------------------------------------------------------------------------------
 # Optional: Product Feature Flags (LangGraph Platform)
 # Set to true to enable addons. Each requires the matching license entitlement.
 # deploy.sh reads these flags to decide which Helm values overlays to include.
 #------------------------------------------------------------------------------
 
 # Deployments — deploy agents/apps from the LangSmith UI
-# Requires: KEDA (enable_langsmith_deployment = true)
+# Reference: https://docs.langchain.com/langsmith/deploy-self-hosted-full-platform
 enable_deployments = false
 
 # Agent Builder — build, test, and iterate on agents in the LangSmith UI

@@ -230,11 +230,17 @@ locals {
   }
 
   # Values for small, medium, and large. Each cache component gets the tier
-  # replicas as its HPA minReplicas, and keeps the chart maxReplicas (10). The tier
-  # replicas also go to deployment.replicas. The chart uses that field only
-  # when the HPA is off.
+  # replicas as its scaler minimum, and keeps the chart maximum (10). KEDA scales
+  # compactionWorker, on its pending jobs and CPU, and an HPA scales the other two:
+  # the chart allows one scaler per component. The tier replicas also go to
+  # deployment.replicas. The chart uses that field only without a scaler.
   smithdb_values_cache_autoscaling = {
-    for c in local.smithdb_cache_components : c => { hpa = { minReplicas = local.smithdb_replicas[c] } }
+    query     = { hpa = { minReplicas = local.smithdb_replicas.query } }
+    ingestion = { hpa = { minReplicas = local.smithdb_replicas.ingestion } }
+    compactionWorker = {
+      hpa  = { enabled = false }
+      keda = { enabled = true, minReplicaCount = local.smithdb_replicas.compactionWorker }
+    }
   }
   smithdb_values_cache_deployment = {
     for c in local.smithdb_cache_components : c => merge(local.smithdb_pin_cache_pool, { replicas = local.smithdb_replicas[c] })
@@ -278,15 +284,24 @@ locals {
     )
   }
 
+  smithdb_values_minimal_autoscaling = {
+    query     = { hpa = { minReplicas = 1, maxReplicas = 1 } }
+    ingestion = { hpa = { minReplicas = 1, maxReplicas = 1 } }
+    compactionWorker = {
+      hpa  = { enabled = false }
+      keda = { enabled = true, minReplicaCount = 1, maxReplicaCount = 1 }
+    }
+  }
+
   # minimal: no node pins, the explicit resources, and one replica for each
-  # autoscaled component (chart autoscaling.hpa keys).
+  # autoscaled component.
   smithdb_values_minimal = {
     smithdb = merge(
       { resourceTier = "small", cache = { storageClassName = local.smithdb_cache_storage_class } },
       {
         for c in local.smithdb_cache_components : c => {
           deployment  = { resources = local.smithdb_minimal_resources[c] }
-          autoscaling = { hpa = { minReplicas = 1, maxReplicas = 1 } }
+          autoscaling = local.smithdb_values_minimal_autoscaling[c]
         }
       },
       { for c in local.smithdb_compute_components : c => { deployment = { resources = local.smithdb_minimal_resources[c] } } },

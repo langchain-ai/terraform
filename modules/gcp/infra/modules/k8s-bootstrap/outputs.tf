@@ -20,14 +20,17 @@ output "redis_secret_name" {
   value       = kubernetes_secret.redis_credentials.metadata[0].name
 }
 
-output "keda_installed" {
-  description = "Whether KEDA is installed (required for LangSmith Deployment)"
-  value       = var.install_keda
-}
-
 output "keda_namespace" {
   description = "Namespace where KEDA is installed"
-  value       = var.install_keda ? "keda" : null
+  value       = helm_release.keda.namespace
+}
+
+output "keda_ingress" {
+  description = "What the default NetworkPolicy admits from KEDA. Plan tests assert on this because test assertions cannot reach resources inside nested modules."
+  value = {
+    from  = kubernetes_network_policy.langsmith_default.spec[0].ingress[1].from[0].namespace_selector[0].match_labels["kubernetes.io/metadata.name"]
+    ports = [for p in kubernetes_network_policy.langsmith_default.spec[0].ingress[1].ports : p.port]
+  }
 }
 
 output "cert_manager_installed" {
