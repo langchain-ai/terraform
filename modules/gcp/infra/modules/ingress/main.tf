@@ -6,14 +6,25 @@
 locals {
   # Gateway API standard channel. Envoy Gateway v1.9 needs Gateway API v1.6, and
   # the upstream upgrade order is Gateway API first, then Envoy Gateway.
-  gateway_api_crds_url    = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml"
+  gateway_api_crds_url    = coalesce(var.gateway_api_crds_url, "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml")
   gateway_api_crds_sha256 = "24d931f22abd8e40c973264319ead7cfa09d0fb7716b7ab1ee2ff174cb063a73"
 
   envoy_gateway_version = "v1.9.4"
   # The Envoy Gateway CRDs of that release, without the Gateway API CRDs.
   # Change the digest together with the version.
-  envoy_gateway_crds_url    = "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml"
+  envoy_gateway_crds_url    = coalesce(var.envoy_gateway_crds_url, "https://github.com/envoyproxy/gateway/releases/download/${local.envoy_gateway_version}/envoy-gateway-crds.yaml")
   envoy_gateway_crds_sha256 = "b339119f8f3a4046688fc96837b4129553f42c9998976913ef9dff25694d85cc"
+
+  # The proxy image that each Envoy Gateway version uses by default.
+  # Keyed by version, so a version bump without its image fails the plan.
+  envoy_proxy_image = {
+    "v1.9.4" = "envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+  }[local.envoy_gateway_version]
+
+  envoy_gateway_mirror_values = var.envoy_gateway_mirror.image_registry == "" ? {} : merge(
+    { "global.imageRegistry" = var.envoy_gateway_mirror.image_registry },
+    var.envoy_gateway_mirror.image_pull_secret_name == "" ? {} : { "global.imagePullSecrets[0].name" = var.envoy_gateway_mirror.image_pull_secret_name },
+  )
 
   # Every kubectl provisioner in this module starts with this. Without it kubectl
   # uses whatever context the operator's kubeconfig happens to have selected,
@@ -51,9 +62,11 @@ resource "null_resource" "install_gateway_api_crds" {
   count = var.ingress_type == "envoy" ? 1 : 0
 
   # A new URL runs the step again, so an existing cluster gets the new CRDs.
-  triggers = {
-    crds_url = local.gateway_api_crds_url
-  }
+  # A mirror can serve a new file at the same URL, so its digest is a trigger too.
+  triggers = merge(
+    { crds_url = local.gateway_api_crds_url },
+    var.gateway_api_crds_url == "" ? {} : { crds_sha256 = local.gateway_api_crds_sha256 },
+  )
 
   provisioner "local-exec" {
     command = <<-EOT
@@ -83,9 +96,10 @@ resource "null_resource" "install_gateway_api_crds" {
 resource "null_resource" "install_envoy_gateway_crds" {
   count = var.ingress_type == "envoy" ? 1 : 0
 
-  triggers = {
-    crds_url = local.envoy_gateway_crds_url
-  }
+  triggers = merge(
+    { crds_url = local.envoy_gateway_crds_url },
+    var.envoy_gateway_crds_url == "" ? {} : { crds_sha256 = local.envoy_gateway_crds_sha256 },
+  )
 
   provisioner "local-exec" {
     command = <<-EOT
@@ -106,12 +120,24 @@ resource "null_resource" "install_envoy_gateway_crds" {
 resource "helm_release" "envoy_gateway" {
   count = var.ingress_type == "envoy" ? 1 : 0
 
-  name             = "envoy-gateway"
-  repository       = "oci://docker.io/envoyproxy"
-  chart            = "gateway-helm"
-  version          = local.envoy_gateway_version
-  namespace        = "envoy-gateway-system"
-  create_namespace = true
+  name       = "envoy-gateway"
+  repository = var.envoy_gateway_mirror.chart_repository
+  # null keeps the fetch anonymous.
+  repository_username = var.envoy_gateway_mirror.chart_repository_username != "" ? var.envoy_gateway_mirror.chart_repository_username : null
+  repository_password = var.envoy_gateway_chart_repository_password != "" ? var.envoy_gateway_chart_repository_password : null
+  chart               = "gateway-helm"
+  version             = local.envoy_gateway_version
+  namespace           = "envoy-gateway-system"
+  create_namespace    = true
+
+  dynamic "set" {
+    for_each = local.envoy_gateway_mirror_values
+    content {
+      name  = set.key
+      value = set.value
+      type  = "string"
+    }
+  }
 
   # Control plane service (internal management only)
   set {
@@ -149,23 +175,38 @@ locals {
   # exists when the GatewayClass is applied.
   envoy_proxy_internal = var.ingress_type == "envoy" && var.load_balancer_type == "internal"
 
-  envoy_proxy_yaml = local.envoy_proxy_internal ? yamlencode({
+  # The proxy pods take their image and pull Secret from the EnvoyProxy, not from the chart values.
+  envoy_proxy_mirrored = var.ingress_type == "envoy" && var.envoy_gateway_mirror.image_registry != ""
+  envoy_proxy_enabled  = local.envoy_proxy_internal || local.envoy_proxy_mirrored
+  envoy_proxy_name     = local.envoy_proxy_internal ? "internal-load-balancer" : "langsmith-proxy"
+
+  envoy_proxy_yaml = local.envoy_proxy_enabled ? yamlencode({
     apiVersion = "gateway.envoyproxy.io/v1alpha1"
     kind       = "EnvoyProxy"
     metadata = {
-      name      = "internal-load-balancer"
+      name      = local.envoy_proxy_name
       namespace = "envoy-gateway-system"
     }
     spec = {
       provider = {
         type = "Kubernetes"
-        kubernetes = {
-          envoyService = {
-            annotations = {
-              "networking.gke.io/load-balancer-type" = "Internal"
+        kubernetes = merge(
+          local.envoy_proxy_internal ? {
+            envoyService = {
+              annotations = {
+                "networking.gke.io/load-balancer-type" = "Internal"
+              }
             }
-          }
-        }
+          } : {},
+          local.envoy_proxy_mirrored ? {
+            envoyDeployment = merge(
+              { container = { image = "${var.envoy_gateway_mirror.image_registry}/${local.envoy_proxy_image}" } },
+              var.envoy_gateway_mirror.image_pull_secret_name == "" ? {} : {
+                pod = { imagePullSecrets = [{ name = var.envoy_gateway_mirror.image_pull_secret_name }] }
+              },
+            )
+          } : {},
+        )
       }
     }
   }) : ""
@@ -178,11 +219,11 @@ locals {
     }
     spec = merge(
       { controllerName = "gateway.envoyproxy.io/gatewayclass-controller" },
-      local.envoy_proxy_internal ? {
+      local.envoy_proxy_enabled ? {
         parametersRef = {
           group     = "gateway.envoyproxy.io"
           kind      = "EnvoyProxy"
-          name      = "internal-load-balancer"
+          name      = local.envoy_proxy_name
           namespace = "envoy-gateway-system"
         }
       } : {},

@@ -1387,3 +1387,200 @@ variable "smithdb_compute_max_nodes" {
   description = "Maximum nodes per zone in the SmithDB compute pool."
   default     = 3
 }
+
+#------------------------------------------------------------------------------
+# Add-on Mirrors
+# Optional. Pull KEDA, cert-manager and Envoy Gateway from a registry you control.
+#------------------------------------------------------------------------------
+variable "keda_image_registry" {
+  description = "Registry that mirrors the KEDA images, as host[:port][/path] with no scheme, e.g. 'us-central1-docker.pkg.dev/my-project/mirror'. Empty pulls from ghcr.io."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.keda_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.keda_image_registry))
+    error_message = "keda_image_registry must be a registry host with an optional port and lowercase path, with no scheme and no trailing slash."
+  }
+}
+
+variable "keda_image_registry_keeps_source_host" {
+  description = "true: images are at <registry>/ghcr.io/kedacore/keda. false: they are at <registry>/kedacore/keda, as a remote repository serves them."
+  type        = bool
+  default     = true
+}
+
+variable "keda_image_pull_secret_name" {
+  description = "dockerconfigjson Secret in the keda namespace to pull the KEDA images with. Not needed when the node service account can read the registry."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.keda_image_pull_secret_name == "" || var.keda_image_registry != ""
+    error_message = "keda_image_pull_secret_name needs keda_image_registry."
+  }
+}
+
+variable "keda_chart_repository" {
+  description = "Repository that the machine running Terraform fetches the KEDA chart from, as https:// or oci://."
+  type        = string
+  default     = "https://kedacore.github.io/charts"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.keda_chart_repository))
+    error_message = "keda_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "keda_chart_repository_username" {
+  description = "Username for keda_chart_repository. Empty uses no login from Terraform."
+  type        = string
+  default     = ""
+}
+
+variable "keda_chart_repository_password" {
+  description = "Password for keda_chart_repository_username. It is stored in the Terraform state."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.keda_chart_repository_username == "") == (var.keda_chart_repository_password == "")
+    error_message = "Set both keda_chart_repository_username and keda_chart_repository_password, or neither."
+  }
+}
+
+variable "cert_manager_image_registry" {
+  description = "Registry that mirrors the cert-manager images, as host[:port][/path] with no scheme, e.g. 'us-central1-docker.pkg.dev/my-project/mirror'. Empty pulls from quay.io."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.cert_manager_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.cert_manager_image_registry))
+    error_message = "cert_manager_image_registry must be a registry host with an optional port and lowercase path, with no scheme and no trailing slash."
+  }
+}
+
+variable "cert_manager_image_registry_keeps_source_host" {
+  description = "true: images are at <registry>/quay.io/jetstack/cert-manager-controller. false: they are at <registry>/jetstack/cert-manager-controller, as a remote repository serves them."
+  type        = bool
+  default     = true
+}
+
+variable "cert_manager_image_pull_secret_name" {
+  description = "dockerconfigjson Secret in the cert-manager namespace to pull the cert-manager images with. Not needed when the node service account can read the registry. It does not reach the solver pod of tls_certificate_source = 'letsencrypt', so the nodes must be able to read the registry in that case."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.cert_manager_image_pull_secret_name == "" || var.cert_manager_image_registry != ""
+    error_message = "cert_manager_image_pull_secret_name needs cert_manager_image_registry."
+  }
+}
+
+variable "cert_manager_chart_repository" {
+  description = "Repository that the machine running Terraform fetches the cert-manager chart from, as https:// or oci://."
+  type        = string
+  default     = "https://charts.jetstack.io"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.cert_manager_chart_repository))
+    error_message = "cert_manager_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "cert_manager_chart_repository_username" {
+  description = "Username for cert_manager_chart_repository. Empty uses no login from Terraform."
+  type        = string
+  default     = ""
+}
+
+variable "cert_manager_chart_repository_password" {
+  description = "Password for cert_manager_chart_repository_username. It is stored in the Terraform state."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.cert_manager_chart_repository_username == "") == (var.cert_manager_chart_repository_password == "")
+    error_message = "Set both cert_manager_chart_repository_username and cert_manager_chart_repository_password, or neither."
+  }
+}
+
+variable "envoy_gateway_image_registry" {
+  description = "Registry that mirrors the Envoy Gateway images, as host[:port][/path] with no scheme, e.g. 'us-central1-docker.pkg.dev/my-project/mirror'. Empty pulls from docker.io."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.envoy_gateway_image_registry == "" || can(regex("^((localhost|[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+)(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*$", var.envoy_gateway_image_registry))
+    error_message = "envoy_gateway_image_registry must be a registry host with an optional port and lowercase path, with no scheme and no trailing slash."
+  }
+}
+
+variable "envoy_gateway_image_registry_keeps_source_host" {
+  description = "true: images are at <registry>/docker.io/envoyproxy/gateway. false: they are at <registry>/envoyproxy/gateway, as a remote repository serves them."
+  type        = bool
+  default     = true
+}
+
+variable "envoy_gateway_image_pull_secret_name" {
+  description = "dockerconfigjson Secret in the envoy-gateway-system namespace to pull the Envoy Gateway images with. Not needed when the node service account can read the registry."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.envoy_gateway_image_pull_secret_name == "" || var.envoy_gateway_image_registry != ""
+    error_message = "envoy_gateway_image_pull_secret_name needs envoy_gateway_image_registry."
+  }
+}
+
+variable "envoy_gateway_chart_repository" {
+  description = "Repository that the machine running Terraform fetches the Envoy Gateway chart from, as https:// or oci://."
+  type        = string
+  default     = "oci://docker.io/envoyproxy"
+
+  validation {
+    condition     = can(regex("^(https|oci)://[^/ ][^ ]*[^/ ]$", var.envoy_gateway_chart_repository))
+    error_message = "envoy_gateway_chart_repository must start with https:// or oci:// and have no trailing slash."
+  }
+}
+
+variable "envoy_gateway_chart_repository_username" {
+  description = "Username for envoy_gateway_chart_repository. Empty uses no login from Terraform."
+  type        = string
+  default     = ""
+}
+
+variable "envoy_gateway_chart_repository_password" {
+  description = "Password for envoy_gateway_chart_repository_username. It is stored in the Terraform state."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.envoy_gateway_chart_repository_username == "") == (var.envoy_gateway_chart_repository_password == "")
+    error_message = "Set both envoy_gateway_chart_repository_username and envoy_gateway_chart_repository_password, or neither."
+  }
+}
+
+variable "gateway_api_crds_url" {
+  description = "https:// mirror of the Gateway API v1.6.1 standard-install.yaml. It must be identical to the release file, because its sha256 is checked. It must be readable without a login. Empty downloads from github.com."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.gateway_api_crds_url == "" || can(regex("^https://[^/ ][^ ]*$", var.gateway_api_crds_url))
+    error_message = "gateway_api_crds_url must be empty or an https:// URL."
+  }
+}
+
+variable "envoy_gateway_crds_url" {
+  description = "https:// mirror of the Envoy Gateway v1.9.4 envoy-gateway-crds.yaml. It must be identical to the release file, because its sha256 is checked. It must be readable without a login. Empty downloads from github.com."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.envoy_gateway_crds_url == "" || can(regex("^https://[^/ ][^ ]*$", var.envoy_gateway_crds_url))
+    error_message = "envoy_gateway_crds_url must be empty or an https:// URL."
+  }
+}

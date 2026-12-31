@@ -1078,6 +1078,22 @@ module "k8s_bootstrap" {
   # License key (optional)
   langsmith_license_key = var.langsmith_license_key
 
+  # Add-on mirrors
+  keda_mirror = {
+    image_registry            = local.keda_image_registry
+    image_pull_secret_name    = var.keda_image_pull_secret_name
+    chart_repository          = var.keda_chart_repository
+    chart_repository_username = var.keda_chart_repository_username
+  }
+  keda_chart_repository_password = var.keda_chart_repository_password
+  cert_manager_mirror = {
+    image_registry            = local.cert_manager_image_registry
+    image_pull_secret_name    = var.cert_manager_image_pull_secret_name
+    chart_repository          = var.cert_manager_chart_repository
+    chart_repository_username = var.cert_manager_chart_repository_username
+  }
+  cert_manager_chart_repository_password = var.cert_manager_chart_repository_password
+
   # ClickHouse configuration
   clickhouse_source    = var.clickhouse_source
   clickhouse_host      = var.clickhouse_host
@@ -1345,6 +1361,17 @@ module "ingress" {
   # TLS configuration for Gateway HTTPS listener
   tls_certificate_source = var.tls_certificate_source
   tls_secret_name        = var.tls_secret_name
+
+  # Add-on mirror
+  envoy_gateway_mirror = {
+    image_registry            = local.envoy_gateway_image_registry
+    image_pull_secret_name    = var.envoy_gateway_image_pull_secret_name
+    chart_repository          = var.envoy_gateway_chart_repository
+    chart_repository_username = var.envoy_gateway_chart_repository_username
+  }
+  envoy_gateway_chart_repository_password = var.envoy_gateway_chart_repository_password
+  gateway_api_crds_url                    = var.gateway_api_crds_url
+  envoy_gateway_crds_url                  = var.envoy_gateway_crds_url
 
   depends_on = [time_sleep.wait_for_cluster, module.k8s_bootstrap]
 }

@@ -265,3 +265,42 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+#------------------------------------------------------------------------------
+# Add-on Mirrors
+#------------------------------------------------------------------------------
+variable "keda_mirror" {
+  description = "Registry and chart repository that KEDA is pulled from. An empty image_registry pulls from the project's own."
+  type = object({
+    image_registry            = optional(string, "")
+    image_pull_secret_name    = optional(string, "")
+    chart_repository          = optional(string, "https://kedacore.github.io/charts")
+    chart_repository_username = optional(string, "")
+  })
+  default = {}
+}
+
+variable "keda_chart_repository_password" {
+  description = "Password for keda_mirror.chart_repository_username"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "cert_manager_mirror" {
+  description = "Registry and chart repository that cert-manager is pulled from. An empty image_registry pulls from the project's own."
+  type = object({
+    image_registry            = optional(string, "")
+    image_pull_secret_name    = optional(string, "")
+    chart_repository          = optional(string, "https://charts.jetstack.io")
+    chart_repository_username = optional(string, "")
+  })
+  default = {}
+}
+
+variable "cert_manager_chart_repository_password" {
+  description = "Password for cert_manager_mirror.chart_repository_username"
+  type        = string
+  default     = ""
+  sensitive   = true
+}

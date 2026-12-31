@@ -67,3 +67,33 @@ variable "load_balancer_type" {
     error_message = "load_balancer_type must be 'external' or 'internal'."
   }
 }
+
+variable "envoy_gateway_mirror" {
+  description = "Registry and chart repository that Envoy Gateway is pulled from. An empty image_registry pulls from the project's own."
+  type = object({
+    image_registry            = optional(string, "")
+    image_pull_secret_name    = optional(string, "")
+    chart_repository          = optional(string, "oci://docker.io/envoyproxy")
+    chart_repository_username = optional(string, "")
+  })
+  default = {}
+}
+
+variable "envoy_gateway_chart_repository_password" {
+  description = "Password for envoy_gateway_mirror.chart_repository_username"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "gateway_api_crds_url" {
+  description = "Mirror of the Gateway API standard-install.yaml. Empty uses the release on github.com."
+  type        = string
+  default     = ""
+}
+
+variable "envoy_gateway_crds_url" {
+  description = "Mirror of the Envoy Gateway envoy-gateway-crds.yaml. Empty uses the release on github.com."
+  type        = string
+  default     = ""
+}

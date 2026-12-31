@@ -321,6 +321,14 @@ locals {
   )
 
   #----------------------------------------------------------------------------
+  # Add-on Mirrors
+  #----------------------------------------------------------------------------
+  # A mirror that keeps the source host serves <registry>/<source host>/<image path>.
+  keda_image_registry          = var.keda_image_registry == "" || !var.keda_image_registry_keeps_source_host ? var.keda_image_registry : "${var.keda_image_registry}/ghcr.io"
+  cert_manager_image_registry  = var.cert_manager_image_registry == "" || !var.cert_manager_image_registry_keeps_source_host ? var.cert_manager_image_registry : "${var.cert_manager_image_registry}/quay.io"
+  envoy_gateway_image_registry = var.envoy_gateway_image_registry == "" || !var.envoy_gateway_image_registry_keeps_source_host ? var.envoy_gateway_image_registry : "${var.envoy_gateway_image_registry}/docker.io"
+
+  #----------------------------------------------------------------------------
   # Computed Values
   #----------------------------------------------------------------------------
 

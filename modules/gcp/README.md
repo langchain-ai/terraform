@@ -80,7 +80,7 @@ The identity running Terraform needs `roles/owner`, or a set of predefined roles
 
 LangSmith needs HTTPS egress from the cluster to **`beacon.langchain.com`** for license verification and usage reporting, unless it runs in [offline mode](https://docs.langchain.com/langsmith/self-host-egress). The module's nodes are private (`enable_private_nodes = true`) and reach the internet through the Cloud NAT it creates, and it adds no egress firewall rules, so a stock deployment works. What breaks it is an egress policy added around the module: a deny-by-default egress firewall rule or firewall policy, or a proxy. Permit `beacon.langchain.com:443` there before the first deploy.
 
-Beacon is not the only destination such a policy has to allow. The cluster also pulls images: LangSmith's from `docker.io`, and the add-ons Terraform installs from their own registries. It reaches Let's Encrypt when it issues certificates.
+Beacon is not the only destination such a policy has to allow. The cluster also pulls images: LangSmith's from `docker.io`, and the add-ons Terraform installs from their own registries. It reaches Let's Encrypt when it issues certificates. To pull the add-ons from a registry you control, refer to [Mirror the add-on images and charts](#mirror-the-add-on-images-and-charts).
 
 With an `lcl_` license key this is a startup dependency, not only a reporting one. `platform-backend` exchanges the key with Beacon before it starts and caches the result in Redis. A first install has no cache, so when Beacon is unreachable `platform-backend` refuses to start, logging `failed to fetch license and no cached license available`, and the services behind it crash-loop. A later outage falls back to the cached license, but only until that license expires: it carries its own expiry date, after which `platform-backend` needs Beacon again.
 
@@ -469,6 +469,58 @@ Terraform also creates the NetworkPolicy `allow-keda-to-postgres`, which admits 
 | `dns_existing_zone_name` | `""` | Existing zone to use when `dns_create_zone = false` |
 | `dns_create_certificate` | `true` | Create a Google-managed cert when DNS module is enabled |
 | `enable_smithdb` | `false` | Wires `modules/smithdb` + `modules/smithdb-nodes` — see [SmithDB](#smithdb-chart-017) and [SMITHDB.md](SMITHDB.md) |
+
+---
+
+## Mirror the add-on images and charts
+
+KEDA, cert-manager and Envoy Gateway can pull their images and charts from a registry you control, such as Artifact Registry. With these inputs unset, nothing changes.
+
+Each add-on has the same six inputs, with the prefix `keda_`, `cert_manager_` or `envoy_gateway_`:
+
+| Input | Description |
+|---|---|
+| `<add-on>_image_registry` | Registry that holds the images, as `host[:port][/path]` with no scheme |
+| `<add-on>_image_registry_keeps_source_host` | `true` (default): KEDA's operator is at `<registry>/ghcr.io/kedacore/keda`. `false`: it is at `<registry>/kedacore/keda` |
+| `<add-on>_image_pull_secret_name` | `kubernetes.io/dockerconfigjson` Secret in the add-on's namespace. Not needed when the nodes can read the registry |
+| `<add-on>_chart_repository` | `https://` or `oci://` repository that the machine running Terraform fetches the chart from |
+| `<add-on>_chart_repository_username`, `_password` | Login for the chart repository. Set both or neither. The password is stored in the Terraform state |
+
+`gateway_api_crds_url` and `envoy_gateway_crds_url` replace the two CRD files that Terraform downloads from github.com. Each file must be identical to the release file, because Terraform checks its sha256, and the machine running Terraform must be able to download it without a login.
+
+### What to mirror
+
+Keep the image names and tags. The `addon_images` output lists the images for the add-ons you install. `terraform plan` shows it when it changes, so you can check it against your mirror before you apply.
+
+| Add-on | Chart | Images |
+|---|---|---|
+| KEDA | `keda` 2.14.0 from `https://kedacore.github.io/charts` | `ghcr.io/kedacore/keda`, `keda-metrics-apiserver` and `keda-admission-webhooks`, tag `2.14.0` |
+| cert-manager | `cert-manager` v1.14.4 from `https://charts.jetstack.io` | `quay.io/jetstack/cert-manager-controller`, `-webhook`, `-cainjector`, `-startupapicheck` and `-acmesolver`, tag `v1.14.4` |
+| Envoy Gateway | `gateway-helm` v1.9.4 from `oci://docker.io/envoyproxy` | `docker.io/envoyproxy/gateway:v1.9.4` and `docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994` |
+
+The Envoy proxy image is pinned by digest, so copy it with a tool that keeps the digest, such as `skopeo copy --all`. The CRD files are `standard-install.yaml` from the `kubernetes-sigs/gateway-api` v1.6.1 release and `envoy-gateway-crds.yaml` from the `envoyproxy/gateway` v1.9.4 release.
+
+The LangSmith images and chart are not covered: `make deploy` still pulls them from their public locations.
+
+### Artifact Registry
+
+Grant `roles/artifactregistry.reader` on the repository to the service account the nodes run as (`gke_node_service_account_email`, or the Compute Engine default service account when it is unset). The nodes then need no pull Secret.
+
+An Artifact Registry remote repository proxies one upstream registry, so use one per source registry and set `_keeps_source_host = false`.
+
+To fetch charts from Artifact Registry, log in on the machine running Terraform with `gcloud auth configure-docker us-central1-docker.pkg.dev`, and leave the chart username and password unset. Do not use a `gcloud` access token as the password: it expires, so later plans show a changed password.
+
+```hcl
+keda_image_registry                    = "us-central1-docker.pkg.dev/my-project/ghcr"
+keda_image_registry_keeps_source_host  = false
+keda_chart_repository                  = "oci://us-central1-docker.pkg.dev/my-project/charts"
+```
+
+### Pull Secrets
+
+The Secret must exist before the add-on is installed. On a new install, create the cluster first with `make apply ARGS="-target=module.gke_cluster"`, connect to it with `make kubeconfig`, create each add-on's namespace (`keda`, `cert-manager`, `envoy-gateway-system`) and its Secret, then run `make apply`.
+
+With `tls_certificate_source = "letsencrypt"`, cert-manager also starts a solver pod in the LangSmith namespace, and the pull Secret does not reach that pod. Let the nodes read the cert-manager mirror directly in that case.
 
 ---
 

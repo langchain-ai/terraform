@@ -488,6 +488,13 @@ output "resource_summary" {
   }
 }
 
+output "addon_images" {
+  description = "Images that KEDA, cert-manager and Envoy Gateway pull. Copy these to a mirror."
+  value = merge(module.k8s_bootstrap.addon_images, {
+    envoy_gateway = flatten(module.ingress[*].envoy_gateway_images)
+  })
+}
+
 #------------------------------------------------------------------------------
 # Next Steps
 #------------------------------------------------------------------------------
