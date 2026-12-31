@@ -96,7 +96,7 @@ output "clickhouse_secret_name" {
 
 output "clickhouse_ca_secret_name" {
   description = "ClickHouse CA certificate secret name (null if not configured)"
-  value       = var.clickhouse_source != "in-cluster" && var.clickhouse_ca_cert != "" ? "langsmith-clickhouse-ca" : null
+  value       = var.clickhouse_source != "in-cluster" && nonsensitive(var.clickhouse_ca_cert != "") ? "langsmith-clickhouse-ca" : null
 }
 
 output "uses_external_clickhouse" {
@@ -112,4 +112,16 @@ output "smithdb_cache_storage_class_name" {
 output "resource_quota_names" {
   description = "Names of the ResourceQuotas in the LangSmith namespace"
   value       = kubernetes_resource_quota_v1.langsmith_critical_pods[*].metadata[0].name
+}
+
+output "addon_images" {
+  description = "Images that KEDA and cert-manager pull, by add-on. Empty for an add-on that is not installed."
+  value = {
+    keda = [for image in var.install_keda ? values(local.keda_images) : [] :
+      "${coalesce(var.keda_mirror.image_registry, "ghcr.io")}/${image}:${local.keda_version}"
+    ]
+    cert_manager = [for image in var.install_cert_manager ? values(local.cert_manager_images) : [] :
+      "${coalesce(var.cert_manager_mirror.image_registry, "quay.io")}/${image}:${local.cert_manager_version}"
+    ]
+  }
 }

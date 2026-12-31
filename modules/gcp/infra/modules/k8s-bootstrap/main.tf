@@ -414,15 +414,45 @@ resource "kubernetes_network_policy" "langsmith_allow_keda_postgres" {
 #------------------------------------------------------------------------------
 # KEDA - Kubernetes Event-driven Autoscaling
 #------------------------------------------------------------------------------
+locals {
+  keda_version = "2.14.0"
+  # Chart value key to image name.
+  keda_images = {
+    keda             = "kedacore/keda"
+    metricsApiServer = "kedacore/keda-metrics-apiserver"
+    webhooks         = "kedacore/keda-admission-webhooks"
+  }
+
+  # This chart version puts ghcr.io in the image repository, and later versions put it in the registry.
+  # Setting both gives the same path on either.
+  keda_mirror_values = var.keda_mirror.image_registry == "" ? {} : merge(
+    { for key, image in local.keda_images : "image.${key}.repository" => image },
+    { for key, image in local.keda_images : "image.${key}.registry" => var.keda_mirror.image_registry },
+    var.keda_mirror.image_pull_secret_name == "" ? {} : { "imagePullSecrets[0].name" = var.keda_mirror.image_pull_secret_name },
+  )
+}
+
 resource "helm_release" "keda" {
   count = var.install_keda ? 1 : 0
 
-  name             = "keda"
-  repository       = "https://kedacore.github.io/charts"
-  chart            = "keda"
-  version          = "2.14.0"
-  namespace        = "keda"
-  create_namespace = true
+  name       = "keda"
+  repository = var.keda_mirror.chart_repository
+  # null keeps the fetch anonymous.
+  repository_username = var.keda_mirror.chart_repository_username != "" ? var.keda_mirror.chart_repository_username : null
+  repository_password = var.keda_chart_repository_password != "" ? var.keda_chart_repository_password : null
+  chart               = "keda"
+  version             = local.keda_version
+  namespace           = "keda"
+  create_namespace    = true
+
+  dynamic "set" {
+    for_each = local.keda_mirror_values
+    content {
+      name  = set.key
+      value = set.value
+      type  = "string"
+    }
+  }
 
   values = [
     yamlencode({
@@ -468,15 +498,45 @@ resource "helm_release" "keda" {
 # Provisions Let's Encrypt certificates automatically
 # Reference: https://cert-manager.io/docs/
 #------------------------------------------------------------------------------
+locals {
+  cert_manager_version = "v1.14.4"
+  # Chart value key to image name.
+  cert_manager_images = {
+    "image"                 = "jetstack/cert-manager-controller"
+    "webhook.image"         = "jetstack/cert-manager-webhook"
+    "cainjector.image"      = "jetstack/cert-manager-cainjector"
+    "startupapicheck.image" = "jetstack/cert-manager-startupapicheck"
+    "acmesolver.image"      = "jetstack/cert-manager-acmesolver"
+  }
+
+  # This chart version has no single registry value, so each image gets its full path.
+  cert_manager_mirror_values = var.cert_manager_mirror.image_registry == "" ? {} : merge(
+    { for key, image in local.cert_manager_images : "${key}.repository" => "${var.cert_manager_mirror.image_registry}/${image}" },
+    var.cert_manager_mirror.image_pull_secret_name == "" ? {} : { "global.imagePullSecrets[0].name" = var.cert_manager_mirror.image_pull_secret_name },
+  )
+}
+
 resource "helm_release" "cert_manager" {
   count = var.install_cert_manager ? 1 : 0
 
-  name             = "cert-manager"
-  repository       = "https://charts.jetstack.io"
-  chart            = "cert-manager"
-  version          = "v1.14.4"
-  namespace        = "cert-manager"
-  create_namespace = true
+  name       = "cert-manager"
+  repository = var.cert_manager_mirror.chart_repository
+  # null keeps the fetch anonymous.
+  repository_username = var.cert_manager_mirror.chart_repository_username != "" ? var.cert_manager_mirror.chart_repository_username : null
+  repository_password = var.cert_manager_chart_repository_password != "" ? var.cert_manager_chart_repository_password : null
+  chart               = "cert-manager"
+  version             = local.cert_manager_version
+  namespace           = "cert-manager"
+  create_namespace    = true
+
+  dynamic "set" {
+    for_each = local.cert_manager_mirror_values
+    content {
+      name  = set.key
+      value = set.value
+      type  = "string"
+    }
+  }
 
   set {
     name  = "installCRDs"

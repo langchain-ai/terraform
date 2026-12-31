@@ -581,6 +581,20 @@ sizing_profile = "production"
 # langsmith_insights_encryption_key      = ""
 
 #------------------------------------------------------------------------------
+# Optional: Add-on Mirrors
+# Pull KEDA, cert-manager and Envoy Gateway from a registry you control.
+# See "Mirror the add-on images and charts" in the README for what to mirror.
+#------------------------------------------------------------------------------
+# keda_image_registry                   = "us-central1-docker.pkg.dev/my-project/mirror"  # host[:port][/path], no scheme
+# keda_image_registry_keeps_source_host = true       # false: the mirror serves the source paths directly
+# keda_image_pull_secret_name           = "regcred"  # not needed when the nodes can read the registry
+# keda_chart_repository                 = "oci://us-central1-docker.pkg.dev/my-project/charts"
+# keda_chart_repository_username        = "puller"   # set the password with TF_VAR_keda_chart_repository_password
+# The same inputs exist for cert_manager_ and envoy_gateway_.
+# gateway_api_crds_url                  = "https://mirror.example.com/gateway-api-standard-install.yaml"
+# envoy_gateway_crds_url                = "https://mirror.example.com/envoy-gateway-crds.yaml"
+
+#------------------------------------------------------------------------------
 # Optional: Labels/Tags (Applied to all resources)
 #------------------------------------------------------------------------------
 owner       = "platform-team"  # Team or individual responsible
