@@ -69,7 +69,9 @@ resource "null_resource" "install_gateway_api_crds" {
   )
 
   provisioner "local-exec" {
-    command = <<-EOT
+    # An environment variable, so the shell does not split a URL that contains "&".
+    environment = { CRDS_URL = local.gateway_api_crds_url }
+    command     = <<-EOT
       ${local.kubectl_creds}
       # Wait for API server to be accessible
       for i in {1..30}; do
@@ -83,7 +85,7 @@ resource "null_resource" "install_gateway_api_crds" {
       ${local.apply_crds}
       # Install Gateway API CRDs. Server-side apply with --force-conflicts takes
       # over the fields that an earlier client-side apply or Helm wrote.
-      apply_crds ${local.gateway_api_crds_url} ${local.gateway_api_crds_sha256}
+      apply_crds "$CRDS_URL" ${local.gateway_api_crds_sha256}
     EOT
   }
 
@@ -102,10 +104,11 @@ resource "null_resource" "install_envoy_gateway_crds" {
   )
 
   provisioner "local-exec" {
-    command = <<-EOT
+    environment = { CRDS_URL = local.envoy_gateway_crds_url }
+    command     = <<-EOT
       ${local.kubectl_creds}
       ${local.apply_crds}
-      apply_crds ${local.envoy_gateway_crds_url} ${local.envoy_gateway_crds_sha256}
+      apply_crds "$CRDS_URL" ${local.envoy_gateway_crds_sha256}
     EOT
   }
 
