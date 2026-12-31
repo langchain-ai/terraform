@@ -498,7 +498,7 @@ kubectl delete pvc -n langsmith data-langsmith-standalone-polly-postgres-0 data-
 From 0.19 KEDA scales `queue`, `ingest-queue`, and the SmithDB compaction worker on their backlog. Before, HPAs scaled them on CPU and memory, or they ran a fixed number of replicas.
 
 1) Remove `enable_langsmith_deployment` from `infra/terraform.tfvars`.
-2) If `langsmith-values-local.yaml` sets an `autoscaling.hpa` range for one of the three, move it to `autoscaling.keda.minReplicaCount` and `maxReplicaCount`. `make init-values` stops until you do. To keep the HPA instead, set `autoscaling.keda.enabled: false` and `autoscaling.hpa.enabled: true`.
+2) If `langsmith-values-local.yaml` sets `autoscaling.hpa` or `deployment.replicas` for one of the three, set `autoscaling.keda.minReplicaCount` and `maxReplicaCount` instead. `make init-values` stops until you do. To keep the HPA, set `autoscaling.keda.enabled: false` and `autoscaling.hpa.enabled: true`. To keep a fixed count, set `autoscaling.keda.enabled: false` and `deployment.replicas`.
 3) Run `make apply` before `make init-values` and `make deploy`. It installs or upgrades KEDA and lets it read the queue lengths.
 
 | `sizing_profile` | `queue` | `ingest-queue` |

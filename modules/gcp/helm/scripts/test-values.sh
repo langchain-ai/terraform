@@ -662,8 +662,8 @@ printf 'clickhouse:\n  external:\n    existingSecretName: my-clickhouse\n' > "$d
   problems+=("the values do not read the Secret that the local file names")
 report "external ClickHouse: a Secret named in langsmith-values-local.yaml needs no cluster" ${problems[@]+"${problems[@]}"}
 
-# KEDA scales the queues, so an HPA range in the local file stops init-values.sh,
-# unless the file turns KEDA off for that service.
+# KEDA scales the queues, so an HPA range or a fixed replica count in the local
+# file stops init-values.sh, unless the file turns KEDA off for that service.
 problems=()
 dir="$TEST_TMP/local-hpa"
 make_case default "$dir"
@@ -672,7 +672,12 @@ run_init "$dir" && problems+=("init-values.sh passed with an HPA range that has 
 grep -q 'sets queue.autoscaling.hpa.maxReplicas' "$dir/init.log" || problems+=("the stop does not name the setting")
 printf 'queue:\n  autoscaling:\n    keda:\n      enabled: false\n    hpa:\n      enabled: true\n      maxReplicas: 20\n' > "$dir/values/$_VALUES_LOCAL"
 run_init "$dir" || problems+=("init-values.sh stopped with KEDA off for the service: $(tail -n 1 "$dir/init.log")")
-report "an HPA range that KEDA replaces stops init-values.sh" ${problems[@]+"${problems[@]}"}
+printf 'ingestQueue:\n  deployment:\n    replicas: 5\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" && problems+=("init-values.sh passed with a replica count that has no effect")
+grep -q 'sets ingestQueue.deployment.replicas' "$dir/init.log" || problems+=("the stop does not name the replica count")
+printf 'ingestQueue:\n  autoscaling:\n    keda:\n      enabled: false\n  deployment:\n    replicas: 5\n' > "$dir/values/$_VALUES_LOCAL"
+run_init "$dir" || problems+=("init-values.sh stopped on a replica count with KEDA off: $(tail -n 1 "$dir/init.log")")
+report "an HPA range or replica count that KEDA replaces stops init-values.sh" ${problems[@]+"${problems[@]}"}
 
 # deploy.sh stops while Insights or Chat keeps its data in the cluster. "all" has
 # both add-ons on, and "default" has both off.
