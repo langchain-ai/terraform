@@ -8,6 +8,12 @@
 #
 # For the full annotated reference with every option explained, see:
 #   terraform.tfvars.example
+#
+# Will be removed in 0.19, so avoid turning these on for a new install:
+#   - CloudTrail (create_cloudtrail)
+#   - Network Firewall (create_firewall)
+#   - WAF (create_waf)
+#   - ALB access logs (alb_access_logs_enabled)
 # =============================================================================
 
 #------------------------------------------------------------------------------
@@ -84,9 +90,9 @@ s3_ttl_short_days = 14
 s3_ttl_long_days  = 400    # ~13 months
 
 #------------------------------------------------------------------------------
-# Security add-ons — recommended for production
+# Security add-ons
 #------------------------------------------------------------------------------
-alb_access_logs_enabled = true
+alb_access_logs_enabled = false
 
 # Enable CloudTrail ONLY if your org doesn't already have an account-level trail.
 # Check: aws cloudtrail describe-trails --query 'trailList[*].Name'
@@ -95,4 +101,4 @@ cloudtrail_multi_region       = true
 cloudtrail_log_retention_days = 365
 
 # WAF — OWASP Top 10, IP reputation, known bad inputs. ~$8-10/mo.
-create_waf = true
+create_waf = false

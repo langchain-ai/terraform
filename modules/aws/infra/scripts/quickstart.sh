@@ -314,6 +314,18 @@ _validate_conflicts() {
 FRESH=false
 for arg in "$@"; do [[ "$arg" == "--fresh" ]] && FRESH=true; done
 
+# ── Features 0.19 removes ─────────────────────────────────────────────────────
+
+echo ""
+_red "  NOTICE: 0.19 will remove these features. Avoid turning them on for a new install."; echo ""
+for _feature in \
+  "CloudTrail" \
+  "Network Firewall" \
+  "WAF" \
+  "ALB access logs"; do
+  _red "    - $_feature"; echo ""
+done
+
 UPDATE_MODE=false
 SHOWED_EXISTING_FILE_PROMPT=false
 if [[ -f "$OUTPUT" && "$FRESH" == "false" ]]; then
