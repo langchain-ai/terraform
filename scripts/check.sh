@@ -56,6 +56,7 @@ lint_scripts() {
 check_scripts() {
   lint_scripts || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-setup-env-ssm.sh" || return $?
+  bash "$REPO_ROOT/modules/aws/infra/scripts/test-set-kubeconfig.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-smithdb.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-upgrade-guard.sh" || return $?
   bash "$REPO_ROOT/modules/aws/infra/scripts/test-letsencrypt-issuer.sh" || return $?

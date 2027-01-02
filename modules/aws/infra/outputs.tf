@@ -48,7 +48,7 @@ output "cluster_endpoint" {
 
 output "get_credentials_command" {
   description = "Command to update kubeconfig for this cluster"
-  value       = "aws eks update-kubeconfig --name ${module.eks.cluster_name} --region ${var.region}"
+  value       = "source infra/scripts/set-kubeconfig.sh ${module.eks.cluster_name} ${var.region}"
 }
 
 output "sandbox_cluster_name" {
@@ -58,7 +58,7 @@ output "sandbox_cluster_name" {
 
 output "sandbox_get_credentials_command" {
   description = "Command to update kubeconfig for the dedicated sandbox cluster"
-  value       = local.external_sandbox_runtime ? "aws eks update-kubeconfig --name ${module.sandbox_eks[0].cluster_name} --region ${var.region}" : null
+  value       = local.external_sandbox_runtime ? "source infra/scripts/set-kubeconfig.sh ${module.sandbox_eks[0].cluster_name} ${var.region}" : null
 }
 
 output "sandbox_irsa_role_arn" {
@@ -460,7 +460,7 @@ output "next_steps" {
     Next Steps:
 
     1. Update kubeconfig:
-       aws eks update-kubeconfig --name ${module.eks.cluster_name} --region ${var.region}
+       source infra/scripts/set-kubeconfig.sh ${module.eks.cluster_name} ${var.region}
 ${local.dns_enabled && var.tls_certificate_source != "acm" && var.dns_create_zone ? <<-NEWDNS
 
     2. DELEGATE DNS — required before enabling HTTPS

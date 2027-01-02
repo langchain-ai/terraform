@@ -34,6 +34,6 @@ fi
 KUBECONFIG_FILE="$HOME/.kube/langsmith-${CLUSTER_NAME}"
 
 echo "Cluster: $CLUSTER_NAME  Region: $REGION"
-aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$REGION" --alias "$CLUSTER_NAME" --kubeconfig "$KUBECONFIG_FILE"
+aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$REGION" --alias "$CLUSTER_NAME" --kubeconfig "$KUBECONFIG_FILE" || return 1
 export KUBECONFIG="$KUBECONFIG_FILE"
 echo "KUBECONFIG=$KUBECONFIG"
